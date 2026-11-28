@@ -14,7 +14,8 @@ While ``WATCH_TRIAGE_ENABLED`` is on, a completed full run also writes what the
 triage stage needs (docs/specs/quiet-watcher-triage.md §3.4): ``probe`` (the
 run's read-only calls, each ``{name, input, fingerprint}`` with ``input`` as
 canonical JSON text), ``fingerprintVersion``, ``probeRunId``,
-``lastFullRunAt`` and ``wakeAt``. They are worker bookkeeping, so they are
+``lastFullRunAt``, ``wakeAt`` and ``instructionsHash`` (proactive-trust §3.1: the
+hash of the prompt and standing instructions the probe was built under). They are worker bookkeeping, so they are
 excluded from the model's dump and never reach ``GET /schedules/{id}/state``.
 
 ``pausedSessionId`` and ``pausedUntil`` are set while a run of the watcher
@@ -101,6 +102,7 @@ class WatchState(BaseModel):
     probe_run_id: Optional[str] = Field(None, alias="probeRunId", exclude=True)
     last_full_run_at: Optional[str] = Field(None, alias="lastFullRunAt", exclude=True)
     wake_at: Optional[str] = Field(None, alias="wakeAt", exclude=True)
+    instructions_hash: Optional[str] = Field(None, alias="instructionsHash", exclude=True)
     paused_session_id: Optional[str] = Field(
         None, alias="pausedSessionId", description="The run's conversation that waits on the user"
     )
@@ -244,10 +246,11 @@ def save_watch_state(
             "probeRunId": triage.probe_run_id,
             "lastFullRunAt": triage.last_full_run_at,
             "wakeAt": triage.wake_at,
+            "instructionsHash": triage.instructions_hash,
         }
         if fields["probe"] is None:
-            # One unit: a probe without its version or run id can't be compared.
-            fields["fingerprintVersion"] = fields["probeRunId"] = None
+            # One unit: a probe without its version, run id or instructions can't be compared.
+            fields["fingerprintVersion"] = fields["probeRunId"] = fields["instructionsHash"] = None
         for attribute, value in fields.items():
             if value is None:
                 remove_parts.append(attribute)

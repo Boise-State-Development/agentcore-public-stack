@@ -16,6 +16,11 @@ run. Both 404 while ``PROACTIVE_RUNS_ENABLED`` is off. Listing settles rows
 whose pause went another way (answered in the conversation, or lapsed), so a
 wait stops counting toward the badge once it is over.
 
+A watcher's ``agent_item`` row takes the user's **Not useful** or **Useful**
+(docs/specs/proactive-trust.md §3.2): ``POST /{id}/feedback`` sets the row's
+``feedback`` and moves its source's count on the schedule's ``SCHEDFEEDBACK#``
+item in one transaction. 404 while the flag is off.
+
 While notification preferences are on (proactive-trust §6.2, PR 4.5), the list
 reads the caller's ``NOTIFY_PREFS`` beside the page: unread ``now`` rows come
 first, and the unread count leaves out rows whose urgency the user keeps off
@@ -29,7 +34,7 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -387,3 +392,74 @@ async def respond_to_inbox_item(
 
     logger.info("Inbox answer %s started for notification %s", resume_run_id, notification_id)
     return RespondResponse(resume_run_id=resume_run_id, resolution=claim)
+
+
+# ─── Not useful / Useful on a watcher's finding (proactive-trust §3.2) ──────
+
+
+class FeedbackRequest(BaseModel):
+    """``null`` clears the row's answer."""
+
+    value: Optional[Literal["useful", "not_useful"]] = None
+
+
+class FeedbackResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    notification_id: str = Field(..., alias="notificationId")
+    feedback: Optional[str] = None
+
+
+@router.post("/{notification_id}/feedback", response_model=FeedbackResponse, response_model_by_alias=True)
+async def give_feedback(
+    body: FeedbackRequest,
+    notification_id: str = _NOTIFICATION_ID,
+    user: User = Depends(get_current_user_from_session),
+) -> FeedbackResponse:
+    """Mark a watcher's finding Not useful or Useful, or clear the mark (§3.2).
+
+    The row must be the caller's and an ``agent_item`` of a schedule they still have. The row's
+    ``feedback`` and the count for its ``source`` (``(none)`` when it has none) are written in one
+    transaction conditional on the row's previous answer, so changing an answer moves one count
+    and two clicks never both count. The counts sit on their own item, never the watcher's state,
+    so a mark given during a run can't fail that run's save.
+    """
+    from apis.shared.notifications.service import INBOX_PK_PREFIX, NOTIF_SK_PREFIX
+    from apis.shared.scheduled_prompts.service import read_scheduled_prompt
+    from apis.shared.scheduled_prompts.watch_feedback import FeedbackConflict, normalize_source, set_item_feedback
+
+    if not proactive_runs_enabled():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    svc = _svc()
+    notification = await asyncio.to_thread(svc.get, user.email, notification_id)
+    payload = notification.payload if notification is not None and isinstance(notification.payload, dict) else {}
+    schedule_id = payload.get("scheduleId")
+    if notification is None or notification.kind != "agent_item" or not isinstance(schedule_id, str) or not schedule_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notification not found")
+    schedule = await asyncio.to_thread(read_scheduled_prompt, user.user_id, schedule_id)
+    if schedule is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This watcher no longer exists.")
+
+    def read_previous() -> Optional[str]:
+        current = svc.get(user.email, notification_id)
+        return current.feedback if current is not None else None
+
+    try:
+        value = await asyncio.to_thread(
+            set_item_feedback,
+            user_id=user.user_id,
+            schedule_id=schedule_id,
+            inbox_table_name=svc.table_name,
+            inbox_key={
+                "PK": f"{INBOX_PK_PREFIX}{notification.recipient_email}",
+                "SK": f"{NOTIF_SK_PREFIX}{notification_id}",
+            },
+            # Normalised again: rows written before the worker normalised carry no source.
+            source=normalize_source(payload.get("source")),
+            previous=notification.feedback,
+            value=body.value,
+            read_previous=read_previous,
+        )
+    except FeedbackConflict:
+        raise _refused(status.HTTP_409_CONFLICT, "conflict", "This changed while you answered. Try again.")
+    return FeedbackResponse(notification_id=notification_id, feedback=value)

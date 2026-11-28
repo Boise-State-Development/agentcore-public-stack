@@ -247,6 +247,7 @@ class TestOutcomes:
             "title": "Review requested on #12",
             "urgency": "now",
             "key": "k2",
+            "source": "(none)",
         }
         assert len(rows[1]["payload"]["title"]) == 120 and rows[1]["payload"]["urgency"] == "fyi"
         assert all("summary" not in r["payload"] and "actorEmail" not in r for r in rows)

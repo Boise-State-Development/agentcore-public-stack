@@ -28,6 +28,12 @@ while the flag is on, and required there on an interval under 60 minutes: left
 out, the deployment's ``SCHEDULE_DEFAULT_MAX_COST_PER_DAY`` fills it in; an
 explicit null is a 422. A resume, and an edit that recomputes ``nextRunAt``, never
 lands inside a budget hold; a budget raised above today's spend releases it.
+
+PR 4.4 (proactive-trust §3) adds ``standingInstructions`` (watch mode only, at most
+2,000 characters, accepted only while the flag is on), and three routes that 404 while
+it is off: ``GET …/feedback`` (the user's Not useful / Useful counts and the pending
+suggestion, in full) and ``POST …/instruction-suggestion/accept|dismiss``, each naming
+the ``suggestionId`` the user saw; a replaced one is a 409.
 """
 
 from __future__ import annotations
@@ -66,6 +72,13 @@ from apis.shared.scheduled_prompts.budget import (
 )
 from apis.shared.scheduled_prompts.actions import list_schedule_actions
 from apis.shared.scheduled_prompts.runs import list_schedule_runs
+from apis.shared.scheduled_prompts.watch_feedback import (
+    SuggestionReplaced,
+    accept_suggestion,
+    dismiss_suggestion,
+    get_watch_feedback,
+    normalize_standing_instructions,
+)
 from apis.shared.scheduled_prompts.watch_state import clear_watch_state, get_watch_state
 from apis.shared.projects.models import normalize_email
 
@@ -75,8 +88,11 @@ from apis.app_api.schedules.models import (
     ScheduleActionsResponse,
     ScheduledPromptsListResponse,
     ScheduleRunsResponse,
+    FeedbackSourceCounts,
+    SuggestionAnswerRequest,
     UpdatePersonalScheduleRequest,
     UpdateScheduleRequest,
+    WatchFeedbackResponse,
     WatchStateResponse,
 )
 
@@ -210,6 +226,30 @@ async def _check_act_without_asking(user: User, entries: Optional[List[str]]) ->
     return cleaned
 
 
+_INSTRUCTIONS_OFF_DETAIL = "A schedule's standing instructions are not available here."
+_INSTRUCTIONS_WATCH_ONLY_DETAIL = "Standing instructions are for a schedule in watch mode."
+
+
+def _check_standing_instructions(value: Optional[str], *, mode: Optional[str]) -> Optional[str]:
+    """The validated ``standingInstructions`` (proactive-trust §3.1), or None for none.
+
+    The same rule an accepted suggestion meets (``normalize_standing_instructions``): trimmed,
+    at most 2,000 characters, never cut. Refused while the flag is off, and on a schedule whose
+    mode (after the edit) isn't ``watch``. Empty text is none, so it clears.
+    """
+    try:
+        text = normalize_standing_instructions(value)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+    if text is None:
+        return None
+    if not proactive_runs_enabled():
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=_INSTRUCTIONS_OFF_DETAIL)
+    if mode != "watch":
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=_INSTRUCTIONS_WATCH_ONLY_DETAIL)
+    return text
+
+
 def _resume_time(schedule) -> str:
     """A resumed schedule's ``nextRunAt``: its cadence from now, never inside a budget hold.
 
@@ -321,6 +361,7 @@ async def create_schedule(
 ) -> ScheduledPromptResponse:
     await _check_watch_fields(user, mode=request.mode, model_id=request.model_id)
     budget = _create_budget(request)
+    instructions = _check_standing_instructions(request.standing_instructions, mode=request.mode)
     exemptions = await _check_act_without_asking(user, request.act_without_asking)
     enabled_tools = await _resolve_enabled_tools_snapshot(user, request.enabled_tools)
     try:
@@ -343,6 +384,7 @@ async def create_schedule(
             model_id=request.model_id,
             max_cost_per_day=budget,
             act_without_asking=exemptions or None,
+            standing_instructions=instructions,
         )
     except ScheduledPromptLimitExceeded as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -427,6 +469,13 @@ async def update_schedule(
     else:
         exemptions_arg = UNSET
 
+    if "standing_instructions" in request.model_fields_set:
+        instructions_arg = _check_standing_instructions(
+            request.standing_instructions, mode=request.mode or schedule.mode
+        )
+    else:
+        instructions_arg = UNSET
+
     budget_arg = _update_budget(
         request,
         schedule,
@@ -480,6 +529,7 @@ async def update_schedule(
             model_id=model_arg,
             max_cost_per_day=budget_arg,
             act_without_asking=exemptions_arg,
+            standing_instructions=instructions_arg,
         )
     except InvalidTimezoneError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -604,4 +654,90 @@ async def clear_schedule_watch_state(
     """Start over: the watcher's next run reads everything as new."""
     await _personal_schedule_or_404(user, schedule_id)
     await asyncio.to_thread(clear_watch_state, user.user_id, schedule_id)
+    return None
+
+
+@router.get("/{schedule_id}/feedback", response_model=WatchFeedbackResponse, response_model_by_alias=True)
+async def get_schedule_feedback(
+    schedule_id: str,
+    user: User = Depends(require_proactive_runs_user),
+) -> WatchFeedbackResponse:
+    """What the user taught a watcher (proactive-trust §3.2–§3.3): the counts by source, most
+    marked first, and the suggestion waiting on them, with its text, for the review dialog."""
+    await _personal_schedule_or_404(user, schedule_id)
+    feedback = await asyncio.to_thread(get_watch_feedback, user.user_id, schedule_id)
+    if feedback is None:
+        return WatchFeedbackResponse()
+    sources = sorted(
+        feedback.sources.items(), key=lambda entry: (-(entry[1].not_useful + entry[1].useful), entry[0])
+    )
+    return WatchFeedbackResponse(
+        sources=[
+            FeedbackSourceCounts(source=name, not_useful=c.not_useful, useful=c.useful, last_at=c.last_at)
+            for name, c in sources
+        ],
+        pending_suggestion=feedback.pending_suggestion,
+        last_suggestion_at=feedback.last_suggestion_at,
+    )
+
+
+def _settle_suggestion_row(email: str, schedule_id: str, suggestion_id: str) -> None:
+    """Mark the suggestion's bell row read once it is answered. Never raises."""
+    from apis.shared.notifications import NotificationService
+
+    try:
+        NotificationService().mark_read_matching(
+            email, kinds=["agent_suggestion"], payload={"scheduleId": schedule_id, "suggestionId": suggestion_id}
+        )
+    except Exception:
+        logger.warning("Could not settle the suggestion row of schedule %s", schedule_id, exc_info=True)
+
+
+_SUGGESTION_REPLACED_DETAIL = "This suggestion was replaced by a newer one, or already answered."
+
+
+@router.post(
+    "/{schedule_id}/instruction-suggestion/accept",
+    response_model=ScheduledPromptResponse,
+)
+async def accept_instruction_suggestion(
+    schedule_id: str,
+    request: SuggestionAnswerRequest,
+    user: User = Depends(require_proactive_runs_user),
+) -> ScheduledPromptResponse:
+    """Make the watcher's suggestion its standing instructions (proactive-trust §3.3).
+
+    409 when ``suggestionId`` is no longer the pending one. The text meets the same rule as an
+    edit, and the next run is a full run (the instructions hash changed).
+    """
+    schedule = await _personal_schedule_or_404(user, schedule_id)
+    if schedule.mode != "watch":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_INSTRUCTIONS_WATCH_ONLY_DETAIL)
+    try:
+        await asyncio.to_thread(accept_suggestion, user.user_id, schedule_id, request.suggestion_id)
+    except SuggestionReplaced:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_SUGGESTION_REPLACED_DETAIL)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+    await asyncio.to_thread(_settle_suggestion_row, user.email, schedule_id, request.suggestion_id)
+    schedule = await get_scheduled_prompt(user.user_id, schedule_id)
+    return ScheduledPromptResponse.from_schedule(schedule)
+
+
+@router.post("/{schedule_id}/instruction-suggestion/dismiss", status_code=status.HTTP_204_NO_CONTENT)
+async def dismiss_instruction_suggestion(
+    schedule_id: str,
+    request: SuggestionAnswerRequest,
+    user: User = Depends(require_proactive_runs_user),
+) -> None:
+    """Drop the pending suggestion; the instructions are unchanged. 409 when it was replaced.
+
+    The seven-day rule still counts from when it was made, so dismissing never invites another.
+    """
+    await _personal_schedule_or_404(user, schedule_id)
+    try:
+        await asyncio.to_thread(dismiss_suggestion, user.user_id, schedule_id, request.suggestion_id)
+    except SuggestionReplaced:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_SUGGESTION_REPLACED_DETAIL)
+    await asyncio.to_thread(_settle_suggestion_row, user.email, schedule_id, request.suggestion_id)
     return None

@@ -65,6 +65,14 @@ to replay the stored probe (``run_watch_triage``, on the run's own session id),
 records the verdict on the run's ``SCHEDRUN#`` row as ``triage``, and then runs
 the full run **regardless**. A failed triage is an escalation, never a failed
 run.
+A watcher's prompt also carries its standing instructions, and while it may raise a
+suggestion (none in seven days), the user's Not useful / Useful counts
+(docs/specs/proactive-trust.md §3). The counts are read with the state in one
+``BatchGetItem``. Each ``agent_item`` row carries the item's normalised ``source``. A run
+that suggests new instructions keeps that suggestion on ``SCHEDFEEDBACK#``, if none was
+kept in the last seven days, and writes one ``agent_suggestion`` bell row of ids only. A
+full run's probe is stored with the hash of its prompt and instructions, so an edit since
+makes the next run skip triage (``instructions_changed``).
 A standard schedule, or any schedule while the flag is off, runs as before.
 
 While the flag is on, every personal run's cost (``RunResult.cost_usd``) is
@@ -128,6 +136,14 @@ from apis.shared.scheduled_prompts.needs_user import (
 )
 from apis.shared.scheduled_prompts.resume_run import finish_resumed_run
 from apis.shared.scheduled_prompts.runs import ScheduleRunStatus, record_schedule_run
+from apis.shared.scheduled_prompts.watch_feedback import (
+    WatchFeedback,
+    feedback_summary,
+    get_watch_state_and_feedback,
+    instructions_hash,
+    may_suggest,
+    record_suggestion,
+)
 from apis.shared.scheduled_prompts.watch_probe import FullRunTriage, full_run_triage
 from apis.shared.scheduled_prompts.watch_triage import (
     TRIAGE_FAILED,
@@ -346,6 +362,8 @@ def _notify_items(schedule: ScheduledPrompt, result: RunResult, outcome: WatchOu
                 "title": item.title,
                 "urgency": item.urgency,
                 "key": item.key,
+                # Normalised; what the user's Not useful / Useful counts are kept by (§3.2).
+                "source": item.source,
             },
         ) is not None:
             written += 1
@@ -372,6 +390,9 @@ def _full_run_triage(schedule: ScheduledPrompt, result: RunResult) -> Optional[F
     except Exception:
         logger.warning(f"Schedule {schedule.schedule_id}: could not read the run's probe", exc_info=True)
         return FullRunTriage(last_full_run_at=result.finished_at or _now_iso())
+    if triage.probe is not None:
+        # The instructions this run was given: the schedule as read when it started (§3.1).
+        triage.instructions_hash = instructions_hash(schedule.prompt_text, schedule.standing_instructions)
     logger.info(
         f"Schedule {schedule.schedule_id}: watch run {result.run_id} "
         + (f"left a probe of {len(triage.probe)} call(s)" if triage.probe else "left no probe")
@@ -380,12 +401,70 @@ def _full_run_triage(schedule: ScheduledPrompt, result: RunResult) -> Optional[F
     return triage
 
 
+def _keep_suggestion(
+    schedule: ScheduledPrompt, result: RunResult, outcome: WatchOutcome, *, offered: bool
+) -> Optional[str]:
+    """Keep the run's suggested instructions for the user, and tell them (proactive-trust §3.3).
+
+    Only on a run whose prompt offered it (``offered``: the feedback counts were shown), so a
+    model can't raise one unasked. Refused by the write's own condition when one was kept in the
+    last seven days, and skipped when it only repeats the current instructions. The bell row
+    carries ids and the label, never the text. The older suggestion's row is marked read, since
+    its Review would answer 409.
+    Never raises. Returns the new ``suggestionId``, or ``None``.
+    """
+    suggestion = outcome.instruction_suggestion
+    if not offered or not suggestion or suggestion["text"] == (schedule.standing_instructions or "").strip():
+        return None
+    schedule_id = schedule.schedule_id
+    try:
+        suggestion_id = record_suggestion(
+            schedule.user_id,
+            schedule_id,
+            text=suggestion["text"],
+            reason=suggestion["reason"],
+            run_id=result.run_id,
+            now=datetime.now(timezone.utc),
+        )
+    except Exception:
+        logger.warning(f"Schedule {schedule_id}: could not keep the run's suggestion", exc_info=True)
+        return None
+    if suggestion_id is None:
+        logger.info(f"Schedule {schedule_id}: a suggestion was kept in the last seven days; not another")
+        return None
+    email = schedule.owner_email
+    if email:
+        service = _inbox_service()
+        try:
+            service.mark_read_matching(email, kinds=["agent_suggestion"], payload={"scheduleId": schedule_id})
+        except Exception:
+            logger.warning(f"Schedule {schedule_id}: could not settle the older suggestion's row", exc_info=True)
+        service.notify_own(
+            recipient_email=email,
+            kind="agent_suggestion",
+            payload={
+                "scheduleId": schedule_id,
+                "suggestionId": suggestion_id,
+                "runId": result.run_id,
+                "label": schedule.label,
+            },
+        )
+    logger.info(f"Schedule {schedule_id}: watch run {result.run_id} suggested new instructions ({suggestion_id})")
+    return suggestion_id
+
+
 async def _finish_watch_run(
     schedule: ScheduledPrompt,
     result: RunResult,
     previous: Optional[WatchState],
+    *,
+    suggestion_offered: bool = False,
 ) -> Dict[str, Any]:
-    """A completed watch run: quiet or notify (spec §3.3), then save the state."""
+    """A completed watch run: quiet or notify (spec §3.3), then save the state.
+
+    ``suggestion_offered``: the run's prompt showed the feedback counts, so it may suggest
+    new instructions (proactive-trust §3.3).
+    """
     triage = _full_run_triage(schedule, result)
     outcome = decide_watch_outcome(
         result.report_input,
@@ -397,6 +476,7 @@ async def _finish_watch_run(
         write_count=result.write_count,
     )
     schedule_id = schedule.schedule_id
+    await asyncio.to_thread(_keep_suggestion, schedule, result, outcome, offered=suggestion_offered)
 
     if outcome.notify:
         try:
@@ -589,7 +669,11 @@ async def _shadow_triage(
     """
     if not watch_triage_enabled():
         return None
-    skipped = skip_reason(state, datetime.now(timezone.utc))
+    skipped = skip_reason(
+        state,
+        datetime.now(timezone.utc),
+        instructions_hash=instructions_hash(schedule.prompt_text, schedule.standing_instructions),
+    )
     if skipped is not None:
         logger.info(f"Schedule {schedule.schedule_id}: no triage ({skipped})")
         return history_triage(None, ms=0, skipped=skipped)
@@ -647,6 +731,9 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     watch = _is_watch(schedule)
     watch_state: Optional[WatchState] = None
+    feedback: Optional[WatchFeedback] = None
+    #: The feedback counts the prompt shows; a run may suggest new instructions only when it shows some.
+    shown_feedback: list = []
     prompt = schedule.prompt_text
     if watch:
         # The worker decides the unread dot; the run never feeds long-term memory.
@@ -654,14 +741,23 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     try:
         if watch:
-            watch_state = await asyncio.to_thread(get_watch_state, user_id, schedule_id)
+            # One BatchGetItem for both: the counts cost the run no round trip (proactive-trust §3.2).
+            watch_state, feedback = await asyncio.to_thread(get_watch_state_and_feedback, user_id, schedule_id)
             held, watch_state = await _watcher_holds(schedule, watch_state)
             if held:
                 # Nothing is invoked and no history row is written: the
                 # schedule page shows the wait from the state (§3.8).
                 logger.info(f"Schedule {schedule_id}: holding while an earlier run waits on the user")
                 return {"scheduleId": schedule_id, "result": "held"}
-            prompt = build_watch_prompt(schedule.prompt_text, watch_state)
+            # Shown only while the watcher may suggest, so the counts never just suppress (§3.3).
+            if may_suggest(feedback, datetime.now(timezone.utc)):
+                shown_feedback = feedback_summary(feedback)
+            prompt = build_watch_prompt(
+                schedule.prompt_text,
+                watch_state,
+                standing_instructions=schedule.standing_instructions,
+                feedback=shown_feedback,
+            )
             # The triage and the full run share one session, so they land on one microVM (§4.1).
             run_config["session_id"] = f"{HEADLESS_SESSION_PREFIX}{uuid.uuid4().hex[:16]}"
             _RUN_TRIAGE.set(await _shadow_triage(schedule, watch_state, run_config["session_id"]))
@@ -726,7 +822,7 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
         )
 
     if result.status == "completed" and watch:
-        return await _finish_watch_run(schedule, result, watch_state)
+        return await _finish_watch_run(schedule, result, watch_state, suggestion_offered=bool(shown_feedback))
 
     if result.status == "completed":
         return await _record_completed(schedule, result)

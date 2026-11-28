@@ -248,6 +248,7 @@ async def create_scheduled_prompt(
     model_id: Optional[str] = None,
     max_cost_per_day: Optional[Decimal] = None,
     act_without_asking: Optional[List[str]] = None,
+    standing_instructions: Optional[str] = None,
 ) -> ScheduledPrompt:
     """Create an active scheduled prompt, due at the next occurrence of its cadence.
 
@@ -298,6 +299,7 @@ async def create_scheduled_prompt(
         model_id=model_id,
         max_cost_per_day=max_cost_per_day,
         act_without_asking=act_without_asking or None,
+        standing_instructions=standing_instructions or None,
         created_at=now,
         updated_at=now,
     )
@@ -604,6 +606,7 @@ async def update_scheduled_prompt(
     model_id: Union[str, None, _Unset] = UNSET,
     max_cost_per_day: Union[Decimal, None, _Unset] = UNSET,
     act_without_asking: Union[List[str], None, _Unset] = UNSET,
+    standing_instructions: Union[str, None, _Unset] = UNSET,
 ) -> Optional[ScheduledPrompt]:
     """Edit a schedule's fields in place.
 
@@ -726,6 +729,8 @@ async def update_scheduled_prompt(
         ("maxCostPerDay", max_cost_per_day),
         # An empty list clears it, like None: a watch run then asks before every write.
         ("actWithoutAsking", (act_without_asking or None) if isinstance(act_without_asking, list) else act_without_asking),
+        # An empty text clears it, like None (proactive-trust §3.1).
+        ("standingInstructions", (standing_instructions or None) if isinstance(standing_instructions, str) else standing_instructions),
     ):
         if isinstance(value, _Unset):
             continue
@@ -755,16 +760,18 @@ async def delete_scheduled_prompt(user_id: str, schedule_id: str) -> bool:
     """Delete = total revocation. No orphan timers: the row's absence is
     the only signal the dispatcher needs.
 
-    A watcher's state item (``SCHEDSTATE#``) goes with it, best-effort: a
-    failure is logged and never fails the delete. Its run-history rows
-    (``SCHEDRUN#``) are left to their 30-day TTL.
+    A watcher's state item (``SCHEDSTATE#``) and its feedback item
+    (``SCHEDFEEDBACK#``) go with it, best-effort: a failure is logged and never
+    fails the delete. Its run-history rows (``SCHEDRUN#``) are left to their 30-day TTL.
     """
+    from .watch_feedback import delete_watch_feedback
     from .watch_state import clear_watch_state
 
     _get_table().delete_item(Key={"PK": f"USER#{user_id}", "SK": f"SCHEDPROMPT#{schedule_id}"})
     logger.info(f"Deleted scheduled prompt {schedule_id} for user {user_id}")
-    try:
-        clear_watch_state(user_id, schedule_id)
-    except Exception:
-        logger.warning("Could not delete the watcher state of schedule %s", schedule_id, exc_info=True)
+    for clear, what in ((clear_watch_state, "state"), (delete_watch_feedback, "feedback")):
+        try:
+            clear(user_id, schedule_id)
+        except Exception:
+            logger.warning("Could not delete the watcher %s of schedule %s", what, schedule_id, exc_info=True)
     return True
