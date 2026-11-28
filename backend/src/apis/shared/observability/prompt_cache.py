@@ -88,6 +88,45 @@ OPENAI_RESPONSES_CACHE_TTL_SECONDS = 1800
 # gaps still catch it.
 OPENAI_RESPONSES_IMPLICIT_CACHE_TTL_SECONDS = 600
 
+# Whether an OpenAI Responses request sends explicit cache controls. The
+# transport (`apis.shared.models.bedrock_responses`) stamps the request from
+# this, and the cache classifier picks the window from it, so the two can never
+# disagree. It lives here rather than on the transport so the classifier's
+# importers (the row writer, which the scheduled-runs Lambdas also import) do
+# not pull the transport into their images. The measurements behind both
+# decisions are on the transport.
+#
+# Opt-in for everything else: only the literal string "true" enables it.
+EXPLICIT_CACHE_ENABLED_ENV = "BEDROCK_RESPONSES_EXPLICIT_CACHE_ENABLED"
+
+# Models that cache only in explicit mode, matched on the id after the
+# inference-profile prefix (`moonshotai.kimi-k3.1` is a different model and
+# must NOT match).
+EXPLICIT_CACHE_REQUIRED_MODELS = ("moonshotai.kimi-k3",)
+
+
+def requires_explicit_cache(model_id: str) -> bool:
+    """Whether ``model_id`` (bare, or ``<geo>.<model id>``) names a member of the explicit-only list exactly."""
+    return any(
+        model_id == name or model_id.endswith("." + name)
+        for name in EXPLICIT_CACHE_REQUIRED_MODELS
+    )
+
+
+def explicit_prompt_cache_enabled(model_id: Optional[str] = None) -> bool:
+    """Whether an OpenAI Responses request for ``model_id`` sends explicit cache controls.
+
+    Always for a model in :data:`EXPLICIT_CACHE_REQUIRED_MODELS`, whatever the
+    env flag says; otherwise only while ``BEDROCK_RESPONSES_EXPLICIT_CACHE_ENABLED``
+    is the literal ``"true"`` (explicit mode cost ~57% more than implicit on
+    GPT-5.6 with a growing history). ``None`` consults the env flag only. Read
+    per call, so tests and live config changes behave predictably.
+    """
+    if model_id and requires_explicit_cache(model_id):
+        return True
+    return os.environ.get(EXPLICIT_CACHE_ENABLED_ENV, "").lower() == "true"
+
+
 # Providers whose models use the OpenAI Responses windows above.
 #
 # Deliberately NOT the whole OpenAI family. `mantle` serves `openai.gpt-5.4`
@@ -112,7 +151,7 @@ def cache_ttl_seconds_for(
         model_id: Model id, used only as a fallback when the provider is
             absent on older metadata rows written before the field existed.
         explicit_cache: Whether the call sent explicit cache controls
-            (``bedrock_responses.explicit_prompt_cache_enabled``), which ask
+            (:func:`explicit_prompt_cache_enabled`), which ask
             for a 30-minute entry. Without them an OpenAI Responses entry is
             kept best-effort, and the measured window applies.
 

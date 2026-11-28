@@ -805,7 +805,7 @@ def _sent_explicit_cache(provider: Optional[str], model_id: Optional[str]) -> bo
     """
     if (provider or "").lower() != "bedrock-responses":
         return False
-    from apis.shared.models.bedrock_responses import explicit_prompt_cache_enabled
+    from apis.shared.observability.prompt_cache import explicit_prompt_cache_enabled
 
     return explicit_prompt_cache_enabled(model_id)
 
