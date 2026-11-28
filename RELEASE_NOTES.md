@@ -1,3 +1,243 @@
+# Release Notes — v1.41.0
+
+**Release Date:** November 28, 2026
+**Previous Release:** v1.40.0 (November 23, 2026)
+
+---
+
+## Highlights
+
+**Three document features are now on by default.**
+- **Structured extraction:** `document_extract` runs a skill's field set over documents.
+- **Field-set authoring:** the field-set editor.
+- **Source provenance:** `verify_sources` checks a quote and its value against the document.
+
+They ran in our production for two weeks without a flip. Deployments on the defaults now get them, and `=false` opts out of each. Nothing changes in our dev or prod, where all three were already on.
+
+**Turned on in our prod with this release**, and still off by default elsewhere:
+- **Organize lists:** hide, sort and arrange the Agents and Projects pages.
+- **Skill version history:** every change to a skill is kept and can be restored.
+
+**For everyone:**
+- A PDF preview side panel that follows citations to the page.
+- Generated images shown whole, with a lightbox.
+- Live thinking.
+- A list of the apps and terminals you're signed in on.
+- **Scheduled runs no longer stop when you sign out.**
+
+**Landing in development, all off by default:** proactive agents (quiet watchers, answering from the inbox, daily budgets), prewarm prepare, the Runtime V2 build warmup hook, and native-app sign-in for the iOS companion app.
+
+**Action required:**
+- Set two production variables before the platform deploy.
+- Deployments on the defaults should confirm the extraction model has a catalog row.
+- No backfill is needed unless proactive runs is on. See Manual steps.
+
+---
+
+## Structured extraction, field-set authoring and source provenance: on by default
+
+These three ran in our prod from 1.36.0 (2026-11-13) and are now **default-on feature switches** (#2540, #1798). Each one still reaches the model only where it applies:
+- `verify_sources` joins `toolConfig` only in a conversation with a readable document.
+- `document_extract` joins only on a turn whose skills declare a field set.
+- The field-set editor sits on the skill edit form.
+
+**Backend.** The readers in `apis/shared/feature_flags.py` are now `!= "false"`. Unset or `""` is on.
+
+**Infrastructure.**
+- CDK defaults all three to on, and only `"false"` turns one off.
+- The AgentCore Runtime gets `DOCUMENT_EXTRACT_ENABLED` and `SOURCE_PROVENANCE_ENABLED` only while they are off, as `"false"`, so the default spends none of the V2 environment budget on the flags themselves.
+- Extraction's `DOCUMENT_EXTRACT_MODEL_ID` is still written only while extraction is on, because the backend has no default model id on purpose. A deployment on the defaults therefore now carries it, about 70 bytes.
+- `extraction-provenance-defaults.test.ts` pins both cases.
+
+**Frontend.** `features.documentExtract`, `features.fieldSetAuthoring` and `features.sourceProvenance` are `true` in all three environment files.
+
+**Cost.**
+- Extraction runs its own model call, by default on `us.anthropic.claude-haiku-4-5-20251001-v1:0`, which the bootstrap seed catalogs. An admin can assign another model on the **Task models** tab.
+- No tool spec changed. A deployment turning these on for the first time gets one `toolConfig` change for the sessions that qualify.
+
+## Our prod: organize lists and skill version history
+
+Both shipped in 1.40.0 in development and have run on dev since 2026-11-23 and 2026-11-24. With this release our prod sets the two variables below, and `environment.production.ts` sets `organizeLists` and `skillVersionHistory` to `true`. Both stay **off by default** for other deployments:
+- `CDK_ORGANIZE_LISTS_ENABLED`: app-api only.
+- `CDK_SKILL_VERSION_HISTORY_ENABLED`: app-api and the Runtime.
+
+## PDF preview, whole images and live thinking
+
+- **PDF preview in the side panel** (#2402). PDFs open in a pdf.js viewer beside the conversation. Page links from citations and extraction values jump to the page and highlight the quote. Adds `pdfjs-dist` 6.5.438.
+- **Generated images show whole** in the message, with a full-screen lightbox (#2400).
+- **Live thinking** (#2497). The reasoning block streams open while the model thinks, so a long think no longer looks like a stall. A new `ClientFirstVisibleMs` metric and dashboard row sit beside `ClientFirstTokenMs`, since the first visible output now often arrives before the first answer token.
+- **Smaller touches:**
+  - Sidebar conversation groups fold, remembered per browser (#2406).
+  - The mobile and collapsed-sidebar header is one controls capsule (#2398).
+  - Sidebar nav icons are bigger (#2404), and the greeting has an entry animation (#2396).
+  - PDF card thumbnails are sharp on Retina screens (#2467). The prepare Lambda re-renders each existing thumbnail once, on its first view.
+
+## Sign-in, sign-out and signed-in devices
+
+- **Signed-in apps and terminals** (#2529). Settings → Profile lists your phone and terminal sign-ins and can sign one out. Admins can do the same with `DELETE /admin/users/{id}/devices`, audited as `user.devices_revoked`.
+- **Logout ends the session everywhere within about 5 seconds** (#2425). `SessionRepository.revoke` publishes a `REVOKED` item that every app-api task polls, instead of waiting out the 60-second session cache.
+- **`POST /auth/logout` revokes the Cognito refresh token** for every client, and ends header-presented sessions too (#2421). The one exception is a token a headless grant holds (#2519, below).
+- **Terminal sign-in confirms the code** on a Continue / Cancel page before the login starts, per RFC 8628 §3.3.1 (#2412). `aps-tui logout` now ends the session on the server (#2423).
+- **Native-app sign-in** (#2421, #2410). `GET /auth/login?client=native` hands a one-time code to the app, which exchanges it with PKCE at `POST /auth/native/exchange`. A native session lasts 30 days and never slides on idle. It is off until `CDK_NATIVE_AUTH_REDIRECT_URIS` lists the app's exact URI. Our prod leaves it unset.
+
+## Proactive agents (in development)
+
+Everything here is behind `PROACTIVE_RUNS_ENABLED`, off by default and in our prod, and on in dev.
+- **Quiet watchers** (#2433, #2442, #2446, #2449, #2451). A personal schedule with `mode: "watch"` runs headless and stays silent until something is new. It writes one inbox row per new item and keeps a 30-day run history.
+- **Answer from the inbox** (#2460, #2469, #2471, #2475). A run that pauses on you waits in the bell, the Review dialog answers it, and the worker resumes it in the background.
+- **Daily budget** (#2523). `maxCostPerDay` is required under a 60-minute interval and defaults to `CDK_SCHEDULE_DEFAULT_MAX_COST_PER_DAY` (`0.50`). A schedule that reaches it holds until local midnight, and three days in a row pauses it.
+- **Grant-expiry warning** (#2532). The bell and `/schedules` warn before a headless grant lapses.
+- **Watch triage T.1/T.2** (#2463, #2483, #2510), behind `WATCH_TRIAGE_ENABLED`. It records a probe of each full run's read-only calls and triages later runs in shadow, with no model call and no change to outcomes.
+
+Two pieces apply to **every** deployment's scheduled runs, whether or not proactive runs is on:
+- **Action audit** (#2527, `HEADLESS_ACTION_AUDIT_ENABLED`, default on, a rollout switch tracked on #1422).
+  - Before any call not known to be read-only, a scheduled run, a Run now or an inbox resume writes a `RUNACT#{runId}#{toolUseId}` row on sessions-metadata.
+  - If that write fails, the call does not run. The owner can list a schedule's actions with `GET /schedules/{id}/actions`.
+  - The switch has no CDK variable. To turn it off, set `HEADLESS_ACTION_AUDIT_ENABLED=false` on the Runtime by hand.
+- **Reconnect resumes schedules** (#2532). Reconnecting a tool resumes the schedules its lapsed token paused.
+
+## Prewarm prepare and the build warmup hook (in development)
+
+- **Prewarm prepare** (#2480, #2485, `SESSION_PREWARM_PREPARE_ENABLED` / `features.sessionPrewarmPrepare`, app-api only, needs session prewarm). A prewarm can carry the next send's selection, and the Runtime builds and caches that turn's agent before the send. It takes no lease, writes no rows, charges no quota and calls no model. `SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT` holds a share of conversations out for the A/B, which `backend/scripts/prepare_ab_readout.py` reads. On in dev at a 50% holdout; off in our prod until that readout settles.
+- **Runtime V2 build warmup hook** (#2481, `CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED`, CDK only, V2 only). AgentCore calls `POST /warmup` on the container twice while it builds each Runtime version. Measured on dev, it took 13 of 25 cold first sessions to 0 of 25. **A failed hook call fails the deploy**, so the image must serve the route before the switch goes on, and `check-runtime-warmup-hook-image.sh` refuses the reverse order. Off in dev and prod.
+
+## 🐛 Bug fixes
+
+- **Signing out stopped every scheduled run** (#2519, #2530, #2534). Logout revoked the refresh token the user's headless grant depended on. Logout now skips `RevokeToken` when the grant holds that token, the grant re-pins at the next web sign-in (only a browser session becomes its pin), and "Turn back on" recovers a refused grant.
+- **Interval schedules paused after 24 runs a day** (#2495). They now run their full cadence. Schedules this already paused (`max_runs_per_day_exceeded`) stay paused until their owners press Resume.
+- **The Schedules page didn't say why a schedule stopped** (#2438). It does now, and `paused_error` can be resumed.
+- **A resumed turn could lose a tool it was paused with** and fail with "Unknown tool" (#2478). The resume rebuilds every injected tool family from the snapshot, so `toolConfig` matches the paused one.
+- **Two answers to one pause could resume it twice** (#2489). A conditional claim on `META` now lets only one through. A watch run answered in its conversation now saves its report (#2493).
+- **The token retry failed for header-presented sessions** (terminal and iOS) (#2410).
+- **`memory_save` failed about 30% of the time on long descriptions** (#2512, #2514). Its spec now asks for about 100 characters and states the limit. This is one `toolConfig` rewrite at deploy, for users with the tool.
+- **Skill version reads opened a new connection each time** (#2408). They reuse a warm one, about 137 ms down to about 33 ms per read.
+
+## 🏗️ Infrastructure
+
+- No new tables, GSIs, Lambdas or alarms. `gsi-inventory.json` is unchanged.
+- `ScheduledRunsWorkerInvoke` on app-api's existing invoke policy, plus `SCHEDULED_RUNS_WORKER_FUNCTION_NAME`, both only while proactive runs is on (#2469).
+- The Runtime's `HooksConfiguration` override, only while the warmup hook is on and the Runtime is V2 (#2481).
+- Turn-latency dashboard: a first-visible-output row and prepare-probe lines (#2497, #2480).
+
+## 🔧 CI/CD
+
+- `deploy.sh` runs `check-runtime-warmup-hook-image.sh` (#2481).
+- `deploy-runtime-image-if-changed.sh` carries `hooksConfiguration` forward and exits 9 if it changed. With the hook on, it refuses an AWS CLI too old to send it. `backend.yml` forwards `CDK_AGENTCORE_RUNTIME_PLATFORM_VERSION` and the hook switch.
+
+## 📦 Dependencies
+
+| Component | Package | From | To |
+|---|---|---|---|
+| Frontend | `pdfjs-dist` | — | 6.5.438 |
+
+## 🚩 Feature flags
+
+**New flags.** All are **OFF** unless the row says otherwise. For a boolean in development, only `"true"` enables it, and an unset GitHub variable arrives as `""`, which is off.
+
+| Flag | Default | Set on | Kind | What on does |
+|---|---|---|---|---|
+| `PROACTIVE_RUNS_ENABLED` / `CDK_PROACTIVE_RUNS_ENABLED` / `features.proactiveRuns` | **OFF** (in development) | app-api and both scheduled-runs Lambdas; the AgentCore Runtime only while on; the SPA build. Set all of them together | Feature switch once finished | Quiet-watcher schedules, answering a paused run from the inbox, daily schedule budgets, and the grant-expiry warning |
+| `WATCH_TRIAGE_ENABLED` / `CDK_WATCH_TRIAGE_ENABLED` | **OFF** (in development; needs proactive runs) | the scheduled-runs worker; the Runtime only while it and proactive runs are on. No SPA flag | Feature switch once finished | Records a watch run's probe and triages later runs in shadow, with no model call |
+| `HEADLESS_ACTION_AUDIT_ENABLED` | **ON** (`=false` opts out) | the AgentCore Runtime only, with no CDK variable, so set it by hand to opt out | Rollout switch; retires on the default condition, tracked on #1422 | An unattended run records each call not known to be read-only before running it, and refuses the call if the record can't be written |
+| `SESSION_PREWARM_PREPARE_ENABLED` / `CDK_SESSION_PREWARM_PREPARE_ENABLED` / `features.sessionPrewarmPrepare` | **OFF** (in development; needs `SESSION_PREWARM_ENABLED`) | app-api and the SPA build. No Runtime copy | Rollout switch once finished | Builds and caches the next send's agent while the user types |
+| `SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT` / `CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT` | `0` (a whole number 0–100; anything else fails synth) | app-api | Experiment knob; goes away with the switch | Holds that share of prepares out, by conversation, for the A/B readout |
+| `CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED` | **OFF** (V2 only; ignored with a synth warning on V1) | CDK, `platform.yml` and `backend.yml`. No backend reader and no Runtime variable | Rollout switch once promoted | AgentCore calls `POST /warmup` while building each Runtime version |
+| `CDK_NATIVE_AUTH_REDIRECT_URIS` → `NATIVE_AUTH_REDIRECT_URIS` | empty, which keeps native sign-in at 404 | app-api | Configuration: the list is the switch | Lets the listed app URIs complete the native sign-in exchange |
+| `CDK_SCHEDULE_DEFAULT_MAX_COST_PER_DAY` → `SCHEDULE_DEFAULT_MAX_COST_PER_DAY` | `0.50` (a positive number, or synth fails) | app-api; read only while proactive runs is on | Configuration | The daily budget a schedule gets when its owner sets none |
+| `features.agentVersionPinning` | **OFF** | the SPA build. It is the UI half of the existing `AGENT_VERSION_PINNING_ENABLED` | Feature switch once finished | Shows "Uses version N" on a saved workflow's Agent steps |
+| `features.mcpElicitation` | **OFF** | the SPA build. It is the UI half of the existing `MCP_ELICITATION_ENABLED` | Feature switch once finished | Renders an MCP server's form in chat, and adds the per-server toggle on the admin tool form |
+
+`WATCH_TRIAGE_MAX_STALENESS_HOURS` (worker, default 24) and `SKIP_RUNTIME_WARMUP_HOOK_IMAGE_CHECK` (a `platform.yml` escape hatch) are tuning and escape knobs, not features.
+
+**Default changes:** `DOCUMENT_EXTRACT_ENABLED` / `features.documentExtract`, `FIELD_SET_AUTHORING_ENABLED` / `features.fieldSetAuthoring` and `SOURCE_PROVENANCE_ENABLED` / `features.sourceProvenance` went from OFF to **ON**. `=false` opts out; set the matching SPA field to `false` too. All three are feature switches and permanent.
+
+**Retired:** none.
+
+**On in our `development` environment:** every new flag above except the warmup hook, plus every flag listed as on there in 1.40.0.
+
+**Turned on in our prod with this release** (#1798). Both stay off by default:
+- `ORGANIZE_LISTS_ENABLED` / `CDK_ORGANIZE_LISTS_ENABLED` with `features.organizeLists`. app-api and the SPA build; no resources.
+- `SKILL_VERSION_HISTORY_ENABLED` / `CDK_SKILL_VERSION_HISTORY_ENABLED` with `features.skillVersionHistory`. app-api, the Runtime (written only while on) and the SPA build.
+
+**Still opt-in, on in our prod** (#1798). Promoted in this release: `documentExtract`, `fieldSetAuthoring` and `sourceProvenance`, listed under Default changes. Staying opt-in:
+- `organizeLists` with `ORGANIZE_LISTS_ENABLED`, and `skillVersionHistory` with `SKILL_VERSION_HISTORY_ENABLED`: on in prod from this release.
+- `skillBundleImport` with `SKILL_BUNDLE_IMPORT_ENABLED`, and `CODE_SANDBOX_ENABLED`: on in prod since 1.40.0 (2026-11-24), short of two weeks.
+- `releaseLedger` with `RELEASE_LEDGER_ENABLED`, `projectFileReadiness` with `PROJECT_FILE_READINESS_ENABLED`, and `CONCURRENT_TOOL_EXECUTION_ENABLED`: on in prod since 1.39.0 (2026-11-23), short of two weeks.
+- `knowledgeBaseMode` with `AGENT_KNOWLEDGE_FILES_ENABLED`, and `CONVERSE_DOCUMENTS_AS_TEXT_ENABLED`: their two weeks restarted from 1.39.0's fix.
+- `WEB_SEARCH_DEFAULT_MAX_RESULTS_ENABLED`: past two weeks in prod. Promotion waits on its readout, in its own PR.
+- `WORD_SKILL_SCRIPTS_ENABLED`: on in prod since 2026-11-18. 1.40.0 said this release would make the Word tools enforce the script trust verdict. **That has not landed:** they still run it in shadow (`wouldRefuse`), so promotion waits for it.
+- `attachmentCards`: on in prod since 1.36.1, UI only. Still landing (images and folders join next).
+- `attachmentPlan` with `ATTACHMENT_PLAN_ENABLED`: a rollout switch on in prod since 1.36.0. It retires in phase 6.
+- `sessionPrewarm`: waits on the Runtime V2 readout of what turnless warms cost.
+- `attachmentKb`, `CONVERSATION_INDEX_ENABLED` and `CODE_SANDBOX_OFFICE_ENABLED`: a cost or retention decision each deployment makes.
+
+## 🛠️ Manual steps
+
+One new backfill script, `backend/scripts/backfill_schedule_budgets.py` (step 3). It applies only where proactive runs is on.
+
+### 0. Before the platform deploy: production flag variables (production)
+Set `CDK_ORGANIZE_LISTS_ENABLED=true` and `CDK_SKILL_VERSION_HISTORY_ENABLED=true` on the `production` GitHub environment. They take effect on the platform deploy, and the prod SPA build carries the matching fields. Other deployments leave them unset unless they choose otherwise.
+
+### 1. The extraction model is priced (each deployment on the defaults, before or with the deploy)
+Structured extraction is now on by default. Its model is `CDK_DOCUMENT_EXTRACT_MODEL_ID`, by default `us.anthropic.claude-haiku-4-5-20251001-v1:0`, unless an admin assigned one on **Admin → Models → Task models**. Make sure that model has a catalog row; the bootstrap seed writes the default one. Without a row, extraction calls are unmetered.
+
+**To opt out instead:**
+- set `CDK_DOCUMENT_EXTRACT_ENABLED=false`, `CDK_FIELD_SET_AUTHORING_ENABLED=false` and `CDK_SOURCE_PROVENANCE_ENABLED=false`;
+- set the matching `features.*` fields to `false`.
+
+### 2. Optional: native-app sign-in
+Set `CDK_NATIVE_AUTH_REDIRECT_URIS` to the app's exact redirect URI, then run a platform deploy. The logout revoke relies on token revocation being on for the Cognito app client; check it on any environment where you turn this on.
+
+### 3. Schedule budgets backfill (only where proactive runs is on)
+This writes `maxCostPerDay` on existing personal schedules. It is dry-run by default, and idempotent. Run it once in each environment, when proactive runs is turned on there: dev now, prod when it is promoted. Our prod does not need it this release.
+
+```bash
+AWS_PROFILE=<env-profile> backend/.venv/bin/python backend/scripts/backfill_schedule_budgets.py \
+    --table <prefix>-sessions-metadata --region us-west-2            # dry run: read it first
+AWS_PROFILE=<env-profile> backend/.venv/bin/python backend/scripts/backfill_schedule_budgets.py \
+    --table <prefix>-sessions-metadata --region us-west-2 --apply
+```
+
+A second dry run should report nothing left to write. To check, read a few personal schedules' `SCHEDPROMPT#` rows back for `maxCostPerDay`; never use `describe-table` `ItemCount`, which refreshes about every six hours.
+
+### 4. Optional: the build warmup hook (V2 only)
+Image first:
+1. Deploy this release's backend with `backend.yml`.
+2. Set `CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED=true`.
+3. Run `platform.yml`.
+
+The deploy refuses the reverse order. A failed hook call fails the deploy.
+
+### 5. After the deploy (production)
+- **Terminal sign-in confirmation (#2412):** sign in with `aps-tui login` once. Check that Continue proceeds and that Cancel stops.
+- **Schedules paused by the runaway bug (#2495):** these stay paused. Their owners press Resume.
+- **Turning a promoted flag back off:** set its `CDK_*=false` and run a platform deploy, and set the SPA field to `false` for the next frontend build.
+
+## 🚀 Deployment notes
+
+**Order: `platform.yml`, then `backend.yml`, then `frontend-deploy.yml`.** Do step 0 of Manual steps first.
+
+- **Platform:**
+  - In our prod it adds `SKILL_VERSION_HISTORY_ENABLED` to the Runtime and drops the now-default `DOCUMENT_EXTRACT_ENABLED` and `SOURCE_PROVENANCE_ENABLED`.
+  - The Runtime's environment changes, so live Runtime sessions roll and the next turn may start cold.
+  - It adds no resources.
+- **Backend before frontend.** The PDF viewer, the signed-in devices list and the organize and history pages read app-api routes that ship in `backend.yml`.
+- **Scheduled runs are audited by default.** Before each call not known to be read-only, an unattended run writes a `RUNACT#` row. If that write fails, the call doesn't run. To opt out, set `HEADLESS_ACTION_AUDIT_ENABLED=false` on the Runtime.
+- **Logout behaviour changes for every client.**
+  - It revokes the Cognito refresh token, except a token a headless grant holds.
+  - It ends the session on all app-api tasks within about 5 seconds.
+  - The terminal's sign-in adds a confirmation page.
+- **Prompt-cache impact:**
+  - `memory_save`'s spec changed: one `toolConfig` rewrite at deploy for users with the tool.
+  - A deployment turning on extraction or provenance for the first time gets one `toolConfig` change for qualifying sessions.
+  - Nothing changes in our dev or prod, which already had all three on.
+- **Watch after deploy:**
+  - the `UnmeteredModelCall` alarm, on deployments newly running extraction;
+  - Organize and History errors on app-api;
+  - refusals on scheduled runs (an audit write that failed).
+
+---
+
 # Release Notes — v1.40.0
 
 **Release Date:** November 23, 2026
