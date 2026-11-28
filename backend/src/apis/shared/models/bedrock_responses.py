@@ -47,6 +47,13 @@ from typing import Any, Dict, Optional
 # The OpenAI Responses API's native param names are a property of the *API*,
 # not of the transport, so this is the Mantle map aliased rather than copied —
 # the two surfaces can never drift apart.
+from apis.shared.observability.prompt_cache import (  # noqa: F401 - re-exported for this transport's callers
+    EXPLICIT_CACHE_ENABLED_ENV,
+    EXPLICIT_CACHE_REQUIRED_MODELS as _EXPLICIT_CACHE_REQUIRED_MODELS,
+    explicit_prompt_cache_enabled,
+    requires_explicit_cache as _requires_explicit_cache,
+)
+
 from .mantle import MANTLE_RESPONSES_PARAM_MAP as BEDROCK_RESPONSES_PARAM_MAP
 from .usage_normalization import usage_normalized
 
@@ -184,7 +191,10 @@ def _warn_on_missing_inference_profile(model_id: str) -> None:
 # `inference-agentcore-construct.ts` is AT that cap — a 51st entry fails
 # CloudFormation *changeset validation*, i.e. after synth, tsc, jest and green
 # CI (it broke the dev Platform Stack deploy on 2026-08-05).
-EXPLICIT_CACHE_ENABLED_ENV = "BEDROCK_RESPONSES_EXPLICIT_CACHE_ENABLED"
+#
+# Defined in `apis.shared.observability.prompt_cache` (`EXPLICIT_CACHE_ENABLED_ENV`),
+# beside the cache windows, so the cache classifier reads the same rule without
+# importing this transport.
 
 # ── …but the measurement above is about GPT-5.6, and it does not generalize ──
 #
@@ -245,20 +255,9 @@ EXPLICIT_CACHE_ENABLED_ENV = "BEDROCK_RESPONSES_EXPLICIT_CACHE_ENABLED"
 # substring: `us.` / `global.` / `in.` all hit, but `moonshotai.kimi-k3.1`
 # does NOT — a substring match on "moonshotai.kimi-k3" swept it onto the
 # measurably worse path.
-_EXPLICIT_CACHE_REQUIRED_MODELS = ("moonshotai.kimi-k3",)
+#
+# Defined in `apis.shared.observability.prompt_cache` (`EXPLICIT_CACHE_REQUIRED_MODELS`).
 
-
-def _requires_explicit_cache(model_id: str) -> bool:
-    """Whether ``model_id`` names a member of the explicit-only list exactly.
-
-    ``model_id`` may be a bare model id or an inference profile
-    (``<geo>.<model id>``); a later version that merely starts with a listed
-    id (``moonshotai.kimi-k3.1``) is a different model and does not match.
-    """
-    return any(
-        model_id == name or model_id.endswith("." + name)
-        for name in _EXPLICIT_CACHE_REQUIRED_MODELS
-    )
 
 # Request-level cache controls. `ttl` is the string form of the same window
 # the cache-status classifier measures gaps against
@@ -270,37 +269,6 @@ EXPLICIT_CACHE_OPTIONS: Dict[str, str] = {"mode": "explicit", "ttl": EXPLICIT_CA
 # Marks the end of the reusable prefix. Goes on a *content block*, not on the
 # request — see the AWS explicit-prompt-caching guidance for GPT-5.6.
 _CACHE_BREAKPOINT = {"mode": "explicit"}
-
-
-def explicit_prompt_cache_enabled(model_id: Optional[str] = None) -> bool:
-    """Whether to send explicit cache breakpoints for ``model_id``.
-
-    Two independent ways to be on, because the right answer is model-specific:
-
-    - **Per model, always on.** ``model_id`` naming a member of
-      :data:`_EXPLICIT_CACHE_REQUIRED_MODELS` returns ``True`` regardless of
-      the env flag. Those models do not cache at all without explicit
-      controls — they bill a write every turn and never read one back, which
-      is measurably worse than not caching. The env flag must not be able to
-      turn that back off.
-    - **Globally, default OFF.** For everything else, only the literal string
-      ``"true"`` opts in — explicit mode cost ~57% more than default implicit
-      caching on GPT-5.6 with a growing history.
-
-    Args:
-        model_id: The inference profile id for this request. ``None`` (the
-            pre-2026-09-21 signature) consults the env flag only, which keeps
-            every existing caller behaving exactly as before.
-
-    Returns:
-        Whether to stamp explicit cache controls onto the request.
-
-    Read per call (no module-level caching) so tests and live config changes
-    behave predictably; the env read is negligible next to request assembly.
-    """
-    if model_id and _requires_explicit_cache(model_id):
-        return True
-    return os.environ.get(EXPLICIT_CACHE_ENABLED_ENV, "").lower() == "true"
 
 
 def build_prompt_cache_key(

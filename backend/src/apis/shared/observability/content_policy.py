@@ -168,6 +168,10 @@ CALL_ROW_PROJECTION: Tuple[str, ...] = (
     "usageEstimated",
     "agentSwitched",
     "modelSwitched",
+    # The session manager re-wrote this call's prefix on purpose (a compaction
+    # cut; a document offload, rehydrate or image restore). Booleans.
+    "compactionRewrite",
+    "documentRewrite",
     "rewound",
     "rewindEpoch",
     "forkedFrom",
