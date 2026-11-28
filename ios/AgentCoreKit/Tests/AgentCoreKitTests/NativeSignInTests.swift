@@ -65,6 +65,13 @@ struct NativeSignInTests {
         #expect(components.queryItems?.first(where: { $0.name == "provider" })?.value == "ms-entra-id")
     }
 
+    @Test("a provider shares Safari's cookies; the hosted sign-in starts with none")
+    func browserSession() throws {
+        #expect(
+            try attempt(provider: AuthProvider(id: "ms-entra-id", displayName: "Example")).browserSession == .shared)
+        #expect(try attempt().browserSession == .ephemeral)
+    }
+
     @Test("reads the handoff code from the callback")
     func handoff() throws {
         let callback = try #require(URL(string: "org.example.agentcore://auth/callback?handoff=abc123"))

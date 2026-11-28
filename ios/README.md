@@ -12,7 +12,8 @@ Sign-in, reading your conversations, and your inbox:
   `GET /auth/providers` before it is kept.
 - **Sign in** in the system sheet (`ASWebAuthenticationSession`, shared with
   Safari), straight to the organisation's identity provider when the
-  deployment has one, then exchange a one-time handoff code plus a PKCE
+  deployment has one (Other sign-in options opens a private sheet, so it
+  always offers a choice of account), then exchange a one-time handoff code plus a PKCE
   verifier for a session. The session goes in the Keychain (this device only,
   after first unlock) and is sent as `Authorization: BFF <sealed>`.
 - **Stay signed in** across launches, checked with `GET /auth/session`. An

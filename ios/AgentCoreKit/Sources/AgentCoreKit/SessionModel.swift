@@ -127,7 +127,7 @@ public final class SessionModel {
         let attempt = NativeSignIn(server: server, redirect: redirect, pkce: .generate(), provider: provider)
         let callback: URL
         do {
-            callback = try await authenticate(attempt.loginURL, redirect.scheme)
+            callback = try await authenticate(attempt.loginURL, redirect.scheme, attempt.browserSession)
         } catch is WebAuthenticationCancelled {
             phase = .signedOut
             return

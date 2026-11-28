@@ -103,7 +103,7 @@ ios/
 - **Errors arrive as assistant messages** (`stream_error`) inside a 200 stream, not as HTTP error codes. Render them in the conversation.
 - **Auth** (`docs/specs/native-app-auth.md`):
   - The app presents its session as `Authorization: BFF <sealed>`, the same header transport the terminal client uses. Never `Bearer`, which upstream means a Cognito JWT. The app never holds Cognito tokens.
-  - Sign-in is the app-bound handoff: `/auth/login?client=native` in a non-ephemeral `ASWebAuthenticationSession`, a one-time handoff code, an app-side PKCE verifier, then `POST /auth/native/exchange`. Don't use the terminal's device grant (`/auth/cli/*`): it isn't bound to the device that started it.
+  - Sign-in is the app-bound handoff: `/auth/login?client=native` in an `ASWebAuthenticationSession` (shared with Safari for a provider's button, so SSO carries over; ephemeral for the hosted sign-in, which would otherwise reuse Cognito's session of whoever signed in last; `NativeSignIn.browserSession`), a one-time handoff code, an app-side PKCE verifier, then `POST /auth/native/exchange`. Don't use the terminal's device grant (`/auth/cli/*`): it isn't bound to the device that started it.
   - Call this path **native**, not "device". In this codebase, "device" means the terminal's device grant.
   - Store the sealed value only in the Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, no iCloud sync). Never in UserDefaults, files, URLs or logs. A `401` means signed out.
   - Don't invent a new way to present a session. If the app needs something new from the backend, it goes in app-api. Never add routes to inference-api (root file, Inference API boundary).
