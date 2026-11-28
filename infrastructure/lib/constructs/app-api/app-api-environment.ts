@@ -418,6 +418,14 @@ export function buildAppApiEnvironment(
     // AWS Limits (opt-in while in development): gates /admin/aws-limits.
     // app-api only; the Runtime never reads Service Quotas.
     AWS_LIMITS_ENABLED: config.awsLimits.enabled ? 'true' : 'false',
+    // Push notifications (opt-in while in development): gates
+    // /auth/devices/current/push. The APNs ids are not secrets and empty means
+    // no iOS push; app-api uses them only to answer `available`. The signing key
+    // is read by the push sender alone.
+    PUSH_NOTIFICATIONS_ENABLED: config.pushNotifications.enabled ? 'true' : 'false',
+    APNS_TEAM_ID: config.pushNotifications.apnsTeamId,
+    APNS_KEY_ID: config.pushNotifications.apnsKeyId,
+    APNS_BUNDLE_ID: config.pushNotifications.apnsBundleId,
     // Organize lists (opt-in while in development): gates
     // /users/me/arrangements/*. app-api only; nothing on the turn path reads it.
     ORGANIZE_LISTS_ENABLED: config.organizeLists.enabled ? 'true' : 'false',

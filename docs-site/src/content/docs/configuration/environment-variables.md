@@ -43,6 +43,8 @@ whether it costs money — has its own page:
 | GitHub variable | Container variable | Default | What it does |
 |---|---|---|---|
 | `CDK_NATIVE_AUTH_REDIRECT_URIS` | `NATIVE_AUTH_REDIRECT_URIS` (app-api) | empty | Comma-separated redirect URIs your own build of the iOS companion app ends its sign-in on, e.g. `edu.example.agentcore://auth/callback` (the app's bundle id as its scheme). Each is matched **exactly**: no wildcards, no normalisation, and synth refuses an entry that is not an absolute `scheme://…` URI. Empty means no native sign-in: `GET /auth/login?client=native` and `POST /auth/native/exchange` answer 404. There is no separate on/off flag; the list is the switch. |
+| `CDK_PUSH_NOTIFICATIONS_ENABLED` | `PUSH_NOTIFICATIONS_ENABLED` (app-api, push sender) | off | Turns push notifications on (in development; only `"true"` enables). See [Push notifications](/agentcore-public-stack/configuration/push-notifications/). |
+| `CDK_APNS_TEAM_ID`, `CDK_APNS_KEY_ID`, `CDK_APNS_BUNDLE_ID` | `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_BUNDLE_ID` (app-api, push sender) | empty | Your Apple Developer team id, your APNs key's id, and your iOS build's bundle id. Not secrets, but yours alone, so set them as GitHub environment variables and never in the repo. Any one empty means no iOS push. The key itself goes in the `{prefix}-apns-signing-key` secret. |
 
 These are not Cognito callback URLs. Cognito still returns to app-api's own
 `/auth/callback`, which then hands the app a single-use, 120-second handoff

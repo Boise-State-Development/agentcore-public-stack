@@ -472,5 +472,10 @@ class NotificationService:
                 return marked
 
     @staticmethod
+    def from_item(item: Dict[str, Any]) -> Notification:
+        """A row as stored, e.g. a stream record's new image (the push sender)."""
+        return NotificationService._from_item(item)
+
+    @staticmethod
     def _from_item(item: Dict[str, Any]) -> Notification:
         return Notification.model_validate({k: v for k, v in item.items() if k not in _KEY_ATTRS})

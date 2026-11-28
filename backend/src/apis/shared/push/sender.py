@@ -1,0 +1,136 @@
+"""Send one inbox row to its recipient's phones (docs/specs/push-notifications.md §3.4).
+
+Called by the push-sender Lambda for each inserted ``INBOX#`` row:
+
+1. the row's urgency, and whether it pushes (P.1: ``now`` and ``today``, the
+   default channels; P.3 reads the user's ``NOTIFY_PREFS``);
+2. the recipient's user id, from their email (the inbox is keyed by email);
+3. their device pointers with an APNs token, kept only where the session row
+   is still live, so a signed-out, revoked or expired phone gets nothing;
+4. the badge, the inbox's unread count;
+5. one APNs request per device, concurrently; a dead token is removed from its
+   pointer, on condition it's still that token.
+
+Best-effort throughout: a push is a nudge, and the inbox row is the record.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from typing import Any, Optional, Protocol
+
+from apis.shared.notifications.models import Notification
+from apis.shared.sessions_bff.models import DEVICE_KIND_NATIVE, DevicePointer
+
+from .apns import ApnsResult
+from .config import ApnsSettings
+from .rules import PUSHED_BY_DEFAULT, ApnsRequest, build_request, urgency_for
+
+logger = logging.getLogger(__name__)
+
+
+class _Users(Protocol):
+    async def get_user_by_email(self, email: str) -> Any: ...
+
+
+class _Sessions(Protocol):
+    async def list_device_pointers(self, user_id: str) -> list[DevicePointer]: ...
+
+    async def live_session_ids(self, session_ids: list[str]) -> set[str]: ...
+
+    async def clear_device_push(self, user_id: str, device_id: str, *, only_token: Optional[str] = None) -> bool: ...
+
+
+class _Inbox(Protocol):
+    def unread_count(self, email: str) -> int: ...
+
+
+class _Apns(Protocol):
+    async def send(self, device_token: str, environment: str, request: ApnsRequest) -> ApnsResult: ...
+
+
+@dataclass(frozen=True)
+class SendSummary:
+    """What happened to one row. ``skipped`` names why nothing was sent."""
+
+    sent: int = 0
+    failed: int = 0
+    dropped_tokens: int = 0
+    skipped: Optional[str] = None
+
+
+class PushSender:
+    def __init__(
+        self,
+        *,
+        settings: ApnsSettings,
+        apns: _Apns,
+        users: _Users,
+        sessions: _Sessions,
+        inbox: _Inbox,
+    ):
+        self._settings = settings
+        self._apns = apns
+        self._users = users
+        self._sessions = sessions
+        self._inbox = inbox
+
+    async def handle(self, notification: Notification) -> SendSummary:
+        urgency = urgency_for(notification.kind, notification.payload or {})
+        if urgency not in PUSHED_BY_DEFAULT:
+            return SendSummary(skipped="channel")
+
+        user = await self._users.get_user_by_email(notification.recipient_email)
+        user_id = getattr(user, "user_id", None)
+        if not user_id:
+            return SendSummary(skipped="no_user")
+
+        pointers = [
+            p
+            for p in await self._sessions.list_device_pointers(user_id)
+            if p.kind == DEVICE_KIND_NATIVE and p.apns_token and p.apns_environment
+        ]
+        if not pointers:
+            return SendSummary(skipped="no_device")
+        live = await self._sessions.live_session_ids([p.session_id for p in pointers])
+        targets = [p for p in pointers if p.session_id in live]
+        if not targets:
+            return SendSummary(skipped="no_device")
+
+        badge = await asyncio.to_thread(self._inbox.unread_count, notification.recipient_email)
+        request = build_request(notification, urgency=urgency, badge=badge, bundle_id=self._settings.bundle_id)
+
+        results = await asyncio.gather(
+            *(self._apns.send(p.apns_token or "", p.apns_environment or "", request) for p in targets)
+        )
+
+        sent = failed = dropped = 0
+        for pointer, result in zip(targets, results):
+            if result.delivered:
+                sent += 1
+                continue
+            failed += 1
+            logger.info(
+                "Push not delivered: kind=%s notification=%s device=%s status=%s reason=%s",
+                notification.kind,
+                notification.notification_id,
+                pointer.device_id,
+                result.status,
+                result.reason,
+            )
+            if result.token_dead and await self._sessions.clear_device_push(
+                user_id, pointer.device_id, only_token=pointer.apns_token
+            ):
+                dropped += 1
+        logger.info(
+            "Push: kind=%s notification=%s urgency=%s sent=%d failed=%d dropped=%d",
+            notification.kind,
+            notification.notification_id,
+            urgency,
+            sent,
+            failed,
+            dropped,
+        )
+        return SendSummary(sent=sent, failed=failed, dropped_tokens=dropped)

@@ -1930,3 +1930,24 @@ def headless_action_audit_enabled() -> bool:
     flipped and the dev readout's action counts recorded.
     """
     return os.environ.get("HEADLESS_ACTION_AUDIT_ENABLED", "").strip().lower() != "false"
+
+
+def push_notifications_enabled() -> bool:
+    """Whether inbox rows reach the user's phone as push notifications.
+
+    ``docs/specs/push-notifications.md`` (proactive-agent-gaps slice 3). Gates
+    app-api's ``/auth/devices/current/push`` routes, which 404 after
+    authentication while off, and the push sender Lambda, which CDK
+    synthesizes only while on (with the projects table's stream and the APNs
+    signing-key secret). **Opt-in while the feature is in development**
+    (CLAUDE.md "Feature flags"): only ``"true"`` (case-insensitive) enables it,
+    so an unset GitHub variable (``""``) is off. CDK sets it from
+    ``config.pushNotifications.enabled``. No Runtime copy: nothing on the turn
+    path reads it. A **feature switch** once finished: it adds AWS resources and
+    is a product choice.
+
+    The APNs configuration (``APNS_TEAM_ID``, ``APNS_KEY_ID``,
+    ``APNS_BUNDLE_ID``) is a second switch beside it: empty means no iOS push
+    (``apis.shared.push.config``).
+    """
+    return os.environ.get("PUSH_NOTIFICATIONS_ENABLED", "").strip().lower() == "true"

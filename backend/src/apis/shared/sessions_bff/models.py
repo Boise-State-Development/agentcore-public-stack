@@ -19,6 +19,12 @@ DEVICE_KIND_TERMINAL = "terminal"
 DEVICES_PK_PREFIX = "DEVICES#"
 DEVICE_SK_PREFIX = "DEVICE#"
 
+#: The two APNs hosts a device token belongs to: a Debug build registers with the
+#: sandbox, a Release (TestFlight, App Store) build with production.
+APNS_SANDBOX = "sandbox"
+APNS_PRODUCTION = "production"
+APNS_ENVIRONMENTS = (APNS_SANDBOX, APNS_PRODUCTION)
+
 
 def device_id_for(session_id: str) -> str:
     """The id a client sees for a session in the devices list.
@@ -107,6 +113,11 @@ class DevicePointer:
     ttl: int  # epoch seconds; the session's absolute lifetime
     device_model: Optional[str] = None
     app_version: Optional[str] = None
+    # The phone's APNs registration (docs/specs/push-notifications.md §3.1), set by
+    # `PUT /auth/devices/current/push`. On the pointer so that signing the device out,
+    # which deletes the pointer, also drops its token.
+    apns_token: Optional[str] = None
+    apns_environment: Optional[str] = None  # APNS_SANDBOX or APNS_PRODUCTION
 
     @classmethod
     def for_session(
@@ -140,4 +151,6 @@ class DevicePointer:
             ttl=int(item.get("ttl") or 0),
             device_model=item.get("device_model"),
             app_version=item.get("app_version"),
+            apns_token=item.get("apns_token"),
+            apns_environment=item.get("apns_environment"),
         )

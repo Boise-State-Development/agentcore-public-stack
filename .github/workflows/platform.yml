@@ -310,6 +310,18 @@ jobs:
       # in an environment to turn it on there. app-api only. The SPA's matching
       # switch will be `features.quotaRequests` in src/environments/*.ts.
       CDK_QUOTA_REQUESTS_ENABLED: ${{ vars.CDK_QUOTA_REQUESTS_ENABLED }}
+      # Push notifications (docs/specs/push-notifications.md). Opt-in while in
+      # development: set `CDK_PUSH_NOTIFICATIONS_ENABLED` to "true" in an
+      # environment to turn it on there. It adds the projects table's stream,
+      # the push-sender Lambda and the `{prefix}-apns-signing-key` secret, which
+      # you fill once with `aws secretsmanager put-secret-value`. The three
+      # APNs ids come from your Apple Developer account (team id, the key's id,
+      # your app's bundle id); unset or empty means no iOS push. None of them
+      # belong in the repo.
+      CDK_PUSH_NOTIFICATIONS_ENABLED: ${{ vars.CDK_PUSH_NOTIFICATIONS_ENABLED }}
+      CDK_APNS_TEAM_ID: ${{ vars.CDK_APNS_TEAM_ID }}
+      CDK_APNS_KEY_ID: ${{ vars.CDK_APNS_KEY_ID }}
+      CDK_APNS_BUNDLE_ID: ${{ vars.CDK_APNS_BUNDLE_ID }}
       # AWS Limits admin page (GitHub issue #12): the account's Service Quotas
       # for this stack, with usage and increase requests. Opt-in while in
       # development: set `CDK_AWS_LIMITS_ENABLED` to "true" in an environment to

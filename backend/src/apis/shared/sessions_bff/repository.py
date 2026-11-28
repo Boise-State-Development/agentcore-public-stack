@@ -19,6 +19,9 @@ Device pointers (one per app or terminal session, for the devices list):
     Attrs: device_id, session_id, user_id, kind, device_model, app_version,
            created_at, ttl
 
+    Optional, set while the phone is registered for push: apns_token,
+    apns_environment, apns_updated_at (docs/specs/push-notifications.md §3.1).
+
 Revocation feed (`revocations.py`):
 
     PK = REVOKED
@@ -575,6 +578,95 @@ class SessionRepository:
             self._table.delete_item(Key=key)
 
         await asyncio.to_thread(_call)
+
+    async def set_device_push(self, user_id: str, device_id: str, *, token: str, environment: str) -> bool:
+        """Register the device's APNs token on its pointer. False when there is no pointer."""
+        if not self._enabled:
+            return False
+        key = self._device_key(user_id, device_id)
+
+        def _call() -> bool:
+            try:
+                self._table.update_item(
+                    Key=key,
+                    UpdateExpression="SET apns_token = :t, apns_environment = :e, apns_updated_at = :u",
+                    ConditionExpression="attribute_exists(PK)",
+                    ExpressionAttributeValues={":t": token, ":e": environment, ":u": int(time.time())},
+                )
+                return True
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                    return False
+                raise
+
+        return await asyncio.to_thread(_call)
+
+    async def clear_device_push(self, user_id: str, device_id: str, *, only_token: Optional[str] = None) -> bool:
+        """Drop the device's APNs registration.
+
+        With ``only_token``, only while the pointer still holds that token: a sender that
+        learned a token is dead never removes the newer one the phone registered meanwhile.
+        """
+        if not self._enabled:
+            return False
+        key = self._device_key(user_id, device_id)
+        kwargs: dict = {
+            "Key": key,
+            "UpdateExpression": "REMOVE apns_token, apns_environment, apns_updated_at",
+            "ConditionExpression": "attribute_exists(PK)",
+        }
+        if only_token is not None:
+            kwargs["ConditionExpression"] = "apns_token = :t"
+            kwargs["ExpressionAttributeValues"] = {":t": only_token}
+
+        def _call() -> bool:
+            try:
+                self._table.update_item(**kwargs)
+                return True
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                    return False
+                raise
+
+        return await asyncio.to_thread(_call)
+
+    async def live_session_ids(self, session_ids: list[str]) -> set[str]:
+        """The ids among ``session_ids`` whose rows exist and are inside their TTL.
+
+        One ``BatchGetItem`` per 100 ids, keys only, so the sender never reads a token.
+        A key DynamoDB still leaves unprocessed after a few tries counts as not live, so
+        callers must only *skip* what is missing here, never delete on its account.
+        """
+        wanted = sorted(set(session_ids))
+        if not self._enabled or not wanted:
+            return set()
+        table_name = self._table_name
+        now = int(time.time())
+
+        def _call() -> set[str]:
+            live: set[str] = set()
+            for start in range(0, len(wanted), 100):
+                request: dict = {
+                    table_name: {
+                        "Keys": [self._key(sid) for sid in wanted[start : start + 100]],
+                        "ProjectionExpression": "session_id, #ttl",
+                        "ExpressionAttributeNames": {"#ttl": "ttl"},
+                        "ConsistentRead": True,
+                    }
+                }
+                for attempt in range(5):
+                    if attempt:
+                        time.sleep(0.05 * attempt)
+                    response = self._dynamodb.batch_get_item(RequestItems=request)
+                    for item in response.get("Responses", {}).get(table_name, []):
+                        if int(item.get("ttl", 0)) > now:
+                            live.add(str(item["session_id"]))
+                    request = response.get("UnprocessedKeys") or {}
+                    if not request:
+                        break
+            return live
+
+        return await asyncio.to_thread(_call)
 
     async def record_revocation(self, session_id: str, *, now: Optional[float] = None) -> None:
         if not self._enabled:
