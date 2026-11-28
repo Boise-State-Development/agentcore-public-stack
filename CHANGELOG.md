@@ -4,6 +4,78 @@ All notable changes to this project are documented in this file. Format follows 
 
 For narrative release notes written for operators and product owners, see [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
+## [1.41.0] - 2026-11-28
+
+Structured extraction, field-set authoring and source provenance are now on by default (`=false` opts out), after two weeks in production. Organize lists and skill version history turn on in our prod and stay off by default. Also in this release: a PDF preview side panel, whole generated images with a lightbox, live thinking, a list of signed-in apps and terminals, and fixes that keep scheduled runs alive across sign-out. Proactive agents, prewarm prepare, the Runtime V2 warmup hook and native-app sign-in land in development, all off by default. `HEADLESS_ACTION_AUDIT_ENABLED` is a new default-on rollout switch. Manual steps: set two production variables, check the extraction model's catalog row, and run `backfill_schedule_budgets.py` only where proactive runs is on.
+
+### 🚀 Added
+
+- **PDF preview in the side panel** (pdf.js), with page links and quote highlights from citations and extraction values (#2402)
+- **Generated images show whole in the conversation**, with a full-screen lightbox (#2400)
+- **Signed-in apps and terminals** in Settings → Profile. A user can sign one out, and admins can with `DELETE /admin/users/{id}/devices`, audited as `user.devices_revoked` (#2529)
+- **Sidebar conversation groups fold**, remembered per browser (#2406)
+- **A personal schedule the platform stops tells its owner** with a `schedule_paused` notice (#2431)
+- **Proactive agents, in development** (`PROACTIVE_RUNS_ENABLED` / `CDK_PROACTIVE_RUNS_ENABLED` / `features.proactiveRuns`, default off):
+  - Quiet-watcher schedules that run headless and stay silent until something is new (#2433, #2442, #2446, #2449, #2451)
+  - Answering a paused run from the inbox (#2460, #2469, #2471, #2475)
+  - A daily budget per schedule, `maxCostPerDay` (#2523, `CDK_SCHEDULE_DEFAULT_MAX_COST_PER_DAY`, default `0.50`)
+  - A grant-expiry warning (#2532)
+- **Watch triage T.1/T.2, in development** (`WATCH_TRIAGE_ENABLED` / `CDK_WATCH_TRIAGE_ENABLED`, default off, needs proactive runs). It records a full watch run's probe and triages later runs in shadow with no model call. Adds `backend/scripts/watch_triage_readout.py` (#2463, #2483, #2510)
+- **Unattended-run action audit** (`HEADLESS_ACTION_AUDIT_ENABLED`, Runtime only, **default on**, rollout switch, #1422). A scheduled run, Run now or inbox resume writes a `RUNACT#` row before any call not known to be read-only, and refuses the call if the write fails. `tool_result` gains an optional `audited` field (#2527)
+- **Session prewarm prepare, in development** (`SESSION_PREWARM_PREPARE_ENABLED` / `CDK_SESSION_PREWARM_PREPARE_ENABLED` / `features.sessionPrewarmPrepare`, app-api only, default off). It builds the next send's agent while the user types. The A/B holdout is set by `SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT`, read by `backend/scripts/prepare_ab_readout.py` (#2480, #2485)
+- **Runtime V2 build warmup hook, in development** (`CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED`, CDK only, default off). AgentCore calls `POST /warmup` while building each Runtime version (#2481)
+- **Native-app sign-in.** `GET /auth/login?client=native` and `POST /auth/native/exchange` with PKCE, for 30-day sessions that never slide on idle. Off until `CDK_NATIVE_AUTH_REDIRECT_URIS` is set (#2421, #2410)
+- **iOS companion app** (outside the deploy pipeline): sign-in, read-only conversations, and the inbox (#2415, #2522, #2525, #2529)
+- **SPA halves of two existing in-development flags:** `features.agentVersionPinning`, which shows "Uses version N" on a workflow's Agent steps (#2327, #2328), and `features.mcpElicitation`, which renders a server's form in chat and adds a per-server toggle on the admin tool form (#2437, #2440). Both are off by default
+- `backend/scripts/backfill_schedule_budgets.py` fills in `maxCostPerDay` on existing schedules where proactive runs is on (#2523)
+- Specs and readouts: proactive gaps (#2429), quiet-watcher triage (#2453), answer from inbox (#2455, #2488), proactive trust (#2492, #2509, #2513), push notifications (#2536), skill retirement runbook (#2390), and the NSF CAREER saved-workflow example (#2477)
+
+### ✨ Improved
+
+- **Live thinking.** The reasoning block streams open while the model thinks, and a new `ClientFirstVisibleMs` metric sits beside `ClientFirstTokenMs` (#2497)
+- Mobile and collapsed-sidebar header: one controls capsule and a full-width conversation header (#2398). Bigger sidebar nav icons (#2404). A greeting entry animation (#2396)
+- PDF card thumbnails are sharp on Retina screens (#2467)
+- Skill version reads reuse a warm connection (about 137 ms down to about 33 ms per read) (#2408)
+- Workflow prompt and checklist steps read a real-size PDF, and later steps see the page each checklist value came from (#2462, #2465)
+- A declined MCP form reads as declined everywhere, and the model is told what the user did (#2448)
+
+### ⚠️ Changed
+
+- **Now on by default; `=false` opts out:** `DOCUMENT_EXTRACT_ENABLED` / `features.documentExtract`, `FIELD_SET_AUTHORING_ENABLED` / `features.fieldSetAuthoring` and `SOURCE_PROVENANCE_ENABLED` / `features.sourceProvenance`. The Runtime gets these variables only while off. While extraction is on, it gets `DOCUMENT_EXTRACT_MODEL_ID` (#2540)
+- `memory_save` asks for a description of about 100 characters and states the limit. This is one `toolConfig` rewrite at deploy (#2512, #2514)
+
+### 🐛 Fixed
+
+- **Signing out no longer stops every scheduled run.** Logout skips `RevokeToken` when the user's headless grant holds that token, the grant re-pins at web sign-in, and "Turn back on" recovers a refused grant (#2519, #2530, #2534)
+- Interval schedules run their full cadence instead of pausing after 24 runs a day (#2495)
+- The Schedules page says why a schedule stopped, and `paused_error` can be resumed (#2438)
+- A resumed turn keeps every tool it was paused with: no "Unknown tool", no `toolConfig` rewrite (#2478)
+- Two answers to one pause resume it once (#2489). A watch run answered in its conversation saves its report (#2493)
+- The inbox pause check reads its caller's clock (#2503, #2506)
+- The token retry works for header-presented sessions (#2410)
+
+### 🔒 Security
+
+- Terminal sign-in shows a code confirmation page before the login starts (RFC 8628 §3.3.1) (#2412)
+- Logout ends the session on every app-api task within about 5 seconds through a `REVOKED` feed, instead of waiting for the 60-second cache TTL (#2425)
+- `POST /auth/logout` revokes the Cognito refresh token for every client and ends header-presented sessions. The exception is a token held by a headless grant (#2421, #2519)
+- `aps-tui logout` ends the session on the server (#2423, #2417)
+
+### 🏗️ Infrastructure
+
+- `ScheduledRunsWorkerInvoke` statement on app-api's existing invoke policy, synthesized only while proactive runs is on (#2469)
+- Runtime `HooksConfiguration` override, only while the warmup hook is on and the Runtime is V2 (#2481)
+- Turn-latency dashboard: a first-visible-output row and prepare-probe lines (#2497, #2480)
+- No new tables, GSIs, Lambdas or alarms
+
+### 🔧 CI/CD
+
+- `deploy.sh` runs `check-runtime-warmup-hook-image.sh`. The image roll carries `hooksConfiguration` forward and exits 9 if it changed. `backend.yml` forwards `CDK_AGENTCORE_RUNTIME_PLATFORM_VERSION` and the hook switch (#2481)
+
+### 📦 Dependencies
+
+- Frontend: `pdfjs-dist` 6.5.438 added (#2402)
+
 ## [1.40.0] - 2026-11-23
 
 Skill scripts are trusted when a skill is adopted, not once per conversation. Binding someone else's scripts to an Agent or project asks the binder to review them once. Members see who reviewed them, and the tool rail names each script run. Admins get a switch that turns a skill's scripts off. With that in place, our prod turns on `run_code` and skill bundle import. Two new in-development features: skill version history with restore and an offer to update pinned uses, and organizing the Agents and Projects pages. Admins choose the model and effort for titles, tool summaries, compaction and extraction. Those side calls are now metered against the user's quota, and the harness's time before the first token has an alarm.

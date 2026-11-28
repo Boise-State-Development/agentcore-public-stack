@@ -1,6 +1,6 @@
 """``TurnToolSet``: a turn's tools with no agent (quiet-watcher triage §4.1).
 
-It runs ``BaseAgent``'s own tool assembly, inherited, and skips the rest of ``BaseAgent.__init__``.
+It runs ``BaseAgent``'s own tool assembly, borrowed as the same functions, and nothing else of ``BaseAgent``.
 The pin below fails the moment one of those methods reads an attribute ``TurnToolSet`` does not
 set, so the watch triage can never quietly drift from the turn's tools.
 """
@@ -57,8 +57,15 @@ def test_it_never_builds_an_agent(no_catalog):
     tool_set = TurnToolSet(user_id="u", auth_token=None, enabled_tools=[])
     for absent in ("agent", "session_manager", "system_prompt", "model_config"):
         assert not hasattr(tool_set, absent)
-    with pytest.raises(NotImplementedError):
-        tool_set._create_agent()
+    assert not isinstance(tool_set, BaseAgent)
+    assert not hasattr(tool_set, "_create_agent")
+    assert not hasattr(tool_set, "stream_async")
+
+
+@pytest.mark.parametrize("name", REUSED)
+def test_the_reused_methods_are_base_agents_own(name):
+    """Borrowed, never copied: the triage's tools stay the turn's by construction."""
+    assert getattr(TurnToolSet, name) is getattr(BaseAgent, name)
 
 
 def test_registry_tools_and_extra_tools_load_by_name(no_catalog):
