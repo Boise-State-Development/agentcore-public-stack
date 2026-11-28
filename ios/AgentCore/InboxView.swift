@@ -4,6 +4,8 @@ import SwiftUI
 /// The inbox: waiting runs to answer, and everything else the web app's bell shows.
 struct InboxView: View {
     let inbox: InboxModel
+    let pushModel: PushModel
+    let push: PushCenter
     let session: SessionModel
     let user: SessionUser
     @State private var path: [String] = []
@@ -13,6 +15,9 @@ struct InboxView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                if pushModel.offersTurnOn {
+                    TurnOnNotificationsSection(push: push)
+                }
                 if let problem = inbox.problem, !inbox.items.isEmpty {
                     Section {
                         LoadProblemText(problem: problem)
@@ -53,6 +58,14 @@ struct InboxView: View {
                 await inbox.refresh()
             }
         }
+        .onAppear { push.inboxOnScreen = true }
+        .onDisappear { push.inboxOnScreen = false }
+        // A tapped notification lands here (the tabs switch to the Inbox first).
+        .onChange(of: push.pendingRoute, initial: true) { _, route in
+            guard let route else { return }
+            push.pendingRoute = nil
+            Task { await follow(route) }
+        }
         .sheet(item: $reviewing, onDismiss: { Task { await inbox.refresh() } }) { item in
             InboxReviewView(model: inbox.review(item)) {
                 reviewing = nil
@@ -63,6 +76,18 @@ struct InboxView: View {
         }
         .sheet(isPresented: $showingAccount) {
             AccountView(session: session, user: user, showsDone: true)
+        }
+    }
+
+    /// Open what a tapped notification is about: its row, read fresh from the server.
+    private func follow(_ route: PushRoute) async {
+        reviewing = nil
+        path.removeAll()
+        await inbox.refresh()
+        if let item = inbox.item(id: route.notificationId) {
+            open(item)
+        } else if case .conversation(let conversationId, _) = route {
+            path.append(conversationId)
         }
     }
 
@@ -307,8 +332,47 @@ extension Optional where Wrapped == String {
     }
 }
 
+/// The one place the app asks for notification permission (push-notifications.md §5.1).
+struct TurnOnNotificationsSection: View {
+    let push: PushCenter
+    @State private var asking = false
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Get notified when a run needs you", systemImage: "bell.badge")
+                    .font(.headline)
+                Text(
+                    "A scheduled run that's waiting for an answer, or a watcher that found something, can reach you here even when the app is closed."
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                Button("Turn on notifications") {
+                    asking = true
+                    Task {
+                        await push.requestAuthorization()
+                        asking = false
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(asking)
+                .padding(.top, 4)
+            }
+            .padding(.vertical, 4)
+        }
+    }
+}
+
 #Preview("Inbox") {
-    InboxView(inbox: PreviewData.inbox(), session: PreviewData.session(), user: PreviewData.user)
+    InboxView(
+        inbox: PreviewData.inbox(), pushModel: PreviewData.pushModel(), push: PushCenter(),
+        session: PreviewData.session(), user: PreviewData.user)
+}
+
+#Preview("Turn on notifications") {
+    List {
+        TurnOnNotificationsSection(push: PushCenter())
+    }
 }
 
 #Preview("Rows") {

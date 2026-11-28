@@ -160,6 +160,33 @@ public struct AgentCoreClient: Sendable {
         return try decode(RunStatus.self, from: data, keys: .useDefaultKeys)
     }
 
+    /// `GET /auth/devices/current/push`: whether this server sends push to the
+    /// app, and whether this phone has a token on file. `.notSupported` when the
+    /// server has no push (the route 404s while it is off).
+    public func pushStatus(session: String) async throws(AgentCoreClientError) -> PushStatus {
+        let (data, _) = try await send(request(path: "auth/devices/current/push", session: session))
+        return try decode(PushStatus.self, from: data, keys: .useDefaultKeys)
+    }
+
+    /// `PUT /auth/devices/current/push`: register this phone's APNs token. Sent on
+    /// every launch, because APNs can change a token.
+    public func registerPush(
+        session: String,
+        token: String,
+        environment: PushEnvironment
+    ) async throws(AgentCoreClientError) -> PushStatus {
+        var request = request(path: "auth/devices/current/push", method: "PUT", session: session)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encode(PushRegistrationRequest(token: token, environment: environment.rawValue))
+        let (data, _) = try await send(request)
+        return try decode(PushStatus.self, from: data, keys: .useDefaultKeys)
+    }
+
+    /// `DELETE /auth/devices/current/push`: stop pushing to this phone.
+    public func unregisterPush(session: String) async throws(AgentCoreClientError) {
+        _ = try await send(request(path: "auth/devices/current/push", method: "DELETE", session: session))
+    }
+
     /// 50 pages of 200 is far past any conversation compaction allows.
     static let maxTranscriptPages = 50
 
@@ -283,6 +310,11 @@ private struct RespondRequest: Encodable {
     }
 
     let responses: [Answer]
+}
+
+private struct PushRegistrationRequest: Encodable {
+    let token: String
+    let environment: String
 }
 
 private struct RespondResponse: Decodable {

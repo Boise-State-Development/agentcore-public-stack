@@ -4,6 +4,7 @@ import SwiftUI
 /// Shows the screen for the session's current phase.
 struct RootView: View {
     let session: SessionModel
+    let push: PushCenter
 
     var body: some View {
         Group {
@@ -15,7 +16,7 @@ struct RootView: View {
             case .signedOut, .signingIn:
                 SignInView(session: session)
             case .signedIn(let user):
-                SignedInView(session: session, user: user)
+                SignedInView(session: session, user: user, push: push)
             case .cannotReach:
                 CannotReachView(session: session)
             }
