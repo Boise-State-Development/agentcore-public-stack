@@ -1557,12 +1557,14 @@ def source_provenance_enabled() -> bool:
     cacheable prefix and a display string there is paid at model rates every
     later turn. Off, the tool is never built and nothing is emitted.
 
-    **Opt-in while the feature is in development** (CLAUDE.md "Feature flags"):
-    only ``"true"`` (case-insensitive) enables it; unset arrives as ``""`` and
-    is off. CDK sets it on the AgentCore Runtime (which builds the tool,
-    verifies and emits) and on app-api (which replays the rows on
-    ``GET /messages``) from ``config.sourceProvenance.enabled``. The SPA's
-    matching switch is ``features.sourceProvenance``.
+    **Default ON with a kill switch** (CLAUDE.md "Feature flags"): promoted
+    after running in production from 1.36.0 (#1798). Only ``"false"``
+    (case-insensitive) turns it off; unset or empty stays on. CDK sets it on
+    app-api (which replays the rows on ``GET /messages``) and, only while off,
+    on the AgentCore Runtime (which builds the tool, verifies and emits), so the
+    default spends none of the V2 environment budget; both come from
+    ``config.sourceProvenance.enabled``. The SPA's matching switch is
+    ``features.sourceProvenance``.
 
     A **feature switch**, not a rollout switch, and therefore permanent: it adds
     a tool to ``toolConfig`` for sessions with a document, and it changes what
@@ -1570,7 +1572,7 @@ def source_provenance_enabled() -> bool:
     deployment may reasonably decline. Nothing about it is meant to be
     invisible, so there is nothing for a rollout hedge to protect.
     """
-    return os.environ.get("SOURCE_PROVENANCE_ENABLED", "").strip().lower() == "true"
+    return os.environ.get("SOURCE_PROVENANCE_ENABLED", "").strip().lower() != "false"
 
 
 def mcp_elicitation_enabled() -> bool:
@@ -1713,12 +1715,15 @@ def document_extract_enabled() -> bool:
     have a catalog row — without one the extraction call prices to ``None``,
     costs $0, counts against no quota and fires ``UnmeteredModelCall`` (§9).
 
-    **Opt-in while the feature is in development** (CLAUDE.md "Feature flags"):
-    only ``"true"`` (case-insensitive) enables it; unset arrives as ``""`` and
-    is off. CDK sets it on the AgentCore Runtime (which mounts the tool,
-    extracts, verifies and emits) and on app-api (which replays the ``EXTR#``
-    rows on ``GET /messages``) from ``config.documentExtract.enabled``. The
-    SPA's matching switch is ``features.documentExtract``.
+    **Default ON with a kill switch** (CLAUDE.md "Feature flags"): promoted
+    after running in production from 1.36.0 (#1798). Only ``"false"``
+    (case-insensitive) turns it off; unset or empty stays on. CDK sets it on
+    app-api (which replays the ``EXTR#`` rows on ``GET /messages``) and, only
+    while off, on the AgentCore Runtime (which mounts the tool, extracts,
+    verifies and emits); while on, the Runtime gets ``DOCUMENT_EXTRACT_MODEL_ID``
+    instead. Both come from ``config.documentExtract.enabled``. The SPA's
+    matching switch is ``features.documentExtract``. Still inert for a turn
+    whose skills declare no field set.
 
     A **feature switch**, not a rollout switch, and therefore permanent: each
     run spends money on a model call whose input scales with the document, it
@@ -1727,7 +1732,7 @@ def document_extract_enabled() -> bool:
     deployment may reasonably decline, so it is configuration rather than a
     rollout hedge, and it does not retire.
     """
-    return os.environ.get("DOCUMENT_EXTRACT_ENABLED", "").strip().lower() == "true"
+    return os.environ.get("DOCUMENT_EXTRACT_ENABLED", "").strip().lower() != "false"
 
 
 def document_extract_model_id() -> str:
@@ -1767,14 +1772,15 @@ def field_set_authoring_enabled() -> bool:
     field-set file parses runs on every skill-file write whether or not this is
     on (§4.2, D6), so turning it off removes an editor, never a safeguard.
 
-    **Opt-in while the feature is in development** (CLAUDE.md "Feature flags"):
-    only ``"true"`` (case-insensitive) enables it; unset arrives as ``""`` and
-    is off. CDK sets it on app-api from ``config.fieldSetAuthoring.enabled``.
+    **Default ON with a kill switch** (CLAUDE.md "Feature flags"): promoted
+    after running in production from 1.36.0 (#1798). Only ``"false"``
+    (case-insensitive) turns it off; unset or empty stays on. CDK sets it on
+    app-api from ``config.fieldSetAuthoring.enabled``.
 
     A **feature switch**, not a rollout switch, and therefore permanent: turning
     it off takes an editor away from people, which is a product choice.
     """
-    return os.environ.get("FIELD_SET_AUTHORING_ENABLED", "").strip().lower() == "true"
+    return os.environ.get("FIELD_SET_AUTHORING_ENABLED", "").strip().lower() != "false"
 
 
 def skill_bundle_import_enabled() -> bool:

@@ -470,10 +470,11 @@ export class InferenceAgentCoreConstruct extends Construct {
         // deployment, never per session. Spread in only while on, like
         // full-context mode; must match app-api's and the prepare Lambda's copies.
         ...(config.attachmentKb.enabled ? { ATTACHMENT_KB_ENABLED: 'true' } : {}),
-        // Source provenance verification: the Runtime builds `verify_sources`,
-        // runs the check and emits `source_provenance`. Written only while ON,
-        // so the default costs nothing against the V2 payload budget.
-        ...(config.sourceProvenance.enabled ? { SOURCE_PROVENANCE_ENABLED: 'true' } : {}),
+        // Source provenance verification (default on): the Runtime builds
+        // `verify_sources`, runs the check and emits `source_provenance`. Spread
+        // in only while OFF: the code reads unset as on, so the default costs
+        // nothing against the V2 payload budget. Must match app-api's copy.
+        ...(config.sourceProvenance.enabled ? {} : { SOURCE_PROVENANCE_ENABLED: 'false' }),
         // Skill version history: the `my_skill_*` authoring tools write skills
         // here, and each write is kept as a version. Written only while ON, so
         // the default costs nothing against the V2 payload budget.
@@ -560,13 +561,12 @@ export class InferenceAgentCoreConstruct extends Construct {
         ...(config.sessionFork.enabled ? {} : { SESSION_FORK_ENABLED: 'false' }),
         // Typed structured extraction: the Runtime mounts `document_extract`,
         // makes the constrained side-channel call, verifies each value through
-        // source_provenance and emits `document_extraction`. Written only while
-        // ON, so the default costs nothing against the V2 payload budget. The
-        // model id rides along only while on for the same reason — it is read
-        // on the extraction path and nowhere else.
+        // source_provenance and emits `document_extraction`. Default on: the
+        // code reads unset as on, so the flag itself is spread in only while
+        // OFF. The model id rides along only while on — it is read on the
+        // extraction path and nowhere else, and the backend has no default.
         ...(config.documentExtract.enabled
           ? {
-              DOCUMENT_EXTRACT_ENABLED: 'true',
               DOCUMENT_EXTRACT_MODEL_ID: config.documentExtract.modelId,
               // Only when a deployment overrode it; the backend's default (4)
               // applies otherwise and costs the V2 payload budget nothing.
@@ -578,7 +578,7 @@ export class InferenceAgentCoreConstruct extends Construct {
                   }
                 : {}),
             }
-          : {}),
+          : { DOCUMENT_EXTRACT_ENABLED: 'false' }),
         // Agent Designer harness resolution: the runtime resolves an Agent's
         // bindings + modelConfig at invocation. Default off, mirrors app-api.
         AGENTS_API_ENABLED: config.agents.enabled ? 'true' : 'false',

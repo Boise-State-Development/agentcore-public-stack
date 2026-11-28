@@ -1151,14 +1151,14 @@ export interface FolderSyncConfig {
  * a session with a readable document also gets `verify_sources`, which answers
  * two separate questions about a cited passage — is it in the document, and does
  * the asserted value actually appear in it — and collapses them into one of four
- * states. **Opt-in while in development**: off unless
- * CDK_SOURCE_PROVENANCE_ENABLED=true (or a `sourceProvenance.enabled: true`
- * cdk.json context). A feature switch, and therefore permanent: it adds a tool
+ * states. **Default ON with a kill switch** (promoted after running in
+ * production from 1.36.0, #1798): on unless CDK_SOURCE_PROVENANCE_ENABLED=false
+ * (or a `sourceProvenance.enabled: false` cdk.json context). A feature switch, and therefore permanent: it adds a tool
  * to toolConfig and changes what the product asserts about a user's document.
  * Sets SOURCE_PROVENANCE_ENABLED on the AgentCore Runtime (which builds the
  * tool, verifies and emits the event) and on app-api (which replays the stored
  * verdicts on GET /messages). Written to the Runtime's environment **only while
- * on**, so the default spends none of the V2 payload budget. No resources: the
+ * off**, so the default spends none of the V2 payload budget. No resources: the
  * verdicts are `SRCV#` rows on the existing sessions-metadata table and its
  * SessionLookupIndex GSI.
  */
@@ -1348,17 +1348,20 @@ export interface ProjectFileReadinessConfig {
  * Typed structured extraction (docs/specs/structured-extraction.md). On, a turn
  * whose active skills declare a field set also gets `document_extract`: a named,
  * typed field set is run over one document and comes back as rows, each value
- * carrying a source-provenance state rather than a bare answer. **Opt-in while
- * in development**: off unless CDK_DOCUMENT_EXTRACT_ENABLED=true (or a
- * `documentExtract.enabled: true` cdk.json context). A feature switch, and
+ * carrying a source-provenance state rather than a bare answer. **Default ON
+ * with a kill switch** (promoted after running in production from 1.36.0,
+ * #1798): on unless CDK_DOCUMENT_EXTRACT_ENABLED=false (or a
+ * `documentExtract.enabled: false` cdk.json context). Still inert for a turn
+ * whose skills declare no field set. A feature switch, and
  * therefore permanent: each run spends a model call whose input scales with the
  * document, and it has the product assert typed values about a user's document.
  *
  * Sets DOCUMENT_EXTRACT_ENABLED on the AgentCore Runtime (which mounts the tool,
  * extracts, verifies and emits `document_extraction`) and on app-api (which
- * replays the stored `EXTR#` rows on GET /messages). Written to the Runtime's
- * environment **only while on**, so the default spends none of the V2 payload
- * budget. No resources: the rows sit on the existing sessions-metadata table and
+ * replays the stored `EXTR#` rows on GET /messages). The Runtime gets
+ * `DOCUMENT_EXTRACT_ENABLED=false` only while off; while on (the default) it
+ * gets `DOCUMENT_EXTRACT_MODEL_ID` instead (about 70 bytes of the V2 payload
+ * budget), since the backend has no default model id by design. No resources: the rows sit on the existing sessions-metadata table and
  * its SessionLookupIndex GSI, and the artifact and workbook use existing paths.
  *
  * `modelId` is the Bedrock-native Converse model the constrained call runs on —
@@ -1389,8 +1392,9 @@ export interface DocumentExtractConfig {
  * Field-set authoring (docs/specs/field-set-authoring.md §7). On, app-api serves
  * `/skills/mine/{skill_id}/field-sets`: list, read, write and validate one
  * field set on a skill the caller owns, with the backend parsing and writing
- * the file in both directions. **Opt-in while in development**: off unless
- * CDK_FIELD_SET_AUTHORING_ENABLED=true (or a `fieldSetAuthoring.enabled: true`
+ * the file in both directions. **Default ON with a kill switch** (promoted after
+ * running in production from 1.36.0, #1798): on unless
+ * CDK_FIELD_SET_AUTHORING_ENABLED=false (or a `fieldSetAuthoring.enabled: false`
  * cdk.json context). A feature switch, and therefore permanent.
  *
  * Sets FIELD_SET_AUTHORING_ENABLED on **app-api only**: the Runtime resolves a
@@ -2492,11 +2496,11 @@ export function loadConfig(scope: cdk.App): AppConfig {
         : scope.node.tryGetContext('folderSync')?.enabled ?? true,
     },
     sourceProvenance: {
-      // In development: only "true" enables, and an unset GitHub variable
-      // arrives as "" rather than undefined.
+      // Default ON with a kill switch: only "false" turns it off, and an unset
+      // GitHub variable arrives as "" (on).
       enabled: process.env.CDK_SOURCE_PROVENANCE_ENABLED
-        ? process.env.CDK_SOURCE_PROVENANCE_ENABLED.trim().toLowerCase() === 'true'
-        : scope.node.tryGetContext('sourceProvenance')?.enabled ?? false,
+        ? process.env.CDK_SOURCE_PROVENANCE_ENABLED.trim().toLowerCase() !== 'false'
+        : scope.node.tryGetContext('sourceProvenance')?.enabled ?? true,
     },
     attachmentPlan: {
       // In development: only "true" enables, and an unset GitHub variable
@@ -2569,11 +2573,11 @@ export function loadConfig(scope: cdk.App): AppConfig {
         : scope.node.tryGetContext('projectFileReadiness')?.enabled ?? false,
     },
     documentExtract: {
-      // In development: only "true" enables, and an unset GitHub variable
-      // arrives as "" rather than undefined.
+      // Default ON with a kill switch: only "false" turns it off, and an unset
+      // GitHub variable arrives as "" (on).
       enabled: process.env.CDK_DOCUMENT_EXTRACT_ENABLED
-        ? process.env.CDK_DOCUMENT_EXTRACT_ENABLED.trim().toLowerCase() === 'true'
-        : scope.node.tryGetContext('documentExtract')?.enabled ?? false,
+        ? process.env.CDK_DOCUMENT_EXTRACT_ENABLED.trim().toLowerCase() !== 'false'
+        : scope.node.tryGetContext('documentExtract')?.enabled ?? true,
       // Haiku 4.5 carries structured outputs on bedrock-runtime, and the
       // Regional (`us.*`) profile is what dev runs. Production overrides this
       // with the Global id through the same variable. Pinned by a config test
@@ -2595,11 +2599,11 @@ export function loadConfig(scope: cdk.App): AppConfig {
       })(),
     },
     fieldSetAuthoring: {
-      // In development: only "true" enables, and an unset GitHub variable
-      // arrives as "" rather than undefined.
+      // Default ON with a kill switch: only "false" turns it off, and an unset
+      // GitHub variable arrives as "" (on).
       enabled: process.env.CDK_FIELD_SET_AUTHORING_ENABLED
-        ? process.env.CDK_FIELD_SET_AUTHORING_ENABLED.trim().toLowerCase() === 'true'
-        : scope.node.tryGetContext('fieldSetAuthoring')?.enabled ?? false,
+        ? process.env.CDK_FIELD_SET_AUTHORING_ENABLED.trim().toLowerCase() !== 'false'
+        : scope.node.tryGetContext('fieldSetAuthoring')?.enabled ?? true,
     },
     skillBundleImport: {
       // In development: only "true" enables, and an unset GitHub variable

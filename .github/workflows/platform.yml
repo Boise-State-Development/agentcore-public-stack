@@ -498,9 +498,10 @@ jobs:
       CDK_FOLDER_SYNC_ENABLED: ${{ vars.CDK_FOLDER_SYNC_ENABLED }}
       # Source provenance verification: `verify_sources` checks whether a cited
       # passage is in the document and whether the asserted value appears in it
-      # (docs/specs/source-provenance-verification.md). In development, so only
-      # "true" enables. Sets the flag on the AgentCore Runtime and app-api; no
-      # resources. The SPA's matching switch is `features.sourceProvenance`.
+      # (docs/specs/source-provenance-verification.md). Default ON with a kill
+      # switch: set it to "false" to turn it off (unset or empty stays on). Sets
+      # it on app-api and on the AgentCore Runtime (only while off); no resources.
+      # The SPA's matching switch is `features.sourceProvenance`.
       CDK_SOURCE_PROVENANCE_ENABLED: ${{ vars.CDK_SOURCE_PROVENANCE_ENABLED }}
       # Attachment planner, token profile: attachments decided in tokens against
       # a per-model document budget (docs/specs/unified-attachment-delivery.md
@@ -561,12 +562,19 @@ jobs:
       # enables. Sets the flag on the AgentCore Runtime only, and only while on;
       # no resources. The SPA half is features.projectFileReadiness.
       CDK_PROJECT_FILE_READINESS_ENABLED: ${{ vars.CDK_PROJECT_FILE_READINESS_ENABLED }}
+      # Structured extraction: `document_extract` runs a skill's field set over
+      # documents (docs/specs/structured-extraction.md). Default ON with a kill
+      # switch: set it to "false" to turn it off (unset or empty stays on). Sets
+      # it on app-api and on the AgentCore Runtime (only while off; while on the
+      # Runtime gets the model id). The model id must have a catalog row. The
+      # SPA's matching switch is `features.documentExtract`.
       CDK_DOCUMENT_EXTRACT_ENABLED: ${{ vars.CDK_DOCUMENT_EXTRACT_ENABLED }}
       CDK_DOCUMENT_EXTRACT_MODEL_ID: ${{ vars.CDK_DOCUMENT_EXTRACT_MODEL_ID }}
       CDK_DOCUMENT_EXTRACT_CONCURRENCY: ${{ vars.CDK_DOCUMENT_EXTRACT_CONCURRENCY }}
-      # Field-set authoring: the /skills/mine/{id}/field-sets routes. In
-      # development, so only "true" enables. Sets the flag on app-api only; no
-      # resources. The SPA half is features.fieldSetAuthoring.
+      # Field-set authoring: the /skills/mine/{id}/field-sets routes. Default ON
+      # with a kill switch: set it to "false" to turn it off (unset or empty
+      # stays on). Sets the flag on app-api only; no resources. The SPA half is
+      # features.fieldSetAuthoring.
       CDK_FIELD_SET_AUTHORING_ENABLED: ${{ vars.CDK_FIELD_SET_AUTHORING_ENABLED }}
       # Skill bundle import: the /skills/mine/import* routes (a .zip or a public
       # GitHub path). In development, so only "true" enables. app-api only; no

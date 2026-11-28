@@ -748,21 +748,21 @@ describe('RAG Ingestion Configuration', () => {
       delete process.env.CDK_SOURCE_PROVENANCE_ENABLED;
     });
 
-    test('defaults to disabled, and "" (unset GitHub variable) is disabled', () => {
+    test('defaults to enabled, and "" (unset GitHub variable) is enabled', () => {
       delete process.env.CDK_SOURCE_PROVENANCE_ENABLED;
-      expect(loadConfig(app).sourceProvenance.enabled).toBe(false);
+      expect(loadConfig(app).sourceProvenance.enabled).toBe(true);
       process.env.CDK_SOURCE_PROVENANCE_ENABLED = '';
-      expect(loadConfig(app).sourceProvenance.enabled).toBe(false);
+      expect(loadConfig(app).sourceProvenance.enabled).toBe(true);
     });
 
-    test('only "true" enables it', () => {
-      process.env.CDK_SOURCE_PROVENANCE_ENABLED = 'True';
-      expect(loadConfig(app).sourceProvenance.enabled).toBe(true);
-      // Anything else a human might set is still off, because a half-built
-      // feature must not switch on for another deployment by accident.
-      for (const value of ['yes', '1', 'on', 'enabled', 'false']) {
+    test('only "false" turns it off (a kill switch)', () => {
+      for (const value of ['false', ' FALSE ']) {
         process.env.CDK_SOURCE_PROVENANCE_ENABLED = value;
         expect(loadConfig(app).sourceProvenance.enabled).toBe(false);
+      }
+      for (const value of ['true', 'yes', '1', 'on']) {
+        process.env.CDK_SOURCE_PROVENANCE_ENABLED = value;
+        expect(loadConfig(app).sourceProvenance.enabled).toBe(true);
       }
     });
   });
@@ -986,7 +986,7 @@ describe('RAG Ingestion Configuration', () => {
   });
 
   // ============================================================
-  // Structured extraction — in development, so only "true" enables
+  // Structured extraction — default on with a kill switch
   // ============================================================
 
   describe('Document extract feature flag', () => {
@@ -995,19 +995,21 @@ describe('RAG Ingestion Configuration', () => {
       delete process.env.CDK_DOCUMENT_EXTRACT_MODEL_ID;
     });
 
-    test('defaults to disabled, and "" (unset GitHub variable) is disabled', () => {
+    test('defaults to enabled, and "" (unset GitHub variable) is enabled', () => {
       delete process.env.CDK_DOCUMENT_EXTRACT_ENABLED;
-      expect(loadConfig(app).documentExtract.enabled).toBe(false);
+      expect(loadConfig(app).documentExtract.enabled).toBe(true);
       process.env.CDK_DOCUMENT_EXTRACT_ENABLED = '';
-      expect(loadConfig(app).documentExtract.enabled).toBe(false);
+      expect(loadConfig(app).documentExtract.enabled).toBe(true);
     });
 
-    test('only "true" enables it', () => {
-      process.env.CDK_DOCUMENT_EXTRACT_ENABLED = 'True';
-      expect(loadConfig(app).documentExtract.enabled).toBe(true);
-      for (const value of ['yes', '1', 'on', 'enabled', 'false']) {
+    test('only "false" turns it off (a kill switch)', () => {
+      for (const value of ['false', ' FALSE ']) {
         process.env.CDK_DOCUMENT_EXTRACT_ENABLED = value;
         expect(loadConfig(app).documentExtract.enabled).toBe(false);
+      }
+      for (const value of ['true', 'yes', '1', 'on']) {
+        process.env.CDK_DOCUMENT_EXTRACT_ENABLED = value;
+        expect(loadConfig(app).documentExtract.enabled).toBe(true);
       }
     });
 
@@ -1239,7 +1241,7 @@ describe('RAG Ingestion Configuration', () => {
   });
 
   // ============================================================
-  // Field-set authoring feature flag — opt-in while in development
+  // Field-set authoring feature flag — default on with a kill switch
   // ============================================================
 
   describe('Field-set authoring feature flag', () => {
@@ -1247,18 +1249,22 @@ describe('RAG Ingestion Configuration', () => {
       delete process.env.CDK_FIELD_SET_AUTHORING_ENABLED;
     });
 
-    test('defaults to disabled when unset or empty', () => {
+    test('defaults to enabled, and "" (unset GitHub variable) is enabled', () => {
       delete process.env.CDK_FIELD_SET_AUTHORING_ENABLED;
-      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(false);
+      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(true);
       process.env.CDK_FIELD_SET_AUTHORING_ENABLED = '';
-      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(false);
+      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(true);
     });
 
-    test('only "true" turns it on', () => {
-      process.env.CDK_FIELD_SET_AUTHORING_ENABLED = ' True ';
-      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(true);
-      process.env.CDK_FIELD_SET_AUTHORING_ENABLED = 'yes';
-      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(false);
+    test('only "false" turns it off (a kill switch)', () => {
+      for (const value of ['false', ' FALSE ']) {
+        process.env.CDK_FIELD_SET_AUTHORING_ENABLED = value;
+        expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(false);
+      }
+      for (const value of ['true', 'yes', '1', 'on']) {
+        process.env.CDK_FIELD_SET_AUTHORING_ENABLED = value;
+        expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(true);
+      }
     });
   });
 

@@ -481,8 +481,8 @@ export function buildAppApiEnvironment(
 
     // Source provenance verification (docs/specs/source-provenance-verification.md).
     // app-api's share is the read side: `GET /messages` replays the stored
-    // `SRCV#` verdicts, which the SSE event does not re-stream. In development,
-    // so only "true" enables.
+    // `SRCV#` verdicts, which the SSE event does not re-stream. Default on; only
+    // "false" turns it off.
     SOURCE_PROVENANCE_ENABLED: config.sourceProvenance.enabled ? 'true' : 'false',
 
     // Attachment planner's token profile (docs/specs/unified-attachment-delivery.md
@@ -503,8 +503,8 @@ export function buildAppApiEnvironment(
 
     // Typed structured extraction (docs/specs/structured-extraction.md).
     // app-api's share is the read side: `GET /messages` replays the stored
-    // `EXTR#` rows, which the SSE event does not re-stream. In development, so
-    // only "true" enables. app-api never makes the extraction call; it reads the
+    // `EXTR#` rows, which the SSE event does not re-stream. Default on; only
+    // "false" turns it off. app-api never makes the extraction call; it reads the
     // model id only to show the deployment's default on the admin Task models tab
     // (docs/specs/admin-model-assignments.md), so it rides along only while on,
     // exactly as the Runtime's copy does.
@@ -515,7 +515,7 @@ export function buildAppApiEnvironment(
 
     // Field-set authoring (docs/specs/field-set-authoring.md §7): the
     // `/skills/mine/{id}/field-sets` routes. app-api only; the Runtime resolves
-    // field sets the same way either way. In development, so only "true" enables.
+    // field sets the same way either way. Default on; only "false" turns it off.
     FIELD_SET_AUTHORING_ENABLED: config.fieldSetAuthoring.enabled ? 'true' : 'false',
     // Skill bundle import: the `/skills/mine/import*` routes (a `.zip` or a
     // public GitHub path). app-api only. In development, so only "true" enables.

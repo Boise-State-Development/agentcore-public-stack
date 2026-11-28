@@ -123,7 +123,7 @@ describe('buildAppApiEnvironment — quota requests', () => {
     expect(on.QUOTA_REQUESTS_ENABLED).toBe('true');
   });
 
-  it('forwards the field-set authoring flag, off by default', () => {
+  it('forwards the field-set authoring flag both ways', () => {
     expect(buildAppApiEnvironment(createMockConfig(), stubParams()).FIELD_SET_AUTHORING_ENABLED).toBe('false');
     const on = buildAppApiEnvironment(createMockConfig({ fieldSetAuthoring: { enabled: true } }), stubParams());
     expect(on.FIELD_SET_AUTHORING_ENABLED).toBe('true');
