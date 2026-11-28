@@ -146,7 +146,7 @@ public final class ConversationListModel {
             return .unreachable
         case .notSupported:
             return .notFound
-        case .unauthorized, .rejected, .serverError, .unexpectedResponse:
+        case .unauthorized, .rejected, .serverError, .unexpectedResponse, .scheduledRunsOff:
             logger.error("Conversations didn't load: \(String(describing: error), privacy: .public)")
             return .serverError
         }
