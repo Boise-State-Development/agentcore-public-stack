@@ -20,6 +20,12 @@ A watcher's ``agent_item`` row takes the user's **Not useful** or **Useful**
 (docs/specs/proactive-trust.md §3.2): ``POST /{id}/feedback`` sets the row's
 ``feedback`` and moves its source's count on the schedule's ``SCHEDFEEDBACK#``
 item in one transaction. 404 while the flag is off.
+
+While notification preferences are on (proactive-trust §6.2, PR 4.5), the list
+reads the caller's ``NOTIFY_PREFS`` beside the page: unread ``now`` rows come
+first, and the unread count leaves out rows whose urgency the user keeps off
+the bell (``fyi`` by choice). Each row says whether it counts
+(``countsTowardBadge``), so a client marking it read knows whether the count drops.
 """
 
 from __future__ import annotations
@@ -37,11 +43,13 @@ from apis.app_api.runs import routes as runs_routes
 from apis.shared.auth.dependencies import get_current_user_from_session
 from apis.shared.auth.models import User
 from apis.shared.directory import display_names
-from apis.shared.feature_flags import proactive_runs_enabled
+from apis.shared.feature_flags import notification_preferences_enabled, proactive_runs_enabled
 from apis.shared.handoff.models import RelayedPrompt
 from apis.shared.harness import GovernanceFloor, RunResult
+from apis.shared.notification_prefs import NotificationPrefs, NotificationPrefsRepository, badge_filter, counts_on_badge
 from apis.shared.notifications import Notification, NotificationService
 from apis.shared.notifications.models import NotificationResolution
+from apis.shared.push.rules import NOW, urgency_for
 from apis.shared.scheduled_prompts import inbox_answer
 
 logger = logging.getLogger(__name__)
@@ -58,14 +66,57 @@ def _svc() -> NotificationService:
     return _service
 
 
+_prefs_repository: Optional[NotificationPrefsRepository] = None
+
+
+def _prefs_repo() -> NotificationPrefsRepository:
+    global _prefs_repository
+    if _prefs_repository is None:
+        _prefs_repository = NotificationPrefsRepository()
+    return _prefs_repository
+
+
+async def _bell_prefs(user: User) -> NotificationPrefs:
+    """The caller's preferences for the bell, or the defaults while off or unreadable.
+
+    The defaults order and count the bell exactly as before preferences, so a
+    failed read is a lost refinement, never a broken bell.
+    """
+    if not notification_preferences_enabled():
+        return NotificationPrefs()
+    try:
+        return await _prefs_repo().get(user.user_id)
+    except Exception:
+        logger.warning("Notification preferences unreadable for the bell; using the defaults", exc_info=True)
+        return NotificationPrefs()
+
+
+def _urgent_first(items: List[Notification]) -> List[Notification]:
+    """Unread ``now`` rows first, each group newest first (proactive-trust §6.2).
+
+    Within the page only: the cursor was taken from the newest-first order
+    before this, so paging is unchanged.
+    """
+    urgent = [n for n in items if not n.read_at and urgency_for(n.kind, n.payload or {}) == NOW]
+    if not urgent:
+        return items
+    ids = {n.notification_id for n in urgent}
+    return urgent + [n for n in items if n.notification_id not in ids]
+
+
 class NotificationResponse(Notification):
     actor_name: Optional[str] = Field(None, alias="actorName", description="Null when the directory has no name")
+    counts_toward_badge: bool = Field(
+        True,
+        alias="countsTowardBadge",
+        description="Whether this row, while unread, is part of unreadCount (the user's bell channel for its urgency)",
+    )
 
 
 class NotificationsResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    notifications: List[NotificationResponse] = Field(..., description="Newest first")
+    notifications: List[NotificationResponse] = Field(..., description="Newest first; unread urgent rows first while preferences are on")
     unread_count: int = Field(..., alias="unreadCount")
     next_cursor: Optional[str] = Field(None, alias="nextCursor")
 
@@ -83,8 +134,9 @@ async def list_notifications(
 ) -> NotificationsResponse:
     svc = _svc()
     try:
-        items, next_cursor = await asyncio.to_thread(
-            svc.list, user.email, limit=limit, cursor=cursor, unread_only=unread_only
+        (items, next_cursor), prefs = await asyncio.gather(
+            asyncio.to_thread(svc.list, user.email, limit=limit, cursor=cursor, unread_only=unread_only),
+            _bell_prefs(user),
         )
         # A wait past its expiry reads "Expired" from here on (answer-from-inbox §3.8).
         await asyncio.to_thread(svc.expire_lapsed, user.email, items)
@@ -92,14 +144,21 @@ async def list_notifications(
             # A wait answered in its conversation settles here, so the badge stops counting it
             # (§3.3): one META read per row still waiting on this page, usually none.
             await inbox_answer.settle_unanswered_rows(svc, user.email, user.user_id, items)
-        unread = await asyncio.to_thread(svc.unread_count, user.email)
+        unread = await asyncio.to_thread(svc.unread_count, user.email, counts=badge_filter(prefs, urgency_for))
     except Exception:
         logger.exception("Failed to read notifications")
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Notifications are unavailable.")
+    if notification_preferences_enabled():
+        items = _urgent_first(items)
     names = display_names({n.actor_email for n in items if n.actor_email})
     return NotificationsResponse(
         notifications=[
-            NotificationResponse(**n.model_dump(), actor_name=names.get(n.actor_email or "")) for n in items
+            NotificationResponse(
+                **n.model_dump(),
+                actor_name=names.get(n.actor_email or ""),
+                counts_toward_badge=counts_on_badge(prefs, urgency_for(n.kind, n.payload or {})),
+            )
+            for n in items
         ],
         unread_count=unread,
         next_cursor=next_cursor,

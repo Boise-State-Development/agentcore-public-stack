@@ -41,7 +41,9 @@ struct InboxModelTests {
             case ("GET", "/api/notifications/\(InboxFixtures.waitingId)/prompts"):
                 return (200, InboxFixtures.prompts)
             case ("POST", "/api/notifications/\(InboxFixtures.waitingId)/respond"):
-                return (respondStatus, respondStatus == 202 ? InboxFixtures.respond() : #"{"detail": {"code": "x"}}"#)
+                return (
+                    respondStatus, respondStatus == 202 ? InboxFixtures.respond() : InboxFixtures.refusal(respondStatus)
+                )
             case ("GET", "/api/runs/run-bbbbbbbbbbbb"):
                 let status = remaining.withLock { $0.count > 1 ? $0.removeFirst() : ($0.first ?? "started") }
                 return (200, InboxFixtures.run(status))
@@ -200,6 +202,23 @@ struct InboxModelTests {
         Self.answerAll(review)
         await review.send()
         #expect(review.phase == phase)
+    }
+
+    @Test("a 409 that isn't already answered says scheduled runs are off")
+    func scheduledRunsOff() async throws {
+        let transport = StubTransport { request in
+            switch (request.httpMethod ?? "GET", request.path) {
+            case ("GET", "/api/notifications/\(InboxFixtures.waitingId)/prompts"):
+                return (200, InboxFixtures.prompts)
+            default:
+                return (409, #"{"detail": "Scheduled runs aren't turned on for your account."}"#)
+            }
+        }
+        let review = try Self.review(transport)
+        await review.load()
+        Self.answerAll(review)
+        await review.send()
+        #expect(review.phase == .scheduledRunsOff)
     }
 
     @Test("a send that fails for a passing reason keeps the answers on screen to send again")

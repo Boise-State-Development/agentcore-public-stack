@@ -11,7 +11,7 @@ import os
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from apis.shared.auth.models import User
 from apis.shared.timestamps import utc_now_iso
@@ -216,12 +216,23 @@ class NotificationService:
         more = len(items) > limit or bool(last)
         return page, (page[-1].notification_id if more and page else None)
 
-    def unread_count(self, email: str, *, now: Optional[str] = None) -> int:
+    def unread_count(
+        self,
+        email: str,
+        *,
+        now: Optional[str] = None,
+        counts: Optional[Callable[[str, Dict[str, Any]], bool]] = None,
+    ) -> int:
         """Unread rows, less any needs-user row whose pause has expired.
 
         An expired wait never holds the badge up, even before anything has
         marked it expired (``payload.expiresAt`` is compared as a string, in
         ``needs_user.normalize_expiry``'s format). ``now`` is for tests.
+
+        ``counts`` is the user's badge rule (``notification_prefs.badge_filter``):
+        given, each unread row's ``kind`` and ``payload.urgency`` are read and only
+        the rows it accepts are counted. The same items are read either way; left
+        out, the query stays a plain ``Select: COUNT``.
         """
         if not self.enabled or not _normalize(email):
             return 0
@@ -232,12 +243,21 @@ class NotificationService:
             "KeyConditionExpression": Key("PK").eq(_pk(email)) & Key("SK").begins_with(NOTIF_SK_PREFIX),
             "FilterExpression": Attr("readAt").not_exists()
             & (Attr("payload.expiresAt").not_exists() | Attr("payload.expiresAt").gt(current)),
-            "Select": "COUNT",
         }
+        if counts is None:
+            params["Select"] = "COUNT"
+        else:
+            params["ProjectionExpression"] = "#k, #p.#u"
+            params["ExpressionAttributeNames"] = {"#k": "kind", "#p": "payload", "#u": "urgency"}
         total = 0
         while True:
             resp = self.table.query(**params)
-            total += int(resp.get("Count", 0))
+            if counts is None:
+                total += int(resp.get("Count", 0))
+            else:
+                total += sum(
+                    1 for item in resp.get("Items", []) if counts(str(item.get("kind", "")), item.get("payload") or {})
+                )
             last = resp.get("LastEvaluatedKey")
             if not last:
                 return total

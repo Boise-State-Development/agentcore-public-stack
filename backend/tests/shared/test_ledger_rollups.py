@@ -115,6 +115,7 @@ def test_version_counters():
         "completedTurns": 1,
         "splitCalls": 1,
         "splitTurns": 1,
+        "rewriteCauseCalls": 1,
         "chatCost": Decimal("0.0123"),
         "chatFirstTokenMsSum": 800,
         "chatFirstTokenCount": 1,
@@ -459,3 +460,60 @@ def test_the_split_counters_are_aliased_like_call_kind():
     update = ledger_updates(_row(callKind="workflow_prompt", messageId=None))[0]
     names = update_item_kwargs(update)["ExpressionAttributeNames"].values()
     assert "callKindCost.workflow_prompt" in names
+
+
+# -- deliberate re-writes -----------------------------------------------------
+
+
+def _events(*kinds: str):
+    return [{"kind": k} for k in kinds]
+
+
+def test_a_compaction_cut_on_a_miss_is_its_own_subset_of_the_waste():
+    add = ledger_updates(_row(cacheStatus="partial_miss", wastedUsd=Decimal("0.62"),
+                              compactionEvents=_events("applied")))[0].add
+    assert add["compactionRewriteMissCount"] == 1
+    assert add["compactionRewriteUsd"] == Decimal("0.62")
+    assert add["wastedUsd"] == Decimal("0.62")  # split off, never deducted
+    assert "documentRewriteUsd" not in add
+
+
+@pytest.mark.parametrize("kind", ["document_offload", "document_rehydrated", "image_restored", "document_stripped"])
+def test_a_document_rewrite_on_a_miss_is_its_own_subset(kind):
+    add = ledger_updates(_row(cacheStatus="miss_avoidable", wastedUsd=Decimal("0.25"),
+                              compactionEvents=_events(kind)))[0].add
+    assert add["documentRewriteMissCount"] == 1
+    assert add["documentRewriteUsd"] == Decimal("0.25")
+    assert "compactionRewriteUsd" not in add
+
+
+def test_a_cut_and_an_offload_on_one_call_count_once_as_compaction():
+    add = ledger_updates(_row(cacheStatus="partial_miss", wastedUsd=Decimal("0.1"),
+                              compactionEvents=_events("document_offload", "applied")))[0].add
+    assert add["compactionRewriteUsd"] == Decimal("0.1")
+    assert "documentRewriteUsd" not in add
+
+
+@pytest.mark.parametrize("kind", ["checkpoint", "forced", "floor_unreachable"])
+def test_a_post_turn_decision_explains_nothing(kind):
+    add = ledger_updates(_row(cacheStatus="miss_avoidable", wastedUsd=Decimal("0.39"),
+                              compactionEvents=_events(kind)))[0].add
+    assert "compactionRewriteUsd" not in add and "documentRewriteUsd" not in add
+
+
+def test_the_switch_subsets_win_so_no_dollar_is_explained_twice():
+    for flag in ("agentSwitched", "modelSwitched"):
+        add = ledger_updates(_row(cacheStatus="miss_avoidable", wastedUsd=Decimal("0.4"),
+                                  compactionEvents=_events("applied"), **{flag: True}))[0].add
+        assert "compactionRewriteUsd" not in add
+
+
+def test_a_hit_carrying_a_cut_is_not_a_rewrite_miss():
+    add = ledger_updates(_row(cacheStatus="hit", compactionEvents=_events("applied", "document_offload")))[0].add
+    assert "compactionRewriteMissCount" not in add and "documentRewriteMissCount" not in add
+
+
+def test_every_call_says_the_rewrite_split_saw_it():
+    """`rewriteCauseCalls` is what tells "no re-writes" from "ledgered before the split"."""
+    assert ledger_updates(_row())[0].add["rewriteCauseCalls"] == 1
+    assert ledger_updates(_row(compactionEvents=None, turnDurationMs=None))[0].add["rewriteCauseCalls"] == 1

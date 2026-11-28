@@ -68,6 +68,7 @@ CAVEAT_CODES = (
     "prelude_mix_shift",
     "coverage_truncated",
     "predates_chat_split",
+    "predates_rewrite_split",
 )
 
 Row = Dict[str, Any]
@@ -346,6 +347,46 @@ def _split_caveat(name: str, totals_side: Mapping[str, Any]) -> Optional[Dict[st
     )
 
 
+def _waste(t_b: Mapping[str, Any], t_c: Mapping[str, Any]) -> Dict[str, Any]:
+    """``wastedUsd`` and its explained subsets, ``[baseline, candidate]`` dollars plus each as a share of cost.
+
+    What ``unexplainedWasteShare`` subtracts, line by line, so a reader sees
+    which deliberate re-write a release's waste went to. ``None`` where the
+    rewrite split never saw the side (``predates_rewrite_split``).
+    """
+    wb, wc = ledger_kpis.waste_breakdown(t_b), ledger_kpis.waste_breakdown(t_c)
+    cost_b, cost_c = float(t_b.get("cost") or 0), float(t_c.get("cost") or 0)
+
+    def share(value: Optional[float], cost: float) -> Optional[float]:
+        return value / cost if value is not None and cost > 0 else None
+
+    return {
+        name: {
+            "usd": _pair(wb[name] if t_b else None, wc[name]),
+            "shareOfCost": _pair(share(wb[name], cost_b) if t_b else None, share(wc[name], cost_c)),
+        }
+        for name in wc
+    }
+
+
+def _rewrite_split_caveat(name: str, totals_side: Mapping[str, Any]) -> Optional[Dict[str, str]]:
+    """``predates_rewrite_split`` when some of a side's calls were ledgered before the rewrite subsets."""
+    cov = ledger_kpis.rewrite_cause_coverage(totals_side)
+    if cov["calls"] == 0 or cov["rewriteCauseCalls"] >= cov["calls"]:
+        return None
+    if cov["rewriteCauseCalls"] == 0:
+        return caveat(
+            "predates_rewrite_split",
+            f"{name} rows predate the compaction and document re-write subsets: its unexplainedWasteShare "
+            "subtracts agent and model switches only, so a cut or an offload reads as unexplained",
+        )
+    return caveat(
+        "predates_rewrite_split",
+        f"{name} compaction and document re-write subsets cover {cov['rewriteCauseCalls']:,} of "
+        f"{cov['calls']:,} calls: re-writes on the rest read as unexplained",
+    )
+
+
 #: The key prefix of an item whose cost row predates PR-1's stamps.
 UNSTAMPED_PREFIX = "unstamped#"
 
@@ -494,6 +535,8 @@ def build_readout(
     split_caveats = [c for c in (_split_caveat("baseline", t_b) if base else None,
                                  _split_caveat("candidate", t_c)) if c]
     caveats.extend(split_caveats)
+    caveats.extend(c for c in (_rewrite_split_caveat("baseline", t_b) if base else None,
+                               _rewrite_split_caveat("candidate", t_c)) if c)
     # A side with no split rows reads `None` on the chat KPIs because the
     # counters are missing, not because n is small: `predates_chat_split`
     # already says so, and `below_floor` would name the wrong reason.
@@ -628,6 +671,7 @@ def build_readout(
         "mixShift": {"warn": bool(shifted) or users_shifted, "models": models, "activeUsers": users},
         "kpis": kpis,
         "callKinds": _call_kinds(t_b, t_c),
+        "waste": _waste(t_b if base else {}, t_c),
         "tools": tools[:TOP_TOOLS],
         "agents": _groups(_side_rows(agent_rows, base), _side_rows(agent_rows, cand), "agentId"),
         "projects": _groups(_side_rows(project_rows, base), _side_rows(project_rows, cand), "projectId"),

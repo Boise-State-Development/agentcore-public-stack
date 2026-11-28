@@ -182,6 +182,7 @@ const WARNING_CAVEATS = new Set([
   'latency_mixed_window',
   'coverage_truncated',
   'predates_chat_split',
+  'predates_rewrite_split',
 ]);
 
 export function caveatTone(code: string): 'warning' | 'note' {

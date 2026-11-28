@@ -30,6 +30,22 @@ export const PUSH_SENDER_ESM = {
   RETRY_ATTEMPTS: 2,
 } as const;
 
+/**
+ * The attributes the sender may read from the user-settings table: the keys and
+ * the `NOTIFY_PREFS` item's fields. Kept equal to `ATTRIBUTES` in
+ * backend/src/apis/shared/notification_prefs/repository.py (a test pins both).
+ */
+export const NOTIFY_PREFS_ATTRIBUTES = [
+  'PK',
+  'SK',
+  'timezone',
+  'quietHours',
+  'nowBreaksThrough',
+  'channels',
+  'version',
+  'updatedAt',
+];
+
 export const PUSH_SENDER_TIMEOUT_SECONDS = 60;
 export const PUSH_SENDER_MEMORY_MB = 256;
 
@@ -41,6 +57,8 @@ export interface PushSenderConstructProps {
   bffSessionsTable: dynamodb.ITable;
   /** The users table: the recipient's user id from their email (`EmailIndex`). */
   usersTable: dynamodb.ITable;
+  /** The user-settings table: the recipient's `NOTIFY_PREFS` item (quiet hours and channels, P.3). */
+  userSettingsTable: dynamodb.ITable;
   alarmTopic?: sns.ITopic;
 }
 
@@ -49,7 +67,7 @@ export interface PushSenderConstructProps {
  * (docs/specs/push-notifications.md §3.4).
  *
  *   any inbox write ──▶ projects table stream ──filter: INSERT, PK INBOX#──▶ push sender
- *     ──▶ users (EmailIndex) ──▶ device pointers + session rows ──▶ APNs
+ *     ──▶ users (EmailIndex) ──▶ NOTIFY_PREFS ──▶ device pointers + session rows ──▶ APNs
  *
  * Composed into PlatformStack only while `pushNotifications.enabled`
  * (CDK_PUSH_NOTIFICATIONS_ENABLED), which also turns the projects table's
@@ -87,7 +105,7 @@ export class PushSenderConstruct extends Construct {
   constructor(scope: Construct, id: string, props: PushSenderConstructProps) {
     super(scope, id);
 
-    const { config, projectsTable, bffSessionsTable, usersTable } = props;
+    const { config, projectsTable, bffSessionsTable, usersTable, userSettingsTable } = props;
     const push = config.pushNotifications;
 
     const bootstrapDir = path.resolve(__dirname, '..', '..', '..', 'bootstrap-assets', 'push-sender');
@@ -117,6 +135,7 @@ export class PushSenderConstruct extends Construct {
         DYNAMODB_PROJECTS_TABLE_NAME: projectsTable.tableName,
         BFF_SESSIONS_TABLE_NAME: bffSessionsTable.tableName,
         DYNAMODB_USERS_TABLE_NAME: usersTable.tableName,
+        DYNAMODB_USER_SETTINGS_TABLE_NAME: userSettingsTable.tableName,
         APNS_TEAM_ID: push.apnsTeamId,
         APNS_KEY_ID: push.apnsKeyId,
         APNS_BUNDLE_ID: push.apnsBundleId,
@@ -168,6 +187,22 @@ export class PushSenderConstruct extends Construct {
         conditions: {
           'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['SESSION#*'] },
           'ForAllValues:StringEquals': { 'dynamodb:Attributes': ['PK', 'SK', 'session_id', 'ttl'] },
+          StringEqualsIfExists: { 'dynamodb:Select': 'SPECIFIC_ATTRIBUTES' },
+        },
+      }),
+    );
+    // Notification preferences. The table also holds each user's SETTINGS item (personal
+    // instructions), so this is narrower than a table read: GetItem under USER#, naming only
+    // the NOTIFY_PREFS attributes (apis/shared/notification_prefs/repository.py ATTRIBUTES).
+    this.senderLambda.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'NotificationPreferences',
+        effect: iam.Effect.ALLOW,
+        actions: ['dynamodb:GetItem'],
+        resources: [userSettingsTable.tableArn],
+        conditions: {
+          'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['USER#*'] },
+          'ForAllValues:StringEquals': { 'dynamodb:Attributes': NOTIFY_PREFS_ATTRIBUTES },
           StringEqualsIfExists: { 'dynamodb:Select': 'SPECIFIC_ATTRIBUTES' },
         },
       }),

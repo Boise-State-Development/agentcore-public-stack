@@ -25,10 +25,6 @@ TODAY = "today"
 FYI = "fyi"
 URGENCIES = (NOW, TODAY, FYI)
 
-#: What pushes while the user has no notification preferences (proactive-trust
-#: §6.1's default). P.3 reads ``NOTIFY_PREFS`` in place of this.
-PUSHED_BY_DEFAULT = frozenset({NOW, TODAY})
-
 #: The category whose Approve and Decline actions the app registers (§5.3).
 APPROVAL_CATEGORY = "AGENT_APPROVAL"
 

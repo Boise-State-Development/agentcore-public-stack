@@ -7,8 +7,9 @@ sidebar:
 
 :::caution[In development]
 Push is being built in steps (`docs/specs/push-notifications.md`). The server
-side and the iOS app's opt-in are in place; answering from the notification
-follows. Leave `CDK_PUSH_NOTIFICATIONS_ENABLED` off unless you are trying it.
+side, the iOS app's opt-in and Approve or Decline from the notification are in
+place; quiet hours and Web Push follow. Leave `CDK_PUSH_NOTIFICATIONS_ENABLED`
+off unless you are trying it.
 :::
 
 With push on, items that land in a user's inbox reach their iPhone: a
@@ -85,3 +86,14 @@ A phone gets notifications only while it's signed in. Signing it out, from the
 app or from **Settings → Signed-in apps and terminals** on the web, stops them
 at once. Development (Xcode) and TestFlight builds use different APNs
 environments; each phone reports its own, so one key serves both.
+
+## What users control
+
+**Settings → Notifications** in the web app lets each user choose which
+urgencies reach their phone (urgent, today, low priority; low priority is off
+by default) and set quiet hours in their own time zone, on the days they choose.
+Inside quiet hours only urgent items (a run waiting for an approval or an
+answer) are sent, and the user can turn that off too. A notification held back
+by quiet hours isn't sent later; it waits in the inbox and on the badge. The
+same page decides whether low-priority updates count on the inbox badge, and
+the app's icon badge follows the same rule.

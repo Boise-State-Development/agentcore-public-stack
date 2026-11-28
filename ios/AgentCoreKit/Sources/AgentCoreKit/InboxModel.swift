@@ -179,6 +179,9 @@ public final class InboxReviewModel {
         /// It was answered somewhere else, or expired, before this answer got there.
         case alreadyAnswered
         case expired
+        /// The account's scheduled runs are off, so nothing can be answered until the
+        /// web app turns them back on.
+        case scheduledRunsOff
         /// Some prompt can only be answered in the conversation.
         case openConversationInstead
         case failed(LoadProblem)
@@ -284,6 +287,8 @@ public final class InboxReviewModel {
             return .alreadyAnswered
         case .serverError(status: 410):
             return .expired
+        case .scheduledRunsOff:
+            return .scheduledRunsOff
         case .rejected, .serverError(status: 422):
             // Answers the server won't take from here, e.g. a row it marks not answerable.
             return .openConversationInstead

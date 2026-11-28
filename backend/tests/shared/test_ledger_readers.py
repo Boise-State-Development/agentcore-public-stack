@@ -34,7 +34,7 @@ TODAY = date(2026, 10, 10)
 def _chat_split(counters):
     """The chat split today's writer adds, for an all-chat fixture row (ledger_rollups)."""
     split = dict(counters)
-    for counter, source in (("splitCalls", "calls"), ("splitTurns", "turns"), ("chatCost", "cost"),
+    for counter, source in (("splitCalls", "calls"), ("rewriteCauseCalls", "calls"), ("splitTurns", "turns"), ("chatCost", "cost"),
                             ("chatFirstTokenMsSum", "firstTokenMsSum"), ("chatFirstTokenCount", "firstTokenCount")):
         if source in counters:
             split.setdefault(counter, counters[source])
@@ -432,3 +432,31 @@ def test_a_fully_split_window_has_no_split_caveat():
     rows = [_workflow_heavy("2026-10-05", "1.1.0", "b1"), _workflow_heavy("2026-10-06", "1.1.0", "b1")]
     bundle = ledger_readout.build_readout(ledger_readout.select_windows(rows, today=TODAY), version_rows=rows)
     assert "predates_chat_split" not in {c["code"] for c in bundle["caveats"]}
+
+
+def test_the_waste_block_splits_deliberate_rewrites_off_the_waste():
+    rows = [
+        _v("2026-10-03", "1.0.0", "a1", calls=40, turns=40, cost=10, wastedUsd=0.04, modelSwitchUsd=0.01),
+        _v("2026-10-05", "1.1.0", "b1", calls=40, turns=40, cost=10, wastedUsd=0.13, modelSwitchUsd=0.01,
+           compactionRewriteUsd=0.06, documentRewriteUsd=0.03),
+    ]
+    bundle = ledger_readout.build_readout(ledger_readout.select_windows(rows, today=TODAY), version_rows=rows)
+    waste = bundle["waste"]
+    assert waste["wastedUsd"]["usd"] == pytest.approx([0.04, 0.13])
+    assert waste["compactionRewriteUsd"]["usd"] == pytest.approx([0.0, 0.06])
+    assert waste["unexplainedUsd"]["usd"] == pytest.approx([0.03, 0.03])
+    assert waste["unexplainedUsd"]["shareOfCost"] == pytest.approx([0.003, 0.003])
+    assert bundle["kpis"]["unexplainedWasteShare"]["delta"] == pytest.approx(0.0)
+    assert "predates_rewrite_split" not in {c["code"] for c in bundle["caveats"]}
+
+
+def test_a_side_ledgered_before_the_rewrite_split_says_so_and_reads_none():
+    rows = [
+        _v("2026-10-03", "1.0.0", "a1", calls=40, turns=40, cost=10, wastedUsd=0.04),
+        _v("2026-10-05", "1.1.0", "b1", calls=40, turns=40, cost=10, wastedUsd=0.13),
+    ]
+    rows[0].pop("rewriteCauseCalls")
+    bundle = ledger_readout.build_readout(ledger_readout.select_windows(rows, today=TODAY), version_rows=rows)
+    assert bundle["waste"]["compactionRewriteUsd"]["usd"] == [None, pytest.approx(0.0)]
+    messages = [c["message"] for c in bundle["caveats"] if c["code"] == "predates_rewrite_split"]
+    assert len(messages) == 1 and messages[0].startswith("baseline rows predate")

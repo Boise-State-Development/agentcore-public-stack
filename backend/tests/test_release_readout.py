@@ -32,6 +32,7 @@ def _version_row(day: str, unit, **counters):
     base.update(counters)
     # A row today's writer wrote: every call a chat call, split (ledger_rollups).
     base.setdefault("splitCalls", base["calls"])
+    base.setdefault("rewriteCauseCalls", base["calls"])
     base.setdefault("splitTurns", base["turns"])
     base.setdefault("chatCost", base["cost"])
     return {"PK": "LEDGER#VERSION", "SK": f"{day}#{v}#{b}", "date": day, "appVersion": v, "build": b, **base}
@@ -228,3 +229,17 @@ def test_the_runtime_log_group_comes_from_the_runtime_id(monkeypatch):
 
     monkeypatch.setattr(boto3, "client", lambda service, region_name=None: FakeSsm())
     assert readout.runtime_log_group("dev-x", "us-west-2") == "/aws/bedrock-agentcore/runtimes/dev_x_runtime-AbC123-DEFAULT"
+
+
+def test_markdown_prints_where_the_waste_went_after_the_kpis():
+    rows = _rows()
+    for row in rows:
+        if row["PK"] == "LEDGER#VERSION" and row["appVersion"] == NEW[0]:
+            row.update({"wastedUsd": 0.05, "compactionRewriteUsd": 0.03, "documentRewriteUsd": 0.01})
+    md = readout.render_markdown(readout.readout_from_export(rows, version="1.1.0", baseline="1.0.0",
+                                                             days=7, today=TODAY), source="test")
+    assert md.index("**KPIs**") < md.index("**Waste**") < md.index("**Moved")
+    line = next(l for l in md.splitlines() if l.startswith("| − compaction re-writes |"))
+    assert "$0.0000 → $0.0900" in line
+    unexplained = next(l for l in md.splitlines() if l.startswith("| = unexplained |"))
+    assert "$0.0000 → $0.0300" in unexplained

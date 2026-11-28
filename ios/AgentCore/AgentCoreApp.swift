@@ -27,14 +27,22 @@ struct AgentCoreApp: App {
     }
 }
 
+/// Where the app keeps its server and session. One place, so a notification
+/// action reads exactly what the signed-in app saved.
+@MainActor
+enum AppStores {
+    static let bundleIdentifier = Bundle.main.bundleIdentifier ?? "org.example.agentcore"
+    static var server: UserDefaultsServerStore { UserDefaultsServerStore() }
+    static var session: KeychainSessionStore { KeychainSessionStore(service: "\(bundleIdentifier).session") }
+}
+
 extension SessionModel {
     /// The model wired to the real Keychain, UserDefaults and network.
     static func live() -> SessionModel {
-        let bundleIdentifier = Bundle.main.bundleIdentifier ?? "org.example.agentcore"
-        return SessionModel(
-            serverStore: UserDefaultsServerStore(),
-            sessionStore: KeychainSessionStore(service: "\(bundleIdentifier).session"),
-            redirect: NativeRedirect(bundleIdentifier: bundleIdentifier),
+        SessionModel(
+            serverStore: AppStores.server,
+            sessionStore: AppStores.session,
+            redirect: NativeRedirect(bundleIdentifier: AppStores.bundleIdentifier),
             device: DeviceDescription(model: UIDevice.current.model, appVersion: AppInfo.marketingVersion)
         )
     }
