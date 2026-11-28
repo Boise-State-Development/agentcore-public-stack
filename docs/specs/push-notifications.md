@@ -1,6 +1,6 @@
 # Push Notifications — Slice 3 of the Proactive Agent Gaps
 
-**Status:** Proposed. Nothing built. The developer chose direct APNs over SNS (and approved the `h2` package for it), and APNs before Web Push (2026-11-28). §9 lists what is still open.
+**Status:** Proposed. P.1 (registry and sender) is in review in #2538. The developer chose direct APNs over SNS (and approved the `h2` package for it), and APNs before Web Push (2026-11-28). §9 lists what is still open.
 **Date:** 2026-11-28
 **Targets branch:** `develop`
 **Parent:** `docs/specs/proactive-agent-gaps.md` (slice 3: G6, reaching the user)
@@ -42,7 +42,7 @@ App-api, under the existing devices router, all behind `get_current_user_from_se
 
 | Route | Body | Does |
 |---|---|---|
-| `GET /auth/devices/current/push` | | `{available, registered}`. `available` is the flag **and** a configured APNs bundle id and key id. The app reads this before it offers "Turn on notifications" |
+| `GET /auth/devices/current/push` | | `{available, registered}`. `available` is the flag **and** all three APNs ids configured. The app reads this before it offers "Turn on notifications" |
 | `PUT /auth/devices/current/push` | `{token, environment}` | Writes `apnsToken`, `apnsEnvironment` and `apnsUpdatedAt` onto the caller's own pointer (`device_id_for(session_id)`). Idempotent; the app sends it on every launch, because APNs can change a token |
 | `DELETE /auth/devices/current/push` | | Removes the three fields. The app calls it when the user turns notifications off in the app |
 
@@ -55,7 +55,7 @@ App-api, under the existing devices router, all behind `get_current_user_from_se
 | Value | Where | Notes |
 |---|---|---|
 | `.p8` signing key | Secrets Manager `{prefix}-apns-signing-key`, created by CDK while the flag is on | CDK seeds a placeholder. The deployer writes the real key over it with `aws secretsmanager put-secret-value --secret-id {prefix}-apns-signing-key --secret-string file://AuthKey_<keyid>.p8`, the pattern of the token-exchange and OAuth client secrets. Stack updates never overwrite it. While it holds the placeholder, signing fails, the sender logs once per container and sends nothing |
-| Team id, key id, bundle id | GitHub environment variables `CDK_APNS_TEAM_ID`, `CDK_APNS_KEY_ID`, `CDK_APNS_BUNDLE_ID`, forwarded by `platform.yml` to the sender (and the bundle id and key id to app-api, for `available`) | Not secrets, but deployment-specific, so not in the tree. **Empty means no iOS push**, as an empty `NATIVE_AUTH_REDIRECT_URIS` means no native sign-in |
+| Team id, key id, bundle id | GitHub environment variables `CDK_APNS_TEAM_ID`, `CDK_APNS_KEY_ID`, `CDK_APNS_BUNDLE_ID`, forwarded by `platform.yml` to the sender and to app-api, for `available` | Not secrets, but deployment-specific, so not in the tree. **Empty means no iOS push**, as an empty `NATIVE_AUTH_REDIRECT_URIS` means no native sign-in |
 | The app's team and bundle id | `ios/Config/Local.xcconfig` (git-ignored; `Local.xcconfig.example` is the template) | Already the pattern for device builds. The tree keeps `org.example.agentcore` and an empty team, so CI and simulator builds need nothing |
 
 The docs-site gains a **Push notifications** page under Configuration listing these steps, for any fork.
@@ -78,8 +78,8 @@ The urgency is derived in one function in `apis/shared/push/` that the bell's ba
 `backend/src/lambdas/push_sender/`, triggered by the projects table's stream (`NEW_IMAGE`). The event source mapping's filter accepts `INSERT` with `PK` beginning `INBOX#`. TTL deletes and every other row never invoke it. For each record:
 
 1. **Recipient.** The row's email resolves to a user id through `UserRepository.get_user_by_email` (the users table's `EmailIndex`, live profile first). No profile means no push.
-2. **Preferences.** Read `USER#{userId}` / `NOTIFY_PREFS` (proactive-trust §6.1). No item means the defaults: `now` and `today` push, `fyi` doesn't, and there are no quiet hours. Inside quiet hours only `now` pushes, unless `nowBreaksThrough` is false. A row held back by quiet hours isn't pushed later; the badge carries it.
-3. **Devices.** Query the user's pointers, keep those with an `apnsToken`, and `BatchGetItem` their session rows. A pointer whose row is gone (signed out, revoked, expired) is skipped and deleted, as `GET /auth/devices` already does.
+2. **Preferences.** Read `USER#{userId}` / `NOTIFY_PREFS` (proactive-trust §6.1; P.1 uses the defaults alone, and P.3 adds the read). No item means the defaults: `now` and `today` push, `fyi` doesn't, and there are no quiet hours. Inside quiet hours only `now` pushes, unless `nowBreaksThrough` is false. A row held back by quiet hours isn't pushed later; the badge carries it.
+3. **Devices.** Query the user's pointers, keep those with an `apnsToken`, and `BatchGetItem` their session rows (keys, `session_id` and `ttl` only). A pointer whose row is gone (signed out, revoked, expired) is skipped. It isn't deleted here: a key DynamoDB left unprocessed can't be told apart from a gone row, and `GET /auth/devices` already drops stale pointers when it reads them.
 4. **Badge.** `NotificationService.unread_count`, the number the Inbox tab shows.
 5. **Send** to each token (§4), concurrently, one HTTP/2 connection per APNs host per warm container. The provider JWT is cached for 50 minutes; APNs accepts a token for an hour and refuses a fresh one more often than every 20 minutes.
 6. **Responses.** `410 Unregistered` and `400 BadDeviceToken` remove that pointer's token (conditional on it still being that token). A `429` or `5xx` is retried once after a short wait, then logged. Throttling or failure never fails the batch: a push is best-effort, and the inbox row is the record.
