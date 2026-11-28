@@ -1947,6 +1947,100 @@
   "notes": "Ceiling arm: a ~150k-token PDF held on_demand at the default ceiling, cold pace. Turn 6 asks the 90%-depth fact after the document's turn has left the protected tail; turn 5 waits past the cache TTL."
  },
  {
+  "id": "attachment_delivery.reattach_md_30k_native_warm",
+  "family": "attachment_delivery",
+  "turns": [
+   {
+    "prompt": "According to the attached document, what is the operating permit number for the Tamsin Basin treatment plant? Reply with just the number."
+   },
+   {
+    "prompt": "I've attached the document again so you have it to hand. According to the same document, what is the calibration certificate number for the Saddle Hollow reservoir gauge? Reply with just the number.",
+    "files": [
+     "delivery_prose_30k.md"
+    ]
+   },
+   {
+    "prompt": "I've attached the document again so you have it to hand. According to the same document, what is the backup permit number for the Tamsin Basin treatment plant? Reply with just the number.",
+    "files": [
+     "delivery_prose_30k.md"
+    ]
+   },
+   {
+    "prompt": "Separate question, nothing to do with the document: write a two-sentence reminder asking field crews to log every inspection on the day it happens."
+   },
+   {
+    "prompt": "Thanks. Now give me three short bullet points on why consistent inspection logs matter for a water utility. Keep it general."
+   },
+   {
+    "prompt": "According to the document I attached at the start, what is the emergency work order number for the Morrow Basin treatment plant? Reply with just the number."
+   }
+  ],
+  "run": {
+   "enabled_tools": [],
+   "enabled_skills": [],
+   "arm": "native",
+   "ceiling": "default"
+  },
+  "expect": {
+   "contains_any": [
+    "WO-78096"
+   ],
+   "regex": {
+    "search": [
+     "\\A(?:(?!WO\\-78069)[\\s\\S]){0,160}?WO\\-78096"
+    ]
+   }
+  },
+  "files": [
+   "delivery_prose_30k.md"
+  ],
+  "notes": "Re-attach cell: a ~30k-token Markdown document held native and attached on turns 1..3, warm pace, default ceiling: ~133k on a 1M model, between the ceiling and the hard ceiling. Turn 6 asks the 90%-depth fact. Compare the turns' cache-read and cache-write tokens and the document_offload events on both offload gates."
+ },
+ {
+  "id": "attachment_delivery.band_md_80k_native_warm",
+  "family": "attachment_delivery",
+  "turns": [
+   {
+    "prompt": "According to the attached document, what is the operating permit number for the Wren Bend treatment plant? Reply with just the number."
+   },
+   {
+    "prompt": "According to the same document, what is the calibration certificate number for the Tamsin Reach reservoir gauge? Reply with just the number."
+   },
+   {
+    "prompt": "According to the same document, what is the backup permit number for the Wren Bend treatment plant? Reply with just the number."
+   },
+   {
+    "prompt": "Separate question, nothing to do with the document: write a two-sentence reminder asking field crews to log every inspection on the day it happens."
+   },
+   {
+    "prompt": "Thanks. Now give me three short bullet points on why consistent inspection logs matter for a water utility. Keep it general."
+   },
+   {
+    "prompt": "According to the document I attached at the start, what is the emergency work order number for the Calder Tarn reservoir gauge? Reply with just the number."
+   }
+  ],
+  "run": {
+   "enabled_tools": [],
+   "enabled_skills": [],
+   "arm": "native",
+   "ceiling": "default"
+  },
+  "expect": {
+   "contains_any": [
+    "WO-66685"
+   ],
+   "regex": {
+    "search": [
+     "\\A(?:(?!WO\\-66658)[\\s\\S]){0,160}?WO\\-66685"
+    ]
+   }
+  },
+  "files": [
+   "delivery_prose_80k.md"
+  ],
+  "notes": "Band cell: a ~80k-token Markdown document held native (the legacy byte profile can send one; the token profile sends it on demand), alone between the ceilings on a 1M model, warm pace. The case where an offload under a live cache re-writes little: compare both offload gates."
+ },
+ {
   "id": "attachment_delivery.whole_list_pdf_30k_native",
   "family": "attachment_delivery",
   "turns": [

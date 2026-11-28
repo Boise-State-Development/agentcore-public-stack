@@ -23,6 +23,13 @@ Three groups (unified-attachment-delivery §8.4):
   has left the three-turn protected tail. Two paces: every turn inside the
   prompt-cache TTL (``warm``), and a pause past it before turn 5 (``cold``).
   ``on_demand`` holds no document, so it runs at the default ceiling only;
+- the offload-band cells (#2547): ``reattach_md_30k`` holds a ~30k-token
+  Markdown document ``native`` and attaches it again on turns 2 and 3, then
+  runs the ceiling cells' lookup, asides and late fact, every turn inside the
+  cache TTL; three copies sit between the 100k ceiling and the 150k hard
+  ceiling on a 1M model. ``band_md_80k`` is the other side: one large
+  document alone in that band, where an offload re-writes little. Together
+  they price the live-cache offload gate against the parked cut's;
 - the whole-document questions (``whole_*``): list and count, compare two
   sections far apart, and summarise, on a ~30k to ~150k-token PDF held
   ``native`` or read ``on_demand``, at today's ceiling. Every scored value is
@@ -227,6 +234,7 @@ def cases() -> List[Dict[str, Any]]:
     out.extend(heavy_packet_cases())
     out.extend(forced_arm_cases())
     out.extend(ceiling_cases())
+    out.extend(reattach_cases())
     out.extend(whole_document_cases())
     out.extend(overflow_cases())
     out.extend(comparison_cases())
@@ -536,6 +544,55 @@ def ceiling_cases() -> List[Dict[str, Any]]:
                     + ("; turn 5 waits past the cache TTL." if pace == "cold" else "."),
                     arm=arm, ceiling=ceiling, pauses={4: COLD_PAUSE_SECONDS} if pace == "cold" else None,
                 ))
+    return out
+
+
+#: The re-attach cell's document: ~42k tokens on a 1M Claude model (text x 1.40),
+#: the size of the prod conversation behind #2547 (~34k).
+REATTACH_DOCUMENT = "delivery_prose_30k.md"
+#: Attached on turns 1..3: three copies put the input at ~133k on a 1M model,
+#: between the 100k ceiling and the 150k hard ceiling.
+REATTACH_COPIES = 3
+#: One large document alone in that band (~112k).
+BAND_DOCUMENT = "delivery_prose_80k.md"
+
+
+def reattach_prompts(name: str, copies: int) -> List[str]:
+    """The ceiling cells' six turns, the document attached again on turns 2..``copies``."""
+    prompts = ceiling_prompts(name)
+    again = "I've attached the document again so you have it to hand. "
+    return [again + p if 0 < i < copies else p for i, p in enumerate(prompts)]
+
+
+def reattach_cases() -> List[Dict[str, Any]]:
+    """The two sides of the live-cache offload gate between the ceilings (#2547).
+
+    On a 1M-window model the default policy is a 100k ceiling and a 150k hard
+    ceiling, and a parked cut waits for the hard one. ``reattach`` is the prod
+    pattern: one document attached on successive warm turns, so an offload in
+    the band re-writes the copies after the first. ``band`` is the other side:
+    one large document with little after it, where an offload re-writes
+    little. Both score the late fact, so a copy that left too early shows.
+    """
+    out: List[Dict[str, Any]] = []
+    name, copies = REATTACH_DOCUMENT, REATTACH_COPIES
+    out.append(_case(
+        "reattach_md_30k_native_warm", reattach_prompts(name, copies), [name],
+        _lookup(d.prose(name).facts["late"]),
+        f"Re-attach cell: a ~30k-token Markdown document held native and attached on turns 1..{copies}, warm "
+        "pace, default ceiling: ~133k on a 1M model, between the ceiling and the hard ceiling. Turn 6 asks the "
+        "90%-depth fact. Compare the turns' cache-read and cache-write tokens and the document_offload events "
+        "on both offload gates.",
+        arm="native", turn_files={i: [name] for i in range(1, copies)},
+    ))
+    out.append(_case(
+        "band_md_80k_native_warm", ceiling_prompts(BAND_DOCUMENT), [BAND_DOCUMENT],
+        _lookup(d.prose(BAND_DOCUMENT).facts["late"]),
+        "Band cell: a ~80k-token Markdown document held native (the legacy byte profile can send one; the token "
+        "profile sends it on demand), alone between the ceilings on a 1M model, warm pace. The case where an "
+        "offload under a live cache re-writes little: compare both offload gates.",
+        arm="native",
+    ))
     return out
 
 

@@ -20,7 +20,9 @@ cost 2–7× as much per session and made the first token 2–4× slower. Of the
   the whole held prefix is re-written after every pause past the cache TTL.
 - **Raise the document budget only for multi-document turns:** not supported either, and it conflicts
   with the ceiling. A 200k budget under the 100k chat ceiling holds ~186k tokens on turn 1. The
-  `over_ceiling` offload then replaces those documents with their digests once their two-turn pin ends.
+  ceiling offload then replaces those documents with their digests once their two-turn pin ends
+  (`over_ceiling` when measured; `hard_ceiling` since #2547, which fires here too, as 186k is past the
+  150k hard ceiling).
   So the extra budget pays full price for two turns and then sends the documents on demand anyway.
 
 The field failure that prompted this was five policy PDFs (31 pages) on Opus 5.5, where one on-demand

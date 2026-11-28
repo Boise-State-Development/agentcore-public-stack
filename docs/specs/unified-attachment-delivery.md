@@ -498,9 +498,14 @@ and documents together. Four consequences for documents:
 - **A single turn is never cut.** An oversized document goes through at full price on
   the turn it arrives and is cut afterwards. That session reached 159.9k on turn 2
   and was cut to 68.5k at the head of turn 3.
-- **Over the ceiling, documents leave.** `_document_offload_reason` returns
-  `over_ceiling` when the last input exceeds it, and the live offload replaces every
-  unpinned document of 5,000 tokens or more with its digest. A compaction cut that
+- **At the hard ceiling, documents leave.** While the prompt cache is live,
+  `_document_offload_reason` returns `hard_ceiling` once the last input reaches the hard
+  ceiling, the threshold a parked compaction cut waits for, and the live offload
+  replaces every unpinned document of 5,000 tokens or more with its digest. Between the
+  ceiling and the hard ceiling a warm turn keeps its documents, so the offload and the
+  cut land on one re-write (#2547; before it the offload fired `over_ceiling` at the
+  plain ceiling and re-wrote the prefix on its own). A turn past the cache TTL, or on
+  another model or Agent, offloads at any size. A compaction cut that
   passes the document's turn removes it as well, and the summary cannot carry it.
 - **The estimate was wrong.** `_block_tokens` counted a document block as bytes/4. The
   same session estimated 22k retained against about 62k measured. A `document_read`
