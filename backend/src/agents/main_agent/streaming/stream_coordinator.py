@@ -543,9 +543,16 @@ class StreamCoordinator:
         # model|agent key. Best-effort: never blocks the turn.
         if session_manager is not None and hasattr(session_manager, "apply_pending_compaction"):
             try:
-                _model_for_key = getattr(getattr(main_agent_wrapper, "model_config", None), "model_id", None)
+                _model_config = getattr(main_agent_wrapper, "model_config", None)
+                _model_for_key = getattr(_model_config, "model_id", None)
+                # The model's provider picks its cache window (an OpenAI
+                # Responses entry outlives Bedrock's 5 minutes); read off the
+                # config the agent was built from, no I/O.
                 session_manager.apply_pending_compaction(
-                    agent, prefix_key=f"{_model_for_key}|{turn_agent_id or 'default'}"
+                    agent,
+                    prefix_key=f"{_model_for_key}|{turn_agent_id or 'default'}",
+                    model_id=_model_for_key,
+                    model_provider=_model_provider_value(_model_config),
                 )
             except Exception as e:  # noqa: BLE001
                 logger.warning(f"apply_pending_compaction failed, continuing: {e}")
