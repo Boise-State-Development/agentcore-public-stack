@@ -65,6 +65,16 @@ describe('NotificationsService', () => {
     await done;
   });
 
+  it('leaves the badge alone when a row the user keeps off it is read (proactive-trust §6.2)', async () => {
+    await load([{ ...notif('fyi'), countsTowardBadge: false }, notif('n1')], 1);
+    const done = service.markRead(service.notifications()[0]);
+    expect(service.unreadCount()).toBe(1);
+    http.expectOne(`${BASE}/fyi/read`).flush(null, { status: 204, statusText: 'No Content' });
+    await done;
+    service.markedElsewhere(() => true, 1);
+    expect(service.unreadCount()).toBe(0);
+  });
+
   it('does not re-mark a read notification', async () => {
     await load([notif('n1', '2026-09-24T01:00:00Z')], 0);
     await service.markRead(service.notifications()[0]);

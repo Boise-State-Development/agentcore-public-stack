@@ -1,4 +1,15 @@
+import { inject } from '@angular/core';
 import { Routes } from '@angular/router';
+import { FEATURES } from '../services/features';
+
+/**
+ * Notification preferences serve the bell (proactive runs) and the phone (push), so the page
+ * exists while either is on (proactive-trust §6, push-notifications P.3).
+ */
+export const notificationSettingsEnabled = (): boolean => {
+  const features = inject(FEATURES);
+  return features.proactiveRuns || features.pushNotifications;
+};
 
 export const settingsRoutes: Routes = [
   {
@@ -20,6 +31,12 @@ export const settingsRoutes: Routes = [
     path: 'chat',
     loadComponent: () =>
       import('./pages/chat-preferences/chat-preferences-settings.page').then(m => m.ChatPreferencesSettingsPage),
+  },
+  {
+    path: 'notifications',
+    canMatch: [notificationSettingsEnabled],
+    loadComponent: () =>
+      import('./pages/notifications/notification-settings.page').then(m => m.NotificationSettingsPage),
   },
   {
     path: 'api-keys',

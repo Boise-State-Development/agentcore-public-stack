@@ -85,3 +85,14 @@ A phone gets notifications only while it's signed in. Signing it out, from the
 app or from **Settings → Signed-in apps and terminals** on the web, stops them
 at once. Development (Xcode) and TestFlight builds use different APNs
 environments; each phone reports its own, so one key serves both.
+
+## What users control
+
+**Settings → Notifications** in the web app lets each user choose which
+urgencies reach their phone (urgent, today, low priority; low priority is off
+by default) and set quiet hours in their own time zone, on the days they choose.
+Inside quiet hours only urgent items (a run waiting for an approval or an
+answer) are sent, and the user can turn that off too. A notification held back
+by quiet hours isn't sent later; it waits in the inbox and on the badge. The
+same page decides whether low-priority updates count on the inbox badge, and
+the app's icon badge follows the same rule.

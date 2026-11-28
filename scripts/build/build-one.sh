@@ -336,6 +336,7 @@ case "$SERVICE" in
         SOURCE_DIRS=(
             "backend/src/lambdas/push_sender"
             "backend/src/apis/shared/push"
+            "backend/src/apis/shared/notification_prefs"
             "backend/src/apis/shared/notifications"
         )
         MANIFESTS=(
