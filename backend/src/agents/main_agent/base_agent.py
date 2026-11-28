@@ -35,6 +35,7 @@ from agents.main_agent.tools import (
 )
 from agents.main_agent.multimodal import PromptBuilder
 from agents.main_agent.streaming import StreamCoordinator
+from agents.main_agent.streaming.stream_coordinator import _model_provider_value
 from apis.shared.tools.scoped_ids import base_tool_id
 
 from apis.shared.observability.build_stages import mark_stage, record_detail
@@ -239,6 +240,11 @@ class BaseAgent(ABC):
             caching_enabled=self.model_config.caching_enabled,
             memory_retrieval=memory_retrieval,
             memory_extraction=memory_extraction,
+            # The restore's truncation-anchor advance judges cache expiry
+            # against this model's window (an OpenAI Responses entry outlives
+            # Bedrock's 5 minutes). Read off the config, no I/O.
+            model_id=self.model_config.model_id,
+            model_provider=_model_provider_value(self.model_config),
         )
         # Conversation restore from AgentCore Memory happens in here, so this
         # is a prime suspect for the cold build and has never been timed.
