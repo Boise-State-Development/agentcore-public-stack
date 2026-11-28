@@ -184,3 +184,27 @@ def test_the_module_is_stdlib_only():
         for alias in (node.names if isinstance(node, ast.Import) else [None])
     }
     assert imported <= {"__future__", "decimal", "math", "typing"}
+
+
+def test_unexplained_waste_subtracts_compaction_and_document_rewrites_too():
+    """The 1.40.0 readout read +203% unexplained waste that was one compaction and one offload."""
+    totals = k.sum_rows([_version(
+        calls=100, cost=Decimal("10.0"), rewriteCauseCalls=100,
+        wastedUsd=Decimal("1.0"), agentSwitchUsd=Decimal("0.1"), modelSwitchUsd=Decimal("0.1"),
+        compactionRewriteUsd=Decimal("0.5"), documentRewriteUsd=Decimal("0.2"),
+    )])
+    assert k.version_kpis(totals)["unexplainedWasteShare"]["value"] == pytest.approx(0.01)
+    assert k.waste_breakdown(totals) == pytest.approx({
+        "wastedUsd": 1.0, "agentSwitchUsd": 0.1, "modelSwitchUsd": 0.1,
+        "compactionRewriteUsd": 0.5, "documentRewriteUsd": 0.2, "unexplainedUsd": 0.1,
+    })
+
+
+def test_a_window_before_the_rewrite_split_reads_none_for_its_subsets_never_zero():
+    totals = k.sum_rows([_version(calls=10, cost=Decimal("1.0"), wastedUsd=Decimal("0.3"),
+                                  modelSwitchUsd=Decimal("0.1"))])
+    waste = k.waste_breakdown(totals)
+    assert waste["compactionRewriteUsd"] is None and waste["documentRewriteUsd"] is None
+    assert waste["modelSwitchUsd"] == pytest.approx(0.1)
+    assert waste["unexplainedUsd"] == pytest.approx(0.2)
+    assert k.rewrite_cause_coverage(totals) == {"rewriteCauseCalls": 0, "calls": 10}

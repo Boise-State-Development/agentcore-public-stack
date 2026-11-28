@@ -493,6 +493,10 @@ def _derive_cache_observability(
       different Agent / model than the previous call — an explained re-write
       (an ``@``-mention, a mid-conversation model switch). The waste stays in
       ``wastedUsd``; the flags let readers subtract it.
+    - ``compactionRewrite`` / ``documentRewrite``: set when the call's own
+      ``compactionEvents`` show the session manager changed its bytes on
+      purpose before it was sent (a compaction cut; a document offload,
+      rehydrate or image restore). Same discipline as the switches.
     - ``rewound``: set on the first call after a rewind (its ``rewindEpoch``
       is newer than the previous call's), the same kind of explanation.
 
@@ -519,9 +523,11 @@ def _derive_cache_observability(
 
         from apis.shared.observability import (
             CacheStatus,
+            RewriteCause,
             cache_ttl_seconds_for,
             classify_cache_status,
             compute_wasted_usd,
+            deliberate_rewrite_cause,
             prompt_cache_observability_enabled,
         )
 
@@ -657,13 +663,18 @@ def _derive_cache_observability(
 
         # The TTL is the serving model's, not a module constant: Bedrock is a
         # ~5-minute sliding window, the OpenAI Responses API on bedrock-runtime
-        # holds entries for 30 minutes. Using 5 minutes for the latter calls a
-        # live entry expired, which downgrades `partial_miss` to `hit` and
-        # `miss_avoidable` to `miss_ttl_expired` — both zeroing `wastedUsd`.
+        # holds entries for 30 minutes when the request asks for them (explicit
+        # mode) and about 10 best-effort otherwise (measured, `prompt_cache`).
+        # Using 5 minutes for the latter calls a live entry expired, which
+        # downgrades `partial_miss` to `hit` and `miss_avoidable` to
+        # `miss_ttl_expired` — both zeroing `wastedUsd`.
         model_info = message_metadata.model_info
+        provider = getattr(model_info, "provider", None)
+        model_id = getattr(model_info, "model_id", None)
         ttl_seconds = cache_ttl_seconds_for(
-            provider=getattr(model_info, "provider", None),
-            model_id=getattr(model_info, "model_id", None),
+            provider=provider,
+            model_id=model_id,
+            explicit_cache=_sent_explicit_cache(provider, model_id),
         )
 
         status = classify_cache_status(
@@ -730,6 +741,19 @@ def _derive_cache_observability(
         if prev_row is not None and own_model and prev_model and own_model != prev_model:
             result["modelSwitched"] = True
 
+        # And for the session manager's own mutations: a compaction cut or a
+        # document offload / rehydrate / image restore changed this call's
+        # bytes before it was sent, on purpose. Read from the call's own
+        # `compactionEvents` (already on the row, no read), with the same
+        # rule the release ledger applies to stored rows
+        # (`deliberate_rewrite_cause`). Same discipline: the spend stays in
+        # `wastedUsd`, the flag says it was explained.
+        cause = deliberate_rewrite_cause((message_metadata.model_extra or {}).get("compactionEvents"))
+        if cause is RewriteCause.COMPACTION:
+            result["compactionRewrite"] = True
+        elif cause is RewriteCause.DOCUMENT:
+            result["documentRewrite"] = True
+
         # `cacheGapSeconds` keeps its original meaning — seconds since the
         # previous call — because the anatomy page and its consumers read it as
         # a plain chronology. When the call that actually determined the verdict
@@ -771,6 +795,19 @@ def _derive_cache_observability(
         # cost-record write over it.
         logger.debug("Cache observability derivation skipped: %s", e)
         return {}
+
+
+def _sent_explicit_cache(provider: Optional[str], model_id: Optional[str]) -> bool:
+    """Whether an OpenAI Responses call sent explicit cache controls, by the transport's own rule.
+
+    An env read and a name match, no I/O. Only asked for ``bedrock-responses``;
+    every other provider has one window whatever this says.
+    """
+    if (provider or "").lower() != "bedrock-responses":
+        return False
+    from apis.shared.models.bedrock_responses import explicit_prompt_cache_enabled
+
+    return explicit_prompt_cache_enabled(model_id)
 
 
 def _is_prefix_unrelated(kind: Any, row: Optional[Mapping[str, Any]]) -> bool:

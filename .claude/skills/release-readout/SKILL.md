@@ -148,6 +148,13 @@ for anything the markdown cuts (all 30 tools, every model's share).
   first readout after the split shipped has a `—` baseline for both KPIs.
   That is expected, and the verdict leans on the other KPIs and on server
   TTFT.
+- **`predates_rewrite_split`**: a side whose calls were ledgered before the
+  compaction and document re-write subsets existed. Its
+  `unexplainedWasteShare` subtracts agent and model switches only, so a cut
+  or an offload reads as unexplained there. Read the *Waste* table: a `—` on
+  the compaction and document lines is that side. Comparing a side with the
+  split against one without it reads as an improvement that is only the
+  split.
 
 ## 4. Flag regressions, then say where to look
 
@@ -157,7 +164,7 @@ name the next place to look:
 
 | KPI moved | Look at |
 |---|---|
-| `unexplainedWasteShare`, `partialMissShare`, `cacheEfficiency` down | The candidate's costliest sessions (below), then `GET /admin/costs/sessions/{id}/calls` for each: find a `miss_avoidable` or `partial_miss` row and diff its `prefixFingerprints` (`toolConfigHash` / `systemPromptHash` / `historyHash`, nested in that object, not top-level fields) with the call before it. The hash that flipped names the cache-buster (CLAUDE.md, prompt-cache contract). Rule out `agentSwitched` / `modelSwitched` on the row first |
+| `unexplainedWasteShare`, `partialMissShare`, `cacheEfficiency` down | The candidate's costliest sessions (below), then `GET /admin/costs/sessions/{id}/calls` for each: find a `miss_avoidable` or `partial_miss` row and diff its `prefixFingerprints` (`toolConfigHash` / `systemPromptHash` / `historyHash`, nested in that object, not top-level fields) with the call before it. The hash that flipped names the cache-buster (CLAUDE.md, prompt-cache contract). Read the *Waste* table first: compaction and document re-writes are split off there. Then rule out `agentSwitched` / `modelSwitched` / `compactionRewrite` / `documentRewrite` on the row |
 | `costPerTurn` (per model, no mix shift) | Cost per call vs calls per turn: more calls per turn is the agent looping (tool errors, `meanTurnDurationMs`); a higher cost per call is a bigger prefix or payload (`toolPayloadPerCall`, `documentTurnShare`) |
 | `toolPayloadPerCall`, a tool's `resultCharsPerCall` or `estInputUsd` | The tools table in `readout.json`: which tool's chars per call moved. Then the change to that tool's result shape in the release's diff (`git log <baseline>..<candidate> -- backend/src/agents/main_agent/tools/`) |
 | `toolErrorRate`, a tool's `errorRate` | The tool's line in `toolCensus` on the candidate's costliest sessions (`GET /admin/costs/sessions/{id}/profile`: calls, errors and payload per tool), and the Runtime logs for that tool name |

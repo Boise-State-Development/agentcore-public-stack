@@ -28,6 +28,12 @@ side of the ratio and the KPI covers only the rows that have them; a window
 with none reads ``None``. :func:`chat_split_coverage` says how much of a
 window that is, for the readout's ``predates_chat_split`` caveat. The other
 kinds are reported on their own by :func:`call_kind_kpis`.
+
+**Unexplained waste subtracts every deliberate re-write.** ``unexplainedWasteShare``
+is ``wastedUsd`` less the agent- and model-switch subsets and the compaction and
+document re-write subsets (:func:`waste_breakdown`), over cost. It is the KPI
+that should move on an order flip or a history mutation, and stay put when a
+release's users happen to compact or offload more conversations.
 """
 
 from __future__ import annotations
@@ -111,6 +117,41 @@ def chat_split_coverage(totals: Mapping[str, Any]) -> Dict[str, int]:
     return {name: int(_num(totals.get(name))) for name in ("splitTurns", "turns", "splitCalls", "calls")}
 
 
+#: The ``wastedUsd`` subsets that name a deliberate re-write (``ledger_rollups``),
+#: disjoint, in the order the readout prints them. The first two are on every
+#: row; the last two only on rows written since ``rewriteCauseCalls`` was.
+EXPLAINED_WASTE_SUBSETS = ("agentSwitchUsd", "modelSwitchUsd", "compactionRewriteUsd", "documentRewriteUsd")
+REWRITE_CAUSE_SUBSETS = ("compactionRewriteUsd", "documentRewriteUsd")
+
+
+def rewrite_cause_coverage(totals: Mapping[str, Any]) -> Dict[str, int]:
+    """How much of a window the deliberate-rewrite split covers: ``{rewriteCauseCalls, calls}``.
+
+    ``rewriteCauseCalls < calls`` means some rows were ledgered before the
+    compaction and document subsets existed, so their re-writes count as
+    unexplained (the readout's ``predates_rewrite_split`` caveat).
+    """
+    return {name: int(_num(totals.get(name))) for name in ("rewriteCauseCalls", "calls")}
+
+
+def waste_breakdown(totals: Mapping[str, Any]) -> Dict[str, Optional[float]]:
+    """``wastedUsd``, its explained subsets and the unexplained remainder, in dollars.
+
+    The subsets are split off ``wastedUsd``, never deducted from what was
+    spent, and are disjoint, so ``unexplainedUsd`` is ``wastedUsd`` less all of
+    them. A window the rewrite split never saw reads ``None`` for the
+    compaction and document subsets (a dollar total is a value, and ``0``
+    would be believed) and its remainder subtracts the switches only.
+    """
+    t = totals
+    covered = _num(t.get("rewriteCauseCalls")) > 0
+    out: Dict[str, Optional[float]] = {"wastedUsd": _num(t.get("wastedUsd"))}
+    for name in EXPLAINED_WASTE_SUBSETS:
+        out[name] = _num(t.get(name)) if (covered or name not in REWRITE_CAUSE_SUBSETS) else None
+    out["unexplainedUsd"] = out["wastedUsd"] - sum(v or 0.0 for k, v in out.items() if k in EXPLAINED_WASTE_SUBSETS)
+    return out
+
+
 def call_kind_kpis(totals: Mapping[str, Any]) -> Dict[str, Dict[str, KPI]]:
     """Calls, cost and mean model first byte per call kind, from summed ``LEDGER#VERSION`` counters.
 
@@ -157,9 +198,7 @@ def version_kpis(totals: Mapping[str, Any]) -> Dict[str, KPI]:
     cache_read = _num(t.get("cacheReadTokens"))
     cache_write = _num(t.get("cacheWriteTokens"))
     cost = _num(t.get("cost"))
-    unexplained = (
-        _num(t.get("wastedUsd")) - _num(t.get("agentSwitchUsd")) - _num(t.get("modelSwitchUsd"))
-    )
+    unexplained = waste_breakdown(t)["unexplainedUsd"]
     cut_off = (
         _num(t.get("stoppedTurns")) + _num(t.get("errorTurns")) + _num(t.get("interruptedTurns"))
     )
