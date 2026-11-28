@@ -65,7 +65,7 @@ final class PushCenter {
 }
 
 /// Receives the APNs token and the notification callbacks, and hands them to `push`.
-final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, UIApplicationDelegate {
     let push = PushCenter()
 
     func application(
@@ -85,27 +85,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         logger.info("No push token: \(error.localizedDescription, privacy: .public)")
     }
 
-    nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        let inboxOnScreen = await MainActor.run {
-            push.arrivals += 1
-            return push.inboxOnScreen
-        }
-        return inboxOnScreen ? [.list] : [.banner, .list, .sound]
-    }
-
-    nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
-        let payload = Self.payload(response.notification.request.content.userInfo)
-        await MainActor.run {
-            push.pendingRoute = PushRoute(payload: payload)
-        }
-    }
-
     /// The push's own string keys. Everything else (`aps`) is iOS's.
     nonisolated static func payload(_ userInfo: [AnyHashable: Any]) -> [String: String] {
         var payload: [String: String] = [:]
@@ -115,5 +94,27 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             }
         }
         return payload
+    }
+}
+
+/// The notification callbacks run on the main actor. They are `async`, and the
+/// Objective-C bridge calls iOS's completion handler wherever the method
+/// returns. iOS's handler updates the app's snapshot, which UIKit requires on
+/// the main thread, so a `nonisolated` version that returned on a background
+/// executor aborted the app when the user tapped a notification.
+extension AppDelegate: @MainActor UNUserNotificationCenterDelegate {
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        push.arrivals += 1
+        return push.inboxOnScreen ? [.list] : [.banner, .list, .sound]
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        push.pendingRoute = PushRoute(payload: Self.payload(response.notification.request.content.userInfo))
     }
 }
