@@ -7,8 +7,8 @@ sidebar:
 
 :::caution[In development]
 Push is being built in steps (`docs/specs/push-notifications.md`). The server
-side is in place; the iOS app's opt-in follows. Leave
-`CDK_PUSH_NOTIFICATIONS_ENABLED` off unless you are trying it.
+side and the iOS app's opt-in are in place; answering from the notification
+follows. Leave `CDK_PUSH_NOTIFICATIONS_ENABLED` off unless you are trying it.
 :::
 
 With push on, items that land in a user's inbox reach their iPhone: a

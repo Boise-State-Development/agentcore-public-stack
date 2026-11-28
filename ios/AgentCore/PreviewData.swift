@@ -35,6 +35,15 @@ enum PreviewData {
         return InboxModel(api: SignedInAPI(client: client, sealed: "preview") {})
     }
 
+    @MainActor
+    static func pushModel() -> PushModel {
+        let client = AgentCoreClient(
+            server: server,
+            transport: PreviewTransport(sessions: sessions, messages: messages)
+        )
+        return PushModel(api: SignedInAPI(client: client, sealed: "preview") {}, environment: .sandbox)
+    }
+
     static let inboxItems = [
         InboxItem(
             id: "1795800000000-aaaaaaaaaaaa",

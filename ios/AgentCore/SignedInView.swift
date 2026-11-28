@@ -6,19 +6,23 @@ import SwiftUI
 struct SignedInView: View {
     let session: SessionModel
     let user: SessionUser
+    let push: PushCenter
     @State private var list: ConversationListModel?
     @State private var inbox: InboxModel?
+    @State private var pushModel: PushModel?
 
-    init(session: SessionModel, user: SessionUser) {
+    init(session: SessionModel, user: SessionUser, push: PushCenter) {
         self.session = session
         self.user = user
+        self.push = push
         self._list = State(initialValue: session.makeConversationList())
         self._inbox = State(initialValue: session.makeInbox())
+        self._pushModel = State(initialValue: session.makePush(environment: PushCenter.environment))
     }
 
     var body: some View {
-        if let list, let inbox {
-            SignedInTabs(list: list, inbox: inbox, session: session, user: user)
+        if let list, let inbox, let pushModel {
+            SignedInTabs(list: list, inbox: inbox, pushModel: pushModel, push: push, session: session, user: user)
         } else {
             // Signed in with no stored session can't last: the next check signs out.
             AccountView(session: session, user: user)
@@ -27,18 +31,26 @@ struct SignedInView: View {
 }
 
 struct SignedInTabs: View {
+    enum Section: Hashable {
+        case conversations
+        case inbox
+    }
+
     let list: ConversationListModel
     let inbox: InboxModel
+    let pushModel: PushModel
+    let push: PushCenter
     let session: SessionModel
     let user: SessionUser
+    @State private var selection: Section = .conversations
 
     var body: some View {
-        TabView {
-            Tab("Conversations", systemImage: "bubble.left.and.bubble.right") {
+        TabView(selection: $selection) {
+            Tab("Conversations", systemImage: "bubble.left.and.bubble.right", value: Section.conversations) {
                 ConversationsView(list: list, session: session, user: user)
             }
-            Tab("Inbox", systemImage: "tray") {
-                InboxView(inbox: inbox, session: session, user: user)
+            Tab("Inbox", systemImage: "tray", value: Section.inbox) {
+                InboxView(inbox: inbox, pushModel: pushModel, push: push, session: session, user: user)
             }
             .badge(inbox.unreadCount)
         }
@@ -48,6 +60,35 @@ struct SignedInTabs: View {
                 await inbox.refresh()
             }
         }
+        // Push: what the server offers, and what the user already decided.
+        .task {
+            await pushModel.refreshStatus()
+            await push.refreshAuthorization()
+        }
+        .onChange(of: push.authorization, initial: true) { _, authorization in
+            pushModel.authorization = authorization
+        }
+        // Each launch's token, once the server sends push here.
+        .task(id: Registration(token: push.deviceToken, available: pushModel.available)) {
+            guard pushModel.available, let token = push.deviceToken else { return }
+            await pushModel.register(deviceToken: token)
+        }
+        .onChange(of: inbox.unreadCount, initial: true) { _, count in
+            push.setBadge(count)
+        }
+        .onChange(of: push.arrivals) {
+            Task { await inbox.refresh() }
+        }
+        .onChange(of: push.pendingRoute, initial: true) { _, route in
+            if route != nil {
+                selection = .inbox
+            }
+        }
+    }
+
+    private struct Registration: Equatable {
+        let token: Data?
+        let available: Bool
     }
 }
 
@@ -161,7 +202,8 @@ struct AccountView: View {
 
 #Preview("Signed in") {
     SignedInTabs(
-        list: PreviewData.list(), inbox: PreviewData.inbox(), session: PreviewData.session(), user: PreviewData.user)
+        list: PreviewData.list(), inbox: PreviewData.inbox(), pushModel: PreviewData.pushModel(), push: PushCenter(),
+        session: PreviewData.session(), user: PreviewData.user)
 }
 
 #Preview("Account") {

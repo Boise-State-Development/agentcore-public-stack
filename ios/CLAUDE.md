@@ -8,7 +8,7 @@ This adds to the repo-root `CLAUDE.MD` and doesn't replace it. The root file's c
 - **Swift 6.2 toolchain** (`.swift-version`, `swift-tools-version: 6.2`), Swift 6 language mode, `SWIFT_STRICT_CONCURRENCY = complete`, **every warning is an error** in both the app and the package. Xcode 26 or newer; CI builds with Xcode 27.
 - **Thin app, fat package.** The app target holds views and app lifecycle only. Models, networking, SSE parsing, auth and anything testable without a UI go in the local `AgentCoreKit` package.
 - Bundle id `org.example.agentcore` is a placeholder. A real one comes from the untracked `Config/Local.xcconfig`.
-- Status: sign-in works end to end against a deployment (`docs/specs/native-app-auth.md`), and the signed-in app has two tabs: a read-only conversation list and transcript, and the inbox, which answers a waiting scheduled run from the phone. A session signed out from the web app's Signed-in apps and terminals card is noticed when the app returns to the foreground (`SessionModel.revalidate`). Next are push, and chat with streaming.
+- Status: sign-in works end to end against a deployment (`docs/specs/native-app-auth.md`), and the signed-in app has two tabs: a read-only conversation list and transcript, and the inbox, which answers a waiting scheduled run from the phone. A session signed out from the web app's Signed-in apps and terminals card is noticed when the app returns to the foreground (`SessionModel.revalidate`). Push (`docs/specs/push-notifications.md` P.2): the Inbox offers Turn on notifications when the server sends push, the app registers its APNs token each launch, and a tap opens the item. Next are notification actions (P.4), and chat with streaming.
 
 ## Open source first
 
@@ -54,6 +54,7 @@ ios/
 │   ├── TranscriptView.swift    One conversation, read-only: markdown, tool rows, attachment chips, paused prompts.
 │   ├── InboxView.swift         The inbox: every row kind, the unread badge, Mark all read.
 │   ├── InboxReviewView.swift   Answer a waiting run: approvals, questions, forms; then how the run ended.
+│   ├── PushCenter.swift        The app delegate and what iOS says about push: permission, the token, taps.
 │   ├── PreviewData.swift       Example data and a no-network transport for #Preview.
 │   ├── ProblemText.swift       SessionModel.Problem in words.
 │   ├── AppInfo.swift           Build-time facts (marketing version from Info.plist).
@@ -65,7 +66,8 @@ ios/
 │   └── Tests/AgentCoreKitTests/ Swift Testing suites, one file per source file (FooTests.swift).
 ├── Config/                     All build settings, as xcconfig.
 │   ├── Base.xcconfig           Platform, Swift settings, generated Info.plist keys, placeholder identity.
-│   ├── Debug/Release.xcconfig  Per-configuration settings. Both include Local.xcconfig last.
+│   ├── Debug/Release.xcconfig  Per-configuration settings (and APS_ENVIRONMENT). Both include Local.xcconfig last.
+│   ├── AgentCore.entitlements  aps-environment and Time Sensitive Notifications. No ids.
 │   ├── Version.xcconfig        Generated from the repo-root VERSION. Don't edit.
 │   └── Local.xcconfig.example  Template for the untracked signing file.
 ├── .swift-format               Formatter and lint rules (no force unwrap or force try, ordered imports).
@@ -97,6 +99,7 @@ ios/
 - **The same rule holds for stored messages.** `GET /sessions/{id}/messages` decodes only what the transcript shows (`MessageWireModels.swift`), through `LenientList` and `lenient(_:forKey:)`, so one element that doesn't decode costs that element, never the screen. An unknown content block type renders as "Not shown in this app", a message that doesn't decode stays as a placeholder, and the replay fields (`toolSummaries`, `handoffs`, …) are ignored by not being declared. Add a field by decoding it the same way, with a fixture test.
 - **Answers go out exactly as the web app's cards send them.** `POST /notifications/{id}/respond` takes, per prompt, `"approved"` / `"declined"`, `{answers: {header: {selected, text?}}}` / `{skipped: true}`, or `{action: "accept", content}` / `{action: "decline"}`, never null (`inbox_answer._decision_for`). `InboxAnswers.swift` builds them and checks a form with the server's own rules (`validate_answer`), so the server never refuses what the app sends. Answers are encoded with default keys: a key strategy would rewrite the user's question headers and form field names.
 - **Two key spellings.** The `/auth/*` routes answer in snake_case; the `/sessions` routes answer in their Pydantic aliases (camelCase). `AgentCoreClient.decode` takes the key strategy per call.
+- **Push carries ids only.** A notification's custom keys are `notificationId`, `kind` and `sessionId`; the app reads everything else over the API (`PushRoute`). Ask for permission only from Turn on notifications, never at launch, and register the token (`PUT /auth/devices/current/push`) only while the server says push is `available`.
 - **Errors arrive as assistant messages** (`stream_error`) inside a 200 stream, not as HTTP error codes. Render them in the conversation.
 - **Auth** (`docs/specs/native-app-auth.md`):
   - The app presents its session as `Authorization: BFF <sealed>`, the same header transport the terminal client uses. Never `Bearer`, which upstream means a Cognito JWT. The app never holds Cognito tokens.

@@ -34,6 +34,9 @@ DEAD_CODE_STRIPPING = YES
 PRODUCT_NAME = $(TARGET_NAME)
 PRODUCT_BUNDLE_IDENTIFIER = org.example.agentcore
 CODE_SIGN_STYLE = Automatic
+// Push (docs/specs/push-notifications.md §5.1): aps-environment and Time Sensitive
+// Notifications. The file holds no ids; an unsigned build ignores it.
+CODE_SIGN_ENTITLEMENTS = Config/AgentCore.entitlements
 DEVELOPMENT_TEAM =
 CURRENT_PROJECT_VERSION = 1
 

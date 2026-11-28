@@ -42,6 +42,15 @@ Sign-in, reading your conversations, and your inbox:
   (`GET /runs/{id}`) and says how it ended. A sign-in or an account
   connection still needs the web app. The server half is the deployment's
   `PROACTIVE_RUNS_ENABLED`; without it, the app opens the conversation instead.
+- **Notifications** (`docs/specs/push-notifications.md`): when the server
+  sends push (`GET /auth/devices/current/push` says `available`), the Inbox
+  offers **Turn on notifications**, the only place the app asks. Once allowed,
+  the app registers its APNs token on every launch (`PUT
+  /auth/devices/current/push`, with `sandbox` from a Debug build and
+  `production` from a Release one). A tap opens the item's review, or its
+  conversation; the icon badge is the inbox's unread count. A notification
+  carries only ids and the schedule's name, and the app reads the rest over
+  the signed-in API. Signing the phone out stops them.
 
 The design is `docs/specs/native-app-auth.md`. The server half
 (`client=native` on `/auth/login` and `POST /auth/native/exchange`) is in
@@ -51,7 +60,7 @@ app-api, off until a deployment lists the app's redirect address in
 
 Next up, in order:
 
-1. **Push** notifications.
+1. **Approve and Decline from a notification**, after Face ID (push P.4).
 2. **Chat**: sending a turn, SSE streaming, the event types in the root
    `CLAUDE.md`.
 
@@ -64,6 +73,12 @@ The app's redirect address is its bundle id, lowercased, as a scheme:
 `NATIVE_AUTH_REDIRECT_URIS` (`CDK_NATIVE_AUTH_REDIRECT_URIS` in the GitHub
 environment) before it can sign in.
 
+- **Notifications on a real phone or simulator** need your own team and bundle
+  id in `Local.xcconfig`, and a deployment with push set up
+  (docs-site: Configuration → Push notifications). A build without a team has
+  no APNs token, so it never offers notifications. To try a tap without a
+  server, drop a `.apns` file with `notificationId`, `kind` and `sessionId`
+  keys on the simulator, or run `xcrun simctl push booted <bundle id> file.apns`.
 - Build **with** simulator signing (the default). `CODE_SIGNING_ALLOWED=NO`
   builds an app with no entitlements, and the Keychain then refuses to store
   the session (`-34018`), which the app reports as "Couldn't save your
@@ -124,7 +139,8 @@ The project file carries **no build settings**. Everything is in `Config/`:
 | File | Holds | Tracked |
 |---|---|---|
 | `Base.xcconfig` | Platform, Swift 6 language mode, complete concurrency checking, warnings as errors, generated Info.plist keys | yes |
-| `Debug.xcconfig` / `Release.xcconfig` | Per-configuration optimisation and debug-info settings | yes |
+| `Debug.xcconfig` / `Release.xcconfig` | Per-configuration optimisation and debug-info settings, and the APNs environment (`APS_ENVIRONMENT`) | yes |
+| `AgentCore.entitlements` | `aps-environment` and Time Sensitive Notifications, no ids | yes |
 | `Version.xcconfig` | `MARKETING_VERSION`, generated from the repo-root `VERSION` by `scripts/common/sync-version.sh` | yes, do not edit |
 | `Local.xcconfig` | `DEVELOPMENT_TEAM` and a real `PRODUCT_BUNDLE_IDENTIFIER` | **no** (copy from `Local.xcconfig.example`) |
 
