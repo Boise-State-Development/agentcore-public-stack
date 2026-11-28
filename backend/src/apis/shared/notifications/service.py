@@ -11,6 +11,7 @@ import os
 import time
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from apis.shared.auth.models import User
@@ -39,6 +40,24 @@ NOTIF_SK_PREFIX = "NOTIF#"
 _KEY_ATTRS = ("PK", "SK", "ttl")
 #: The actor on a notification nobody else caused; ``actorEmail`` stays unset.
 _NO_ACTOR = User(email="", user_id="system", name="", roles=[])
+
+
+def _plain_numbers(value: Any) -> Any:
+    """A payload as written: DynamoDB's ``Decimal`` numbers back to ``int`` (or ``float``).
+
+    A payload number (``scheduleCount``, ``fileCount``, ``promptCount``) comes
+    back from DynamoDB as a ``Decimal``, which the API then serializes as a
+    string, so a client that wrote ``3`` read ``"3"``. Money is never stored as
+    a number here (``quota_requests`` and the budget write decimal strings on
+    purpose), so this touches counts only.
+    """
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() else float(value)
+    if isinstance(value, dict):
+        return {k: _plain_numbers(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_plain_numbers(v) for v in value]
+    return value
 
 
 def _normalize(email: str) -> str:
@@ -478,4 +497,7 @@ class NotificationService:
 
     @staticmethod
     def _from_item(item: Dict[str, Any]) -> Notification:
-        return Notification.model_validate({k: v for k, v in item.items() if k not in _KEY_ATTRS})
+        row = {k: v for k, v in item.items() if k not in _KEY_ATTRS}
+        if isinstance(row.get("payload"), dict):
+            row["payload"] = _plain_numbers(row["payload"])
+        return Notification.model_validate(row)
