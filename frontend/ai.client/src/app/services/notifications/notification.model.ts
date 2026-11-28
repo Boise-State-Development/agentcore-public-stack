@@ -85,6 +85,11 @@ export interface AppNotification {
   /** Their display name; null when the directory has none. */
   actorName?: string | null;
   /**
+   * Whether this row, while unread, is part of `unreadCount`: the user's bell channel for its
+   * urgency (proactive-trust §6.2). Absent from older servers, where every row counts.
+   */
+  countsTowardBadge?: boolean;
+  /**
    * `role` for invitations, role changes and a member leaving (the role they had);
    * `shareId`, `title` and an optional `note` for a shared task;
    * `proposalId`, `slug`, and for a decision `decision` and an optional `note`, for a memory proposal;

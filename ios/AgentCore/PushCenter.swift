@@ -72,7 +72,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        UNUserNotificationCenter.current().delegate = self
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.setNotificationCategories([LockScreenActions.approvalCategory])
         return true
     }
 
@@ -115,6 +117,87 @@ extension AppDelegate: @MainActor UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        push.pendingRoute = PushRoute(payload: Self.payload(response.notification.request.content.userInfo))
+        let content = response.notification.request.content
+        let payload = Self.payload(content.userInfo)
+        guard let decision = LockScreenActions.decision(for: response.actionIdentifier) else {
+            push.pendingRoute = PushRoute(payload: payload)
+            return
+        }
+        guard let notificationId = payload["notificationId"] else { return }
+        await LockScreenActions.answer(notificationId: notificationId, decision, title: content.title)
+        // An open inbox shows the row settle.
+        push.arrivals += 1
+    }
+}
+
+/// Approve and Decline on a waiting run's notification (docs/specs/push-notifications.md §5.3).
+@MainActor
+enum LockScreenActions {
+    /// The server sets this category only on a run waiting on one tool approval.
+    static let categoryIdentifier = "AGENT_APPROVAL"
+    static let approve = "AGENT_APPROVAL.approve"
+    static let decline = "AGENT_APPROVAL.decline"
+
+    /// Both need the phone unlocked: Face ID or the passcode before anything is sent.
+    static var approvalCategory: UNNotificationCategory {
+        UNNotificationCategory(
+            identifier: categoryIdentifier,
+            actions: [
+                UNNotificationAction(
+                    identifier: approve, title: String(localized: "Approve"), options: [.authenticationRequired]),
+                UNNotificationAction(
+                    identifier: decline, title: String(localized: "Decline"),
+                    options: [.authenticationRequired, .destructive]),
+            ],
+            intentIdentifiers: [],
+            options: []
+        )
+    }
+
+    static func decision(for actionIdentifier: String) -> LockScreenAnswer.Decision? {
+        switch actionIdentifier {
+        case approve: .approve
+        case decline: .decline
+        default: nil
+        }
+    }
+
+    /// Send the answer with the saved session, and say so only when it didn't go through.
+    static func answer(notificationId: String, _ decision: LockScreenAnswer.Decision, title: String) async {
+        let outcome: LockScreenAnswer.Outcome
+        if let answer = LockScreenAnswer.saved(serverStore: AppStores.server, sessionStore: AppStores.session) {
+            outcome = await answer.answer(notificationId: notificationId, decision)
+        } else {
+            outcome = .signedOut
+        }
+        guard let body = message(for: outcome) else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title.isEmpty ? String(localized: "Scheduled run") : title
+        content.body = body
+        let request = UNNotificationRequest(identifier: "answer-\(notificationId)", content: content, trigger: nil)
+        do {
+            try await UNUserNotificationCenter.current().add(request)
+        } catch {
+            logger.info("Couldn't say how the answer went: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    static func message(for outcome: LockScreenAnswer.Outcome) -> String? {
+        switch outcome {
+        case .sent:
+            nil
+        case .alreadyAnswered:
+            String(localized: "Already answered")
+        case .expired:
+            String(localized: "This expired before it was answered.")
+        case .openApp:
+            String(localized: "Open the app to answer this one.")
+        case .signedOut:
+            String(localized: "Sign in to the app to answer.")
+        case .scheduledRunsOff:
+            String(localized: "Scheduled runs are off. Turn them back on in the web app's Schedules page.")
+        case .failed:
+            String(localized: "Your answer didn't go through. Open the app to try again.")
+        }
     }
 }

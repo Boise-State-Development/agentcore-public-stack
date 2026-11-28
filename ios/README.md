@@ -52,6 +52,11 @@ Sign-in, reading your conversations, and your inbox:
   conversation; the icon badge is the inbox's unread count. A notification
   carries only ids and the schedule's name, and the app reads the rest over
   the signed-in API. Signing the phone out stops them.
+- **Approve or Decline from the notification** when a run waits on a single
+  tool approval: long-press, unlock with Face ID or the passcode, and the app
+  sends the same answer the Inbox would, in the background. It says so only
+  when it didn't go through: already answered, expired, signed out, or
+  scheduled runs turned off.
 
 The design is `docs/specs/native-app-auth.md`. The server half
 (`client=native` on `/auth/login` and `POST /auth/native/exchange`) is in
@@ -61,8 +66,7 @@ app-api, off until a deployment lists the app's redirect address in
 
 Next up, in order:
 
-1. **Approve and Decline from a notification**, after Face ID (push P.4).
-2. **Chat**: sending a turn, SSE streaming, the event types in the root
+1. **Chat**: sending a turn, SSE streaming, the event types in the root
    `CLAUDE.md`.
 
 ### Trying sign-in

@@ -32,6 +32,8 @@ COPY backend/src/apis/shared/__init__.py ${LAMBDA_TASK_ROOT}/apis/shared/__init_
 COPY backend/src/apis/shared/feature_flags.py ${LAMBDA_TASK_ROOT}/apis/shared/feature_flags.py
 COPY backend/src/apis/shared/timestamps.py ${LAMBDA_TASK_ROOT}/apis/shared/timestamps.py
 COPY backend/src/apis/shared/push/ ${LAMBDA_TASK_ROOT}/apis/shared/push/
+# The recipient's quiet hours and channels (P.3). Stdlib and pydantic only.
+COPY backend/src/apis/shared/notification_prefs/ ${LAMBDA_TASK_ROOT}/apis/shared/notification_prefs/
 # The inbox row and the badge's unread count.
 COPY backend/src/apis/shared/notifications/ ${LAMBDA_TASK_ROOT}/apis/shared/notifications/
 # The User the inbox service types its actor with. Only the module: without

@@ -15,7 +15,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { AppConfig, loadConfig } from '../lib/config';
-import { PUSH_SENDER_ESM } from '../lib/constructs/push/push-sender-construct';
+import { NOTIFY_PREFS_ATTRIBUTES, PUSH_SENDER_ESM } from '../lib/constructs/push/push-sender-construct';
 import { PlatformStack } from '../lib/platform-stack';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_REGION } from './helpers/mock-config';
 
@@ -246,6 +246,31 @@ describe('push sender in PlatformStack', () => {
         'ForAllValues:StringEquals': { 'dynamodb:Attributes': ['PK', 'SK', 'session_id', 'ttl'] },
       });
       expect(statements.flatMap(actions)).not.toContain('dynamodb:GetItem*');
+    });
+
+    it('reads only the NOTIFY_PREFS attributes from user-settings, never personal instructions', () => {
+      const onSettings = senderStatements().filter((s) => JSON.stringify(s.Resource).includes('UserSettingsTable'));
+      expect(onSettings).toHaveLength(1);
+      const [prefs] = onSettings;
+      expect(prefs.Sid).toBe('NotificationPreferences');
+      expect(actions(prefs)).toEqual(['dynamodb:GetItem']);
+      expect(prefs.Condition).toEqual({
+        'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['USER#*'] },
+        'ForAllValues:StringEquals': { 'dynamodb:Attributes': NOTIFY_PREFS_ATTRIBUTES },
+        StringEqualsIfExists: { 'dynamodb:Select': 'SPECIFIC_ATTRIBUTES' },
+      });
+      expect(senderFunction().Environment.Variables.DYNAMODB_USER_SETTINGS_TABLE_NAME).toBeDefined();
+    });
+
+    it('lists the same attributes the repository projects', () => {
+      const source = fs.readFileSync(
+        path.join(__dirname, '..', '..', 'backend', 'src', 'apis', 'shared', 'notification_prefs', 'repository.py'),
+        'utf8',
+      );
+      const tuple = /^ATTRIBUTES = \(([^)]*)\)/m.exec(source);
+      expect(tuple).not.toBeNull();
+      const names = [...tuple![1].matchAll(/"([A-Za-z]+)"/g)].map((m) => m[1]);
+      expect(['PK', 'SK', ...names]).toEqual(NOTIFY_PREFS_ATTRIBUTES);
     });
 
     it('gives app-api the flag and the ids, and the Runtime nothing', () => {
