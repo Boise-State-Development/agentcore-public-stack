@@ -247,6 +247,44 @@ class PausedTurnSnapshot(BaseModel):
                     "keeps media blocks in history away from it. None on snapshots "
                     "written before the field existed (treated as False).",
     )
+    run_mode: Optional[Literal["watch"]] = Field(
+        default=None,
+        alias="runMode",
+        description="'watch' when a quiet watcher's headless run paused (answer-from-inbox §3.7): "
+                    "the resume rebuilds `report`, so its toolConfig is the paused turn's and the "
+                    "resumed run can still save its cursors. None for every other turn.",
+    )
+    run_id: Optional[str] = Field(
+        default=None,
+        alias="runId",
+        description="The unattended run that paused (docs/specs/proactive-trust.md §7.2), so a "
+                    "resume, whoever answers it, writes the paused run's action rows. None for an "
+                    "interactive turn.",
+    )
+    run_trigger: Optional[str] = Field(
+        default=None,
+        alias="runTrigger",
+        description="How that run started: 'schedule', 'run_now' or 'inbox_respond'. None for an "
+                    "interactive turn.",
+    )
+    run_schedule_id: Optional[str] = Field(
+        default=None,
+        alias="runScheduleId",
+        description="The schedule that run belongs to, for its action rows' listing partition.",
+    )
+    act_without_asking: Optional[List[str]] = Field(
+        default=None,
+        alias="actWithoutAsking",
+        description="A watch run's `actWithoutAsking` (§7.5), so the resumed run's write gate is "
+                    "the paused one's.",
+    )
+    project_id: Optional[str] = Field(
+        default=None,
+        alias="projectId",
+        description="The Shared Project whose harness the paused turn ran, so the resume builds "
+                    "`project_files` rather than `knowledge_files`. The memory binding names it "
+                    "only while memory spaces are on. None for every other turn.",
+    )
     captured_at: str = Field(..., alias="capturedAt", description="ISO 8601 timestamp when the turn paused")
     expires_at: str = Field(..., alias="expiresAt", description="ISO 8601 timestamp after which the snapshot is no longer valid for resume")
 
@@ -703,7 +741,9 @@ class BrowserLiveViewResponse(BaseModel):
     )
 
 
-AwaitingInputKind = Literal["oauth", "tool_approval", "user_question", "browser_login"]
+AwaitingInputKind = Literal[
+    "oauth", "tool_approval", "user_question", "browser_login", "mcp_elicitation"
+]
 
 # When a turn paused on more than one prompt, the session list names one. A
 # fixed order keeps a row from flipping between kinds across refetches: the
@@ -713,6 +753,7 @@ _AWAITING_INPUT_ORDER: tuple[AwaitingInputKind, ...] = (
     "browser_login",
     "tool_approval",
     "user_question",
+    "mcp_elicitation",
     "oauth",
 )
 

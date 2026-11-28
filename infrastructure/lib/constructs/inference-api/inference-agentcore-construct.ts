@@ -11,7 +11,7 @@ import * as bedrock from 'aws-cdk-lib/aws-bedrockagentcore';
 import * as path from 'path';
 import { createHash } from 'crypto';
 import { Construct } from 'constructs';
-import { AppConfig, DEFAULT_ASSISTANT_KB_FULL_CONTEXT_MAX_TOKENS, getAgentRuntimeName, getResourceName, getTruncatedResourceName, applyStandardTags, buildCorsOrigins, checklistStepsOn, promptStepsOn, agentVersionPinningOn } from '../../config';
+import { AGENTCORE_RUNTIME_WARMUP_HOOK_PATH, AppConfig, DEFAULT_ASSISTANT_KB_FULL_CONTEXT_MAX_TOKENS, getAgentRuntimeName, getResourceName, getTruncatedResourceName, applyStandardTags, buildCorsOrigins, checklistStepsOn, promptStepsOn, agentVersionPinningOn, watchTriageOn } from '../../config';
 import { AlarmFactory } from '../observability/alarm-factory';
 import { PlatformComputeRefs } from '../platform-compute-refs';
 import {
@@ -470,10 +470,11 @@ export class InferenceAgentCoreConstruct extends Construct {
         // deployment, never per session. Spread in only while on, like
         // full-context mode; must match app-api's and the prepare Lambda's copies.
         ...(config.attachmentKb.enabled ? { ATTACHMENT_KB_ENABLED: 'true' } : {}),
-        // Source provenance verification: the Runtime builds `verify_sources`,
-        // runs the check and emits `source_provenance`. Written only while ON,
-        // so the default costs nothing against the V2 payload budget.
-        ...(config.sourceProvenance.enabled ? { SOURCE_PROVENANCE_ENABLED: 'true' } : {}),
+        // Source provenance verification (default on): the Runtime builds
+        // `verify_sources`, runs the check and emits `source_provenance`. Spread
+        // in only while OFF: the code reads unset as on, so the default costs
+        // nothing against the V2 payload budget. Must match app-api's copy.
+        ...(config.sourceProvenance.enabled ? {} : { SOURCE_PROVENANCE_ENABLED: 'false' }),
         // Skill version history: the `my_skill_*` authoring tools write skills
         // here, and each write is kept as a version. Written only while ON, so
         // the default costs nothing against the V2 payload budget.
@@ -541,6 +542,15 @@ export class InferenceAgentCoreConstruct extends Construct {
         // workflow chain are ON (`agentVersionPinningOn`), so the default costs
         // nothing against the V2 budget.
         ...(agentVersionPinningOn(config) ? { AGENT_VERSION_PINNING_ENABLED: 'true' } : {}),
+        // Quiet watcher (in development): a headless `run_mode: "watch"` turn
+        // gets the `report` tool. Written only while ON, so the default costs
+        // nothing against the V2 payload budget.
+        ...(config.proactiveRuns.enabled ? { PROACTIVE_RUNS_ENABLED: 'true' } : {}),
+        // Quiet watcher triage (in development): a headless watch run records
+        // its probe and streams `watch_probe`. Written only while it and the
+        // watcher are both ON (`watchTriageOn`), so the default costs nothing
+        // against the V2 payload budget.
+        ...(watchTriageOn(config) ? { WATCH_TRIAGE_ENABLED: 'true' } : {}),
         // Conversation rewind (default on): the Runtime filters rewound
         // messages at restore and cuts a warm agent's list in place. Spread in
         // only while OFF: the code reads unset as on, so the default costs
@@ -551,13 +561,12 @@ export class InferenceAgentCoreConstruct extends Construct {
         ...(config.sessionFork.enabled ? {} : { SESSION_FORK_ENABLED: 'false' }),
         // Typed structured extraction: the Runtime mounts `document_extract`,
         // makes the constrained side-channel call, verifies each value through
-        // source_provenance and emits `document_extraction`. Written only while
-        // ON, so the default costs nothing against the V2 payload budget. The
-        // model id rides along only while on for the same reason — it is read
-        // on the extraction path and nowhere else.
+        // source_provenance and emits `document_extraction`. Default on: the
+        // code reads unset as on, so the flag itself is spread in only while
+        // OFF. The model id rides along only while on — it is read on the
+        // extraction path and nowhere else, and the backend has no default.
         ...(config.documentExtract.enabled
           ? {
-              DOCUMENT_EXTRACT_ENABLED: 'true',
               DOCUMENT_EXTRACT_MODEL_ID: config.documentExtract.modelId,
               // Only when a deployment overrode it; the backend's default (4)
               // applies otherwise and costs the V2 payload budget nothing.
@@ -569,7 +578,7 @@ export class InferenceAgentCoreConstruct extends Construct {
                   }
                 : {}),
             }
-          : {}),
+          : { DOCUMENT_EXTRACT_ENABLED: 'false' }),
         // Agent Designer harness resolution: the runtime resolves an Agent's
         // bindings + modelConfig at invocation. Default off, mirrors app-api.
         AGENTS_API_ENABLED: config.agents.enabled ? 'true' : 'false',
@@ -610,6 +619,35 @@ export class InferenceAgentCoreConstruct extends Construct {
     // that keeps the runtime id. aws-cdk-lib 2.265.0 has no typed
     // `platformVersion` (2.272.0 adds one), hence the override.
     this.runtime.addPropertyOverride('PlatformVersion', config.inferenceApi.runtimePlatformVersion);
+
+    // Runtime V2 build warmup hook (docs/specs/agentcore-runtime-v2.md §5b).
+    // While AgentCore prepares a Runtime version it calls POST /warmup on the
+    // container twice, `memory` before the snapshot and `disk` after it
+    // (apis/inference_api/warmup_hook.py). V2 only: the service answers a V1
+    // Runtime that carries hooks with a ValidationException, so on V1 the
+    // switch is ignored with a warning rather than failing a V2 -> V1
+    // rollback at synth. A property override like PlatformVersion above:
+    // aws-cdk-lib 2.274.0 has no typed `hooksConfiguration`, and the
+    // CloudFormation resource schema does. Off, the property is absent, and
+    // an update without it removes the hook. Nothing reaches the Runtime's
+    // environment.
+    //
+    // UpdateAgentRuntime replaces the whole hook configuration, so the
+    // image-roll path must resend it on every update
+    // (scripts/build/deploy-runtime-image-if-changed.sh carries it forward
+    // and fails the job if it changed).
+    if (config.inferenceApi.runtimeWarmupHookEnabled) {
+      if (config.inferenceApi.runtimePlatformVersion === 'V2') {
+        this.runtime.addPropertyOverride('HooksConfiguration', {
+          Build: { Warmup: { Action: { HttpPost: { Path: AGENTCORE_RUNTIME_WARMUP_HOOK_PATH } } } },
+        });
+      } else {
+        cdk.Annotations.of(this).addWarning(
+          'CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED is true but the Runtime platform version is ' +
+          `${config.inferenceApi.runtimePlatformVersion}. Build warmup hooks exist on V2 only, so none is configured.`,
+        );
+      }
+    }
 
     // V2 caps the environment payload at 2,560 bytes and CloudFormation only
     // finds out from UpdateAgentRuntime, after which its rollback fails the

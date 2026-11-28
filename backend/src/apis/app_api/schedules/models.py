@@ -1,5 +1,6 @@
 """Schedule API request/response models."""
 
+from decimal import Decimal
 from typing import List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -9,10 +10,18 @@ from apis.shared.scheduled_prompts.models import (
     ScheduleCadence,
     ScheduledPrompt,
     ScheduledPromptState,
+    ScheduleMode,
 )
+from apis.shared.scheduled_prompts.actions import ScheduleAction
+from apis.shared.scheduled_prompts.runs import ScheduleRun
 from apis.shared.scheduled_prompts.service import MIN_INTERVAL_MINUTES, interval_to_minutes
+from apis.shared.scheduled_prompts.watch_state import WatchState
 
 _MAX_PROMPT_CHARS = 20_000
+#: The largest daily budget a schedule may set, USD: a typo guard, not a policy.
+MAX_BUDGET_USD = Decimal("1000")
+#: The most tools a watch schedule may let run without asking (proactive-trust §7.5).
+MAX_ACT_WITHOUT_ASKING = 20
 
 
 class CreateScheduleRequest(BaseModel):
@@ -85,6 +94,48 @@ class UpdateScheduleRequest(BaseModel):
         return self
 
 
+class CreatePersonalScheduleRequest(CreateScheduleRequest):
+    """``POST /schedules``: a personal schedule, which can also be a quiet watcher.
+
+    The watcher fields (docs/specs/quiet-watcher.md §3.1) are on the personal
+    requests only: a project schedule's requests extend the base ones and are
+    unchanged. Refused while PROACTIVE_RUNS_ENABLED is off, unless left at
+    their defaults.
+    """
+
+    mode: ScheduleMode = "standard"
+    model_id: Optional[str] = Field(None, alias="modelId", min_length=1, max_length=256)
+    #: USD a day (docs/specs/proactive-trust.md §4.2). Left out, an interval under 60
+    #: minutes gets ``SCHEDULE_DEFAULT_MAX_COST_PER_DAY``; an explicit null there is a 422.
+    max_cost_per_day: Optional[Decimal] = Field(None, alias="maxCostPerDay", gt=0, le=MAX_BUDGET_USD)
+    #: Tools a watch run may use without asking first (proactive-trust §7.5):
+    #: ``{catalogId}/{toolName}`` entries, at most 20, each a tool the caller may use.
+    act_without_asking: Optional[List[str]] = Field(
+        None, alias="actWithoutAsking", max_length=MAX_ACT_WITHOUT_ASKING
+    )
+
+
+class UpdatePersonalScheduleRequest(UpdateScheduleRequest):
+    """``PATCH /schedules/{id}``, with the watcher fields. ``clearModel`` reverts to the default model."""
+
+    mode: Optional[ScheduleMode] = None
+    model_id: Optional[str] = Field(None, alias="modelId", min_length=1, max_length=256)
+    clear_model: bool = Field(False, alias="clearModel")
+    #: A number sets the budget and an explicit null clears it, refused (422) on an
+    #: interval under 60 minutes; left out, the budget is unchanged.
+    max_cost_per_day: Optional[Decimal] = Field(None, alias="maxCostPerDay", gt=0, le=MAX_BUDGET_USD)
+    #: Replaces the list; ``[]`` or an explicit null clears it. Left out, unchanged.
+    act_without_asking: Optional[List[str]] = Field(
+        None, alias="actWithoutAsking", max_length=MAX_ACT_WITHOUT_ASKING
+    )
+
+    @model_validator(mode="after")
+    def _clear_model_excludes_model(self) -> "UpdatePersonalScheduleRequest":
+        if self.clear_model and self.model_id is not None:
+            raise ValueError("clearModel cannot be combined with modelId")
+        return self
+
+
 class ScheduledPromptResponse(BaseModel):
     """Public view of a scheduled prompt."""
 
@@ -115,6 +166,20 @@ class ScheduledPromptResponse(BaseModel):
         None, alias="projectId", description="Runs in this project; change or resume it from the project"
     )
     deliver_to: str = Field("owner", alias="deliverTo", description='"project": each run is shared with the project')
+    mode: ScheduleMode = Field("standard", description='"watch": a quiet watcher')
+    model_id: Optional[str] = Field(None, alias="modelId", description="The model each run uses; null is the default")
+    max_cost_per_day: Optional[float] = Field(None, alias="maxCostPerDay", description="USD a day; null is no budget")
+    spend_today: float = Field(
+        0.0, alias="spendToday", description="USD spent on spendTodayDate (the schedule's own day)"
+    )
+    spend_today_date: Optional[str] = Field(None, alias="spendTodayDate")
+    budget_hold_until: Optional[str] = Field(
+        None, alias="budgetHoldUntil", description="Held for its spent budget until this local midnight"
+    )
+    budget_days_at_limit: int = Field(0, alias="budgetDaysAtLimit")
+    act_without_asking: Optional[List[str]] = Field(
+        None, alias="actWithoutAsking", description="Tools a watch run may use without asking first"
+    )
     created_at: str = Field(..., alias="createdAt")
     updated_at: str = Field(..., alias="updatedAt")
 
@@ -144,6 +209,14 @@ class ScheduledPromptResponse(BaseModel):
             deliver_email=schedule.deliver_email,
             project_id=schedule.project_id,
             deliver_to=schedule.deliver_to,
+            mode=schedule.mode,
+            model_id=schedule.model_id,
+            max_cost_per_day=float(schedule.max_cost_per_day) if schedule.max_cost_per_day is not None else None,
+            spend_today=float(schedule.spend_today or 0),
+            spend_today_date=schedule.spend_today_date,
+            budget_hold_until=schedule.budget_hold_until,
+            budget_days_at_limit=schedule.budget_days_at_limit,
+            act_without_asking=schedule.act_without_asking,
             created_at=schedule.created_at,
             updated_at=schedule.updated_at,
         )
@@ -155,3 +228,27 @@ class ScheduledPromptsListResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     schedules: List[ScheduledPromptResponse] = Field(default_factory=list)
+
+
+class ScheduleRunsResponse(BaseModel):
+    """A personal schedule's runs, newest first."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    runs: List[ScheduleRun] = Field(default_factory=list)
+
+
+class ScheduleActionsResponse(BaseModel):
+    """A personal schedule's audited calls, newest first (proactive-trust §7.4)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    actions: List[ScheduleAction] = Field(default_factory=list)
+
+
+class WatchStateResponse(BaseModel):
+    """A watcher's state; ``state`` is null when it has none."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    state: Optional[WatchState] = None

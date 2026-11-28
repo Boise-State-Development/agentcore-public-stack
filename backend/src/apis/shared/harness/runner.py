@@ -23,7 +23,7 @@ import os
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -34,6 +34,13 @@ from apis.shared.harness.models import RunResult
 from apis.shared.harness.sse import InvocationStreamAccumulator, iter_sse_events
 from apis.shared.scheduled_prompts.models import HEADLESS_SESSION_PREFIX
 
+if TYPE_CHECKING:
+    from apis.shared.scheduled_prompts.watch_triage import TriageVerdict, WatchTriageRequest
+
+
+#: The triggers whose runs are unattended: their requests carry ``run_id`` / ``run_trigger``
+#: for the Runtime's action audit (docs/specs/proactive-trust.md §7.2).
+UNATTENDED_TRIGGERS = frozenset({"schedule", "run_now", "inbox_respond"})
 logger = logging.getLogger(__name__)
 
 # Connect, write and pool timeouts for the Runtime request, as on the app-api
@@ -203,7 +210,12 @@ async def run_agent_headless(
     client_surface: Optional[str] = None,
     client_tools: Optional[List[Dict[str, Any]]] = None,
     interrupt_responses: Optional[List[Dict[str, Any]]] = None,
+    run_mode: Optional[str] = None,
+    incognito: Optional[bool] = None,
+    schedule_id: Optional[str] = None,
+    act_without_asking: Optional[List[str]] = None,
     trigger: str = "manual",
+    mark_unread: bool = True,
     invocations_base_url: Optional[str] = None,
     read_timeout_seconds: float = DEFAULT_READ_TIMEOUT_SECONDS,
     max_duration_seconds: float = DEFAULT_MAX_DURATION_SECONDS,
@@ -233,6 +245,20 @@ async def run_agent_headless(
     Returns a ``RunResult`` in all outcomes except audit-start failure and
     ``HeadlessAuthError`` (both raise: a run we cannot audit or authenticate
     must not execute).
+
+    ``run_mode="watch"`` asks the Runtime for a quiet watcher's run (it builds
+    ``report``, docs/specs/quiet-watcher.md §3.3), and ``incognito=True`` makes
+    the new conversation read long-term memory without adding to it. Both are
+    sent only when given, so every other caller's payload is unchanged.
+    ``mark_unread=False`` leaves the unread dot to the caller: the
+    scheduled-runs worker sets it only on a watch run that notifies.
+
+    A run whose ``trigger`` is unattended (``schedule``, ``run_now``,
+    ``inbox_respond``) sends its ``run_id`` and ``run_trigger``, and a scheduled run
+    its ``schedule_id`` as ``run_schedule_id``, so the Runtime's action audit records
+    the run's calls that are not known to be read-only (docs/specs/proactive-trust.md
+    §7). ``act_without_asking`` is a watch schedule's exemption list (§7.5). Any other
+    trigger (an eval, a test) sends none of them, so its payload is unchanged.
 
     ``audit_started=True`` means the caller already wrote the start audit
     record for this ``run_id`` (via ``governance.on_run_start``) and the
@@ -270,6 +296,11 @@ async def run_agent_headless(
         result.error = "auth: could not mint a bearer for the user"
         await governance.on_run_end(result=result)
         raise
+    grant = getattr(auth, "last_grant", None)
+    if grant is not None:
+        result.grant_id = grant.grant_id
+        result.grant_expires_at = grant.ttl
+        result.grant_issued_at = grant.token_issued_at
 
     base_url = invocations_base_url or os.environ.get(
         "INFERENCE_API_URL", "http://localhost:8001"
@@ -302,6 +333,17 @@ async def run_agent_headless(
         payload["client_tools"] = client_tools
     if interrupt_responses is not None:
         payload["interrupt_responses"] = interrupt_responses
+    if run_mode is not None:
+        payload["run_mode"] = run_mode
+    if incognito is not None:
+        payload["incognito"] = incognito
+    if trigger in UNATTENDED_TRIGGERS:
+        payload["run_id"] = run_id
+        payload["run_trigger"] = trigger
+        if schedule_id is not None and trigger == "schedule":
+            payload["run_schedule_id"] = schedule_id
+    if act_without_asking:
+        payload["act_without_asking"] = list(act_without_asking)
 
     acc = InvocationStreamAccumulator()
     sent_at = time.monotonic()
@@ -324,6 +366,7 @@ async def run_agent_headless(
                 json=payload,
             ) as response:
                 if response.status_code >= 400:
+                    result.http_status = response.status_code
                     body = await response.aread()
                     result.error = (
                         f"HTTP {response.status_code}: "
@@ -361,7 +404,11 @@ async def run_agent_headless(
     if first_text_at is not None:
         result.client_first_token_ms = int((first_text_at - sent_at) * 1000)
     result.turn_duration_ms = acc.turn_duration_ms
+    result.cost_usd = acc.cost_usd
+    result.write_count = acc.write_count
+    result.unclassified_count = acc.unclassified_count
     result.quota_exceeded = acc.quota_exceeded
+    result.watch_probe = acc.watch_probe
     result.first_token_ms = acc.first_token_ms
     result.final_message = acc.final_message
     result.stop_reason = acc.stop_reason
@@ -369,10 +416,13 @@ async def run_agent_headless(
     result.usage = acc.finalize_usage()
     result.oauth_required = acc.oauth_required
     result.client_tool_calls = acc.client_tool_calls
+    result.pending_interrupt_ids = acc.pending_interrupt_ids
     result.title = acc.title
     result.events_seen = acc.events_seen
     if not result.error and acc.error:
         result.error_code = acc.error_code
+        result.error_kind = acc.error_kind
+        result.error_reason = acc.error_reason
     result.error = result.error or acc.error
     if result.status != "timeout":
         if result.error:
@@ -381,6 +431,8 @@ async def run_agent_headless(
             result.status = "oauth_required"
         elif acc.client_tool_calls:
             result.status = "client_tool_call"
+        elif acc.done and acc.pending_interrupt_ids:
+            result.status = "needs_user"
         elif acc.done:
             result.status = "completed"
         else:
@@ -416,7 +468,11 @@ async def run_agent_headless(
         # tracker and the user keeps working elsewhere, so the result arrives
         # asynchronously in the sidebar just like a scheduled run. "manual" (the
         # default, used where a caller drains the result itself) stays excluded.
-        if trigger in ("schedule", "run_now") and result.status == "completed":
+        # A caller that decides for itself (a watch run, quiet or not) passes
+        # ``mark_unread=False``.
+        # ``needs_user`` keeps the dot it always had (a paused run read as
+        # ``completed``): the conversation holds the card the user must answer.
+        if mark_unread and trigger in ("schedule", "run_now") and result.status in ("completed", "needs_user"):
             await set_session_unread(session_id, user_id, True)
     except Exception:
         logger.error(
@@ -426,3 +482,73 @@ async def run_agent_headless(
     # F6a checkpoint 4 — outcome audit (best-effort inside).
     await governance.on_run_end(result=result)
     return result
+
+
+#: A triage replays at most five read-only calls (10 s each) after a possibly cold microVM and
+#: the probe's MCP pre-flight; past this the worker stops waiting and escalates.
+WATCH_TRIAGE_MAX_DURATION_SECONDS = 120.0
+
+
+async def run_watch_triage(
+    *,
+    user_id: str,
+    session_id: str,
+    request: "WatchTriageRequest",
+    auth: BearerAuthStrategy,
+    rag_assistant_id: Optional[str] = None,
+    enabled_tools: Optional[List[str]] = None,
+    invocations_base_url: Optional[str] = None,
+    max_duration_seconds: float = WATCH_TRIAGE_MAX_DURATION_SECONDS,
+) -> "Tuple[TriageVerdict, int]":
+    """Ask the Runtime to triage a watcher's run (quiet-watcher triage §4.1): the verdict and its ms.
+
+    Sent as ``user_id`` with the same bearer and the same Runtime session as the full run that
+    follows (``session_id`` is that run's), with the run's tool selection fields, so the triage
+    replays through the tools the full run would carry, on the microVM it will run on. Writes no
+    audit row and spends no model call. Never raises except ``HeadlessAuthError`` (a run that
+    can't authenticate must not execute, here as for the full run): every other failure, and a
+    stream with no readable ``watch_triage_result``, is an escalation (``triage_failed``).
+    """
+    from apis.shared.scheduled_prompts.watch_triage import (
+        TRIAGE_FAILED,
+        WATCH_TRIAGE_EVENT,
+        escalate,
+        verdict_from_frame,
+    )
+
+    started = time.monotonic()
+    bearer = await auth.mint_bearer_for_user(user_id)
+    base_url = invocations_base_url or os.environ.get("INFERENCE_API_URL", "http://localhost:8001")
+    payload: Dict[str, Any] = {
+        "session_id": session_id,
+        "watch_triage": request.model_dump(by_alias=True),
+    }
+    if rag_assistant_id is not None:
+        payload["rag_assistant_id"] = rag_assistant_id
+    if enabled_tools is not None:
+        payload["enabled_tools"] = enabled_tools
+
+    frame: Optional[Dict[str, Any]] = None
+    try:
+        async with asyncio.timeout(max_duration_seconds), _build_http_client(max_duration_seconds) as client:
+            async with client.stream(
+                "POST",
+                build_invocations_url(base_url),
+                headers=apply_runtime_session_header(
+                    {"Content-Type": "application/json", "Authorization": f"Bearer {bearer}"},
+                    session_id,
+                    user_id,
+                ),
+                json=payload,
+            ) as response:
+                if response.status_code >= 400:
+                    logger.warning("Watch triage for %s: HTTP %s", request.schedule_id, response.status_code)
+                else:
+                    async for name, data in iter_sse_events(response.aiter_lines()):
+                        if name == WATCH_TRIAGE_EVENT:
+                            frame = data
+    except (httpx.HTTPError, TimeoutError) as exc:
+        logger.warning("Watch triage for %s did not finish: %s", request.schedule_id, type(exc).__name__)
+    ms = int((time.monotonic() - started) * 1000)
+    verdict = verdict_from_frame(frame) if frame is not None else escalate(TRIAGE_FAILED)
+    return verdict, ms

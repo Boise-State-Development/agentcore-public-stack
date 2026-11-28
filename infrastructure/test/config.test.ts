@@ -748,21 +748,21 @@ describe('RAG Ingestion Configuration', () => {
       delete process.env.CDK_SOURCE_PROVENANCE_ENABLED;
     });
 
-    test('defaults to disabled, and "" (unset GitHub variable) is disabled', () => {
+    test('defaults to enabled, and "" (unset GitHub variable) is enabled', () => {
       delete process.env.CDK_SOURCE_PROVENANCE_ENABLED;
-      expect(loadConfig(app).sourceProvenance.enabled).toBe(false);
+      expect(loadConfig(app).sourceProvenance.enabled).toBe(true);
       process.env.CDK_SOURCE_PROVENANCE_ENABLED = '';
-      expect(loadConfig(app).sourceProvenance.enabled).toBe(false);
+      expect(loadConfig(app).sourceProvenance.enabled).toBe(true);
     });
 
-    test('only "true" enables it', () => {
-      process.env.CDK_SOURCE_PROVENANCE_ENABLED = 'True';
-      expect(loadConfig(app).sourceProvenance.enabled).toBe(true);
-      // Anything else a human might set is still off, because a half-built
-      // feature must not switch on for another deployment by accident.
-      for (const value of ['yes', '1', 'on', 'enabled', 'false']) {
+    test('only "false" turns it off (a kill switch)', () => {
+      for (const value of ['false', ' FALSE ']) {
         process.env.CDK_SOURCE_PROVENANCE_ENABLED = value;
         expect(loadConfig(app).sourceProvenance.enabled).toBe(false);
+      }
+      for (const value of ['true', 'yes', '1', 'on']) {
+        process.env.CDK_SOURCE_PROVENANCE_ENABLED = value;
+        expect(loadConfig(app).sourceProvenance.enabled).toBe(true);
       }
     });
   });
@@ -986,7 +986,7 @@ describe('RAG Ingestion Configuration', () => {
   });
 
   // ============================================================
-  // Structured extraction — in development, so only "true" enables
+  // Structured extraction — default on with a kill switch
   // ============================================================
 
   describe('Document extract feature flag', () => {
@@ -995,19 +995,21 @@ describe('RAG Ingestion Configuration', () => {
       delete process.env.CDK_DOCUMENT_EXTRACT_MODEL_ID;
     });
 
-    test('defaults to disabled, and "" (unset GitHub variable) is disabled', () => {
+    test('defaults to enabled, and "" (unset GitHub variable) is enabled', () => {
       delete process.env.CDK_DOCUMENT_EXTRACT_ENABLED;
-      expect(loadConfig(app).documentExtract.enabled).toBe(false);
+      expect(loadConfig(app).documentExtract.enabled).toBe(true);
       process.env.CDK_DOCUMENT_EXTRACT_ENABLED = '';
-      expect(loadConfig(app).documentExtract.enabled).toBe(false);
+      expect(loadConfig(app).documentExtract.enabled).toBe(true);
     });
 
-    test('only "true" enables it', () => {
-      process.env.CDK_DOCUMENT_EXTRACT_ENABLED = 'True';
-      expect(loadConfig(app).documentExtract.enabled).toBe(true);
-      for (const value of ['yes', '1', 'on', 'enabled', 'false']) {
+    test('only "false" turns it off (a kill switch)', () => {
+      for (const value of ['false', ' FALSE ']) {
         process.env.CDK_DOCUMENT_EXTRACT_ENABLED = value;
         expect(loadConfig(app).documentExtract.enabled).toBe(false);
+      }
+      for (const value of ['true', 'yes', '1', 'on']) {
+        process.env.CDK_DOCUMENT_EXTRACT_ENABLED = value;
+        expect(loadConfig(app).documentExtract.enabled).toBe(true);
       }
     });
 
@@ -1091,6 +1093,46 @@ describe('RAG Ingestion Configuration', () => {
   });
 
   // ============================================================
+  // Native sign-in redirect allowlist (docs/specs/native-app-auth.md D7)
+  // ============================================================
+
+  describe('Native sign-in redirect allowlist', () => {
+    afterEach(() => {
+      delete process.env.CDK_NATIVE_AUTH_REDIRECT_URIS;
+    });
+
+    test('is empty by default, which keeps native sign-in off', () => {
+      delete process.env.CDK_NATIVE_AUTH_REDIRECT_URIS;
+      expect(loadConfig(app).appApi.nativeAuthRedirectUris).toEqual([]);
+    });
+
+    test('treats empty string (unset GitHub Actions variable) as empty', () => {
+      process.env.CDK_NATIVE_AUTH_REDIRECT_URIS = '';
+      expect(loadConfig(app).appApi.nativeAuthRedirectUris).toEqual([]);
+    });
+
+    test('splits and trims a comma-separated list', () => {
+      process.env.CDK_NATIVE_AUTH_REDIRECT_URIS =
+        ' edu.example.agentcore://auth/callback , http://127.0.0.1/callback ';
+      expect(loadConfig(app).appApi.nativeAuthRedirectUris).toEqual([
+        'edu.example.agentcore://auth/callback',
+        'http://127.0.0.1/callback',
+      ]);
+    });
+
+    test.each([
+      'edu.example.agentcore://*',
+      'edu.example.agentcore://auth/callback#x',
+      'auth/callback',
+      '/auth/callback',
+      'edu.example.agentcore:auth/callback',
+    ])('refuses %s at synth', (entry) => {
+      process.env.CDK_NATIVE_AUTH_REDIRECT_URIS = entry;
+      expect(() => loadConfig(app)).toThrow(/CDK_NATIVE_AUTH_REDIRECT_URIS/);
+    });
+  });
+
+  // ============================================================
   // Session prewarm feature flag — opt-in while in development
   // ============================================================
 
@@ -1117,6 +1159,54 @@ describe('RAG Ingestion Configuration', () => {
     test('anything but "true" leaves it off', () => {
       process.env.CDK_SESSION_PREWARM_ENABLED = 'yes';
       expect(loadConfig(app).sessionPrewarm.enabled).toBe(false);
+    });
+  });
+
+  describe('Session prewarm prepare feature flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_SESSION_PREWARM_PREPARE_ENABLED;
+    });
+
+    test('defaults to disabled when unset', () => {
+      delete process.env.CDK_SESSION_PREWARM_PREPARE_ENABLED;
+      expect(loadConfig(app).sessionPrewarm.prepareEnabled).toBe(false);
+    });
+
+    test('treats empty string (unset GitHub Actions variable) as disabled', () => {
+      process.env.CDK_SESSION_PREWARM_PREPARE_ENABLED = '';
+      expect(loadConfig(app).sessionPrewarm.prepareEnabled).toBe(false);
+    });
+
+    describe('holdout percent', () => {
+      afterEach(() => {
+        delete process.env.CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT;
+      });
+
+      test('defaults to 0 when unset or empty', () => {
+        delete process.env.CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT;
+        expect(loadConfig(app).sessionPrewarm.prepareHoldoutPercent).toBe(0);
+        process.env.CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT = '';
+        expect(loadConfig(app).sessionPrewarm.prepareHoldoutPercent).toBe(0);
+      });
+
+      test('a valid value passes through (trimmed), including 100', () => {
+        process.env.CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT = ' 25 ';
+        expect(loadConfig(app).sessionPrewarm.prepareHoldoutPercent).toBe(25);
+        process.env.CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT = '100';
+        expect(loadConfig(app).sessionPrewarm.prepareHoldoutPercent).toBe(100);
+      });
+
+      test.each(['101', '-5', '12.5', 'abc'])('"%s" fails synth', (value) => {
+        process.env.CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT = value;
+        expect(() => loadConfig(app)).toThrow(/CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT/);
+      });
+    });
+
+    test('"true" turns it on, anything else leaves it off', () => {
+      process.env.CDK_SESSION_PREWARM_PREPARE_ENABLED = ' TRUE ';
+      expect(loadConfig(app).sessionPrewarm.prepareEnabled).toBe(true);
+      process.env.CDK_SESSION_PREWARM_PREPARE_ENABLED = 'yes';
+      expect(loadConfig(app).sessionPrewarm.prepareEnabled).toBe(false);
     });
   });
 
@@ -1151,7 +1241,7 @@ describe('RAG Ingestion Configuration', () => {
   });
 
   // ============================================================
-  // Field-set authoring feature flag — opt-in while in development
+  // Field-set authoring feature flag — default on with a kill switch
   // ============================================================
 
   describe('Field-set authoring feature flag', () => {
@@ -1159,18 +1249,22 @@ describe('RAG Ingestion Configuration', () => {
       delete process.env.CDK_FIELD_SET_AUTHORING_ENABLED;
     });
 
-    test('defaults to disabled when unset or empty', () => {
+    test('defaults to enabled, and "" (unset GitHub variable) is enabled', () => {
       delete process.env.CDK_FIELD_SET_AUTHORING_ENABLED;
-      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(false);
+      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(true);
       process.env.CDK_FIELD_SET_AUTHORING_ENABLED = '';
-      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(false);
+      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(true);
     });
 
-    test('only "true" turns it on', () => {
-      process.env.CDK_FIELD_SET_AUTHORING_ENABLED = ' True ';
-      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(true);
-      process.env.CDK_FIELD_SET_AUTHORING_ENABLED = 'yes';
-      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(false);
+    test('only "false" turns it off (a kill switch)', () => {
+      for (const value of ['false', ' FALSE ']) {
+        process.env.CDK_FIELD_SET_AUTHORING_ENABLED = value;
+        expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(false);
+      }
+      for (const value of ['true', 'yes', '1', 'on']) {
+        process.env.CDK_FIELD_SET_AUTHORING_ENABLED = value;
+        expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(true);
+      }
     });
   });
 

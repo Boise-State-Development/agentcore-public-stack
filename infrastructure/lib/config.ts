@@ -82,6 +82,7 @@ export interface AppConfig {
   kbSync: KbSyncConfig;
   managedKb: ManagedKbConfig;
   scheduledRuns: ScheduledRunsConfig;
+  proactiveRuns: ProactiveRunsConfig;
   platformCosts: PlatformCostsConfig;
   memorySpaces: MemorySpacesConfig;
   projects: ProjectsConfig;
@@ -275,6 +276,17 @@ export interface AppApiConfig {
    * the model call (tens of seconds for a long completion).
    */
   apiConverseMaxInFlight: number;
+  /**
+   * Redirect URIs a native app may end its sign-in on
+   * (NATIVE_AUTH_REDIRECT_URIS, from CDK_NATIVE_AUTH_REDIRECT_URIS,
+   * comma-separated). Empty by default, and the empty list is the switch:
+   * `GET /auth/login?client=native` and `POST /auth/native/exchange` answer
+   * 404 until a deployment names its own app's URI, e.g.
+   * `edu.example.agentcore://auth/callback` (docs/specs/native-app-auth.md D7).
+   * The backend compares exact strings, so each entry must be what the app
+   * sends, character for character.
+   */
+  nativeAuthRedirectUris: string[];
 }
 
 /**
@@ -308,6 +320,17 @@ export interface InferenceApiConfig {
    * `g2`. Runbook: docs/specs/agentcore-runtime-v2.md §11.
    */
   runtimeGeneration?: string;
+  /**
+   * Runtime V2 build warmup hook (CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED),
+   * in development: off unless the variable is the literal `true`. On a V2
+   * Runtime it sets `HooksConfiguration.Build.Warmup` so AgentCore calls
+   * `POST /warmup` on the container twice while it prepares each Runtime
+   * version (`memory` before the snapshot, `disk` after it). Ignored on V1
+   * with a synth warning, because the service rejects hooks there. Nothing is
+   * written to the Runtime's environment. See
+   * docs/specs/agentcore-runtime-v2.md §5b.
+   */
+  runtimeWarmupHookEnabled?: boolean;
 }
 
 export interface RagIngestionConfig {
@@ -445,6 +468,58 @@ export interface ScheduledRunsConfig {
 }
 
 /**
+ * Quiet watcher (docs/specs/quiet-watcher.md). **Opt-in while in
+ * development**: off unless CDK_PROACTIVE_RUNS_ENABLED=true (or a
+ * `proactiveRuns.enabled: true` cdk.json context). Sets PROACTIVE_RUNS_ENABLED
+ * on app-api (a schedule's `mode` and `modelId`, and the
+ * `/schedules/{id}/runs` and `/schedules/{id}/state` routes) and on both
+ * scheduled-runs Lambdas (the worker's per-run `SCHEDRUN#` history rows and
+ * watch runs), and on the AgentCore Runtime only while on (the `report` tool
+ * of a headless watch run). A feature switch once finished.
+ */
+export interface ProactiveRunsConfig {
+  enabled: boolean;
+  /**
+   * The quiet watcher's triage stage (docs/specs/quiet-watcher-triage.md §8).
+   * **Opt-in while in development**: off unless CDK_WATCH_TRIAGE_ENABLED=true
+   * (or a `proactiveRuns.watchTriageEnabled: true` cdk.json context), and
+   * true only while `enabled` is (`watchTriageOn`). Sets WATCH_TRIAGE_ENABLED
+   * on the scheduled-runs worker, and on the AgentCore Runtime only while on.
+   * PR T.1: a full watch run leaves a probe; outcomes don't change. A feature
+   * switch once finished.
+   */
+  watchTriageEnabled: boolean;
+  /**
+   * The daily budget, in USD, a schedule under 60 minutes gets when its request
+   * names none (docs/specs/proactive-trust.md §4.3). **Configuration, not a
+   * flag:** a positive number as a string, from CDK_SCHEDULE_DEFAULT_MAX_COST_PER_DAY
+   * (or a `proactiveRuns.scheduleDefaultMaxCostPerDay` cdk.json context), default
+   * `'0.50'`. Written to app-api as SCHEDULE_DEFAULT_MAX_COST_PER_DAY, whatever
+   * the flag says; app-api reads it only while PROACTIVE_RUNS_ENABLED is on.
+   * Optional so a test config can leave it out; unset means the default.
+   */
+  scheduleDefaultMaxCostPerDay?: string;
+}
+
+/** The budget a schedule under 60 minutes gets by default (proactive-trust §12 Q1). */
+export const DEFAULT_SCHEDULE_MAX_COST_PER_DAY = '0.50';
+
+/**
+ * A default daily budget from the workflow variable or context: blank is the
+ * default, anything that isn't a positive number fails synth rather than
+ * shipping a budget app-api would silently replace.
+ */
+export function parseScheduleDefaultMaxCostPerDay(raw: unknown): string {
+  const text = typeof raw === 'string' ? raw.trim() : raw === undefined || raw === null ? '' : String(raw);
+  if (!text) return DEFAULT_SCHEDULE_MAX_COST_PER_DAY;
+  const value = Number(text);
+  if (!/^\d+(\.\d+)?$/.test(text) || !Number.isFinite(value) || value <= 0) {
+    throw new Error(`CDK_SCHEDULE_DEFAULT_MAX_COST_PER_DAY must be a positive number of dollars, got ${JSON.stringify(text)}`);
+  }
+  return text;
+}
+
+/**
  * Platform cost sync (AWS Cost Explorer -> admin cost dashboard).
  *
  * OPT-IN, deliberately against this repo's usual default-on-with-a-kill-switch
@@ -514,6 +589,26 @@ export interface UserGrantsConfig {
  */
 export interface SessionPrewarmConfig {
   enabled: boolean;
+  /**
+   * Prewarm prepare (docs/specs/turn-path-ttft.md). **Opt-in while in development**:
+   * off unless CDK_SESSION_PREWARM_PREPARE_ENABLED=true (or a
+   * `sessionPrewarm.prepareEnabled: true` cdk.json context), and it needs `enabled`
+   * (see `sessionPrewarmPrepareOn`). Sets SESSION_PREWARM_PREPARE_ENABLED on
+   * **app-api only**: a prewarm request may then carry the selection the next send
+   * would use, and the Runtime builds and caches that agent ahead of the send. The
+   * request field is the trigger and app-api the gate, so the Runtime gets no copy.
+   * A rollout switch once finished (retirement condition in CLAUDE.md).
+   */
+  prepareEnabled: boolean;
+  /**
+   * Experiment knob for the prepare A/B readout (not a feature flag, no SPA flag;
+   * removed with the rollout switch). Sets SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT
+   * on **app-api only**: that share of conversations (by a hash of the id) get a
+   * plain warm instead of a prepare. Whole number 0..100 from
+   * CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT; default 0 (every prepare runs);
+   * anything else fails synth.
+   */
+  prepareHoldoutPercent: number;
 }
 
 /**
@@ -1030,14 +1125,14 @@ export interface FolderSyncConfig {
  * a session with a readable document also gets `verify_sources`, which answers
  * two separate questions about a cited passage — is it in the document, and does
  * the asserted value actually appear in it — and collapses them into one of four
- * states. **Opt-in while in development**: off unless
- * CDK_SOURCE_PROVENANCE_ENABLED=true (or a `sourceProvenance.enabled: true`
- * cdk.json context). A feature switch, and therefore permanent: it adds a tool
+ * states. **Default ON with a kill switch** (promoted after running in
+ * production from 1.36.0, #1798): on unless CDK_SOURCE_PROVENANCE_ENABLED=false
+ * (or a `sourceProvenance.enabled: false` cdk.json context). A feature switch, and therefore permanent: it adds a tool
  * to toolConfig and changes what the product asserts about a user's document.
  * Sets SOURCE_PROVENANCE_ENABLED on the AgentCore Runtime (which builds the
  * tool, verifies and emits the event) and on app-api (which replays the stored
  * verdicts on GET /messages). Written to the Runtime's environment **only while
- * on**, so the default spends none of the V2 payload budget. No resources: the
+ * off**, so the default spends none of the V2 payload budget. No resources: the
  * verdicts are `SRCV#` rows on the existing sessions-metadata table and its
  * SessionLookupIndex GSI.
  */
@@ -1227,17 +1322,20 @@ export interface ProjectFileReadinessConfig {
  * Typed structured extraction (docs/specs/structured-extraction.md). On, a turn
  * whose active skills declare a field set also gets `document_extract`: a named,
  * typed field set is run over one document and comes back as rows, each value
- * carrying a source-provenance state rather than a bare answer. **Opt-in while
- * in development**: off unless CDK_DOCUMENT_EXTRACT_ENABLED=true (or a
- * `documentExtract.enabled: true` cdk.json context). A feature switch, and
+ * carrying a source-provenance state rather than a bare answer. **Default ON
+ * with a kill switch** (promoted after running in production from 1.36.0,
+ * #1798): on unless CDK_DOCUMENT_EXTRACT_ENABLED=false (or a
+ * `documentExtract.enabled: false` cdk.json context). Still inert for a turn
+ * whose skills declare no field set. A feature switch, and
  * therefore permanent: each run spends a model call whose input scales with the
  * document, and it has the product assert typed values about a user's document.
  *
  * Sets DOCUMENT_EXTRACT_ENABLED on the AgentCore Runtime (which mounts the tool,
  * extracts, verifies and emits `document_extraction`) and on app-api (which
- * replays the stored `EXTR#` rows on GET /messages). Written to the Runtime's
- * environment **only while on**, so the default spends none of the V2 payload
- * budget. No resources: the rows sit on the existing sessions-metadata table and
+ * replays the stored `EXTR#` rows on GET /messages). The Runtime gets
+ * `DOCUMENT_EXTRACT_ENABLED=false` only while off; while on (the default) it
+ * gets `DOCUMENT_EXTRACT_MODEL_ID` instead (about 70 bytes of the V2 payload
+ * budget), since the backend has no default model id by design. No resources: the rows sit on the existing sessions-metadata table and
  * its SessionLookupIndex GSI, and the artifact and workbook use existing paths.
  *
  * `modelId` is the Bedrock-native Converse model the constrained call runs on —
@@ -1268,8 +1366,9 @@ export interface DocumentExtractConfig {
  * Field-set authoring (docs/specs/field-set-authoring.md §7). On, app-api serves
  * `/skills/mine/{skill_id}/field-sets`: list, read, write and validate one
  * field set on a skill the caller owns, with the backend parsing and writing
- * the file in both directions. **Opt-in while in development**: off unless
- * CDK_FIELD_SET_AUTHORING_ENABLED=true (or a `fieldSetAuthoring.enabled: true`
+ * the file in both directions. **Default ON with a kill switch** (promoted after
+ * running in production from 1.36.0, #1798): on unless
+ * CDK_FIELD_SET_AUTHORING_ENABLED=false (or a `fieldSetAuthoring.enabled: false`
  * cdk.json context). A feature switch, and therefore permanent.
  *
  * Sets FIELD_SET_AUTHORING_ENABLED on **app-api only**: the Runtime resolves a
@@ -1494,6 +1593,14 @@ export const CONVERSATION_RETENTION_DAYS_DEFAULT = 365;
  * before V2 reports, so the default changes nothing on an existing stack.
  */
 export const AGENTCORE_RUNTIME_PLATFORM_VERSION_DEFAULT = 'V1';
+
+/**
+ * The Runtime V2 build warmup hook's route on the inference-api container.
+ * Must equal `WARMUP_HOOK_PATH` in
+ * `backend/src/apis/inference_api/warmup_hook.py`; a CDK test reads both. No
+ * port is configured, so AgentCore calls the Runtime's serving port.
+ */
+export const AGENTCORE_RUNTIME_WARMUP_HOOK_PATH = '/warmup';
 
 /**
  * Platform versions the AgentCore Runtime accepts. The CloudFormation schema
@@ -1922,6 +2029,10 @@ export function loadConfig(scope: cdk.App): AppConfig {
           'context appApi.apiConverseMaxInFlight', scope.node.tryGetContext('appApi')?.apiConverseMaxInFlight))
         ?? API_CONVERSE_MAX_IN_FLIGHT_DEFAULT,
       additionalCorsOrigins: process.env.CDK_APP_API_CORS_ORIGINS || scope.node.tryGetContext('appApi')?.additionalCorsOrigins,
+      nativeAuthRedirectUris: parseNativeAuthRedirectUris(
+        parseListEnv(process.env.CDK_NATIVE_AUTH_REDIRECT_URIS)
+        ?? scope.node.tryGetContext('appApi')?.nativeAuthRedirectUris,
+      ),
     },
     inferenceApi: {
       additionalCorsOrigins: process.env.CDK_INFERENCE_API_CORS_ORIGINS || scope.node.tryGetContext('inferenceApi')?.additionalCorsOrigins,
@@ -1932,6 +2043,14 @@ export function loadConfig(scope: cdk.App): AppConfig {
         || scope.node.tryGetContext('inferenceApi.runtimePlatformVersion')
         || scope.node.tryGetContext('inferenceApi')?.runtimePlatformVersion
         || AGENTCORE_RUNTIME_PLATFORM_VERSION_DEFAULT,
+      // Opt-in while in development (CLAUDE.md "Feature flags"): only the
+      // literal "true" turns it on; an unset workflow variable arrives as ""
+      // and is off. The construct applies it on V2 only.
+      runtimeWarmupHookEnabled: process.env.CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED
+        ? process.env.CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED.trim().toLowerCase() === 'true'
+        : scope.node.tryGetContext('inferenceApi.runtimeWarmupHookEnabled')
+          ?? scope.node.tryGetContext('inferenceApi')?.runtimeWarmupHookEnabled
+          ?? false,
       // Same chain. Unset (or '', an unset GitHub variable) keeps the
       // original Runtime name, so the template is unchanged.
       runtimeGeneration:
@@ -2076,6 +2195,24 @@ export function loadConfig(scope: cdk.App): AppConfig {
         ? process.env.CDK_SCHEDULED_RUNS_ENABLED !== 'false'
         : scope.node.tryGetContext('scheduledRuns')?.enabled ?? true,
     },
+    proactiveRuns: {
+      // Opt-in while in development: the workflow forwards an EMPTY STRING
+      // when the variable is unset, which falls through to the context and
+      // then to off. Only "true" (any case) turns it on.
+      enabled: process.env.CDK_PROACTIVE_RUNS_ENABLED
+        ? process.env.CDK_PROACTIVE_RUNS_ENABLED.trim().toLowerCase() === 'true'
+        : scope.node.tryGetContext('proactiveRuns')?.enabled ?? false,
+      // Same opt-in ternary. Read through `watchTriageOn`, which also needs
+      // `enabled`, never on its own.
+      watchTriageEnabled: process.env.CDK_WATCH_TRIAGE_ENABLED
+        ? process.env.CDK_WATCH_TRIAGE_ENABLED.trim().toLowerCase() === 'true'
+        : scope.node.tryGetContext('proactiveRuns')?.watchTriageEnabled ?? false,
+      // Configuration: the workflow forwards '' when unset, which means the default.
+      scheduleDefaultMaxCostPerDay: parseScheduleDefaultMaxCostPerDay(
+        process.env.CDK_SCHEDULE_DEFAULT_MAX_COST_PER_DAY ||
+          scope.node.tryGetContext('proactiveRuns')?.scheduleDefaultMaxCostPerDay,
+      ),
+    },
     platformCosts: {
       // Default OFF, opt-in — see PlatformCostsConfig for why this one does
       // not follow the default-on pattern above. Only the literal "true"
@@ -2128,6 +2265,19 @@ export function loadConfig(scope: cdk.App): AppConfig {
       enabled: process.env.CDK_SESSION_PREWARM_ENABLED
         ? process.env.CDK_SESSION_PREWARM_ENABLED.trim().toLowerCase() === 'true'
         : scope.node.tryGetContext('sessionPrewarm')?.enabled ?? false,
+      // Opt-in while in development, same parsing as above; true only while
+      // `enabled` is (see sessionPrewarmPrepareOn).
+      prepareEnabled: process.env.CDK_SESSION_PREWARM_PREPARE_ENABLED
+        ? process.env.CDK_SESSION_PREWARM_PREPARE_ENABLED.trim().toLowerCase() === 'true'
+        : scope.node.tryGetContext('sessionPrewarm')?.prepareEnabled ?? false,
+      // requireWholeNumber so a typo fails synth rather than running another
+      // holdout than the operator meant; '' (unset GitHub variable) is the default.
+      prepareHoldoutPercent:
+        parseIntEnv(requireWholeNumber(
+          'CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT', process.env.CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT))
+        ?? parseIntEnv(requireWholeNumber(
+          'context sessionPrewarm.prepareHoldoutPercent', scope.node.tryGetContext('sessionPrewarm')?.prepareHoldoutPercent))
+        ?? 0,
     },
     handoffs: {
       // Opt-in while in development, same parsing as sessionPrewarm above.
@@ -2310,11 +2460,11 @@ export function loadConfig(scope: cdk.App): AppConfig {
         : scope.node.tryGetContext('folderSync')?.enabled ?? true,
     },
     sourceProvenance: {
-      // In development: only "true" enables, and an unset GitHub variable
-      // arrives as "" rather than undefined.
+      // Default ON with a kill switch: only "false" turns it off, and an unset
+      // GitHub variable arrives as "" (on).
       enabled: process.env.CDK_SOURCE_PROVENANCE_ENABLED
-        ? process.env.CDK_SOURCE_PROVENANCE_ENABLED.trim().toLowerCase() === 'true'
-        : scope.node.tryGetContext('sourceProvenance')?.enabled ?? false,
+        ? process.env.CDK_SOURCE_PROVENANCE_ENABLED.trim().toLowerCase() !== 'false'
+        : scope.node.tryGetContext('sourceProvenance')?.enabled ?? true,
     },
     attachmentPlan: {
       // In development: only "true" enables, and an unset GitHub variable
@@ -2387,11 +2537,11 @@ export function loadConfig(scope: cdk.App): AppConfig {
         : scope.node.tryGetContext('projectFileReadiness')?.enabled ?? false,
     },
     documentExtract: {
-      // In development: only "true" enables, and an unset GitHub variable
-      // arrives as "" rather than undefined.
+      // Default ON with a kill switch: only "false" turns it off, and an unset
+      // GitHub variable arrives as "" (on).
       enabled: process.env.CDK_DOCUMENT_EXTRACT_ENABLED
-        ? process.env.CDK_DOCUMENT_EXTRACT_ENABLED.trim().toLowerCase() === 'true'
-        : scope.node.tryGetContext('documentExtract')?.enabled ?? false,
+        ? process.env.CDK_DOCUMENT_EXTRACT_ENABLED.trim().toLowerCase() !== 'false'
+        : scope.node.tryGetContext('documentExtract')?.enabled ?? true,
       // Haiku 4.5 carries structured outputs on bedrock-runtime, and the
       // Regional (`us.*`) profile is what dev runs. Production overrides this
       // with the Global id through the same variable. Pinned by a config test
@@ -2413,11 +2563,11 @@ export function loadConfig(scope: cdk.App): AppConfig {
       })(),
     },
     fieldSetAuthoring: {
-      // In development: only "true" enables, and an unset GitHub variable
-      // arrives as "" rather than undefined.
+      // Default ON with a kill switch: only "false" turns it off, and an unset
+      // GitHub variable arrives as "" (on).
       enabled: process.env.CDK_FIELD_SET_AUTHORING_ENABLED
-        ? process.env.CDK_FIELD_SET_AUTHORING_ENABLED.trim().toLowerCase() === 'true'
-        : scope.node.tryGetContext('fieldSetAuthoring')?.enabled ?? false,
+        ? process.env.CDK_FIELD_SET_AUTHORING_ENABLED.trim().toLowerCase() !== 'false'
+        : scope.node.tryGetContext('fieldSetAuthoring')?.enabled ?? true,
     },
     skillBundleImport: {
       // In development: only "true" enables, and an unset GitHub variable
@@ -2836,6 +2986,35 @@ export function loadConfig(scope: cdk.App): AppConfig {
  * @param value The environment variable value to parse
  * @returns Trimmed, non-empty entries, or undefined if unset/empty
  */
+/**
+ * Validate the native sign-in redirect allowlist (CDK_NATIVE_AUTH_REDIRECT_URIS).
+ *
+ * Each entry is an absolute URI the backend matches exactly, so synth refuses
+ * anything that could not be one: no wildcard (there is no pattern matching,
+ * and a `*` would read as if there were), no fragment, no whitespace, and a
+ * `scheme://` prefix. A comma inside an entry is impossible by construction.
+ * Accepts the parsed env list or a `cdk.context.json` array; absent means [].
+ */
+export function parseNativeAuthRedirectUris(value: string[] | undefined): string[] {
+  if (value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new Error('appApi.nativeAuthRedirectUris must be an array of URIs');
+  }
+  const entries = value.map((entry) => String(entry).trim()).filter(Boolean);
+  for (const entry of entries) {
+    if (!/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s#*]+$/.test(entry)) {
+      throw new Error(
+        `CDK_NATIVE_AUTH_REDIRECT_URIS entry "${entry}" is not a redirect URI the native sign-in can match: `
+        + 'use an absolute scheme://… URI with no wildcard, fragment or whitespace, '
+        + 'e.g. edu.example.agentcore://auth/callback.',
+      );
+    }
+  }
+  return entries;
+}
+
 export function parseListEnv(value: string | undefined): string[] | undefined {
   if (value === undefined || value.trim() === '') {
     return undefined;
@@ -3116,6 +3295,13 @@ function validateConfig(config: AppConfig): void {
     throw new Error(
       'CDK_FOLDER_ATTACHMENTS_ENABLED=true requires CDK_LARGE_DOCUMENT_ATTACHMENTS_ENABLED (on by default): '
       + 'a folder\'s files are delivered by reference and read from the sidecars the large-document pipeline prepares.',
+    );
+  }
+
+  const holdout = config.sessionPrewarm.prepareHoldoutPercent;
+  if (!Number.isInteger(holdout) || holdout < 0 || holdout > 100) {
+    throw new Error(
+      `CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT must be a whole number from 0 to 100. Got: ${holdout}`,
     );
   }
 
@@ -3430,6 +3616,14 @@ export function applyStandardTags(stack: cdk.Stack, config: AppConfig): void {
  * @param additionalOrigins  Optional comma-separated extra origins to append
  */
 /**
+ * Whether prewarm prepare is on for this deployment: its own switch and session
+ * prewarm, which it rides. Written to app-api only; the Runtime has no copy.
+ */
+export function sessionPrewarmPrepareOn(config: Pick<AppConfig, 'sessionPrewarm'>): boolean {
+  return config.sessionPrewarm.enabled && config.sessionPrewarm.prepareEnabled;
+}
+
+/**
  * Whether prompt steps are on for this deployment: their own switch and every flag
  * they need (saved workflows, workflow runs, handoffs). The one answer both
  * services' environments are written from, so app-api and the Runtime never
@@ -3442,6 +3636,15 @@ export function promptStepsOn(config: Pick<AppConfig, 'handoffs' | 'workflowRuns
     config.workflows.enabled &&
     config.workflows.promptStepsEnabled
   );
+}
+
+/**
+ * Whether the quiet watcher's triage stage is on: its own switch and the
+ * watcher's (docs/specs/quiet-watcher-triage.md §8). The one answer the worker's
+ * and the Runtime's environments are written from.
+ */
+export function watchTriageOn(config: Pick<AppConfig, 'proactiveRuns'>): boolean {
+  return config.proactiveRuns.enabled && config.proactiveRuns.watchTriageEnabled;
 }
 
 /**

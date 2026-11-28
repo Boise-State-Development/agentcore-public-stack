@@ -11,11 +11,10 @@ import { SessionPrewarmService } from '../session/session-prewarm.service';
 import { ConversationBindingService } from '../session/conversation-binding.service';
 import { IncognitoChatService } from '../incognito';
 import { TurnTimingService } from './turn-timing.service';
+import { TurnSelectionService } from './turn-selection.service';
 import { UserService } from '../../../auth/user.service';
 import { ModelService } from '../model/model.service';
 import { PromptCacheGuardService } from '../prompt-cache/prompt-cache-guard.service';
-import { ToolService } from '../../../services/tool/tool.service';
-import { SkillService } from '../../../services/skill/skill.service';
 import { FileUploadService } from '../../../services/file-upload';
 import { FileAttachmentData, FolderAttachmentData } from '../models/message.model';
 import { OAuthConsentService } from '../../../services/oauth-consent/oauth-consent.service';
@@ -32,6 +31,10 @@ import {
   BrowserLoginResponse,
   BrowserLoginService,
 } from '../../../services/browser-login/browser-login.service';
+import {
+  McpElicitationResponse,
+  McpElicitationService,
+} from '../../../services/mcp-elicitation/mcp-elicitation.service';
 import { ErrorService } from '../../../services/error/error.service';
 import { SystemPromptsService } from '../../../services/system-prompts/system-prompts.service';
 import { isPreviewSession } from '../../../shared/constants/session.constants';
@@ -41,15 +44,6 @@ import { RelayedPromptKind } from '../handoff/handoff.models';
 import { ComposerCard, DeliveryAttach, DeliveryStateService } from '../handoff/delivery-state.service';
 import { fileLineFor, joinDeliveryBlocks, renderDeliveryBlock, renderDeliveryParts } from '../handoff/handoff-prompt';
 import { FEATURES } from '../../../services/features';
-
-/**
- * How long a send will wait for the tool/skill lists before giving up and
- * assembling the request from whatever has loaded. Long enough to cover a
- * normal `/tools/` + `/skills/` round trip on a cold page, short enough that a
- * hung request is a slightly stale prefix rather than a composer that appears
- * to have swallowed the message.
- */
-const SELECTION_SOURCE_TIMEOUT_MS = 4000;
 
 export interface ContentFile {
   fileName: string;
@@ -73,13 +67,13 @@ export class ChatRequestService implements OnDestroy {
   private userService = inject(UserService);
   private modelService = inject(ModelService);
   private promptCacheGuard = inject(PromptCacheGuardService);
-  private toolService = inject(ToolService);
-  private skillService = inject(SkillService);
+  private turnSelection = inject(TurnSelectionService);
   private fileUploadService = inject(FileUploadService);
   private oauthConsentService = inject(OAuthConsentService);
   private toolApprovalService = inject(ToolApprovalService);
   private userQuestionService = inject(UserQuestionService);
   private browserLoginService = inject(BrowserLoginService);
+  private mcpElicitationService = inject(McpElicitationService);
   private steering = inject(SteeringService);
   private errorService = inject(ErrorService);
   private failedSends = inject(FailedSendService);
@@ -107,6 +101,9 @@ export class ChatRequestService implements OnDestroy {
     this.browserLoginService.setResumeHandler(async (interruptId, response, context) => {
       await this.resumeFromBrowserLogin(interruptId, response, context?.sessionId);
     });
+    this.mcpElicitationService.setResumeHandler(async (interruptId, response, context) => {
+      await this.resumeFromMcpElicitation(interruptId, response, context?.sessionId);
+    });
   }
 
   /**
@@ -122,9 +119,13 @@ export class ChatRequestService implements OnDestroy {
     const isFirst =
       (mintedHere || this.sessionService.isNewSession(sessionId)) &&
       this.messageMapService.getMessagesForSession(sessionId)().length === 0;
+    const preparedAgeMs = this.sessionPrewarm.preparedAgeMs(sessionId);
+    const prepareArm = this.sessionPrewarm.prepareArm(sessionId);
     this.turnTiming.start(sessionId, {
       turnKind: isFirst ? 'first' : 'followup',
       warmAgeMs: this.sessionPrewarm.warmAgeMs(sessionId),
+      ...(preparedAgeMs !== null ? { preparedAgeMs } : {}),
+      ...(prepareArm !== null ? { prepareArm } : {}),
     });
   }
 
@@ -133,6 +134,7 @@ export class ChatRequestService implements OnDestroy {
     this.toolApprovalService.setResumeHandler(null);
     this.userQuestionService.setResumeHandler(null);
     this.browserLoginService.setResumeHandler(null);
+    this.mcpElicitationService.setResumeHandler(null);
   }
 
   async submitChatRequest(
@@ -434,6 +436,8 @@ export class ChatRequestService implements OnDestroy {
     fileUploadIds?: string[];
     invokedSkillIds?: string[];
     folders?: FolderAttachmentData[];
+    /** A pinned workflow step's Agent version (workflow-designer §23.3); absent while unpinned. */
+    agentVersion?: number;
   }): Promise<void> {
     const { targetSessionId, agentId, message, handoffId, contextText, fileUploadIds, invokedSkillIds, folders } =
       options;
@@ -460,12 +464,13 @@ export class ChatRequestService implements OnDestroy {
         invokedSkillIds,
         (folders ?? []).flatMap((folder) => (folder.folderAttachId ? [folder.folderAttachId] : [])),
       );
-      const sharing =
-        options.sharedFileIds?.length || options.filesUnticked
-          ? { fileIds: options.sharedFileIds ?? [], filesUnticked: options.filesUnticked ?? 0 }
-          : {};
-      requestObject['handoff_context'] =
-        contextText === undefined ? { handoffId, ...sharing } : { handoffId, text: contextText, ...sharing };
+      requestObject['handoff_context'] = handoffContextOf({
+        handoffId,
+        contextText,
+        sharedFileIds: options.sharedFileIds,
+        filesUnticked: options.filesUnticked,
+        agentVersion: options.agentVersion,
+      });
       this.turnTiming.describe(targetSessionId, {
         modelId: this.modelService.getSelectedModel()?.modelId ?? null,
         hasAgent: true,
@@ -620,27 +625,8 @@ export class ChatRequestService implements OnDestroy {
    * It runs AFTER the optimistic UI work (the user's bubble, the streaming
    * state, the route change) so nothing the user sees is delayed by it.
    */
-  private async awaitSelectionSources(): Promise<void> {
-    const settled = Promise.all([
-      this.toolService.ensureLoaded(),
-      this.skillService.ensureLoaded(),
-    ]);
-
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const bound = new Promise<void>(resolve => {
-      timer = setTimeout(resolve, SELECTION_SOURCE_TIMEOUT_MS);
-    });
-
-    try {
-      await Promise.race([settled.then(() => undefined), bound]);
-    } catch {
-      // `ensureLoaded` is documented not to reject; a send must not fail here
-      // even if that ever changes.
-    } finally {
-      if (timer !== undefined) {
-        clearTimeout(timer);
-      }
-    }
+  private awaitSelectionSources(): Promise<void> {
+    return this.turnSelection.awaitSources();
   }
 
   private buildChatRequestObject(
@@ -652,110 +638,40 @@ export class ChatRequestService implements OnDestroy {
     invokedSkillIds?: string[],
     folderAttachmentIds?: string[],
   ) {
-    const selectedModel = this.modelService.getSelectedModel();
-
-    if (!selectedModel) {
-      throw new Error('No model selected. Please select a model before sending a message.');
-    }
-
-    // If using the system default model, send null for model_id to let backend use its default
-    const isDefaultModel = this.modelService.isUsingDefaultModel();
-
-    // What this message writes the prompt cache with, so a later model or
-    // effort pick is weighed against the cache rather than the picker.
-    this.promptCacheGuard.recordSend(session_id, selectedModel.modelId, this.modelService.selectedEffort());
-
-    const requestObject: Record<string, unknown> = {
-      message,
-      session_id,
-      model_id: isDefaultModel ? null : selectedModel.modelId,
-      enabled_tools: this.toolService.getEnabledToolIds(),
-      provider: isDefaultModel ? null : selectedModel.provider,
-    };
-
-    // Incognito chat (#1738). The backend honours it only on the turn that
-    // creates the session; sending it on later turns (e.g. a retry) is harmless.
-    if (this.incognitoChat.isIncognito(session_id)) {
-      requestObject['incognito'] = true;
-    }
-
-    // Skills v2 D6: skills are opt-in, so send the selection only when there is
-    // one. Omitting the key is the "no skills" signal the backend already
-    // defaults to, which keeps a plain turn's payload identical to before and
-    // avoids paying for the skill resolution server-side. Agent-bound
-    // conversations send the locked set, but the backend re-resolves an Agent's
-    // bindings per invoker and replaces this outright — the client is never the
-    // authority here.
-    const enabledSkillIds = this.skillService.getEnabledSkillIds();
-    if (enabledSkillIds.length > 0) {
-      requestObject['enabled_skills'] = enabledSkillIds;
-    }
-
-    // Skills the user invoked with a `/` command in the composer. A strict subset of
-    // `enabled_skills` — the menu only offers skills that are already on — so this
-    // changes nothing about what the turn discloses and nothing about the cacheable
-    // prefix. The backend intersects it against the turn's effective set anyway (an
-    // Agent's bindings can still replace that set) and appends a one-line directive to
-    // the user message telling the model to activate the named skill.
-    if (invokedSkillIds && invokedSkillIds.length > 0) {
-      requestObject['invoked_skills'] = invokedSkillIds;
-    }
-
-    // Per-model inference param overrides, set either in the Settings →
-    // Advanced panel or from the model picker's Effort submenu (which writes
-    // the `effort` / `reasoning_effort` param through the same store).
-    // Backend layers these on top of admin defaults and clamps to the model's
-    // bounds; locked params drop the override silently.
-    if (!isDefaultModel) {
-      const overrides = this.modelService.getInferenceParamOverrides();
-      if (Object.keys(overrides).length > 0) {
-        requestObject['inference_params'] = overrides;
-      }
-    }
-
+    // The selection fields come from the one builder session prewarm's prepare
+    // shares (`TurnSelectionService`), so the two cannot drift. Attachments sit
+    // between the model keys and the Agent keys, as they always have.
+    const attachmentFields: Record<string, unknown> = {};
     // Add file upload IDs if present
     if (fileUploadIds && fileUploadIds.length > 0) {
-      requestObject['file_upload_ids'] = fileUploadIds;
+      attachmentFields['file_upload_ids'] = fileUploadIds;
     }
-
     // Attached Drive folders (drive-folder spec §4.4). Each is ONE attachment
     // against the per-message cap; its files are never on `file_upload_ids`.
     // Omitted when empty so a plain turn's payload is unchanged.
     if (folderAttachmentIds && folderAttachmentIds.length > 0) {
-      requestObject['folder_attachment_ids'] = folderAttachmentIds;
+      attachmentFields['folder_attachment_ids'] = folderAttachmentIds;
     }
 
-    // Add assistant ID if present
-    // NOTE: Field name is 'rag_assistant_id' to avoid collision with AWS Bedrock
-    // AgentCore Runtime's internal 'assistant_id' field handling (causes 424 error)
-    //
-    // Marketplace D11: an `@`-mention wins for this one turn and rides the SAME field,
-    // with `agent_mention` telling the backend not to treat it as a binding — it skips
-    // the "one assistant per session" validation and does not write session preferences.
-    // Sending it as a *different* field would have meant teaching every downstream step
-    // (RAG, binding resolution, memory injection, the resume snapshot) about a second
-    // way to name the agent running the turn; the flag keeps one.
-    //
-    // A mention beats the bound assistant deliberately: the user just named who they
-    // want, in the composer, for this message.
-    if (mentionAgentId) {
-      requestObject['rag_assistant_id'] = mentionAgentId;
-      requestObject['agent_mention'] = true;
-    } else if (assistantId) {
-      requestObject['rag_assistant_id'] = assistantId;
-    } else {
-      // Forward the active conversation mode for non-assistant turns. The
-      // assistant path is intentionally excluded server-side too — assistants
-      // are KB-grounded and a "mode" prompt could contradict the assistant's
-      // own instructions. Sending the id every turn lets the inference path
-      // resolve the prompt without round-tripping session metadata, which
-      // matters on the first turn of a brand-new session (no metadata row
-      // exists yet).
-      const activePromptId = this.systemPromptsService.activePromptId();
-      if (activePromptId) {
-        requestObject['selected_prompt_id'] = activePromptId;
-      }
+    const selection = this.turnSelection.build(session_id, {
+      assistantId,
+      mentionAgentId,
+      invokedSkillIds,
+      attachmentFields,
+    });
+
+    // What this message writes the prompt cache with, so a later model or
+    // effort pick is weighed against the cache rather than the picker.
+    const selectedModel = this.modelService.getSelectedModel();
+    if (selectedModel) {
+      this.promptCacheGuard.recordSend(session_id, selectedModel.modelId, this.modelService.selectedEffort());
     }
+
+    const requestObject: Record<string, unknown> = {
+      message,
+      session_id,
+      ...selection,
+    };
 
     return requestObject;
   }
@@ -856,6 +772,30 @@ export class ChatRequestService implements OnDestroy {
       title: 'Sign-in expired',
       message:
         'The browser session ended before the sign-in finished. Please send your message again to start a new one.',
+    });
+  }
+
+  /**
+   * Resume a turn paused on an MCP server's form (`docs/specs/mcp-elicitation.md`).
+   *
+   * The response is `{action: "accept", content}`, `{action: "decline"}` or
+   * `{action: "cancel"}`, never null, which the route refuses before the
+   * lease. The backend replays the tool call from its first round with the
+   * answer, so an answer given long after the server asked still lands; only
+   * an expired paused turn (the snapshot's own TTL) sends the user back to
+   * the composer.
+   */
+  private resumeFromMcpElicitation(
+    interruptId: string,
+    response: McpElicitationResponse,
+    sessionId?: string,
+  ): Promise<ResumeOutcome> {
+    if (!sessionId) {
+      return Promise.resolve('failed');
+    }
+    return this.resumePausedTurn(sessionId, 'mcp_elicitation', [{ interruptId, response }], {
+      title: 'Request expired',
+      message: 'The agent paused too long ago to resume this turn automatically. Please send your message again.',
     });
   }
 
@@ -1066,4 +1006,25 @@ function renderComposerCard(card: ComposerCard, sessionId: string): string {
     card.artifacts,
     (card.files ?? []).map((f) => fileLineFor(f, sessionId, card.deliveryId)),
   );
+}
+
+/**
+ * A handoff send's `handoff_context`: the handoff, the card as sent (absent when removed), the
+ * files shared by reference, and a pinned workflow step's Agent version (workflow-designer §23.3),
+ * which only its first turn carries. Every field but `handoffId` is left out when it has nothing.
+ */
+export function handoffContextOf(options: {
+  handoffId: string;
+  contextText?: string;
+  sharedFileIds?: string[];
+  filesUnticked?: number;
+  agentVersion?: number;
+}): Record<string, unknown> {
+  const sharing =
+    options.sharedFileIds?.length || options.filesUnticked
+      ? { fileIds: options.sharedFileIds ?? [], filesUnticked: options.filesUnticked ?? 0 }
+      : {};
+  const pinned = options.agentVersion !== undefined ? { agentVersion: options.agentVersion } : {};
+  const text = options.contextText === undefined ? {} : { text: options.contextText };
+  return { handoffId: options.handoffId, ...text, ...sharing, ...pinned };
 }

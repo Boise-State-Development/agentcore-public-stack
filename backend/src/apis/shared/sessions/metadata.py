@@ -23,6 +23,7 @@ session's rows by prefix):
 respectively. Only ``C#`` / ``D#`` / ``F#`` rows carry a ``ttl``.
 """
 
+import asyncio
 import logging
 import json
 import math
@@ -2199,6 +2200,46 @@ async def session_owned_by_other_user(session_id: str, user_id: str) -> bool:
         return False
 
 
+def _owned_session_row(items: List[Dict[str, Any]], session_id: str, user_id: str) -> Optional[dict]:
+    """The caller's META row among a SessionLookupIndex query's items, or None."""
+    if not items:
+        return None
+
+    # Scan ALL matching rows for this user's, rather than trusting items[0].
+    #
+    # A session id is supposed to have exactly one META row, but a
+    # cross-user fork could create a second one (see
+    # `session_owned_by_other_user`, and prod session 5f34d2b0 where it
+    # actually happened). Both rows share GSI_PK/GSI_SK, so DynamoDB
+    # returns them in an unspecified order — reading items[0] meant the
+    # rightful owner's own session could resolve to the other row, fail
+    # the ownership check, and look "not found" to every marker helper
+    # that routes through here. Matching by userId makes the lookup
+    # deterministic even where a fork already exists in the table.
+    for item in items:
+        if item.get('userId') == user_id:
+            return _convert_decimal_to_float(item)
+
+    logger.warning(f"Session {session_id} belongs to different user")
+    return None
+
+
+def _get_session_by_gsi_sync(session_id: str, user_id: str, table) -> Optional[dict]:
+    """``_get_session_by_gsi`` for a caller off the event loop (``soft_delete.soft_delete_session_row``).
+
+    Blocking (one Query). Same lookup and the same row choice; errors raise
+    rather than read as "not found", so a delete never mistakes an outage for
+    a missing row.
+    """
+    from boto3.dynamodb.conditions import Key
+
+    response = table.query(
+        IndexName='SessionLookupIndex',
+        KeyConditionExpression=Key('GSI_PK').eq(f'SESSION#{session_id}') & Key('GSI_SK').eq('META')
+    )
+    return _owned_session_row(response.get('Items', []), session_id, user_id)
+
+
 async def _get_session_by_gsi(session_id: str, user_id: str, table) -> Optional[dict]:
     """
     Get session record using GSI (SessionLookupIndex)
@@ -2221,27 +2262,7 @@ async def _get_session_by_gsi(session_id: str, user_id: str, table) -> Optional[
             KeyConditionExpression=Key('GSI_PK').eq(f'SESSION#{session_id}') & Key('GSI_SK').eq('META')
         )
 
-        items = response.get('Items', [])
-        if not items:
-            return None
-
-        # Scan ALL matching rows for this user's, rather than trusting items[0].
-        #
-        # A session id is supposed to have exactly one META row, but a
-        # cross-user fork could create a second one (see
-        # `session_owned_by_other_user`, and prod session 5f34d2b0 where it
-        # actually happened). Both rows share GSI_PK/GSI_SK, so DynamoDB
-        # returns them in an unspecified order — reading items[0] meant the
-        # rightful owner's own session could resolve to the other row, fail
-        # the ownership check, and look "not found" to every marker helper
-        # that routes through here. Matching by userId makes the lookup
-        # deterministic even where a fork already exists in the table.
-        for item in items:
-            if item.get('userId') == user_id:
-                return _convert_decimal_to_float(item)
-
-        logger.warning(f"Session {session_id} belongs to different user")
-        return None
+        return _owned_session_row(response.get('Items', []), session_id, user_id)
 
     except Exception as e:
         # JUSTIFICATION: GSI lookup is a fallback mechanism for finding sessions.
@@ -2668,6 +2689,8 @@ def set_session_spawned_from(
     handoff_id: str,
     run_id: Optional[str] = None,
     run_steps: Optional[int] = None,
+    *,
+    pinned_agent_version: Optional[int] = None,
 ) -> bool:
     """Record on a handoff's target conversation where it came from (handoffs spec §4.2).
 
@@ -2681,6 +2704,11 @@ def set_session_spawned_from(
     write, so the session list can nest the step under its source with no read of its own, and
     ``runSteps``, the run's kept step count, so the sidebar can tell a finished run from one with a
     step still to start (§20.4).
+
+    A pinned step (workflow-designer §23.3) also gets ``pinnedAgentVersion``, top level, in this
+    same write: the Agent version every later turn of the step conversation runs, read from the row
+    those turns already read. Top level rather than inside ``spawnedFrom`` so settling the handoff
+    (``settle_session_spawned_from``) can never touch it.
     """
     from botocore.exceptions import ClientError
 
@@ -2692,12 +2720,17 @@ def set_session_spawned_from(
         spawned["runId"] = run_id
         if run_steps and run_steps > 0:
             spawned["runSteps"] = run_steps
+    update = "SET spawnedFrom = :sf"
+    values: Dict[str, Any] = {":sf": spawned}
+    if pinned_agent_version is not None and pinned_agent_version >= 1:
+        update += ", pinnedAgentVersion = :pv"
+        values[":pv"] = int(pinned_agent_version)
     try:
         get_dynamodb_table(table_name).update_item(
             Key={"PK": f"USER#{user_id}", "SK": _static_session_sk(session_id)},
-            UpdateExpression="SET spawnedFrom = :sf",
+            UpdateExpression=update,
             ConditionExpression="attribute_exists(PK)",
-            ExpressionAttributeValues={":sf": spawned},
+            ExpressionAttributeValues=values,
         )
         return True
     except ClientError as e:
@@ -2710,7 +2743,9 @@ def settle_session_spawned_from(session_id: str, user_id: str) -> None:
     """Mark a target's ``spawnedFrom`` settled: its handoff is done and stops following its turns.
 
     Without it, every later turn of a finished handoff's target would make a status write that the
-    row refuses (``done`` is frozen). The link itself stays; Phase 2 reads it.
+    row refuses (``done`` is frozen). The link itself stays; Phase 2 reads it. So does a pinned
+    step's ``pinnedAgentVersion`` (workflow-designer §23.3): the step conversation keeps running its
+    version after the handoff settles.
     """
     from botocore.exceptions import ClientError
 
@@ -3823,14 +3858,166 @@ async def get_paused_turn(session_id: str, user_id: str) -> Optional[PausedTurnS
     return metadata.paused_turn
 
 
+#: How long a resume's claim on its pause holds before another answer may take it. A resume's
+#: stream ends within 600 s, and the scheduled-runs worker that drives an inbox resume times out
+#: at 15 minutes, so a claim this old belongs to a resume that died without releasing it.
+PAUSED_TURN_CLAIM_STALE_SECONDS = 15 * 60
+
+#: The claim's field inside ``pausedTurn``. Nested so that writing the next pause
+#: (``set_paused_turn`` replaces the whole map) or ending this one (``clear_paused_turn``)
+#: drops it with no write of its own. ``PausedTurnSnapshot`` ignores the extra key.
+_RESUME_CLAIM_FIELD = "resumeClaim"
+
+
+@dataclass(frozen=True)
+class PausedTurnClaim:
+    """What a resume found when it claimed its pause (``claim_paused_turn``).
+
+    ``claimed``: this resume holds the pause and may run it, from ``snapshot``.
+    ``taken``: another resume of the same pause holds it, so this one must not run.
+    ``missing``: no pause is left (answered and finished, superseded, or never written).
+    ``unguarded``: no row to claim on (no table, or the preamble read none), so the
+    snapshot was read as before and nothing is held.
+    """
+
+    outcome: Literal["claimed", "taken", "missing", "unguarded"]
+    snapshot: Optional[PausedTurnSnapshot] = None
+    owner: Optional[str] = None
+    session_id: Optional[str] = None
+    user_id: Optional[str] = None
+
+
+async def claim_paused_turn(
+    session_id: str, user_id: str, meta: "SessionMetaSnapshot"
+) -> PausedTurnClaim:
+    """Claim a session's pause for one resume, and return its snapshot.
+
+    Two answers to one pause (the bell and the conversation, two tabs, a phone) each send a
+    resume, and a resume takes the session lease with ``force`` so that nothing blocks it.
+    Without a claim both would run the paused turn, each writing its own result for the one
+    paused tool call (#2486). The claim is one conditional ``UpdateItem`` on the ``META`` row
+    the preamble already read: it stamps an owner on ``pausedTurn`` unless a live claim is
+    there, and returns the row, so it **replaces** the snapshot read a resume made before and
+    adds no round trip. Whichever answer arrives first wins, by whichever path.
+
+    The claim lasts until the pause ends (the resume finishes and clears ``pausedTurn``, or
+    pauses again and replaces it), or until the resume releases it
+    (``release_paused_turn_claim``), or until it is ``PAUSED_TURN_CLAIM_STALE_SECONDS`` old.
+
+    Fails open, like the session lease: any error other than a lost condition reads the
+    snapshot without a claim (``unguarded``), so a DynamoDB fault never blocks a resume.
+    """
+    import time
+    import uuid
+
+    from botocore.exceptions import ClientError
+
+    table_name = os.environ.get("DYNAMODB_SESSIONS_METADATA_TABLE_NAME")
+    row = meta.row if meta is not None else None
+    sk = row.get("SK") if row else None
+    if not table_name or not sk:
+        return PausedTurnClaim("unguarded", snapshot=await get_paused_turn(session_id, user_id))
+
+    table = get_dynamodb_table(table_name)
+    owner = uuid.uuid4().hex
+    now = int(time.time())
+    # One retry, for a row whose SK moved (it carries `last_message_at`) after the preamble read.
+    for _ in range(2):
+        try:
+            response = await asyncio.to_thread(
+                table.update_item,
+                Key={"PK": f"USER#{user_id}", "SK": sk},
+                UpdateExpression="SET #pt.#rc = :claim",
+                ConditionExpression=(
+                    "attribute_exists(#pt) AND "
+                    "(attribute_not_exists(#pt.#rc) OR #pt.#rc.#at < :stale)"
+                ),
+                ExpressionAttributeNames={"#pt": "pausedTurn", "#rc": _RESUME_CLAIM_FIELD, "#at": "at"},
+                ExpressionAttributeValues={
+                    ":claim": {"owner": owner, "at": now},
+                    ":stale": now - PAUSED_TURN_CLAIM_STALE_SECONDS,
+                },
+                ReturnValues="ALL_NEW",
+                ReturnValuesOnConditionCheckFailure="ALL_OLD",
+            )
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                logger.warning("Could not claim the paused turn of %s; resuming unguarded", session_id, exc_info=True)
+                return PausedTurnClaim("unguarded", snapshot=await get_paused_turn(session_id, user_id))
+            old = e.response.get("Item")
+            if old is not None:
+                return PausedTurnClaim("taken" if "pausedTurn" in old else "missing")
+            fresh = await _get_session_by_gsi(session_id, user_id, table)
+            fresh_sk = fresh.get("SK") if fresh else None
+            if not fresh_sk or fresh_sk == sk:
+                return PausedTurnClaim("missing")
+            sk = fresh_sk
+            continue
+        except Exception:
+            logger.warning("Could not claim the paused turn of %s; resuming unguarded", session_id, exc_info=True)
+            return PausedTurnClaim("unguarded", snapshot=await get_paused_turn(session_id, user_id))
+        item = _convert_decimal_to_float(response.get("Attributes") or {})
+        try:
+            snapshot = PausedTurnSnapshot.model_validate(item.get("pausedTurn") or {})
+        except Exception:
+            logger.error("Claimed an unreadable paused turn for %s", session_id, exc_info=True)
+            snapshot = None
+        logger.info("Claimed the paused turn of %s (owner=%s)", session_id, owner)
+        return PausedTurnClaim("claimed", snapshot=snapshot, owner=owner, session_id=session_id, user_id=user_id)
+    return PausedTurnClaim("missing")
+
+
+async def release_paused_turn_claim(session_id: str, user_id: str, owner: str) -> None:
+    """Give a pause back after a resume that didn't end it, so the next answer can run it.
+
+    Called when a claimed resume ends without finishing or re-pausing the turn: a refusal (an
+    unknown interrupt id), an error before the stream, or a stream that stopped early. Removes
+    only this owner's claim. Reads the row first and writes nothing when the claim is already
+    gone, which is the usual case: a finished resume cleared ``pausedTurn``, and a re-paused one
+    replaced it. Runs after the stream, never before the first token. Best-effort.
+    """
+    table_name = os.environ.get("DYNAMODB_SESSIONS_METADATA_TABLE_NAME")
+    if not table_name or not owner:
+        return
+    try:
+        table = get_dynamodb_table(table_name)
+        existing = await _get_session_by_gsi(session_id, user_id, table)
+        sk = existing.get("SK") if existing else None
+        claim = ((existing or {}).get("pausedTurn") or {}).get(_RESUME_CLAIM_FIELD) or {}
+        if not sk or claim.get("owner") != owner:
+            return
+        await asyncio.to_thread(
+            table.update_item,
+            Key={"PK": f"USER#{user_id}", "SK": sk},
+            UpdateExpression="REMOVE #pt.#rc",
+            ConditionExpression="#pt.#rc.#o = :owner",
+            ExpressionAttributeNames={"#pt": "pausedTurn", "#rc": _RESUME_CLAIM_FIELD, "#o": "owner"},
+            ExpressionAttributeValues={":owner": owner},
+        )
+        logger.info("Released the paused-turn claim of %s (owner=%s)", session_id, owner)
+    except Exception as e:
+        code = getattr(e, "response", {}).get("Error", {}).get("Code")
+        if code != "ConditionalCheckFailedException":
+            logger.warning("Could not release the paused-turn claim of %s", session_id, exc_info=True)
+
+
 async def clear_paused_turn(
-    session_id: str, user_id: str, snapshot: Optional["SessionMetaSnapshot"] = None
+    session_id: str,
+    user_id: str,
+    snapshot: Optional["SessionMetaSnapshot"] = None,
+    *,
+    watch_resume_report: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Drop the paused-turn snapshot for a session.
 
     Called on successful resume completion, on explicit dismiss, and at the
     start of a non-resume invocation so a stale snapshot from an abandoned
     turn doesn't poison a fresh one.
+
+    ``watch_resume_report`` is a finished watch-run resume's ``report``
+    (``scheduled_prompts.conversation_resume``), written in the **same** update
+    that removes the pause: the scheduled-runs worker treats "pause gone" as
+    "the resume is over", so a record written after the clear could be missed.
     """
     sessions_metadata_table = os.environ.get("DYNAMODB_SESSIONS_METADATA_TABLE_NAME")
     if not sessions_metadata_table:
@@ -3857,11 +4044,21 @@ async def clear_paused_turn(
         if "pausedTurn" not in existing:
             return  # Already clear
 
-        table.update_item(
-            Key={"PK": f"USER#{user_id}", "SK": sk},
-            UpdateExpression="REMOVE #pt",
-            ExpressionAttributeNames={"#pt": "pausedTurn"},
-        )
+        if watch_resume_report is not None:
+            from apis.shared.scheduled_prompts.conversation_resume import WATCH_RESUME_REPORT_ATTR
+
+            table.update_item(
+                Key={"PK": f"USER#{user_id}", "SK": sk},
+                UpdateExpression="REMOVE #pt SET #wr = :wr",
+                ExpressionAttributeNames={"#pt": "pausedTurn", "#wr": WATCH_RESUME_REPORT_ATTR},
+                ExpressionAttributeValues={":wr": _convert_floats_to_decimal(watch_resume_report)},
+            )
+        else:
+            table.update_item(
+                Key={"PK": f"USER#{user_id}", "SK": sk},
+                UpdateExpression="REMOVE #pt",
+                ExpressionAttributeNames={"#pt": "pausedTurn"},
+            )
         logger.info("Cleared paused_turn for session %s", session_id)
     except Exception as e:
         logger.error("Failed to clear paused_turn: %s", e, exc_info=True)

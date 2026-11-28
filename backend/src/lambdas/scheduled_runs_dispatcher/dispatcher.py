@@ -20,9 +20,17 @@ order, mirroring the KB-sync dispatcher
                        service pauses it when the change happens; this is the
                        backstop for a pause that write missed.
 2. Runaway guard      — `runs_today` (reset on UTC date rollover) compared
-                       against the schedule's own `max_runs_per_day`. A
-                       schedule that would exceed its ceiling is paused
-                       instead of dispatched.
+                       against `runaway_ceiling`: the schedule's own
+                       `max_runs_per_day`, raised for an interval schedule to
+                       the runs its cadence implies. A schedule that would
+                       exceed its ceiling is paused instead of dispatched.
+2b. Budget            — while PROACTIVE_RUNS_ENABLED is on, a personal schedule
+                       held for its daily budget (`budgetHoldUntil`), or whose
+                       budget is below today's spend (one its owner lowered), is
+                       not run (docs/specs/proactive-trust.md §4.2). It is
+                       **re-armed** to the hold's end, never just skipped: a
+                       skipped schedule stays most-overdue, and twenty of them
+                       would fill every tick's sweep and starve the rest.
 3. Re-arm BEFORE work — `next_run_at` advances via a conditional write
                        (`rearm_schedule`) before the worker is invoked, so
                        a double-fired tick is idempotent: the second
@@ -45,10 +53,13 @@ from typing import Any, Dict
 from apis.shared.scheduled_prompts.service import (
     list_due_schedules,
     rearm_schedule,
-    set_schedule_state,
+    runaway_ceiling,
 )
+from apis.shared.feature_flags import proactive_runs_enabled
+from apis.shared.scheduled_prompts.budget import budget_hold_end, later
 from apis.shared.scheduled_prompts.models import ScheduledPrompt
-from apis.shared.projects.schedules import ProjectSchedules, run_block_reason
+from apis.shared.scheduled_prompts.pausing import pause_schedule
+from apis.shared.projects.schedules import run_block_reason
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -144,28 +155,38 @@ async def _dispatch_schedule(schedule: ScheduledPrompt, now: datetime, counts: D
     if schedule.project_id:
         reason = await asyncio.to_thread(run_block_reason, schedule)
         if reason is not None:
-            await asyncio.to_thread(ProjectSchedules().pause, schedule, reason)
+            await pause_schedule(schedule, reason)
             logger.warning(f"Schedule {schedule.schedule_id}: project {schedule.project_id} refused it ({reason}); pausing")
             counts["PausedProject"] += 1
             return
 
-    # Guard 2 — runaway: would firing this schedule exceed its own daily
-    # ceiling? Check BEFORE re-arming/invoking, using the rollover-aware
-    # counter (a run this tick would be the (runs_today + 1)th today).
+    # Guard 2 — runaway: would firing this schedule exceed its daily ceiling?
+    # Check BEFORE re-arming/invoking, using the rollover-aware counter (a run
+    # this tick would be the (runs_today + 1)th today). The ceiling allows an
+    # interval schedule the runs its cadence implies (``runaway_ceiling``).
     runs_today = _runs_today(schedule, today)
-    if runs_today >= schedule.max_runs_per_day:
-        await set_schedule_state(
-            schedule.user_id,
-            schedule.schedule_id,
-            "paused_error",
-            state_reason="max_runs_per_day_exceeded",
-        )
+    ceiling = runaway_ceiling(schedule)
+    if runs_today >= ceiling:
+        # Tells the owner, and leaves a run row on a project schedule's project.
+        await pause_schedule(schedule, "max_runs_per_day_exceeded")
         logger.warning(
             f"Schedule {schedule.schedule_id}: runaway guard tripped "
-            f"({runs_today}/{schedule.max_runs_per_day} runs today); pausing"
+            f"({runs_today}/{ceiling} runs today); pausing"
         )
         counts["PausedRunaway"] += 1
         return
+
+    # Guard 2b — the daily budget. Always re-arms, so an over-budget schedule
+    # leaves the due index's head until its hold ends.
+    if proactive_runs_enabled():
+        hold_end = budget_hold_end(schedule, now)
+        if hold_end is not None:
+            rearm_to = later(hold_end, _next_run_at(schedule, now)) or hold_end
+            won = await rearm_schedule(schedule.user_id, schedule.schedule_id, schedule.next_run_at, rearm_to)
+            counts["HeldBudget" if won else "RearmLost"] += 1
+            if won:
+                logger.info(f"Schedule {schedule.schedule_id}: over its daily budget; re-armed to {rearm_to}")
+            return
 
     # Guard 3 — re-arm before work; losing the conditional write means
     # another dispatcher tick already claimed this schedule.
@@ -193,6 +214,7 @@ async def dispatch_once() -> Dict[str, int]:
         "Dispatched": 0,
         "PausedRunaway": 0,
         "PausedProject": 0,
+        "HeldBudget": 0,
         "RearmLost": 0,
     }
 

@@ -5,21 +5,72 @@ RBAC, same quotas and the same cost tracking as the web app, on a phone.
 
 ## What it does today
 
-Nothing yet. This is the scaffold: an app that builds, launches in the
-simulator, carries the repo version, and runs its unit tests in CI. It exists
-to settle the project structure, hygiene and gates before any product code
-lands, because those are far harder to retrofit.
+Sign-in, reading your conversations, and your inbox:
+
+- **Choose a server.** The user enters the deployment's app-api address. It
+  is checked (`https` anywhere, `http` only on loopback) and must answer
+  `GET /auth/providers` before it is kept.
+- **Sign in** in the system sheet (`ASWebAuthenticationSession`, shared with
+  Safari), straight to the organisation's identity provider when the
+  deployment has one, then exchange a one-time handoff code plus a PKCE
+  verifier for a session. The session goes in the Keychain (this device only,
+  after first unlock) and is sent as `Authorization: BFF <sealed>`.
+- **Stay signed in** across launches, checked with `GET /auth/session`. An
+  expired session goes back to sign-in with a note. Being offline keeps the
+  session and offers Try again.
+- **Sign out**, dropping the local copy first and then telling the server.
+  The phone can also be signed out from the web app (Settings → Profile →
+  Signed-in apps and terminals) or by an admin; the app notices when it
+  returns to the foreground and goes back to sign-in.
+- **Conversations**, newest first, a page at a time (`GET /sessions`), with
+  the unread dot a scheduled run leaves and a "Waiting for your answer" line
+  on a conversation paused on a prompt. Pull to refresh.
+- **Read a conversation** (`GET /sessions/{id}/messages`, every page): the
+  text as markdown, each tool call as one line saying whether it finished,
+  attachments as labelled chips, and a paused prompt (an approval, a
+  question, a form, a sign-in) as a card that says it is waiting. Answering
+  it from the app is next. Anything newer than the app (a content type it
+  doesn't know) shows as "Not shown in this app" rather than failing.
+  Side by side on iPad, pushed on iPhone.
+- **Inbox** (`GET /notifications`), with an unread badge on its tab: a
+  scheduled run waiting on you, a watcher's finding, a handoff that finished,
+  a project or quota update. Opening one marks it read.
+- **Answer a waiting run from the phone**: approve or decline a tool (with
+  what it will send), answer the agent's questions, or fill in a connected
+  service's form. Every answer goes in one request
+  (`POST /notifications/{id}/respond`), then the app follows the run
+  (`GET /runs/{id}`) and says how it ended. A sign-in or an account
+  connection still needs the web app. The server half is the deployment's
+  `PROACTIVE_RUNS_ENABLED`; without it, the app opens the conversation instead.
+
+The design is `docs/specs/native-app-auth.md`. The server half
+(`client=native` on `/auth/login` and `POST /auth/native/exchange`) is in
+app-api, off until a deployment lists the app's redirect address in
+`NATIVE_AUTH_REDIRECT_URIS`. A server that has not answers the exchange with a
+404, which the app reports as "doesn't support signing in from the app yet".
 
 Next up, in order:
 
-1. **Native auth path.** The SPA signs in with an httpOnly session cookie
-   through the BFF and the TUI uses an API key against a tools-less endpoint.
-   Neither fits a phone. The design (OIDC via `ASWebAuthenticationSession`,
-   plus whatever app-api needs to issue a token the phone can hold) gets a
-   spec under `docs/specs/` before any Swift is written.
-2. **API client** in `AgentCoreKit`: sessions, SSE streaming, the event types
-   in the root `CLAUDE.md`.
-3. **Chat surface** in the app target.
+1. **Push** notifications.
+2. **Chat**: sending a turn, SSE streaming, the event types in the root
+   `CLAUDE.md`.
+
+### Trying sign-in
+
+The app's redirect address is its bundle id, lowercased, as a scheme:
+`<bundle id>://auth/callback`. A fresh clone's placeholder bundle id gives
+`org.example.agentcore://auth/callback`; a build with your own bundle id in
+`Local.xcconfig` needs that address added to the deployment's
+`NATIVE_AUTH_REDIRECT_URIS` (`CDK_NATIVE_AUTH_REDIRECT_URIS` in the GitHub
+environment) before it can sign in.
+
+- Build **with** simulator signing (the default). `CODE_SIGNING_ALLOWED=NO`
+  builds an app with no entitlements, and the Keychain then refuses to store
+  the session (`-34018`), which the app reports as "Couldn't save your
+  sign-in".
+- Against a local stack on loopback (`http://localhost:<port>/api`), iOS logs
+  that `ASWebAuthenticationSession` support for `http` is deprecated. It works
+  today for loopback only; a local stack behind `https` avoids it.
 
 ## Requirements
 

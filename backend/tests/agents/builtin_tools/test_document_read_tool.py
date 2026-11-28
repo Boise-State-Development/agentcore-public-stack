@@ -186,6 +186,13 @@ def clear_memo():
 
 
 class TestRoutesGate:
+    @pytest.fixture(autouse=True)
+    def _document_read_alone(self, monkeypatch):
+        """These count ``document_read`` on its own; ``verify_sources`` rides the
+        same gate and is on by default, so switch it off here (its own tests are
+        in test_verify_sources_tool.py)."""
+        monkeypatch.setenv("SOURCE_PROVENANCE_ENABLED", "false")
+
     @pytest.mark.asyncio
     async def test_this_turns_document_builds_the_tool_without_a_query(self, monkeypatch, clear_memo):
         from apis.inference_api.chat.routes import _build_document_tools

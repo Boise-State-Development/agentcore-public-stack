@@ -22,6 +22,8 @@ import { OAuthConsentService } from '../../../services/oauth-consent/oauth-conse
 import { ToolApprovalService } from '../../../services/tool-approval/tool-approval.service';
 import { UserQuestionService } from '../../../services/user-question/user-question.service';
 import { BrowserLoginService } from '../../../services/browser-login/browser-login.service';
+import { McpElicitationService } from '../../../services/mcp-elicitation/mcp-elicitation.service';
+import { readElicitationOutcome } from '../../../services/mcp-elicitation/elicitation-outcome';
 import { CompactionSummaryService } from './compaction-summary.service';
 import { SteeringService } from './steering.service';
 import { buildSteeringMessage } from './steering';
@@ -40,6 +42,7 @@ import type {
   ToolApprovalRequiredEvent,
   UserQuestionRequiredEvent,
   BrowserLoginRequiredEvent,
+  McpElicitationRequiredEvent,
   CompactionEvent,
   ArtifactEvent,
   UiResourceEvent,
@@ -192,6 +195,7 @@ export class StreamParserService {
   private toolApprovalService = inject(ToolApprovalService);
   private userQuestionService = inject(UserQuestionService);
   private browserLoginService = inject(BrowserLoginService);
+  private mcpElicitationService = inject(McpElicitationService);
   private compactionSummary = inject(CompactionSummaryService);
   private steering = inject(SteeringService);
   private artifactState = inject(ArtifactStateService);
@@ -842,6 +846,21 @@ export class StreamParserService {
         this.chatStateService.markSessionAwaitingInput(state.sessionId, 'browser_login');
       },
 
+      onMcpElicitationRequired: (data: McpElicitationRequiredEvent) => {
+        const lastAssistantId = this.findLastAssistantId(state);
+        this.mcpElicitationService.requestInput({
+          interruptId: data.interruptId,
+          toolUseId: data.toolUseId,
+          toolName: data.toolName,
+          serverName: data.serverName,
+          message: data.message,
+          fields: data.fields,
+          messageId: lastAssistantId,
+          sessionId: state.sessionId,
+        });
+        this.chatStateService.markSessionAwaitingInput(state.sessionId, 'mcp_elicitation');
+      },
+
       onError: (data) => this.handleError(state, data),
       onStreamError: (data) => {
         const streamError = data as ConversationalStreamError;
@@ -1085,6 +1104,7 @@ export class StreamParserService {
     const status = data.tool_result.status || 'success';
     const structuredContent = data.tool_result.structuredContent;
     const metadata = toolResultMetadata(data.tool_result.metadata);
+    const elicitation = readElicitationOutcome(data.tool_result.elicitation);
 
     const currentBuilder = state.currentMessageBuilder();
     if (!currentBuilder) {
@@ -1131,6 +1151,9 @@ export class StreamParserService {
           ...(structuredContent !== undefined ? { structuredContent } : {}),
           // An MCP App may render from `_meta` (Atlassian's widget context).
           ...(metadata ? { metadata } : {}),
+          // What the user did with an MCP server's form, so a decline is not
+          // read as a failure (`isDeclinedElicitation`).
+          ...(elicitation ? { elicitation } : {}),
         },
         status: status === 'error' ? 'error' : 'complete',
       };

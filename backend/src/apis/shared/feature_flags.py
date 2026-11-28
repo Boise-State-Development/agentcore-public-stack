@@ -302,6 +302,47 @@ def scheduled_runs_enabled() -> bool:
     return os.environ.get("SCHEDULED_RUNS_ENABLED", "").strip().lower() != "false"
 
 
+def proactive_runs_enabled() -> bool:
+    """Whether schedules can be watchers, and personal runs keep a history.
+
+    The quiet watcher (``docs/specs/quiet-watcher.md``): a schedule's ``mode``
+    and ``modelId`` are accepted only while this is on; the scheduled-runs
+    worker writes one ``SCHEDRUN#`` row per personal run; and
+    ``/schedules/{id}/runs`` and ``/schedules/{id}/state`` are served.
+    **Opt-in while the feature is in development** (CLAUDE.md "Feature
+    flags"): only ``"true"`` (case-insensitive) enables it; unset or anything
+    else, including the ``""`` an unset GitHub variable arrives as, is off.
+    CDK sets it on app-api and both scheduled-runs Lambdas from
+    ``config.proactiveRuns.enabled``.
+
+    A feature switch once finished, not a rollout switch: a watcher runs on
+    a timer and spends model tokens on every run, which a deployment may
+    reasonably not want.
+    """
+    return os.environ.get("PROACTIVE_RUNS_ENABLED", "").strip().lower() == "true"
+
+
+def watch_triage_enabled() -> bool:
+    """Whether a quiet watcher's full runs leave a probe for the triage stage.
+
+    ``docs/specs/quiet-watcher-triage.md`` §8. While on, a headless watch run
+    on the AgentCore Runtime registers ``WatchProbeRecorder`` and streams one
+    ``watch_probe`` frame, and the scheduled-runs worker stores the probe,
+    ``fingerprintVersion``, ``probeRunId``, ``lastFullRunAt`` and ``wakeAt`` on
+    the watcher's ``SCHEDSTATE#`` row. PR T.1 only records: a run's outcome is
+    the same either way. **Opt-in while in development**: only ``"true"``
+    enables it; an unset GitHub variable arrives as ``""`` and is off. It needs
+    ``PROACTIVE_RUNS_ENABLED`` too, here as in CDK, which writes the variable
+    on the worker always and on the Runtime only while both are on.
+
+    A **feature switch** once finished: it trades an audited, bounded recall
+    risk for cost, which a deployment may reasonably not want.
+    """
+    if os.environ.get("WATCH_TRIAGE_ENABLED", "").strip().lower() != "true":
+        return False
+    return proactive_runs_enabled()
+
+
 def memory_spaces_enabled() -> bool:
     """Whether the Memory Spaces feature is enabled for this environment.
 
@@ -1103,6 +1144,48 @@ def session_prewarm_enabled() -> bool:
     return os.environ.get("SESSION_PREWARM_ENABLED", "").strip().lower() == "true"
 
 
+def session_prewarm_prepare_enabled() -> bool:
+    """Whether a prewarm may also build the turn's agent ahead of the send.
+
+    With session prewarm on, ``POST /chat/prewarm`` may carry ``prepare: true``
+    plus the selection the next send would carry (model, tools, skills and the
+    like); app-api then forwards ``warm: true, prepare: true`` and that
+    allowlisted selection, and the Runtime builds and caches the agent so the
+    send finds it warm (``docs/specs/turn-path-ttft.md``). **App-api only**:
+    the Runtime has no copy of this flag, the request field is its trigger and
+    app-api is the gate, so the default spends none of the V2 environment
+    budget.
+
+    **In development, default off**: only ``"true"`` (case-insensitive,
+    stripped) enables it; unset or ``""`` is off. It is on only while
+    ``session_prewarm_enabled()`` is also on, since a prepare is a warm that
+    does more. Once finished it becomes a rollout switch (the change is meant
+    to be invisible to the user): retire it once it has shipped in a production
+    release and then sat there two weeks never flipped, with the prepare
+    readout recorded (``docs/specs/turn-path-ttft.md``).
+    """
+    if not session_prewarm_enabled():
+        return False
+    return os.environ.get("SESSION_PREWARM_PREPARE_ENABLED", "").strip().lower() == "true"
+
+
+def session_prewarm_prepare_holdout_percent() -> int:
+    """Percent of conversations whose prewarm prepare is withheld, for the A/B readout.
+
+    Env ``SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT``: an integer clamped to
+    0..100; unset, empty or unparseable is 0. App-api only. An experiment knob,
+    not a flag: 0 means every prepare is treated (``apis/shared/sessions/prepare_arm.py``
+    names the arm from the conversation id). It exists for the prepare readout
+    and goes away with the rollout switch (``session_prewarm_prepare_enabled``).
+    """
+    raw = os.environ.get("SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT", "").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return 0
+    return max(0, min(100, value))
+
+
 def quota_requests_enabled() -> bool:
     """Whether users can request more quota and admins can grant extensions.
 
@@ -1474,12 +1557,14 @@ def source_provenance_enabled() -> bool:
     cacheable prefix and a display string there is paid at model rates every
     later turn. Off, the tool is never built and nothing is emitted.
 
-    **Opt-in while the feature is in development** (CLAUDE.md "Feature flags"):
-    only ``"true"`` (case-insensitive) enables it; unset arrives as ``""`` and
-    is off. CDK sets it on the AgentCore Runtime (which builds the tool,
-    verifies and emits) and on app-api (which replays the rows on
-    ``GET /messages``) from ``config.sourceProvenance.enabled``. The SPA's
-    matching switch is ``features.sourceProvenance``.
+    **Default ON with a kill switch** (CLAUDE.md "Feature flags"): promoted
+    after running in production from 1.36.0 (#1798). Only ``"false"``
+    (case-insensitive) turns it off; unset or empty stays on. CDK sets it on
+    app-api (which replays the rows on ``GET /messages``) and, only while off,
+    on the AgentCore Runtime (which builds the tool, verifies and emits), so the
+    default spends none of the V2 environment budget; both come from
+    ``config.sourceProvenance.enabled``. The SPA's matching switch is
+    ``features.sourceProvenance``.
 
     A **feature switch**, not a rollout switch, and therefore permanent: it adds
     a tool to ``toolConfig`` for sessions with a document, and it changes what
@@ -1487,7 +1572,7 @@ def source_provenance_enabled() -> bool:
     deployment may reasonably decline. Nothing about it is meant to be
     invisible, so there is nothing for a rollout hedge to protect.
     """
-    return os.environ.get("SOURCE_PROVENANCE_ENABLED", "").strip().lower() == "true"
+    return os.environ.get("SOURCE_PROVENANCE_ENABLED", "").strip().lower() != "false"
 
 
 def mcp_elicitation_enabled() -> bool:
@@ -1630,12 +1715,15 @@ def document_extract_enabled() -> bool:
     have a catalog row — without one the extraction call prices to ``None``,
     costs $0, counts against no quota and fires ``UnmeteredModelCall`` (§9).
 
-    **Opt-in while the feature is in development** (CLAUDE.md "Feature flags"):
-    only ``"true"`` (case-insensitive) enables it; unset arrives as ``""`` and
-    is off. CDK sets it on the AgentCore Runtime (which mounts the tool,
-    extracts, verifies and emits) and on app-api (which replays the ``EXTR#``
-    rows on ``GET /messages``) from ``config.documentExtract.enabled``. The
-    SPA's matching switch is ``features.documentExtract``.
+    **Default ON with a kill switch** (CLAUDE.md "Feature flags"): promoted
+    after running in production from 1.36.0 (#1798). Only ``"false"``
+    (case-insensitive) turns it off; unset or empty stays on. CDK sets it on
+    app-api (which replays the ``EXTR#`` rows on ``GET /messages``) and, only
+    while off, on the AgentCore Runtime (which mounts the tool, extracts,
+    verifies and emits); while on, the Runtime gets ``DOCUMENT_EXTRACT_MODEL_ID``
+    instead. Both come from ``config.documentExtract.enabled``. The SPA's
+    matching switch is ``features.documentExtract``. Still inert for a turn
+    whose skills declare no field set.
 
     A **feature switch**, not a rollout switch, and therefore permanent: each
     run spends money on a model call whose input scales with the document, it
@@ -1644,7 +1732,7 @@ def document_extract_enabled() -> bool:
     deployment may reasonably decline, so it is configuration rather than a
     rollout hedge, and it does not retire.
     """
-    return os.environ.get("DOCUMENT_EXTRACT_ENABLED", "").strip().lower() == "true"
+    return os.environ.get("DOCUMENT_EXTRACT_ENABLED", "").strip().lower() != "false"
 
 
 def document_extract_model_id() -> str:
@@ -1684,14 +1772,15 @@ def field_set_authoring_enabled() -> bool:
     field-set file parses runs on every skill-file write whether or not this is
     on (§4.2, D6), so turning it off removes an editor, never a safeguard.
 
-    **Opt-in while the feature is in development** (CLAUDE.md "Feature flags"):
-    only ``"true"`` (case-insensitive) enables it; unset arrives as ``""`` and
-    is off. CDK sets it on app-api from ``config.fieldSetAuthoring.enabled``.
+    **Default ON with a kill switch** (CLAUDE.md "Feature flags"): promoted
+    after running in production from 1.36.0 (#1798). Only ``"false"``
+    (case-insensitive) turns it off; unset or empty stays on. CDK sets it on
+    app-api from ``config.fieldSetAuthoring.enabled``.
 
     A **feature switch**, not a rollout switch, and therefore permanent: turning
     it off takes an editor away from people, which is a product choice.
     """
-    return os.environ.get("FIELD_SET_AUTHORING_ENABLED", "").strip().lower() == "true"
+    return os.environ.get("FIELD_SET_AUTHORING_ENABLED", "").strip().lower() != "false"
 
 
 def skill_bundle_import_enabled() -> bool:
@@ -1816,3 +1905,28 @@ def analyze_sandbox_reuse_enabled() -> bool:
     the literal ``"false"`` (case-insensitive) disables.
     """
     return os.environ.get("ANALYZE_SANDBOX_REUSE_ENABLED", "").strip().lower() != "false"
+
+
+def headless_action_audit_enabled() -> bool:
+    """Whether an unattended run's calls that are not known to be read-only are audited.
+
+    On, the Runtime's ``HeadlessActionAudit`` middleware
+    (``agents/main_agent/core/action_audit.py``, docs/specs/proactive-trust.md §7)
+    writes one ``RUNACT#{runId}#{toolUseId}`` row in sessions-metadata before each
+    such call of a scheduled run, a Run now or an inbox resume runs, fails closed
+    when it can't, and marks the call's ``tool_result`` frame ``audited``. Only the
+    harness sends the request fields that make a run unattended, so an interactive
+    turn is never audited and pays one dictionary lookup per tool call. Nothing
+    reaches the prompt, ``toolConfig`` or history beyond the error on a failed write.
+
+    **Default ON with a kill switch** (a rollout switch, §12 Q11): unset or empty
+    resolves to enabled; only the literal ``"false"`` (case-insensitive) disables.
+    Off, nothing is written and no frame is marked; a run's calls run as before.
+    The watch-run write gate (§7.5) is not this switch's: it stays behind
+    ``PROACTIVE_RUNS_ENABLED`` alone, and shares only the classification.
+
+    **Retires** on the default condition (CLAUDE.md, tracking issue #1422): shipped
+    in a production release, then at least two weeks there with the switch never
+    flipped and the dev readout's action counts recorded.
+    """
+    return os.environ.get("HEADLESS_ACTION_AUDIT_ENABLED", "").strip().lower() != "false"

@@ -309,6 +309,7 @@ def _command_login_sso(args: argparse.Namespace) -> int:
             # SSH, and in some WSL setups, and the URL is the only way through.
             if _try_open_browser(authorization.verification_uri_complete):
                 print("Opened your browser. ", end="")
+            print("Check that the code in your browser matches, then choose Continue.")
             print("Waiting for you to approve the sign-in...")
 
             try:
@@ -385,15 +386,24 @@ def _command_login_api_key(args: argparse.Namespace) -> int:
     return 0
 
 
-def _command_logout(args: argparse.Namespace) -> int:
-    """Remove every credential stored for this deployment.
+#: How long `logout` waits for the server before removing the local copy anyway.
+_LOGOUT_TIMEOUT_SECONDS = 10.0
 
-    Local only, deliberately. There is no client-side revocation call: the
-    sealed session is opaque to this client, and app-api exposes logout as a
-    cookie-clearing route the CLI has no cookie for. Dropping the local copy is
-    what a CLI can honestly do; the session then lapses on its TTL. Anyone
-    needing immediate server-side revocation should sign out in the web app,
-    which invalidates the underlying session record.
+
+def _command_logout(args: argparse.Namespace) -> int:
+    """End the stored session on the server, then remove every local credential.
+
+    A stored session is first presented to ``POST /auth/logout`` as
+    ``Authorization: BFF <sealed>``. app-api deletes the session row behind it
+    and revokes its Cognito refresh token, so the session stops working
+    everywhere, not only on this machine.
+
+    The server call is best effort. If it cannot be reached or refuses, the
+    local copy is still removed and the user is told the server-side session
+    will lapse on its own (its idle timeout or absolute lifetime). Logging out
+    must never leave the credential on disk because the network was down.
+
+    An API key is only removed locally. Keys are revoked from the web app.
     """
     config = resolve_config(base_url=args.base_url, config_file=args.config_file, use_keyring=False)
     if not config.base_url:
@@ -402,6 +412,10 @@ def _command_logout(args: argparse.Namespace) -> int:
 
     _prepare_credential_store(args, create=False)
     removed_any = False
+
+    sealed, _unavailable = load_session_from_keyring(config.base_url)
+    if sealed:
+        _end_server_session(config.base_url, sealed)
 
     if delete_session_from_keyring(config.base_url):
         print(f"Removed the stored session for {config.base_url}.")
@@ -415,6 +429,44 @@ def _command_logout(args: argparse.Namespace) -> int:
         print(f"Nothing stored for {config.base_url}.")
         return 1
     return 0
+
+
+def _end_server_session(base_url: str, sealed: str) -> bool:
+    """Ask app-api to end the session. Prints the outcome; never raises.
+
+    Redirects are not followed: a redirect would carry the session header to
+    wherever it pointed.
+    """
+    # Lazily, like `login`'s client: the client package imports the whole
+    # stream and catalog stack, which `logout` has no use for.
+    from .client.endpoints import Endpoints
+
+    url = Endpoints(base_url).auth_logout
+    try:
+        response = httpx.post(
+            url,
+            headers={
+                "Authorization": f"BFF {sealed}",
+                "Accept": "application/json",
+                "User-Agent": f"aps-tui/{__version__}",
+            },
+            timeout=_LOGOUT_TIMEOUT_SECONDS,
+            follow_redirects=False,
+        )
+    except httpx.HTTPError as exc:
+        print(
+            f"Could not reach {url} ({type(exc).__name__}); the session will expire on its own.",
+            file=sys.stderr,
+        )
+        return False
+    if response.is_success:
+        print("Signed out on the server.")
+        return True
+    print(
+        f"The server answered HTTP {response.status_code} to sign-out; the session will expire on its own.",
+        file=sys.stderr,
+    )
+    return False
 
 
 def _describe_key(config: Config) -> str:

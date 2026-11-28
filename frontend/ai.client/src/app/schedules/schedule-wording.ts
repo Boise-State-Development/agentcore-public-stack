@@ -6,6 +6,7 @@
  */
 
 import { parseIso } from '../utils/date';
+import { decisionLine } from '../services/notifications/needs-user';
 import { IntervalUnit, ScheduleCadence } from './models/schedule.model';
 
 /**
@@ -68,9 +69,17 @@ export const SCHEDULE_STOPS: Record<string, { mine: string; theirs: string }> = 
   project_deleted: { mine: 'because the project was deleted', theirs: 'because the project was deleted' },
   projects_disabled: { mine: 'because Projects is switched off', theirs: 'because Projects is switched off' },
   repeated_failures: { mine: 'after failing several times in a row', theirs: 'after failing several times in a row' },
-  reauth_required: { mine: 'until you sign in again', theirs: 'until its creator signs in again' },
+  reauth_required: {
+    mine: 'until you turn scheduled runs back on in Schedules',
+    theirs: 'until its creator turns scheduled runs back on',
+  },
   oauth_required: { mine: 'until you reconnect a tool it uses', theirs: 'until its creator reconnects a tool it uses' },
   max_runs_per_day_exceeded: { mine: 'after reaching its daily run limit', theirs: 'after reaching its daily run limit' },
+  // A personal schedule's daily budget, reached three days in a row (proactive-trust §4.2).
+  budget: {
+    mine: 'after reaching its daily budget three days in a row',
+    theirs: 'after reaching its daily budget three days in a row',
+  },
 };
 
 /**
@@ -109,8 +118,57 @@ export function relativePast(iso: string, now = Date.now()): string {
   return `${Math.floor(diffHours / 24)}d ago`;
 }
 
-/** A run's outcome as a word: the worker's `completed` / `error` / `timeout`, and a recorded pause. */
-export function runStatusLabel(status: string | null | undefined): string {
+/** What a `needs_user` run's history row says about its pause (answer-from-inbox §3.8). */
+export interface RunPauseFields {
+  /** How it was answered: `approved`, `declined`, `answered`, `skipped`, `answered_elsewhere`. */
+  resolution?: string | null;
+  /** What the resumed run did: `finished`, `waiting_again`, `failed`. */
+  resumeOutcome?: string | null;
+  /** When the pause expires, while it waits. */
+  expiresAt?: string | null;
+}
+
+/** "Tue 3:40 PM" within the week, else "Dec 2, 3:40 PM". */
+function expiryMoment(at: Date, now: number): string {
+  const withinWeek = at.getTime() - now < 6 * 24 * 60 * 60_000;
+  return withinWeek
+    ? at.toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+    : at.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+/**
+ * A run that paused on the user: "Waiting for you · expires Tue 3:40 PM" while it waits, then
+ * "Expired", "Approved · finished", "Answered · failed", "Approved · waiting for you again" or
+ * "Answered in the conversation". `expired` is derived here, on this clock: nothing writes it.
+ */
+export function pausedRunLabel(run: RunPauseFields | null | undefined, now = Date.now()): string {
+  if (run?.resolution === 'answered_elsewhere') return 'Answered in the conversation';
+  if (run?.resolution) return decisionLine(run.resolution, run.resumeOutcome);
+  const at = run?.expiresAt ? parseIso(run.expiresAt) : null;
+  if (!at || Number.isNaN(at.getTime())) return 'Waiting for you';
+  if (at.getTime() <= now) return 'Expired';
+  return `Waiting for you · expires ${expiryMoment(at, now)}`;
+}
+
+/** Whether a `needs_user` run still waits: no answer recorded and its pause not past expiry. */
+export function runStillWaiting(status: string, run: RunPauseFields | null | undefined, now = Date.now()): boolean {
+  if (status !== 'needs_user' || run?.resolution) return false;
+  const at = run?.expiresAt ? parseIso(run.expiresAt).getTime() : Number.NaN;
+  return Number.isNaN(at) || at > now;
+}
+
+/**
+ * A run's outcome as a word: the worker's `completed` / `error` / `timeout`, a
+ * recorded pause, and a watcher's `quiet` ("Nothing new") and `notify` ("Found 2",
+ * from the run's `itemCount`). A run that paused on the user reads from `run` (its
+ * resolution and expiry, {@link pausedRunLabel}).
+ */
+export function runStatusLabel(
+  status: string | null | undefined,
+  itemCount?: number | null,
+  run?: RunPauseFields | null,
+  now = Date.now(),
+): string {
   switch (status) {
     case 'completed':
       return 'Completed';
@@ -120,7 +178,66 @@ export function runStatusLabel(status: string | null | undefined): string {
       return 'Timed out';
     case 'paused':
       return 'Paused';
+    case 'quiet':
+      return 'Nothing new';
+    case 'notify':
+      return itemCount && itemCount > 0 ? `Found ${itemCount}` : 'Found something';
+    case 'needs_user':
+      return pausedRunLabel(run, now);
     default:
       return status ? status.charAt(0).toUpperCase() + status.slice(1) : 'Unknown';
   }
+}
+
+/** "1 time", "3 times". */
+function times(count: number): string {
+  return count === 1 ? '1 time' : `${count} times`;
+}
+
+/**
+ * Run statuses that mean the run did its work: a standard run, or a watcher's check either way.
+ * A run that paused on the user (`needs_user`) did its work too, and is never a failure.
+ */
+const FINISHED: ReadonlySet<string> = new Set(['completed', 'quiet', 'notify', 'needs_user']);
+/**
+ * A watcher's checks that found something. A run that paused on the user is not one: while it
+ * waits it is counted as waiting, and once answered its history row can't tell whether the resume
+ * found anything new (`resumeOutcome` is only finished, waiting again or failed).
+ */
+const FOUND: ReadonlySet<string> = new Set(['notify']);
+
+/** The fields a last-24-hours summary reads from each run. */
+export interface RunSummaryFields extends RunPauseFields {
+  status: string;
+  finishedAt: string;
+}
+
+/**
+ * One line for a schedule's last 24 hours of runs: a watcher's
+ * "Checked 22 times · found something 2 times", a standard schedule's
+ * "Ran 3 times", or "No runs in the last 24 hours". A run that ended in an
+ * error, a timeout or a pause is not a check or a run: it is counted after
+ * them ("· 1 failed"), so a run that stopped before it started never reads
+ * as one that looked. Runs still waiting on the user add a last tail
+ * ("· 1 waiting for you", answer-from-inbox §3.8).
+ */
+export function lastDayRunSummary(runs: readonly RunSummaryFields[], watching: boolean, now = Date.now()): string {
+  const since = now - 24 * 60 * 60_000;
+  const recent = runs.filter((run) => {
+    const at = parseIso(run.finishedAt).getTime();
+    return !Number.isNaN(at) && at >= since && at <= now;
+  });
+  if (recent.length === 0) return 'No runs in the last 24 hours';
+  const finished = recent.filter((run) => FINISHED.has(run.status)).length;
+  const failed = recent.length - finished;
+  const waiting = recent.filter((run) => runStillWaiting(run.status, run, now)).length;
+  const tail = (failed ? ` · ${failed} failed` : '') + (waiting ? ` · ${waiting} waiting for you` : '');
+  if (!watching) return `Ran ${times(finished)}${tail}`;
+  const found = recent.filter((run) => FOUND.has(run.status)).length;
+  return `Checked ${times(finished)} · found something ${times(found)}${tail}`;
+}
+
+/** How many runs a day an interval of `minutes` makes (a 15-minute interval is 96). */
+export function runsPerDay(minutes: number): number {
+  return minutes > 0 ? Math.floor((24 * 60) / minutes) : 0;
 }

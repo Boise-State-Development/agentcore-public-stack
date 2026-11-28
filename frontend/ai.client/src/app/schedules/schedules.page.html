@@ -53,6 +53,45 @@
         </div>
       }
 
+      <!-- A grant about to lapse (proactive-trust §5.1) -->
+      @if (!loading() && grantExpiresAt(); as expiresAt) {
+        <div class="mb-6 flex flex-col gap-3 rounded-2xl border border-state-warning-200 bg-state-warning-50 p-4 sm:flex-row sm:items-center sm:justify-between dark:border-state-warning-900/40 dark:bg-state-warning-900/10" role="status">
+          <div>
+            @if (renewNeedsSignIn()) {
+              <p class="text-sm/6 font-medium text-state-warning-900 dark:text-state-warning-200">Sign in again to keep scheduled runs going</p>
+              <p class="mt-0.5 text-xs/5 text-state-warning-800/80 dark:text-state-warning-300/80">
+                This sign-in is too old to renew them. Signing in again renews them for 30 days.
+              </p>
+            } @else {
+              <p class="text-sm/6 font-medium text-state-warning-900 dark:text-state-warning-200">
+                Scheduled runs stop {{ expiresAt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) }} unless you renew them
+              </p>
+              <p class="mt-0.5 text-xs/5 text-state-warning-800/80 dark:text-state-warning-300/80">
+                Renewing lets your active schedules keep running unattended for another 30 days.
+              </p>
+            }
+          </div>
+          @if (renewNeedsSignIn()) {
+            <button
+              type="button"
+              (click)="onSignInToRenew()"
+              class="inline-flex shrink-0 items-center justify-center rounded-2xl bg-primary-accessible px-4 py-2 text-sm/6 font-medium text-white hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
+            >
+              Sign in again
+            </button>
+          } @else {
+            <button
+              type="button"
+              (click)="onRenewScheduledRuns()"
+              [disabled]="grantBusy()"
+              class="inline-flex shrink-0 items-center justify-center rounded-2xl bg-primary-accessible px-4 py-2 text-sm/6 font-medium text-white hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {{ grantBusy() ? 'Renewing…' : 'Renew' }}
+            </button>
+          }
+        </div>
+      }
+
       <!-- Content -->
       @if (loading()) {
         <div class="space-y-3">
@@ -74,7 +113,16 @@
               <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div class="min-w-0">
                   <div class="flex flex-wrap items-center gap-2">
-                    @if (!schedule.projectId) {
+                    @if (!schedule.projectId && features.proactiveRuns) {
+                      <!-- The schedule's own page: its runs, and what a watcher is tracking. -->
+                      <a
+                        [routerLink]="['/schedules', schedule.scheduleId]"
+                        data-testid="schedule-detail-link"
+                        class="truncate text-sm/6 font-semibold text-gray-900 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-white"
+                      >
+                        {{ schedule.label }}
+                      </a>
+                    } @else if (!schedule.projectId) {
                       <button
                         type="button"
                         (click)="onEdit(schedule)"
@@ -86,6 +134,12 @@
                       <span class="truncate text-sm/6 font-semibold text-gray-900 dark:text-white">{{ schedule.label }}</span>
                     }
                     <span [class]="stateBadgeClasses(schedule)">{{ stateLabel(schedule) }}</span>
+                    @if (features.proactiveRuns && schedule.mode === 'watch') {
+                      <span
+                        data-testid="watching-badge"
+                        class="inline-flex items-center rounded-2xl bg-state-info-100 px-2.5 py-0.5 text-xs/5 font-medium text-state-info-800 dark:bg-state-info-900/30 dark:text-state-info-300"
+                      >Watching</span>
+                    }
                     @if (schedule.projectId) {
                       @if (projectLink(schedule); as link) {
                         <a
@@ -125,14 +179,14 @@
                   @if (needsReauth(schedule)) {
                     <div class="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-state-warning-50 px-3 py-2 dark:bg-state-warning-900/10">
                       <ng-icon name="heroExclamationTriangle" class="size-4 shrink-0 text-state-warning-600 dark:text-state-warning-400" aria-hidden="true" />
-                      <span class="text-xs/5 text-state-warning-800 dark:text-state-warning-300">Your access expired.</span>
+                      <span class="text-xs/5 text-state-warning-800 dark:text-state-warning-300">Scheduled runs are off for your account.</span>
                       <button
                         type="button"
                         (click)="onReauthenticate(schedule)"
                         [disabled]="isBusy(schedule.scheduleId)"
                         class="text-xs/5 font-semibold text-state-warning-900 underline hover:no-underline disabled:opacity-50 dark:text-state-warning-200"
                       >
-                        Log in and re-enable
+                        Turn back on
                       </button>
                     </div>
                   } @else if (needsOAuthReconnect(schedule)) {
@@ -148,8 +202,16 @@
                         Reconnect a tool
                       </a>
                     </div>
-                  } @else if (schedule.state === 'paused_error' && schedule.lastError) {
-                    <p class="mt-2 text-xs/5 text-state-warning-700 dark:text-state-warning-400">{{ schedule.lastError }}</p>
+                  } @else if (schedule.state === 'paused_error') {
+                    @if (stopSentence(schedule); as stopped) {
+                      <div class="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-state-warning-50 px-3 py-2 dark:bg-state-warning-900/10">
+                        <ng-icon name="heroExclamationTriangle" class="size-4 shrink-0 text-state-warning-600 dark:text-state-warning-400" aria-hidden="true" />
+                        <span class="text-xs/5 text-state-warning-800 dark:text-state-warning-300">{{ stopped }}</span>
+                      </div>
+                    }
+                    @if (schedule.lastError) {
+                      <p class="mt-2 text-xs/5 text-state-warning-700 dark:text-state-warning-400">{{ schedule.lastError }}</p>
+                    }
                   }
                 </div>
 
@@ -163,7 +225,7 @@
                     >
                       Pause
                     </button>
-                  } @else if (schedule.state === 'paused' && !schedule.projectId) {
+                  } @else if (canResume(schedule)) {
                     <button
                       type="button"
                       (click)="onResume(schedule)"

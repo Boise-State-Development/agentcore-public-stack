@@ -114,15 +114,23 @@ async def lifespan(app: FastAPI):
 
     lag_task = asyncio.create_task(run_event_loop_lag_monitor())
 
+    # Ended sessions leave every task's session cache within one poll, not one
+    # cache TTL (apis/shared/sessions_bff/revocations.py). Background only:
+    # one Query per poll, nothing per request.
+    from apis.shared.sessions_bff.revocations import run_revocation_watcher
+
+    revocation_task = asyncio.create_task(run_revocation_watcher())
+
     yield  # Application is running
 
     # Shutdown
     logger.info("=== Agent Core Service Shutting Down ===")
     reconcile_task.cancel()
     lag_task.cancel()
+    revocation_task.cancel()
     # return_exceptions swallows the tasks' CancelledError, so shutdown waits
     # for the loops to finish without re-raising it.
-    await asyncio.gather(reconcile_task, lag_task, return_exceptions=True)
+    await asyncio.gather(reconcile_task, lag_task, revocation_task, return_exceptions=True)
     # TODO: Cleanup agent pool, MCP clients, etc.
 
 # Create FastAPI app with lifespan
@@ -237,6 +245,8 @@ logger.info("Added proxied-redirect middleware")
 from apis.app_api.health import router as health_router
 from apis.app_api.auth.routes import router as auth_router
 from apis.app_api.auth.bff import cli_router as bff_cli_auth_router
+from apis.app_api.auth.bff import devices_router as bff_devices_router
+from apis.app_api.auth.bff import native_router as bff_native_auth_router
 from apis.app_api.auth.bff import router as bff_auth_router
 from apis.app_api.auth.api_keys.routes import router as api_keys_router
 from apis.app_api.sessions.routes import router as sessions_router
@@ -297,6 +307,8 @@ app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(bff_auth_router)  # BFF Token Handler auth routes (Phase 3, dormant until SPA cutover)
 app.include_router(bff_cli_auth_router)  # CLI device-authorization flow (/auth/cli/*)
+app.include_router(bff_devices_router)  # Signed-in apps and terminals (/auth/devices)
+app.include_router(bff_native_auth_router)  # Native-app handoff exchange (/auth/native/*); 404 until NATIVE_AUTH_REDIRECT_URIS is set
 app.include_router(api_keys_router)
 app.include_router(session_search_router)  # GET /sessions/search; 404s while CONVERSATION_SEARCH_ENABLED is off
 app.include_router(sessions_router)

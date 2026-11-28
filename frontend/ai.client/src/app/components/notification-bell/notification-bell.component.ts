@@ -16,7 +16,7 @@ import { NgIcon, provideIcons } from '@ng-icons/core';
 import { heroBell } from '@ng-icons/heroicons/outline';
 import { TooltipDirective } from '../tooltip/tooltip.directive';
 import { NotificationsService } from '../../services/notifications/notifications.service';
-import { AppNotification } from '../../services/notifications/notification.model';
+import { AppNotification, NEEDS_USER_NOTIFICATION_KINDS } from '../../services/notifications/notification.model';
 import { SidenavService } from '../../services/sidenav/sidenav.service';
 import { parseIso } from '../../utils/date';
 import { personLabel } from '../../shared/utils/person';
@@ -25,6 +25,13 @@ import { FEATURES } from '../../services/features';
 import { QuotaStatusService } from '../../services/quota/quota-status.service';
 import { QUOTA_NOTIFICATION_KINDS, QuotaRequestService } from '../../services/quota/quota-request.service';
 import { formatAmount, formatQuotaDate, perPeriod } from '../../services/quota/quota-format';
+import {
+  decisionLine,
+  expiresIn,
+  needsUserExpired,
+  needsUserReviewable,
+  needsUserWaiting,
+} from '../../services/notifications/needs-user';
 
 /** Re-read on returning to the tab at most this often. */
 const REFRESH_ON_FOCUS_MS = 60_000;
@@ -43,6 +50,40 @@ function describeSchedule(n: AppNotification, who: string, project: string): str
   }
   const stop = SCHEDULE_STOPS[n.payload?.reason ?? ''];
   return stop ? `${subject} in ${project} stopped ${mine ? stop.mine : stop.theirs}.` : `${subject} in ${project} stopped.`;
+}
+
+/** A personal schedule the platform stopped: always the reader's own, never in a project. */
+/**
+ * The user's headless grant lapses soon (proactive-trust §5.1). Urgent in its last 24 hours,
+ * when the one fix (renewing on Schedules, or signing in again) is still possible but not for long.
+ */
+export function describeConnectionExpiring(n: AppNotification, now: number = Date.now()): string {
+  const expires = typeof n.payload?.expiresAt === 'string' ? Date.parse(n.payload.expiresAt) : NaN;
+  if (Number.isNaN(expires)) return 'Your scheduled runs stop soon unless you renew them in Schedules.';
+  const when = new Date(expires).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const line = `Your scheduled runs stop ${when} unless you renew them in Schedules.`;
+  return expires - now <= 24 * 60 * 60 * 1000 ? `Urgent — ${line}` : line;
+}
+
+function describeOwnSchedule(n: AppNotification): string {
+  const label = typeof n.payload?.label === 'string' && n.payload.label ? ` “${n.payload.label}”` : '';
+  if (n.payload?.reason === 'budget') return describeBudget(n, label);
+  const stop = SCHEDULE_STOPS[n.payload?.reason ?? ''];
+  return stop ? `Your schedule${label} stopped ${stop.mine}.` : `Your schedule${label} stopped.`;
+}
+
+/**
+ * A schedule that spent its daily budget (proactive-trust §4.2). A row with `resumesAt` is the
+ * day's hold: the schedule stays on and runs again after its own midnight. One without is the
+ * third day in a row, which paused it until the user resumes it. Amounts arrive as decimal strings.
+ */
+function describeBudget(n: AppNotification, label: string): string {
+  const budget = amountOf(n.payload?.['maxCostPerDay']);
+  const daily = budget !== null ? ` daily budget of $${budget.toFixed(2)}` : ' daily budget';
+  if (typeof n.payload?.['resumesAt'] === 'string' && n.payload['resumesAt']) {
+    return `Your schedule${label} reached its${daily}. It runs again tomorrow.`;
+  }
+  return `Your schedule${label} stopped after reaching its${daily} three days in a row. Resume it from Schedules.`;
 }
 
 function amountOf(value: unknown): number | null {
@@ -106,12 +147,67 @@ function describeHandoff(n: AppNotification): string {
 }
 
 /**
+ * A watcher's finding (quiet-watcher §3.5): "{label}: {title}", the schedule's label
+ * and the model's short display line for it, with "Urgent — " ahead of a `now` one.
+ */
+function describeAgentItem(n: AppNotification): string {
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+  const label = text(n.payload?.label) || 'A watcher';
+  const title = text(n.payload?.title) || 'found something new';
+  const line = `${label}: ${title}`;
+  return n.payload?.urgency === 'now' ? `Urgent — ${line}` : line;
+}
+
+export { needsUserExpired, needsUserWaiting };
+
+/** What became of a needs-user row, or '' while it waits. */
+function needsUserSuffix(n: AppNotification, now: number): string {
+  if (needsUserExpired(n, now)) return 'Expired';
+  const resolution = n.resolution;
+  switch (resolution?.state) {
+    case 'answered_elsewhere':
+      return 'Answered in the conversation';
+    case 'applying':
+      return 'Applying…';
+    case 'answered':
+      return decisionLine(resolution.decision, resolution.outcome);
+    default:
+      return '';
+  }
+}
+
+/**
+ * A paused run (answer-from-inbox §3.9): "{label} is waiting for you: approve {tool}",
+ * "…: {headline}" or "…: 2 things to answer", then what became of it once settled.
+ */
+export function describeAgentNeeds(n: AppNotification, now = Date.now()): string {
+  const label = (typeof n.payload?.label === 'string' ? n.payload.label.trim() : '') || 'A scheduled run';
+  const prompts = Array.isArray(n.payload?.prompts) ? n.payload.prompts : [];
+  let what = 'something to answer';
+  if (prompts.length > 1) {
+    what = `${prompts.length} things to answer`;
+  } else if (prompts.length === 1) {
+    const prompt = prompts[0];
+    if (prompt.kind === 'tool_approval' && prompt.toolName) what = `approve ${prompt.toolName}`;
+    else if (prompt.headline) what = prompt.headline;
+    else if (prompt.kind === 'browser_login') what = 'sign in to a site';
+  }
+  const line = `${label} is waiting for you: ${what}`;
+  const suffix = needsUserSuffix(n, now);
+  return suffix ? `${line} · ${suffix}` : line;
+}
+
+/**
  * The sentence a notification reads as. Actor and project fall back to neutral words.
  * `quotaPeriodType` words a quota amount (`per month` / `per day`); unknown reads as monthly.
  */
 export function describeNotification(n: AppNotification, quotaPeriodType?: string | null): string {
   if (n.kind.startsWith('quota_')) return describeQuota(n, quotaPeriodType);
   if (n.kind.startsWith('handoff_')) return describeHandoff(n);
+  if (n.kind === 'schedule_paused') return describeOwnSchedule(n);
+  if (n.kind === 'connection_expiring') return describeConnectionExpiring(n);
+  if (n.kind === 'agent_item') return describeAgentItem(n);
+  if (NEEDS_USER_NOTIFICATION_KINDS.has(n.kind)) return describeAgentNeeds(n);
   const who = personLabel(n.actorName, n.actorEmail) || 'Someone';
   const project = n.projectName || 'a project';
   const role = ROLE_PHRASES[n.payload?.role ?? ''] ?? (n.payload?.role ? `a ${n.payload.role}` : null);
@@ -176,7 +272,9 @@ export function relativeTime(iso: string, now = Date.now()): string {
  * invitation sent while the tab sat in the background shows up.
  *
  * Opening a notification marks it read and, unless it says you were removed,
- * takes you to what it is about: a handoff's conversation, or the project (its Members tab when someone left). The panel shows the newest 20; the inbox keeps 90
+ * takes you to what it is about: a handoff's conversation, or the project (its Members tab when someone left).
+ * A scheduled run waiting on you stays unread until it is answered, and opens the review dialog
+ * where it can be answered there (answer-from-inbox §3.9). The panel shows the newest 20; the inbox keeps 90
  * days, and older entries are not worth a pager in a menu.
  */
 @Component({
@@ -386,8 +484,12 @@ export class NotificationBellComponent {
     return noted && typeof n.payload?.note === 'string' && n.payload.note ? n.payload.note : null;
   }
 
+  /** When it arrived, and for a run still waiting on the user, when its pause expires (§3.8). */
   protected when(n: AppNotification): string {
-    return relativeTime(n.createdAt);
+    const arrived = relativeTime(n.createdAt);
+    if (!needsUserWaiting(n)) return arrived;
+    const expiry = expiresIn(n.payload?.expiresAt);
+    return expiry ? `${arrived} · ${expiry}` : arrived;
   }
 
   protected onOpened(): void {
@@ -422,7 +524,9 @@ export class NotificationBellComponent {
   }
 
   protected open(n: AppNotification): void {
-    void this.service.markRead(n);
+    // A wait stays unread until it is answered or expires, so the badge counts it; the server
+    // settles it. Only while proactive runs are on, since nothing settles it otherwise.
+    if (!(this.features.proactiveRuns && needsUserWaiting(n))) void this.service.markRead(n);
     // A handoff entry opens where the answer is: the source, at the handoff row, for a prompt it
     // relays; otherwise the Agent's conversation, which marks its other entries read. The handoff
     // service loads on demand: the bell is in the initial bundle and the chat stack isn't.
@@ -467,6 +571,47 @@ export class NotificationBellComponent {
     if (n.kind === 'project_proposal_decided' && n.projectId) {
       const file = typeof n.payload?.slug === 'string' ? n.payload.slug : undefined;
       void this.router.navigate(['/projects', n.projectId, 'memory'], { queryParams: file ? { file } : {} });
+      this.sidenav.close();
+      return;
+    }
+    // A watcher's finding opens the run's conversation; without one, the schedule's
+    // own page where the build has it, else the schedules list.
+    if (n.kind === 'agent_item') {
+      const { sessionId, scheduleId } = n.payload ?? {};
+      if (typeof sessionId === 'string' && sessionId) {
+        void this.router.navigate(['/s', sessionId]);
+      } else if (this.features.proactiveRuns && typeof scheduleId === 'string' && scheduleId) {
+        void this.router.navigate(['/schedules', scheduleId]);
+      } else {
+        void this.router.navigate(['/schedules']);
+      }
+      this.sidenav.close();
+      return;
+    }
+    // A paused run that can be answered here opens the review dialog (answer-from-inbox §3.9).
+    // Any other one (settled, expired, or waiting on a sign-in) opens its conversation. The
+    // dialog loads on demand: it renders the chat's prompt cards, which the bell's bundle hasn't.
+    if (NEEDS_USER_NOTIFICATION_KINDS.has(n.kind)) {
+      const { sessionId, scheduleId } = n.payload ?? {};
+      if (this.features.proactiveRuns && needsUserReviewable(n)) {
+        void import('../../schedules/services/inbox-answer.service').then(({ InboxAnswerService }) =>
+          this.injector.get(InboxAnswerService).review(n),
+        );
+        return;
+      }
+      if (typeof sessionId === 'string' && sessionId) {
+        void this.router.navigate(['/s', sessionId]);
+      } else if (this.features.proactiveRuns && typeof scheduleId === 'string' && scheduleId) {
+        void this.router.navigate(['/schedules', scheduleId]);
+      } else {
+        void this.router.navigate(['/schedules']);
+      }
+      this.sidenav.close();
+      return;
+    }
+    // A stopped personal schedule opens /schedules, where it can be resumed.
+    if (n.kind === 'schedule_paused' || n.kind === 'connection_expiring') {
+      void this.router.navigate(['/schedules']);
       this.sidenav.close();
       return;
     }

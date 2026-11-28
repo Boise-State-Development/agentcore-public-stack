@@ -124,7 +124,7 @@ async def test_nothing_queued_yields_nothing(flag_on):
 
 @pytest.mark.asyncio
 async def test_the_flag_off_drains_nothing(monkeypatch):
-    monkeypatch.delenv("DOCUMENT_EXTRACT_ENABLED", raising=False)
+    monkeypatch.setenv("DOCUMENT_EXTRACT_ENABLED", "false")
     broker.queue_extraction("u1", "s1", _payload())
     assert await StreamCoordinator._drain_document_extractions("s1", "u1") == []
 

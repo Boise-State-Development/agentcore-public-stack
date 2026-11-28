@@ -16,6 +16,8 @@ export const environment = {
         conversationSearch: true,
         userGrants: true,
         sessionPrewarm: true,
+        // The backend builds the turn's agent while the user types (SESSION_PREWARM_PREPARE_ENABLED).
+        sessionPrewarmPrepare: true,
         clientTurnTiming: true,
         largeDocumentAttachments: true,
         folderAttachments: true,
@@ -45,6 +47,8 @@ export const environment = {
         promptSteps: true,
         // The `development` GitHub environment sets CDK_CHECKLIST_STEPS_ENABLED=true.
         checklistSteps: true,
+        // The `development` GitHub environment sets CDK_AGENT_VERSION_PINNING_ENABLED=true.
+        agentVersionPinning: true,
         // Default on, matching CDK_SESSION_REWIND_ENABLED / CDK_SESSION_FORK_ENABLED.
         sessionRewind: true,
         sessionFork: true,
@@ -62,5 +66,8 @@ export const environment = {
         // CDK_RELEASE_LEDGER_ENABLED is on in the `development` GitHub environment.
         releaseLedger: true,
         attachmentCards: true,
+        mcpElicitation: true,
+        // CDK_PROACTIVE_RUNS_ENABLED is on in the `development` GitHub environment.
+        proactiveRuns: true,
     } satisfies FeatureFlags,
 };

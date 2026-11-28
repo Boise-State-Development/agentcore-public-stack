@@ -20,6 +20,8 @@ export const environment = {
         conversationSearch: true,
         userGrants: true,
         sessionPrewarm: true,
+        // The backend builds the turn's agent while the user types (SESSION_PREWARM_PREPARE_ENABLED).
+        sessionPrewarmPrepare: false,
         clientTurnTiming: true,
         largeDocumentAttachments: true,
         folderAttachments: true,
@@ -39,13 +41,14 @@ export const environment = {
         // The `production` GitHub environment sets CDK_SKILL_BUNDLE_IMPORT_ENABLED=true
         // from 1.40.0 (in development, off by default; #1798).
         skillBundleImport: true,
-        skillVersionHistory: false,
+        skillVersionHistory: true,
         handoffs: false,
         handoffBrief: false,
         workflowRuns: false,
         workflows: false,
         promptSteps: false,
         checklistSteps: false,
+        agentVersionPinning: false,
         sessionRewind: true,
         sessionFork: true,
         quotaRequests: false,
@@ -54,10 +57,12 @@ export const environment = {
         // default; #1798).
         projectFileReadiness: true,
         awsLimits: false,
-        organizeLists: false,
+        organizeLists: true,
         knowledgeBaseMode: true,
         releaseLedger: true,
         // On in our prod from 1.36.1 (UI only; in development, off by default; #1798).
         attachmentCards: true,
+        mcpElicitation: false,
+        proactiveRuns: false,
     } satisfies FeatureFlags,
 };

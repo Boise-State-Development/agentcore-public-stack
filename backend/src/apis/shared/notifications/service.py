@@ -10,12 +10,27 @@ import logging
 import os
 import time
 import uuid
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from apis.shared.auth.models import User
 from apis.shared.timestamps import utc_now_iso
 
-from .models import RETENTION_DAYS, Notification, NotificationKind
+from .models import RETENTION_DAYS, Notification, NotificationKind, NotificationResolution
+
+#: Rows that wait on the user until answered or expired (answer-from-inbox spec §3.3).
+NEEDS_USER_KINDS = ("agent_needs_approval", "agent_needs_input")
+
+
+def _expiry_now() -> str:
+    """Now as ``YYYY-MM-DDTHH:MM:SSZ``, the format a needs-user row's ``payload.expiresAt`` is written in.
+
+    The same format as ``scheduled_prompts.needs_user.normalize_expiry``, written
+    here rather than imported: this module ships in Lambda images (memory
+    maintenance) that carry no scheduled-prompts or sessions code.
+    """
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
 
 logger = logging.getLogger(__name__)
 
@@ -201,14 +216,22 @@ class NotificationService:
         more = len(items) > limit or bool(last)
         return page, (page[-1].notification_id if more and page else None)
 
-    def unread_count(self, email: str) -> int:
+    def unread_count(self, email: str, *, now: Optional[str] = None) -> int:
+        """Unread rows, less any needs-user row whose pause has expired.
+
+        An expired wait never holds the badge up, even before anything has
+        marked it expired (``payload.expiresAt`` is compared as a string, in
+        ``needs_user.normalize_expiry``'s format). ``now`` is for tests.
+        """
         if not self.enabled or not _normalize(email):
             return 0
         from boto3.dynamodb.conditions import Attr, Key
 
+        current = now or _expiry_now()
         params: Dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(_pk(email)) & Key("SK").begins_with(NOTIF_SK_PREFIX),
-            "FilterExpression": Attr("readAt").not_exists(),
+            "FilterExpression": Attr("readAt").not_exists()
+            & (Attr("payload.expiresAt").not_exists() | Attr("payload.expiresAt").gt(current)),
             "Select": "COUNT",
         }
         total = 0
@@ -219,6 +242,172 @@ class NotificationService:
             if not last:
                 return total
             params["ExclusiveStartKey"] = last
+
+    # ── needs-user rows ─────────────────────────────────────────────────
+
+    def expire_lapsed(self, email: str, notifications: List[Notification], *, now: Optional[str] = None) -> int:
+        """Resolve this page's waiting needs-user rows whose pause has expired, in place.
+
+        Lazy by design: no process runs at expiry. Each is one conditional
+        write (no resolution yet), so a row being answered at the same moment
+        keeps its answer. Resolving a row marks it read. Returns how many it
+        resolved; a failed write is logged and the row is left as it was.
+        """
+        if not self.enabled or not _normalize(email):
+            return 0
+        from botocore.exceptions import ClientError
+
+        current = now or _expiry_now()
+        resolved = 0
+        for n in notifications:
+            expires_at = n.payload.get("expiresAt") if isinstance(n.payload, dict) else None
+            if n.kind not in NEEDS_USER_KINDS or n.resolution is not None:
+                continue
+            if not isinstance(expires_at, str) or expires_at > current:
+                continue
+            at = utc_now_iso()
+            try:
+                self.table.update_item(
+                    Key={"PK": _pk(email), "SK": f"{NOTIF_SK_PREFIX}{n.notification_id}"},
+                    UpdateExpression="SET #r = :r, readAt = if_not_exists(readAt, :at)",
+                    ConditionExpression="attribute_exists(PK) AND attribute_not_exists(#r)",
+                    ExpressionAttributeNames={"#r": "resolution"},
+                    ExpressionAttributeValues={":r": {"state": "expired", "at": at}, ":at": at},
+                )
+            except ClientError as e:
+                if e.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                    logger.warning("Could not mark notification %s expired", n.notification_id, exc_info=True)
+                continue
+            n.resolution = NotificationResolution(state="expired", at=at)
+            n.read_at = n.read_at or at
+            resolved += 1
+        return resolved
+
+    def get(self, email: str, notification_id: str) -> Optional[Notification]:
+        """One of the caller's notifications, or ``None``. Keyed on the caller's inbox, so
+        another user's id reads as missing."""
+        if not self.enabled or not _normalize(email) or not notification_id:
+            return None
+        item = self.table.get_item(
+            Key={"PK": _pk(email), "SK": f"{NOTIF_SK_PREFIX}{notification_id}"}, ConsistentRead=True
+        ).get("Item")
+        return self._from_item(item) if item else None
+
+    def claim_resolution(
+        self,
+        email: str,
+        notification_id: str,
+        *,
+        resume_run_id: str,
+        decision: str,
+        stale_before: str,
+    ) -> Optional[NotificationResolution]:
+        """Claim a needs-user row for one resume: ``applying``, and read (answer-from-inbox §3.5).
+
+        One conditional write, the race guard between the bell, a second tab and the phone. It
+        wins over no resolution, a ``retry``, or a stale ``applying``: claimed before
+        ``stale_before`` with no worker started (an invoke that never ran), or started before it
+        (a worker that died; its timeout is shorter). Returns the claim, or ``None`` if it lost.
+        """
+        from botocore.exceptions import ClientError
+
+        at = utc_now_iso()
+        resolution = NotificationResolution(state="applying", decision=decision, at=at, resume_run_id=resume_run_id)
+        try:
+            self.table.update_item(
+                Key={"PK": _pk(email), "SK": f"{NOTIF_SK_PREFIX}{notification_id}"},
+                UpdateExpression="SET #r = :r, readAt = if_not_exists(readAt, :at)",
+                ConditionExpression=(
+                    "attribute_exists(PK) AND (attribute_not_exists(#r) OR #r.#s = :retry OR "
+                    "(#r.#s = :applying AND ((attribute_not_exists(#r.#w) AND #r.#at < :stale) "
+                    "OR #r.#w < :stale)))"
+                ),
+                ExpressionAttributeNames={"#r": "resolution", "#s": "state", "#w": "workerStartedAt", "#at": "at"},
+                ExpressionAttributeValues={
+                    ":r": resolution.model_dump(by_alias=True, exclude_none=True),
+                    ":at": at,
+                    ":retry": "retry",
+                    ":applying": "applying",
+                    ":stale": stale_before,
+                },
+            )
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return None
+            raise
+        return resolution
+
+    def mark_worker_started(self, email: str, notification_id: str, *, resume_run_id: str) -> bool:
+        """The worker's start mark on a claim (§3.5): only on the ``applying`` claim that names
+        ``resume_run_id`` and has no mark yet. False for a retried or late event."""
+        from botocore.exceptions import ClientError
+
+        try:
+            self.table.update_item(
+                Key={"PK": _pk(email), "SK": f"{NOTIF_SK_PREFIX}{notification_id}"},
+                UpdateExpression="SET #r.#w = :now",
+                ConditionExpression=(
+                    "#r.#s = :applying AND #r.#rid = :rid AND attribute_not_exists(#r.#w)"
+                ),
+                ExpressionAttributeNames={
+                    "#r": "resolution", "#s": "state", "#w": "workerStartedAt", "#rid": "resumeRunId",
+                },
+                ExpressionAttributeValues={":now": utc_now_iso(), ":applying": "applying", ":rid": resume_run_id},
+            )
+            return True
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            raise
+
+    def set_resolution(
+        self,
+        email: str,
+        notification_id: str,
+        resolution: NotificationResolution,
+        *,
+        claimed_by: Optional[str] = None,
+        only_if_unresolved: bool = False,
+    ) -> bool:
+        """Settle a needs-user row. Never raises; False when the condition failed or the write did.
+
+        ``claimed_by`` writes only over the ``applying`` or ``retry`` claim that names that
+        resume, so a late worker never overwrites a newer claim. ``only_if_unresolved`` writes
+        only over a row nothing has settled yet (an answer seen elsewhere, a lapsed pause).
+        A ``retry`` brings the row back to unread, since it waits again; anything else is read.
+        """
+        from botocore.exceptions import ClientError
+
+        names = {"#r": "resolution"}
+        values: Dict[str, Any] = {":r": resolution.model_dump(by_alias=True, exclude_none=True)}
+        if resolution.state == "retry":
+            update = "SET #r = :r REMOVE readAt"
+        else:
+            update = "SET #r = :r, readAt = if_not_exists(readAt, :at)"
+            values[":at"] = resolution.at
+        condition = "attribute_exists(PK)"
+        if claimed_by is not None:
+            condition += " AND #r.#rid = :rid AND #r.#s IN (:applying, :retry)"
+            names.update({"#rid": "resumeRunId", "#s": "state"})
+            values.update({":rid": claimed_by, ":applying": "applying", ":retry": "retry"})
+        if only_if_unresolved:
+            condition += " AND attribute_not_exists(#r)"
+        try:
+            self.table.update_item(
+                Key={"PK": _pk(email), "SK": f"{NOTIF_SK_PREFIX}{notification_id}"},
+                UpdateExpression=update,
+                ConditionExpression=condition,
+                ExpressionAttributeNames=names,
+                ExpressionAttributeValues=values,
+            )
+            return True
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                logger.warning("Could not settle notification %s", notification_id, exc_info=True)
+            return False
+        except Exception:
+            logger.warning("Could not settle notification %s", notification_id, exc_info=True)
+            return False
 
     # ── mark read ───────────────────────────────────────────────────────
 

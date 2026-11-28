@@ -1,0 +1,290 @@
+import Foundation
+
+/// app-api, as the app reaches it.
+///
+/// Every authenticated call presents the session as `Authorization: BFF <sealed>`,
+/// the transport the terminal client already uses (`SessionRefreshMiddleware`).
+/// The scheme is `BFF`, not `Bearer`, because the value is a sealed session id
+/// and not a token.
+public struct AgentCoreClient: Sendable {
+    public let server: ServerConfiguration
+    private let transport: any HTTPTransport
+
+    public init(server: ServerConfiguration, transport: any HTTPTransport = URLSessionTransport()) {
+        self.server = server
+        self.transport = transport
+    }
+
+    /// `GET /auth/providers`. Unauthenticated; also proves the server answers.
+    public func signInOptions() async throws(AgentCoreClientError) -> SignInOptions {
+        let (data, _) = try await send(request(path: "auth/providers"))
+        return try decode(SignInOptions.self, from: data)
+    }
+
+    /// `GET /auth/session`: who the session belongs to.
+    public func currentUser(session: String) async throws(AgentCoreClientError) -> SessionUser {
+        let (data, _) = try await send(request(path: "auth/session", session: session))
+        return try decode(SessionUser.self, from: data)
+    }
+
+    /// `POST /auth/native/exchange`: trade a handoff code and the verifier
+    /// for a session. The code is single-use and dies after 120 seconds.
+    public func exchange(
+        handoff: String,
+        verifier: String,
+        device: DeviceDescription
+    ) async throws(AgentCoreClientError) -> NativeSession {
+        var request = request(path: "auth/native/exchange", method: "POST")
+        let body = ExchangeRequest(
+            handoff: handoff,
+            codeVerifier: verifier,
+            deviceModel: device.model,
+            appVersion: device.appVersion
+        )
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encode(body)
+
+        let (data, _) = try await send(request)
+        let response = try decode(ExchangeResponse.self, from: data)
+        return NativeSession(
+            sealed: response.session,
+            expiresAt: Date(timeIntervalSince1970: TimeInterval(response.expiresAt)),
+            user: response.user
+        )
+    }
+
+    /// `POST /auth/logout` with the session, so the server deletes it.
+    public func signOut(session: String) async throws(AgentCoreClientError) {
+        _ = try await send(request(path: "auth/logout", method: "POST", session: session))
+    }
+
+    /// `GET /sessions`: one page of the user's conversations, newest first.
+    /// Pass the previous page's `nextToken` as `after` for the next one.
+    public func conversations(
+        session: String,
+        limit: Int,
+        after nextToken: String? = nil
+    ) async throws(AgentCoreClientError) -> ConversationPage {
+        var query = [URLQueryItem(name: "limit", value: String(limit))]
+        if let nextToken {
+            query.append(URLQueryItem(name: "next_token", value: nextToken))
+        }
+        let (data, _) = try await send(request(path: "sessions", query: query, session: session))
+        return try decode(ConversationPage.self, from: data, keys: .useDefaultKeys)
+    }
+
+    /// `GET /sessions/{id}/messages`, every page, as the transcript shows it.
+    ///
+    /// The server pages oldest first, so the newest messages are on the last
+    /// page and a reader opening a conversation needs them all.
+    public func transcript(
+        session: String,
+        conversationId: String,
+        pageSize: Int = 200
+    ) async throws(AgentCoreClientError) -> Transcript {
+        var pages: [MessagesPage] = []
+        var nextToken: String?
+        repeat {
+            var query = [URLQueryItem(name: "limit", value: String(pageSize))]
+            if let nextToken {
+                query.append(URLQueryItem(name: "next_token", value: nextToken))
+            }
+            let path = ["sessions", conversationId, "messages"]
+            let (data, _) = try await send(request(components: path, query: query, session: session))
+            let page = try decode(MessagesPage.self, from: data, keys: .useDefaultKeys)
+            pages.append(page)
+            // A token the server already gave would loop forever.
+            if let token = page.nextToken, token == nextToken { break }
+            nextToken = page.nextToken
+        } while nextToken != nil && pages.count < Self.maxTranscriptPages
+        return Transcript(pages: pages)
+    }
+
+    /// `GET /notifications`: one page of the inbox, newest first, with the unread count.
+    public func inbox(
+        session: String,
+        limit: Int,
+        after cursor: String? = nil
+    ) async throws(AgentCoreClientError) -> InboxPage {
+        var query = [URLQueryItem(name: "limit", value: String(limit))]
+        if let cursor {
+            query.append(URLQueryItem(name: "cursor", value: cursor))
+        }
+        let (data, _) = try await send(request(path: "notifications", query: query, session: session))
+        return try decode(InboxPage.self, from: data, keys: .useDefaultKeys)
+    }
+
+    /// `POST /notifications/{id}/read`.
+    public func markRead(session: String, notificationId: String) async throws(AgentCoreClientError) {
+        let path = ["notifications", notificationId, "read"]
+        _ = try await send(request(components: path, method: "POST", session: session))
+    }
+
+    /// `POST /notifications/read-all`.
+    public func markAllRead(session: String) async throws(AgentCoreClientError) {
+        _ = try await send(request(path: "notifications/read-all", method: "POST", session: session))
+    }
+
+    /// `GET /notifications/{id}/prompts`: the live prompts behind a waiting run's row.
+    public func inboxPrompts(
+        session: String,
+        notificationId: String
+    ) async throws(AgentCoreClientError) -> [InboxPrompt] {
+        let path = ["notifications", notificationId, "prompts"]
+        let (data, _) = try await send(request(components: path, session: session))
+        return try decode(InboxPromptsPage.self, from: data, keys: .useDefaultKeys).prompts
+    }
+
+    /// `POST /notifications/{id}/respond`: answer every prompt at once. The run
+    /// continues in the background; follow it with `run(session:id:)`.
+    /// - Returns: The resumed run's id.
+    public func respond(
+        session: String,
+        notificationId: String,
+        answers: [(interruptId: String, response: JSONValue)]
+    ) async throws(AgentCoreClientError) -> String {
+        let path = ["notifications", notificationId, "respond"]
+        var request = request(components: path, method: "POST", session: session)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body = RespondRequest(responses: answers.map { RespondRequest.Answer(interruptId: $0, response: $1) })
+        // Answers carry the user's own keys (question headers, form field names), which a
+        // key strategy would rewrite.
+        request.httpBody = try encode(body, keys: .useDefaultKeys)
+        let (data, _) = try await send(request)
+        return try decode(RespondResponse.self, from: data, keys: .useDefaultKeys).resumeRunId
+    }
+
+    /// `GET /runs/{runId}`.
+    public func run(session: String, id runId: String) async throws(AgentCoreClientError) -> RunStatus {
+        let (data, _) = try await send(request(components: ["runs", runId], session: session))
+        return try decode(RunStatus.self, from: data, keys: .useDefaultKeys)
+    }
+
+    /// 50 pages of 200 is far past any conversation compaction allows.
+    static let maxTranscriptPages = 50
+
+    // MARK: - Plumbing
+
+    private func request(
+        path: String,
+        method: String = "GET",
+        query: [URLQueryItem] = [],
+        session: String? = nil
+    ) -> URLRequest {
+        request(
+            components: path.split(separator: "/").map(String.init), method: method, query: query, session: session)
+    }
+
+    /// `components` are escaped one by one, so an id can never add a path segment.
+    private func request(
+        components: [String],
+        method: String = "GET",
+        query: [URLQueryItem] = [],
+        session: String? = nil
+    ) -> URLRequest {
+        var url = server.baseURL
+        for component in components {
+            url.append(component: component, directoryHint: .notDirectory)
+        }
+        if !query.isEmpty {
+            url.append(queryItems: query)
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let session {
+            request.setValue("BFF \(session)", forHTTPHeaderField: "Authorization")
+        }
+        return request
+    }
+
+    private func send(_ request: URLRequest) async throws(AgentCoreClientError) -> (Data, HTTPURLResponse) {
+        let data: Data
+        let response: HTTPURLResponse
+        do {
+            (data, response) = try await transport.send(request)
+        } catch {
+            throw .unreachable
+        }
+        switch response.statusCode {
+        case 200..<300:
+            return (data, response)
+        case 401:
+            throw .unauthorized
+        case 404:
+            throw .notSupported
+        case 400:
+            throw .rejected
+        default:
+            throw .serverError(status: response.statusCode)
+        }
+    }
+
+    /// The auth routes answer in snake_case; the sessions routes answer in
+    /// their Pydantic aliases (camelCase), which are matched as written.
+    private func decode<T: Decodable>(
+        _ type: T.Type,
+        from data: Data,
+        keys: JSONDecoder.KeyDecodingStrategy = .convertFromSnakeCase
+    ) throws(AgentCoreClientError) -> T {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = keys
+        do {
+            return try decoder.decode(type, from: data)
+        } catch {
+            throw .unexpectedResponse
+        }
+    }
+
+    private func encode<T: Encodable>(
+        _ value: T,
+        keys: JSONEncoder.KeyEncodingStrategy = .convertToSnakeCase
+    ) throws(AgentCoreClientError) -> Data {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = keys
+        do {
+            return try encoder.encode(value)
+        } catch {
+            throw .unexpectedResponse
+        }
+    }
+}
+
+public enum AgentCoreClientError: Error, Equatable, Sendable {
+    /// No HTTP answer: offline, wrong host, TLS failure.
+    case unreachable
+    /// The session is gone: expired, signed out elsewhere, or a rotated key.
+    case unauthorized
+    /// The route does not exist here, e.g. a server without native sign-in.
+    case notSupported
+    /// The server refused the request as made, e.g. a spent handoff code.
+    case rejected
+    case serverError(status: Int)
+    case unexpectedResponse
+}
+
+private struct ExchangeRequest: Encodable {
+    let handoff: String
+    let codeVerifier: String
+    let deviceModel: String
+    let appVersion: String
+}
+
+private struct ExchangeResponse: Decodable {
+    let session: String
+    let expiresAt: Int
+    let user: SessionUser
+}
+
+private struct RespondRequest: Encodable {
+    struct Answer: Encodable {
+        let interruptId: String
+        let response: JSONValue
+    }
+
+    let responses: [Answer]
+}
+
+private struct RespondResponse: Decodable {
+    let resumeRunId: String
+}

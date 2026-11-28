@@ -1,6 +1,6 @@
 # Workflow Designer: authoring a saved workflow on a canvas
 
-**Status:** Step 2 (D.1 to D.5) built and dev-validated, 2026-11-21, behind `WORKFLOWS_ENABLED` and `WORKFLOW_RUNS_ENABLED` (on in `development` only). §20 is its delivery plan and §20.5 what it showed. Prompt steps (D.6, §21) built and dev-validated 2026-11-22 behind `PROMPT_STEPS_ENABLED`; checklist steps (D.7) built and dev-validated 2026-11-22 behind `CHECKLIST_STEPS_ENABLED` (§22); version pinning (D.8) decided 2026-11-22 and planned in §23. It is the authoring half of step 2 in
+**Status:** Step 2 (D.1 to D.5) built and dev-validated, 2026-11-21, behind `WORKFLOWS_ENABLED` and `WORKFLOW_RUNS_ENABLED` (on in `development` only). §20 is its delivery plan and §20.5 what it showed. Prompt steps (D.6, §21) built and dev-validated 2026-11-22 behind `PROMPT_STEPS_ENABLED`; checklist steps (D.7) built and dev-validated 2026-11-22 behind `CHECKLIST_STEPS_ENABLED` (§22); version pinning (D.8) built and dev-validated 2026-11-24 behind `AGENT_VERSION_PINNING_ENABLED` (§23, outcome in §23.6). It is the authoring half of step 2 in
 `docs/specs/workflow-runs.md` §14, and it replaces that spec's §10 editor (step cards in a list) with a canvas.
 **Targets branch:** `develop`
 **Tracking:** #2218 (step 2)
@@ -1179,8 +1179,14 @@ reads work as they do for Agent steps. The envelope is unchanged: 8 steps.
   in `apis/shared/files/` does this: `readable_view` resolves references, then the S3 read.
 - **Other kinds go as text**, rendered the way documents-as-text on Converse renders them.
 - **A prepared large document goes as its text.**
-- **Over the document budget the step stops with `too_large`.** The budget is 0.5 × the model's chat ceiling,
-  which is 50K on Haiku 5.5 and keeps under its 100K 5× line. v1 does not truncate.
+- **Over the document budget the step stops with `too_large`.** A step is one call with no history, so its
+  budget is 0.75 × the model's single-call limit: its input window, or the long-context line where the row
+  declares one, whichever is lower (`single_call_document_budget`). That is 75K on Haiku 5.5, under its 100K 5×
+  line, and 750K on Sonnet 5.5. v1 does not truncate.
+  - The first rule was 0.5 × the model's *chat* ceiling, the compaction ceiling for a conversation that grows
+    every turn. On dev that was 25K on Haiku 5.5 and 50K on Sonnet 5.5. A 32-page NSF proposal is about 80K
+    (1,565 a page plus its text), so every real proposal stopped `too_large` on every model (2026-11-26). The
+    earlier dev checks had used a 4-page PDF.
 
 **The output.**
 - `maxTokens` is 16,000, with the model's default effort. Reasoning counts against the limit on Haiku 5.5 and
@@ -1442,9 +1448,15 @@ on the row's kind, and `workflow_prompt_step` gains an additive `kind`.
   fails doesn't stop the step's other sets.
 - **Provenance:** every value goes through `source_provenance` against the document, so each one has a state,
   exactly as in `document_extract`.
-- **The model-facing result** is values and states only, rendered as one table per set and capped at
-  `SEND_BACK_MAX_TOKENS`, as `document_extract`'s turn result is bounded. This is what collect and `prepare` carry
-  as the step's text part.
+- **The model-facing result** is values, states and where each value was found, rendered as one table per set
+  (`| Field | Value | State | Where |`) and capped at `SEND_BACK_MAX_TOKENS`, as `document_extract`'s turn result
+  is bounded. This is what collect and `prepare` carry as the step's text part.
+  - `Where` is the row's locator as `source_provenance` renders it (`p. 18`, `¶ 34`, hedged `p. ~12` when
+    estimated, `—` when nothing was located). It was added on 2026-11-26. Before that, a merge marking up the
+    document had a failed criterion's verdict but not its page. On a 32-page proposal it put none of the 3 audit
+    failures on the right page. It costs about 8 characters a row; a 15-set, 114-criterion audit's answer goes
+    from 6,544 characters to about 7,600 of the 8,000-character cap.
+  - The quote stays display only: one for every row would not fit the cap.
 - **The display rows** keep the quote, the locator and the method, on `WFCHK#<runId>#<stepId>#<set>` rows in
   sessions-metadata. The rows use the `SessionLookupIndex` GSI, as `EXTR#` rows do, with no new infra.
 
@@ -1876,3 +1888,154 @@ is a per-step override on create that may name only the current `P`.
   on, the run step's `agentVersion`, the `HANDOFF#` row's `agentVersion` and the create response's
   `steps[].agentVersion` are the pin (absent for a step that records none). While off, the run step keeps the current
   published version as a label, and the row has none. An editor's Use version N is the existing workflow PUT.
+
+#### Built (PR-D.8b)
+
+- **The request.** `HandoffContextRequest.agent_version` (`agentVersion`, an int ≥ 1, optional). `HandoffTurn.for_turn`
+  reads the flag once; with it off the field is ignored with a warning and acceptance compares nothing, so flag-off
+  turns are as before.
+- **Which pin a turn resolves with** is `apis/shared/handoff/version_pin.turn_pinned_version`, pure, called in the
+  route's argument list to `resolve_turn_agent(…, pinned_version=)`. The conversation's `pinnedAgentVersion` wins
+  and the request's is then ignored with a warning; otherwise a turn that takes a handoff uses the request's;
+  otherwise nothing. The `META` pin applies only to the Agent the conversation is bound to
+  (`preferences.assistantId`), so an `@`-mention of another Agent in a step conversation runs unpinned. A resume
+  never reaches it. A handoff brief started from a step conversation resolves through the same call, so it builds
+  the pinned agent its turns build.
+- **A refused pin** (`AgentPinRefusedError`) is `_forbidden_turn` with `pin_refusal_message`, persisted like the
+  other Agent refusals. Before the lease and before acceptance starts, so nothing is taken.
+- **Acceptance.** `_accept` compares the `HANDOFF#` row's `agentVersion` with the request's after the Agent check and
+  before the conditional accept, so a refused step stays `open` for a correct send. `HandoffTurn.version_refused()`
+  is also true when the request named a version and no handoff was taken at all (already sent, dismissed, another
+  Agent's), because the agent was built on the request's number and no run vouches for it. The route asks at the
+  head of `stream_with_quota_warning`, before any frame, and ends the turn with `_forbidden_stream`
+  (`HANDOFF_VERSION_MISMATCH_MESSAGE`); `agent.stream_async` is never called. It awaits only the acceptance the
+  message assembly awaits anyway, after the build, and answers at once on every turn that isn't pinning a handoff,
+  so nothing new waits before the first token.
+- **`pinnedAgentVersion`** is a top-level attribute written by `set_session_spawned_from(…, pinned_agent_version=)`
+  in the same `UpdateItem` as `spawnedFrom`, from the accepted row (so it is the run's number, not the client's).
+  Top level, so `settle_session_spawned_from` (`SET spawnedFrom.settled`) can't touch it.
+- **The cache key** has no new element. Tests: an unpinned turn's `_create_cache_key` is byte-identical with the flag
+  on and off; pinned v3 and current v5 differ only in the prompt hash, and two v3 turns share a key; a paused pinned
+  turn resumes onto the agent it paused, and a resume request in a pinned conversation calls neither
+  `turn_pinned_version` nor `resolve_turn_agent`.
+- **The replay.** `GET /messages`' `spawnedFrom` gains `agentVersion` from the `HANDOFF#` row `_spawned_from` already
+  reads, only when that row carries one, so a step conversation opened after a reload can show its version and an
+  unpinned step's JSON is unchanged.
+- **Not pinned:** voice mode, which resolves through `resolve_turn_agent` without a pin, so a voice turn in a step
+  conversation runs the current version. Left for a follow-up if voice in step conversations matters.
+
+#### Built (PR-D.8c)
+
+- **The flag.** `features.agentVersionPinning`, on only in `environment.development.ts` (the `development` GitHub
+  environment sets `CDK_AGENT_VERSION_PINNING_ENABLED=true`). While off, the sheet, the designer, the queue and the
+  step conversation behave as before: no pin is read, nothing is sent, and Mark as reviewed stays.
+- **The first turn.** The queue sends `handoff_context.agentVersion` on an Agent step of a saved workflow's run: from the
+  create response's `steps[].agentVersion` on Start (`withCreatedVersion`), or the run row's `steps[].agentVersion` when
+  a reload resumes it (`pinnedVersionOf`). Nothing for a model step, a run of mentions or an unpinned step.
+  `handoffContextOf` builds the object, keeping today's key order with the version last.
+- **The sheet.** Each step carries the server's `pin` (`RunReviewWorkflowStep.pin`). A runnable pin says "Uses version
+  N.", adding "Version P is the current published version." when one is offered. **Use version P** replaces Mark as
+  reviewed on a pinned step, for everyone who can start it (`WorkflowRunService.useVersion`). For the workflow's owner it is the
+  workflow PUT; for anyone else it is `useVersions` on run create, and the line then says "Uses version P for this
+  run.". A run already opened recorded the old version on its rows, so it is dismissed and created again. The sheet's
+  edits (each step's request, what was removed, the card and a brief already written) carry over to the new run. On a
+  blocked sheet the step's blocker clears and the run is created once nothing blocks it. `agent_version_unavailable` is
+  a step blocker (Remove clears it), shown in the server's words under the Agent's own name.
+- **The owner.** A pinned step's `runsDraft` is false, so the SPA tells the Agent's owner from the `@` list it already
+  loads (`AgentMentionService`, group `own`): "Runs version N for everyone, including you." takes the draft line's place.
+  The sheet warms that cached list when a pinned step is on it. The sheet and the designer share one wording
+  (`pinnedVersionLine`).
+- **The designer.** The Step tab shows the pin line, or a refused pin's blocker, with **Use version P** for the owner,
+  which sets the draft's `agentVersion` for the next save. The Preview tab shows the pin line in place of §10's "a run
+  uses its published version".
+- **The step conversation.** "Version N" follows the "Context from" link on its first message. It comes from the link
+  the tab started it with, the replay's `spawnedFrom.agentVersion` (D.8b), or the source's run when that is loaded.
+  `HandoffStateService.hydrate` keeps a version the tab knows when a replay without one replaces the link.
+- **Checked in the app** (worktree SPA and app-api with `SKIP_AUTH` against dev data, both themes, 375 px and desktop,
+  no sideways scroll): a step pinned above the published version blocked the sheet, and Use version wrote the file and
+  opened the run. Both first turns carried `agentVersion: 1`, and the step conversation read "Version 1". The deployed
+  Runtime refuses SKIP_AUTH's token, so the turns themselves wait for the end-to-end dev check below.
+
+### 23.6 Step 5 outcome (2026-11-24)
+
+D.8a (#2324), D.8b (#2327) and D.8c (#2328) are merged and passed their dev checks. So did two follow-ups: #2326,
+which turns the flag on in the platform-ceilings test's all-on config, and #2408, which made the version read cheap.
+`AGENT_VERSION_PINNING_ENABLED` is on in the `development` GitHub environment on app-api and the Runtime, and
+`features.agentVersionPinning` is on in the dev build. Both are off by default and in prod.
+
+**End to end on dev.** One throwaway Agent was published and taken through approval, rollback and takedown, then
+deleted. Each version's instructions tagged its replies, so a reply showed which version ran. The developer approved
+every admin action, in the session that ran them.
+
+| §23.2 case | Seen on dev |
+|---|---|
+| A superseded version, approved after D.8 (v1 while v2 is published) | Runs. The sheet says "Runs version 1 for everyone, including you. Version 2 is the current published version." and offers Use version 2 |
+| The Agent's owner | Runs the pin: the reply was `[V1]`, not `[V2]` or `[DRAFT]` |
+| A later turn of the step conversation | Still `[V1]` while v2 was published, with the same `systemPromptHash`, and read the prefix (`hit`) |
+| A rollback (v2 → v1) | The step pinned to 2 blocks as `above_published` and offers Use version 1. A roll forward unblocks it |
+| A takedown | Every pinned step blocks as `unpublished`, with no offer. The next turn of an open step conversation is refused in the conversation, with no model call and no fall-forward to the draft |
+| A version superseded before the stamp existed | Blocked as `never_published`, with the current version offered |
+| Use version, for someone who can edit the workflow | The workflow PUT wrote the file and run create recorded the new version on both steps |
+| "Version N" on the step conversation | Shown live and after a reload, from the replay's `spawnedFrom.agentVersion` |
+| A first turn naming a version the run didn't record | Refused before any model call. A send with no version on a pinned step is refused too. A correct resend then works |
+
+With the flag off, the D.8a check found the sheet's JSON byte-identical to the old code's, run create recording the same
+labels, `useVersions` ignored and no `agentVersion` on the `HANDOFF#` rows.
+
+**The prompt cache** (§23.4 holds). One `systemPromptHash` per Agent version, the same on pinned and unpinned turns
+of that version and steady across a pinned conversation's turns. Two runs pinned to the same version shared it. Each
+Agent wrote its prefix once and every other call read it. `wastedUsd` was 0 on every row, with no `miss_avoidable`.
+
+**Time to first token** (§23.4 did not hold as written). §23.4 expected no added round trip. That is true for
+everyone but the Agent's owner, whose unpinned turn runs the draft and reads no version row. A pinned turn reads
+`VERSION#n` for everyone, the owner included, because the rule is re-checked every turn. The first measurement found
+that read slow, because `version_repository` built a new `boto3.resource` (and so a new TLS connection) on every call.
+That cost every non-owner turn on a published Agent too, before D.8. #2408 moved every reader onto the process-cached
+resource and through `run_blocking`. Measured on the dev Runtime, owner turns, medians of the `rag` stage of
+`turn_prelude`, 10 pinned and 10 unpinned first turns:
+
+| | Pinned | Unpinned | Gap |
+|---|---|---|---|
+| First turn, before #2408 | 300.5 ms | 253.5 ms | 47 ms |
+| First turn, after #2408 | 276 ms | 252.5 ms | 23.5 ms |
+| Later turns, before #2408 | 290 / 298 ms | 197 / 157 ms | ~117 ms |
+| Later turns, after #2408 | 221 / 212 ms | 188 / 176 ms | ~35 ms |
+
+- **What is left** is one warm `GetItem`, about 25–35 ms, paid only by the Agent's owner on a pinned step. A
+  non-owner's turn on a published Agent already made that read and now pays the lower cost too: a laptop A/B of
+  `resolve_invocation_agent` against dev's table went from 135.5 ms to 33.6 ms. That wasn't measured on the Runtime,
+  for want of a second identity there.
+- **The agent build, the server's time to first token and the client's send-to-first-token** didn't move.
+- **The developer accepted the remaining 25–35 ms** on 2026-11-24, under CLAUDE.md's TTFT rule. Hiding it would mean
+  starting the read beside the access check, a turn-path reorder that wants a rollout switch of its own. That is not
+  planned.
+
+**Not reached on dev.** A second user who can't edit the workflow, using Use version for one run. The test user has
+no users row on dev, so the approved grant to it couldn't be written, and nothing else stands in: a wildcard skill
+grant covers catalog skills only, never another user's workflow. The path is covered by the SPA specs and by
+app-api's tests (`useVersions` refused for anything but the current version, accepted for it). A dev check needs a real
+second account.
+
+**What the build taught:**
+
+- **The Runtime merges after the SPA.** With the flag on, run create records `agentVersion` on every pinned step's
+  row, and the Runtime refuses a first turn that doesn't send it. A Runtime ahead of the SPA would have refused every
+  pinned step. The SPA went first, which is harmless: the old Runtime ignores the extra field.
+- **"Merge once CI is green" means waiting for the run.** This repo doesn't require checks to pass, so an auto-merge
+  merges at once. D.8a merged that way and turned the infrastructure tests red until #2326.
+- **A new opt-in flag goes into `allFlagsOn()`** in `platform-ceilings.test.ts`, or that test fails.
+
+**Cost on dev:** $0.0037 for the end-to-end check and $0.029 for each of the two TTFT passes.
+
+**Follow-ups.**
+
+- **Voice turns don't pin.** A voice turn in a step conversation runs the current version (§23.5, D.8b).
+- **An unpinned step on a taken-down Agent still runs the author's draft**, as any conversation with that Agent does.
+  That is the marketplace question §23.2 left open.
+- **A dev run in flight when the flag was turned on** records the version only as a label, with none on its rows, so
+  its step's first turn is refused as a mismatch. It is dev-only, and has no fix.
+- **The second-user check**, once there is a second account on dev.
+- **Turning it on in prod** is its own decision. When it is, the flag goes on #1798's list, since it is a feature
+  switch that is off by default.
+- **Test data left on dev:** the workflows "D.8a dev check: version pins" and three named "ZZ D.8 … (delete me)",
+  with their carrying skills and their source and step conversations.

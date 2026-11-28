@@ -26,6 +26,15 @@ logger = logging.getLogger(__name__)
 
 _TOOL_RESULT_PREVIEW_CHARS = 2000
 
+#: Interrupt frames that pause a turn on the user. ``oauth_required`` and
+#: ``client_tool_call`` are not here: each has its own status.
+USER_PAUSE_EVENTS = frozenset({
+    "tool_approval_required",
+    "user_question_required",
+    "mcp_elicitation_required",
+    "browser_login_required",
+})
+
 
 async def iter_sse_events(
     lines: AsyncIterator[str],
@@ -73,6 +82,15 @@ def _as_ms(value: Any) -> Optional[int]:
     return int(value)
 
 
+def _as_usd(cost: Any) -> float:
+    """A final frame's ``cost`` (``{total, …}`` or a bare number) as dollars; anything else is 0."""
+    if isinstance(cost, dict):
+        cost = cost.get("total")
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or cost != cost or cost < 0:
+        return 0.0
+    return float(cost)
+
+
 @dataclass
 class InvocationStreamAccumulator:
     """Folds the typed event stream into RunResult-shaped state.
@@ -92,6 +110,11 @@ class InvocationStreamAccumulator:
     tool_trace: List[ToolTraceEntry] = field(default_factory=list)
     oauth_required: List[OAuthConsentRequired] = field(default_factory=list)
     client_tool_calls: List[Dict[str, Any]] = field(default_factory=list)
+    pending_interrupt_ids: List[str] = field(default_factory=list)
+    error_kind: Optional[str] = None
+    #: The ``stream_error``'s ``metadata.reason`` (a refused resume's: ``missing``,
+    #: ``expired`` or ``unknown_interrupt``).
+    error_reason: Optional[str] = None
     usage: Dict[str, Any] = field(default_factory=dict)
     events_seen: Dict[str, int] = field(default_factory=dict)
     #: From the turn's final ``metadata`` frame (the one carrying
@@ -101,14 +124,42 @@ class InvocationStreamAccumulator:
     #: ``None`` when the frame never arrived (an error or a cut stream).
     turn_duration_ms: Optional[int] = None
     first_token_ms: Optional[int] = None
+    #: The turn's cost in USD, from that same final frame's ``cost.total``
+    #: (docs/specs/proactive-trust.md §4.1): every main-agent model call priced
+    #: by the calculator the ``C#`` rows use. ``0.0`` when the frame came with no
+    #: ``cost`` (no call was priced, as on a quota-refused turn); ``None`` when
+    #: the frame never arrived, so the cost is unknown, never a stand-in.
+    cost_usd: Optional[float] = None
+    #: The action audit's marks (docs/specs/proactive-trust.md §7.3): how many of the
+    #: run's ``tool_result`` frames carried ``audited: "write"`` / ``"unclassified"``.
     #: A ``quota_exceeded`` frame: the user is over their limit, so the turn's
     #: "answer" is the quota message streamed as text, not the model's.
     quota_exceeded: bool = False
+    #: The ``watch_probe`` frame a full watch run streams before ``done``
+    #: (quiet-watcher triage §3.1), as sent; ``None`` when none came.
+    watch_probe: Optional[Dict[str, Any]] = None
 
     _current: List[str] = field(default_factory=list)
     _messages: List[str] = field(default_factory=list)
     _trace_by_id: Dict[str, ToolTraceEntry] = field(default_factory=dict)
     _per_message_usage: Dict[str, Any] = field(default_factory=dict)
+    #: The turn's per-call ``metadata`` frames summed, key by key. The final
+    #: frame (the one with ``turnDurationMs``) repeats the last call's usage,
+    #: so it is never added. ``metadata_summary`` never leaves the Runtime, so
+    #: without this a run's usage would be its last model call only.
+    _call_usage_totals: Dict[str, int] = field(default_factory=dict)
+    _model_calls: int = 0
+    #: toolUseId -> the class its ``tool_result`` frame's ``audited`` named.
+    _audited: Dict[str, str] = field(default_factory=dict)
+
+    @property
+    def write_count(self) -> int:
+        """The run's calls the action audit recorded as ``write`` (proactive-trust §7.3)."""
+        return sum(1 for value in self._audited.values() if value == "write")
+
+    @property
+    def unclassified_count(self) -> int:
+        return sum(1 for value in self._audited.values() if value == "unclassified")
 
     @property
     def final_message(self) -> str:
@@ -172,6 +223,12 @@ class InvocationStreamAccumulator:
                 except json.JSONDecodeError:
                     pass  # partial prefix; a later re-emit will complete it
         elif name in ("tool_result", "tool_error"):
+            audited = payload.get("audited")
+            inner = payload.get("tool_result")
+            if audited in ("write", "unclassified") and isinstance(inner, dict):
+                inner_id = str(inner.get("toolUseId") or inner.get("tool_use_id") or "")
+                if inner_id:
+                    self._audited[inner_id] = audited
             # Flat event-formatter payload ({toolUseId, result}) or the
             # message-shaped passthrough ({"message": {"content":
             # [{"toolResult": {toolUseId, status, content: [{text}]}}]}}).
@@ -189,6 +246,9 @@ class InvocationStreamAccumulator:
                 tool_use_id = str(
                     tr.get("toolUseId") or tr.get("tool_use_id") or ""
                 )
+                if audited in ("write", "unclassified") and tool_use_id:
+                    # One call can reach the stream on two paths; count it once.
+                    self._audited[tool_use_id] = audited
                 entry = self._trace_by_id.get(tool_use_id)
                 if entry is None and self.tool_trace:
                     entry = self.tool_trace[-1]
@@ -212,11 +272,18 @@ class InvocationStreamAccumulator:
             for key in ("usage", "metrics"):
                 if key in payload:
                     self._per_message_usage[key] = payload[key]
+            call_usage = payload.get("usage")
+            if "turnDurationMs" not in payload and isinstance(call_usage, dict):
+                self._model_calls += 1
+                for key, value in call_usage.items():
+                    if isinstance(value, (int, float)) and not isinstance(value, bool):
+                        self._call_usage_totals[key] = self._call_usage_totals.get(key, 0) + int(value)
             # Only the turn's final frame carries ``turnDurationMs``; its
             # ``metrics.timeToFirstByteMs`` is then the coordinator's own
             # first-token measurement, not a per-call provider figure.
             if "turnDurationMs" in payload:
                 self.turn_duration_ms = _as_ms(payload.get("turnDurationMs"))
+                self.cost_usd = _as_usd(payload.get("cost"))
                 metrics = payload.get("metrics")
                 if isinstance(metrics, dict):
                     self.first_token_ms = _as_ms(metrics.get("timeToFirstByteMs"))
@@ -247,6 +314,10 @@ class InvocationStreamAccumulator:
                 "toolName": payload.get("toolName"),
                 "arguments": payload.get("arguments") or {},
             })
+        elif name in USER_PAUSE_EVENTS:
+            interrupt_id = payload.get("interruptId")
+            if isinstance(interrupt_id, str) and interrupt_id and interrupt_id not in self.pending_interrupt_ids:
+                self.pending_interrupt_ids.append(interrupt_id)
         elif name in ("stream_error", "error"):
             self.error = str(
                 payload.get("message") or payload.get("error") or payload
@@ -257,12 +328,29 @@ class InvocationStreamAccumulator:
             )
             if isinstance(code, str) and code:
                 self.error_code = code
+            kind = metadata.get("error_kind") if isinstance(metadata, dict) else None
+            if isinstance(kind, str) and kind:
+                self.error_kind = kind
+            reason = metadata.get("reason") if isinstance(metadata, dict) else None
+            if isinstance(reason, str) and reason:
+                self.error_reason = reason
         elif name == "quota_exceeded":
             self.quota_exceeded = True
+        elif name == "watch_probe":
+            self.watch_probe = {k: v for k, v in payload.items() if k != "type"}
         elif name == "done":
             self.done = True
 
     def finalize_usage(self) -> Dict[str, Any]:
+        """The turn's usage: the summary if one arrived, else every model call summed.
+
+        Falls back to the last frame seen when no per-call frame carried usage.
+        """
         if self.usage:
             return self.usage
+        if self._call_usage_totals:
+            summed: Dict[str, Any] = {"usage": dict(self._call_usage_totals), "modelCalls": self._model_calls}
+            if "metrics" in self._per_message_usage:
+                summed["metrics"] = self._per_message_usage["metrics"]
+            return summed
         return dict(self._per_message_usage)

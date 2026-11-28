@@ -155,6 +155,19 @@ class ChatAgent(BaseAgent):
             if offloader is not None:
                 plugins.append(offloader)
 
+            # The action audit (docs/specs/proactive-trust.md §7.2): an
+            # ExecuteToolStage middleware on every agent, inert unless the
+            # invocation's state carries an unattended run, which it reads per
+            # call and never keeps. Added before MCP elicitation so it wraps it:
+            # a form's pause-and-replay of one call meets one row. A deployment
+            # constant, so no agent-cache key element.
+            from apis.shared.feature_flags import headless_action_audit_enabled
+
+            if headless_action_audit_enabled():
+                from agents.main_agent.core.action_audit import HeadlessActionAudit
+
+                plugins.append(HeadlessActionAudit(facts=self.tool_facts))
+
             # MCP form elicitation (docs/specs/mcp-elicitation.md): the
             # ExecuteToolStage middleware that pauses on an opted-in server's
             # form and replays the call with the answer. A deployment constant,
@@ -322,6 +335,7 @@ class ChatAgent(BaseAgent):
         turn_attachment_plan: Optional[Dict[str, Any]] = None,
         turn_pasted_chars: Optional[int] = None,
         cancel_signal: Optional[threading.Event] = None,
+        turn_tool_summaries: bool = True,
     ) -> AsyncGenerator[str, None]:
         """
         Stream agent responses.
@@ -425,5 +439,6 @@ class ChatAgent(BaseAgent):
             turn_clock=turn_clock,
             invocation_state=invocation_state,
             cancel_signal=cancel_signal,
+            turn_tool_summaries=turn_tool_summaries,
         ):
             yield event

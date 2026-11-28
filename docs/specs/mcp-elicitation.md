@@ -165,7 +165,7 @@ App-api's admin discovery advertises form elicitation to an opted-in server too,
   - The capability is part of `_build_capabilities`, which already runs at connect, so it adds no round trip.
   - The middleware is registered at agent build. For a tool it doesn't handle, it costs one `isinstance` check and one set lookup per tool call, after the model has answered.
   - A resumed delete pays one extra MCP round trip, the replayed first round (~100–300 ms). That is on the resume, after the user has answered.
-- **Prompt cache.** No schema enters `toolConfig`, and nothing is appended to history beyond the server's own result (§4).
+- **Prompt cache.** No schema enters `toolConfig`, and nothing is appended to history beyond the server's own result and, since §14, one answer-free line saying what the user did (§4).
   - The one possible prefix change is GitHub's `tools/list` growing by `delete_repository`. On an allowlisted row like dev's, that never reaches `toolConfig`. On an empty-list row it is one deliberate rewrite when the admin enables the server.
   - Step 0 of §8 checks whether advertising form elicitation changes any *other* tool spec GitHub returns.
 - **Session state.** A per-call contextvar plus Strands' own `_interrupt_state`. No cache on the agent instance or on the shared client (§2). The contextvar also cannot route user A's form to user B on a shared client: a callback that finds no slot answers `cancel`.
@@ -237,7 +237,80 @@ App-api's admin discovery advertises form elicitation to an opted-in server too,
 - **A replayed delete costs three `tools/call` POSTs in all:** the paused first round, the replayed first round, and the retry carrying the answer.
 - **An answer that does not fit is sent as `cancel`**, not re-asked. The interrupt name is fixed once answered, so the same name cannot pause again, and the SPA validates before it posts; a misfit is a broken or hostile client.
 - **`serverName` is the catalog row's display name** (`MCPClient.context_label`), not the server's own `serverInfo`. A server cannot then claim to be someone else in the header. The icon is left to PR-2.
-- **`AwaitingInputKind` gains `mcp_elicitation` in PR-2**, with the SPA that renders it. Until then the SPA skips the new breadcrumb kind on reload (its hydrator falls through to the OAuth branch, which needs a `providerId`).
+- **`AwaitingInputKind` gains `mcp_elicitation` in PR-2**, with the SPA that renders it (done, §12).
 - **The middleware rides a Strands `Plugin`** (`McpElicitationPlugin`, whose `init_agent` calls `add_middleware`), appended to `ChatAgent`'s plugin list only while the flag is on. It is a deployment constant, so it adds no agent-cache key element.
 - **Strands logs `tool execution failed` with a traceback for any exception from a call**, the pause included. A logging filter on `strands.tools.mcp.mcp_client` drops that one record (`ElicitationPending`, also inside an `ExceptionGroup`) and passes every other.
 - **Unattended runs** (scheduled prompts, `run_agent_headless`) invoke the same Runtime turn path, so they get the middleware too. A run that reaches a server's form pauses exactly as it does today on an approval card or an `ask_user_question` prompt: the harness knows none of those events and reports the run `completed` with the turn left paused. That is existing behaviour for every interrupt kind, not new here; a headless status for paused turns is its own change.
+
+## 12. As built (PR-2, SPA, 2026-11-25)
+
+- **`McpElicitationPromptComponent`** renders the form under the assistant column, behind `features.mcpElicitation` (`false` in all three environment files until PR-3). Its eyebrow reads "Input requested", and its heading says "*{serverName}* is asking for this while running *{tool}*". The server's message is shown as plain text in a quoted block, never as markdown. There is no icon yet: the event carries none, and the catalog name is the trustworthy part.
+- **Controls follow §5**, except that a single-select choice and Yes / No show a radio mark as well as a fill, so a selection never rests on colour alone. Submit stays disabled until every required field is valid, and a touched field says why it blocks. An optional field left empty is omitted from `content`, never sent as `""` or `[]`. A `date-time` value is sent in UTC.
+- **One validator for both paths.** `validateMcpElicitationRequiredEvent` checks the live event and the reload, because the breadcrumb's `elicitation` is that same payload JSON-encoded. A form it refuses is not shown, and the turn stays paused until the user sends a new message.
+- **The admin toggle** is "Allow this server to ask users for input" on an external MCP server's form, shown only while the SPA flag is on. The row's `elicitationEnabled` is saved either way, so an edit made while the toggle is hidden never clears it.
+- **`AwaitingInputKind` gains `mcp_elicitation`** in both packages, ordered after `user_question`.
+- **Admin discovery advertises form elicitation** to an opted-in server, so the tool picker lists what such a server offers only to clients that can elicit (`delete_repository`). The admin form's Discover sends the row's `elicitationEnabled` (`MCPDiscoverRequest.elicitation_enabled`), and `to_config` carries it into the same `create_external_mcp_client` the agent loop uses. It is therefore gated by the same two switches and narrowed to `form` on 2026-07-28 only. A saved tool's discovery already passed its stored config. Discovery calls no tool, and the callback answers "not supported" outside a call, so no form is ever asked for. This differs from §6's "a callback that always cancels" only in that wording; the server never sees either.
+- **Not yet done:** the handoff relay of an elicitation (§3) is still out of scope.
+
+## 13. Dev run (PR-3)
+
+**Step 0, the probe (2026-11-25).** I ran a read-only `tools/list` against `api.githubcopilot.com/mcp/` through `create_external_mcp_client` twice, once with form elicitation advertised and once without, under two `X-MCP-Toolsets` headers.
+
+| Toolsets | Tools, off → on | `delete_repository` | Shared specs changed | The row's 10 allowlisted tools |
+|---|---|---|---|---|
+| `issues,context` (dev's row today) | 13 → 13 | absent both ways | none | 10/10, byte-identical |
+| `issues,context,repos` | 32 → 33 | only when advertised | none | 10/10, byte-identical |
+
+- **Advertising form elicitation changes no existing GitHub tool spec**, so turning it on rewrites no cached prefix.
+- **`delete_repository` lives in the `repos` toolset.** Dev's row sends `X-MCP-Toolsets: issues,context`, so the dev run also adds `repos` to that header. The row's non-empty allowlist keeps the toolset's other 22 tools out of `toolConfig`, so the only prefix change on dev is the one deliberate rewrite from allowing `delete_repository`.
+
+**Steps 1–3, the setup (2026-11-25).**
+- **Flags:** `CDK_MCP_ELICITATION_ENABLED=true` in the `development` GitHub environment, deployed with a `platform.yml` dispatch. Afterwards the Runtime carried `MCP_ELICITATION_ENABLED=true` and so did app-api's task definition. `features.mcpElicitation` is on in `environment.development.ts` (#2440).
+- **Dev catalog row (`TOOL#github_issues`):** `elicitationEnabled: true`, `X-MCP-Toolsets: issues,context,repos`, and `delete_repository` added as the 11th allowed tool, with no `needsApproval` (§9.4).
+- **Discover on dev returned `delete_repository`**, so app-api's advertising works in the deployed stack.
+
+**GitHub checks scope before it asks.** With the dev connector's scopes at the time (`read:user, user:email, repo, read:org, project`), GitHub's MCP server refused the `tools/call` for `delete_repository` with a transport-level HTTP 403 in under 400 ms. It asked for nothing, and a direct call with a second token that lacked `delete_repo` did the same. The form can therefore appear only for a token that holds `delete_repo`. **A deployment that wants this flow for GitHub must add `delete_repo` to its GitHub connector**, a decision about what every user's token may do. For the run I added it on dev, ran the checks, and removed it again (17:11 → 17:19 UTC). Removing a scope from the connector does not revoke it from a token already granted on GitHub; that takes revoking the OAuth app's authorization.
+
+**Step 4, the checks.** All four ran against a private scratch repository created for the run, in a conversation started after the deploy, on Haiku 5.5.
+
+| Check | Result |
+|---|---|
+| Decline | The form showed and Decline resumed the turn. GitHub returned "Repository deletion was not confirmed" and the repository was still there |
+| Reload while paused | After a full page load the same form came back from the breadcrumb, and the sidebar kept its needs-input mark |
+| Wrong name | GitHub returned "Repository name confirmation did not match" and the repository was still there |
+| Right name | GitHub deleted the repository (the API then returned 404), and the model reported the deletion |
+
+**Step 3 again, the cost rows** (`GET /admin/costs/sessions/{id}/calls`, 6 model calls across 3 pauses and 3 resumes):
+- `toolConfigHash` and `systemPromptHash` were the same on every call.
+- The first call was `first_write`, and every later call was `hit`, with `wastedUsd` 0.
+- Each resume, including the one made after the reload, read the whole prefix from cache (58.5k → 61.8k tokens).
+
+**Not measured:** step 4's `turn_prelude` timing comparison, flag on versus off.
+
+**Findings for later** (both fixed, §14):
+- **A decline or a mismatch reads as a failure.** GitHub returns both as an error result, so the tool rail shows "Couldn't use Github Issues · 1 failed" for a decision the user made.
+- **The model cannot tell what the user did.** The answer never reaches it, by design (§4). After a mismatch it guessed at causes and told the user it "can't see GitHub's confirmation form". A one-line, answer-free note in the tool result, such as "the user declined" or "the user answered; the server's reply follows", would let it explain without seeing the content.
+
+## 14. The outcome note (follow-up to §13)
+
+Both §13 findings are fixed in one change.
+
+**What the model reads.** When the user has answered a form on a call, the middleware appends one line to the tool result, after the server's own reply. The line says what the user did and nothing they entered (`outcome_text` in `apis/shared/mcp_elicitation/forms.py`):
+
+| Last action sent | Line |
+|---|---|
+| `accept` | The user submitted *{server}*'s form. Their answer went to the server and is not shown to you; the result above is the server's reply to it. |
+| `decline` | The user declined *{server}*'s request for input, so nothing was submitted. That was their choice, not an error: don't call the tool again unless they ask. |
+| `cancel` | The user dismissed *{server}*'s request for input, so nothing was submitted. Don't call the tool again unless they ask. |
+
+The last form answered on a call decides it, so a declined second round outranks a submitted first one. An answer the backend refused (it did not fit the schema) was sent as `cancel` and reads as dismissed. A call that never asked is untouched. The line is roughly 30 tokens on the one call that asked, appended to history like any result, so it rewrites nothing.
+
+**What the rail reads.** The same result carries `elicitation: {"action": …}` (`OUTCOME_KEY`). No model formatter sends a tool result's extra keys to a provider (Strands' Bedrock formatter keeps `content`, `toolUseId` and `status`), so it travels on the SSE `tool_result` and the stored message only, like `structuredContent`. `user_declined(result)` is true for `decline` and `cancel`, and every judge of a call's outcome asks it:
+
+- `AgentStatusHook` reports `ok: true` and records `declined` on the batch.
+- `ToolCensusHook` doesn't count it as an error.
+- The tool summarizer heads an all-declined batch "You declined the request for input from *{integration}*" without a model call, and shows a declined call in a mixed batch as `DECLINED BY USER` instead of its error text.
+- The SPA (`isDeclinedElicitation`, `services/mcp-elicitation/elicitation-outcome.ts`) maps it to the rail status `declined`: a grey dot, the line "You declined the request for input", the label "Declined", and no place in the group's failure count. The live parser and the reload merge both keep the key.
+
+**An answer the server refused still reads as a failure.** After `accept`, an error is the server's verdict, and only the server knows why: a mismatched name, or a real outage after a correct one. The rail counts it as failed, and the model now reads that the user did answer, so it can tell them the server refused what they entered rather than guess that the form never appeared.
+

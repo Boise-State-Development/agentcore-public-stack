@@ -8,6 +8,28 @@ Schema (single-table, fits the `BFFSessionsTable` provisioned in Phase 1):
     Attrs: user_id, cognito_access_token, cognito_refresh_token, id_token,
            access_token_exp, csrf_secret, created_at, last_seen_at, ttl
 
+    Optional attrs, written only when set: client ("native" for a phone's
+    session), device_model, app_version.
+
+Device pointers (one per app or terminal session, for the devices list):
+
+    PK = DEVICES#<user_id>
+    SK = DEVICE#<device_id>
+
+    Attrs: device_id, session_id, user_id, kind, device_model, app_version,
+           created_at, ttl
+
+Revocation feed (`revocations.py`):
+
+    PK = REVOKED
+    SK = <epoch ms, 13 digits>#<session_id>
+
+    Attrs: session_id, ttl
+
+One item per ended session, so every app-api task can drop the session from
+its in-process cache within one poll instead of serving it until the cache
+TTL. Read by key range, so DynamoDB's lazy TTL sweep never matters.
+
     Cross-task refresh-lock attrs (added at runtime, never on the initial
     write — both default to "absent" until a refresh contender writes them):
        refresh_lock_owner: short opaque token identifying the leader
@@ -36,11 +58,22 @@ import time
 from typing import Optional
 
 import boto3
+from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from .models import SessionRecord
+from .models import DEVICE_SK_PREFIX, DEVICES_PK_PREFIX, DevicePointer, SessionRecord
 
 logger = logging.getLogger(__name__)
+
+#: Partition holding the revocation feed. Low volume (one item per logout), so
+#: a single partition is far below DynamoDB's per-partition write limit.
+REVOCATION_PK = "REVOKED"
+#: Revocation items outlive every reader's lookback by a wide margin.
+_REVOCATION_TTL_SECONDS = 3600
+#: Bound on one read of the feed. A lookback holds a minute or two of logouts.
+_REVOCATION_READ_LIMIT = 1000
+#: Bound on one user's device pointers. A pointer lives at most 30 days.
+_DEVICE_READ_LIMIT = 200
 
 
 class SessionRepository:
@@ -96,6 +129,9 @@ class SessionRepository:
             created_at=int(item["created_at"]),
             last_seen_at=int(item["last_seen_at"]),
             ttl=int(item["ttl"]),
+            client=item.get("client"),
+            device_model=item.get("device_model"),
+            app_version=item.get("app_version"),
         )
 
     @staticmethod
@@ -115,6 +151,12 @@ class SessionRepository:
         }
         if record.id_token is not None:
             item["id_token"] = record.id_token
+        # Optional attributes are written only when set, so a browser row is
+        # byte-for-byte what it was before native sessions existed.
+        for name in ("client", "device_model", "app_version"):
+            value = getattr(record, name)
+            if value is not None:
+                item[name] = value
         return item
 
     async def get(self, session_id: str) -> Optional[SessionRecord]:
@@ -377,6 +419,55 @@ class SessionRepository:
             # surfacing as a request error.
             logger.warning("BFF session touch failed for %s: %s", session_id, exc)
 
+    async def activate_native(
+        self,
+        session_id: str,
+        *,
+        ttl: int,
+        device_model: Optional[str],
+        app_version: Optional[str],
+    ) -> bool:
+        """Give a native row its full lifetime and its device facts.
+
+        Called once, by `POST /auth/native/exchange`, after the handoff and its
+        verifier check out. Until then the row carries a short provisional
+        `ttl`, so a sign-in the app never finishes leaves nothing alive for
+        long. Conditional on the row still existing, so an exchange racing a
+        delete cannot resurrect a phantom row; returns False in that case.
+        """
+        if not self._enabled:
+            return False
+        update_expr = "SET #ttl = :ttl"
+        expr_values: dict = {":ttl": ttl}
+        for name, value in (
+            ("device_model", device_model),
+            ("app_version", app_version),
+        ):
+            if value is not None:
+                update_expr += f", {name} = :{name}"
+                expr_values[f":{name}"] = value
+        kwargs: dict = {
+            "Key": self._key(session_id),
+            "UpdateExpression": update_expr,
+            "ConditionExpression": "attribute_exists(PK)",
+            "ExpressionAttributeNames": {"#ttl": "ttl"},
+            "ExpressionAttributeValues": expr_values,
+        }
+
+        def _call() -> bool:
+            try:
+                self._table.update_item(**kwargs)
+                return True
+            except ClientError as exc:
+                if (
+                    exc.response.get("Error", {}).get("Code")
+                    == "ConditionalCheckFailedException"
+                ):
+                    return False
+                raise
+
+        return await asyncio.to_thread(_call)
+
     async def delete(self, session_id: str) -> None:
         if not self._enabled:
             return
@@ -387,3 +478,140 @@ class SessionRepository:
             self._table.delete_item(Key=key)
 
         await asyncio.to_thread(_call)
+
+    async def revoke(self, session_id: str) -> None:
+        """End a session that a client holds: delete its row, then publish it.
+
+        Use this, not `delete`, wherever a session someone may still present
+        is ended (logout today, a devices list later). The row going away is
+        what refuses the session; the revocation item is what makes every
+        other app-api task stop serving its cached copy within one poll of
+        `revocations.run_revocation_watcher`. `delete` alone is right only for
+        a row no client ever received.
+
+        The revocation is written even if the delete fails, so a cached copy
+        is still dropped; a failure of either propagates to the caller.
+        """
+        if not self._enabled:
+            return
+        try:
+            await self.delete(session_id)
+        finally:
+            await self.record_revocation(session_id)
+
+    # ─── Device pointers (docs/specs/native-app-auth.md D9) ──────────────
+    #
+    # The table is keyed by session id, so "this user's sessions" needs a
+    # lookup path. One pointer per app or terminal session, under the user,
+    # written when the session is handed over. The session row stays the
+    # truth: a pointer whose row is gone is dropped when it is next read.
+
+    @staticmethod
+    def _device_key(user_id: str, device_id: str) -> dict:
+        return {"PK": f"{DEVICES_PK_PREFIX}{user_id}", "SK": f"{DEVICE_SK_PREFIX}{device_id}"}
+
+    async def put_device_pointer(self, pointer: DevicePointer) -> None:
+        """Record that `pointer.session_id` is one of the user's apps or terminals."""
+        if not self._enabled:
+            return
+        item: dict = {
+            **self._device_key(pointer.user_id, pointer.device_id),
+            "device_id": pointer.device_id,
+            "session_id": pointer.session_id,
+            "user_id": pointer.user_id,
+            "kind": pointer.kind,
+            "created_at": pointer.created_at,
+            "ttl": pointer.ttl,
+        }
+        for name in ("device_model", "app_version"):
+            value = getattr(pointer, name)
+            if value is not None:
+                item[name] = value
+
+        def _call() -> None:
+            self._table.put_item(Item=item)
+
+        await asyncio.to_thread(_call)
+
+    async def list_device_pointers(self, user_id: str) -> list[DevicePointer]:
+        """Every pointer under the user, live session or not."""
+        if not self._enabled:
+            return []
+
+        def _call() -> list[dict]:
+            items: list[dict] = []
+            kwargs: dict = {
+                "KeyConditionExpression": Key("PK").eq(f"{DEVICES_PK_PREFIX}{user_id}")
+                & Key("SK").begins_with(DEVICE_SK_PREFIX),
+                "ConsistentRead": True,
+            }
+            while True:
+                response = self._table.query(**kwargs)
+                items.extend(response.get("Items", []))
+                last = response.get("LastEvaluatedKey")
+                if not last or len(items) >= _DEVICE_READ_LIMIT:
+                    return items
+                kwargs["ExclusiveStartKey"] = last
+
+        return [DevicePointer.from_item(item) for item in await asyncio.to_thread(_call)]
+
+    async def get_device_pointer(self, user_id: str, device_id: str) -> Optional[DevicePointer]:
+        if not self._enabled:
+            return None
+        key = self._device_key(user_id, device_id)
+
+        def _call() -> Optional[dict]:
+            return self._table.get_item(Key=key, ConsistentRead=True).get("Item")
+
+        item = await asyncio.to_thread(_call)
+        return DevicePointer.from_item(item) if item else None
+
+    async def delete_device_pointer(self, user_id: str, device_id: str) -> None:
+        if not self._enabled:
+            return
+        key = self._device_key(user_id, device_id)
+
+        def _call() -> None:
+            self._table.delete_item(Key=key)
+
+        await asyncio.to_thread(_call)
+
+    async def record_revocation(self, session_id: str, *, now: Optional[float] = None) -> None:
+        if not self._enabled:
+            return
+        stamp = time.time() if now is None else now
+        item = {
+            "PK": REVOCATION_PK,
+            "SK": f"{int(stamp * 1000):013d}#{session_id}",
+            "session_id": session_id,
+            "ttl": int(stamp) + _REVOCATION_TTL_SECONDS,
+        }
+
+        def _call() -> None:
+            self._table.put_item(Item=item)
+
+        await asyncio.to_thread(_call)
+
+    async def recent_revocations(self, *, since: float) -> list[str]:
+        """Session ids revoked at or after `since` (epoch seconds)."""
+        if not self._enabled:
+            return []
+        lower = f"{int(since * 1000):013d}"
+
+        def _call() -> list[str]:
+            ids: list[str] = []
+            kwargs: dict = {
+                "KeyConditionExpression": Key("PK").eq(REVOCATION_PK) & Key("SK").gte(lower),
+                "ConsistentRead": True,
+                "ProjectionExpression": "session_id",
+                "Limit": _REVOCATION_READ_LIMIT,
+            }
+            while True:
+                response = self._table.query(**kwargs)
+                ids.extend(i["session_id"] for i in response.get("Items", []) if i.get("session_id"))
+                last = response.get("LastEvaluatedKey")
+                if not last or len(ids) >= _REVOCATION_READ_LIMIT:
+                    return ids
+                kwargs["ExclusiveStartKey"] = last
+
+        return await asyncio.to_thread(_call)

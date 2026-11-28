@@ -82,8 +82,35 @@ describe('buildAppApiEnvironment — session prewarm', () => {
     const off = buildAppApiEnvironment(createMockConfig(), stubParams());
     expect(off.SESSION_PREWARM_ENABLED).toBe('false');
 
-    const on = buildAppApiEnvironment(createMockConfig({ sessionPrewarm: { enabled: true } }), stubParams());
+    const on = buildAppApiEnvironment(createMockConfig({ sessionPrewarm: { enabled: true, prepareEnabled: false, prepareHoldoutPercent: 0 } }), stubParams());
     expect(on.SESSION_PREWARM_ENABLED).toBe('true');
+  });
+});
+
+describe('buildAppApiEnvironment — session prewarm prepare', () => {
+  it('is off by default and while session prewarm is off', () => {
+    expect(buildAppApiEnvironment(createMockConfig(), stubParams()).SESSION_PREWARM_PREPARE_ENABLED).toBe('false');
+    const prepareOnly = createMockConfig({ sessionPrewarm: { enabled: false, prepareEnabled: true, prepareHoldoutPercent: 0 } });
+    expect(buildAppApiEnvironment(prepareOnly, stubParams()).SESSION_PREWARM_PREPARE_ENABLED).toBe('false');
+  });
+
+  it('is on only with both switches', () => {
+    const both = createMockConfig({ sessionPrewarm: { enabled: true, prepareEnabled: true, prepareHoldoutPercent: 0 } });
+    expect(buildAppApiEnvironment(both, stubParams()).SESSION_PREWARM_PREPARE_ENABLED).toBe('true');
+  });
+
+  it('passes the holdout percent through, and forces 0 while prepare is off', () => {
+    const base = { enabled: true, prepareEnabled: true };
+    expect(buildAppApiEnvironment(createMockConfig({ sessionPrewarm: { ...base, prepareHoldoutPercent: 0 } }), stubParams())
+      .SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT).toBe('0');
+    expect(buildAppApiEnvironment(createMockConfig({ sessionPrewarm: { ...base, prepareHoldoutPercent: 20 } }), stubParams())
+      .SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT).toBe('20');
+    expect(buildAppApiEnvironment(
+      createMockConfig({ sessionPrewarm: { enabled: true, prepareEnabled: false, prepareHoldoutPercent: 20 } }), stubParams())
+      .SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT).toBe('0');
+    expect(buildAppApiEnvironment(
+      createMockConfig({ sessionPrewarm: { enabled: false, prepareEnabled: true, prepareHoldoutPercent: 20 } }), stubParams())
+      .SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT).toBe('0');
   });
 });
 
@@ -96,7 +123,7 @@ describe('buildAppApiEnvironment — quota requests', () => {
     expect(on.QUOTA_REQUESTS_ENABLED).toBe('true');
   });
 
-  it('forwards the field-set authoring flag, off by default', () => {
+  it('forwards the field-set authoring flag both ways', () => {
     expect(buildAppApiEnvironment(createMockConfig(), stubParams()).FIELD_SET_AUTHORING_ENABLED).toBe('false');
     const on = buildAppApiEnvironment(createMockConfig({ fieldSetAuthoring: { enabled: true } }), stubParams());
     expect(on.FIELD_SET_AUTHORING_ENABLED).toBe('true');
@@ -460,3 +487,27 @@ describe('buildAppApiEnvironment — structured extraction model id', () => {
     expect(on.DOCUMENT_EXTRACT_MODEL_ID).toBe('us.anthropic.test-model');
   });
 });
+
+describe('buildAppApiEnvironment — native sign-in', () => {
+  it('writes an empty allowlist by default, which keeps native sign-in at 404', () => {
+    const env = buildAppApiEnvironment(createMockConfig(), stubParams());
+    expect(env.NATIVE_AUTH_REDIRECT_URIS).toBe('');
+  });
+
+  it('joins the allowlist with commas for the backend reader', () => {
+    const base = createMockConfig();
+    const env = buildAppApiEnvironment(
+      createMockConfig({
+        appApi: {
+          ...base.appApi,
+          nativeAuthRedirectUris: ['edu.example.agentcore://auth/callback', 'http://127.0.0.1/callback'],
+        },
+      }),
+      stubParams(),
+    );
+    expect(env.NATIVE_AUTH_REDIRECT_URIS).toBe(
+      'edu.example.agentcore://auth/callback,http://127.0.0.1/callback',
+    );
+  });
+});
+

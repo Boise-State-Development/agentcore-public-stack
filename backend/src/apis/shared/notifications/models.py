@@ -36,6 +36,25 @@ NotificationKind = Literal[
     # createdBy}. ``reason`` is a run_block_reason code, a worker pause reason, or
     # "paused_by_editor" / "deleted" when someone else stopped it.
     "project_schedule_paused",
+    # A personal schedule stopped running on its own (proactive-agent-gaps slice 0):
+    # payload {scheduleId, label, reason}, ``reason`` a scheduled-runs pause code.
+    # Written with no actor: the recipient is the schedule's owner.
+    "schedule_paused",
+    # A quiet watcher found something new (quiet-watcher spec §3.3): one per new item, payload
+    # {scheduleId, runId, sessionId, label, title, urgency, key}, never the item's summary.
+    # Written with no actor: the recipient is the schedule's owner.
+    "agent_item",
+    # A scheduled run paused on the user (answer-from-inbox spec §3.3): one per pause, payload
+    # {scheduleId, runId, runFinishedAt, sessionId, label, expiresAt, answerable,
+    # prompts: [{interruptId, kind, toolName?, serverName?, headline?}]}, at most 5 prompts and
+    # never tool input, options, fields or answers. ``agent_needs_approval`` when every prompt is
+    # a tool approval. Written with no actor: the recipient is the schedule's owner.
+    "agent_needs_approval",
+    "agent_needs_input",
+    # The owner's headless grant lapses soon (proactive-trust §5.1): payload {scope: "grant",
+    # expiresAt, scheduleCount}. One per grant epoch (login), written by the scheduled-runs
+    # worker after a run; marked read once a re-pin moves the expiry past the warning window.
+    "connection_expiring",
     # Quota requests and extensions (quota-requests spec §11.1). Not project
     # events: projectId is unset and the payload carries the ids.
     "quota_request_submitted",
@@ -52,6 +71,29 @@ NotificationKind = Literal[
 ]
 
 
+ResolutionState = Literal["applying", "answered", "answered_elsewhere", "expired", "retry"]
+
+
+class NotificationResolution(BaseModel):
+    """How a needs-user row was settled (answer-from-inbox spec §3.3). Absent while it waits.
+
+    A top-level attribute beside the payload, so the payload stays as written.
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    state: ResolutionState
+    decision: Optional[Literal["approved", "declined", "answered", "skipped"]] = None
+    outcome: Optional[Literal["finished", "waiting_again", "failed"]] = None
+    at: str
+    resume_run_id: Optional[str] = Field(None, alias="resumeRunId")
+    # Set by the scheduled-runs worker as it starts the resume (§3.5): a retried event that
+    # finds it set spends no second model call, and a claim is stale 16 minutes after it.
+    worker_started_at: Optional[str] = Field(None, alias="workerStartedAt")
+    # Why the Runtime refused a resume the pre-check let through, e.g. ``unknown_interrupt``.
+    reason: Optional[str] = None
+
+
 class Notification(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -64,3 +106,4 @@ class Notification(BaseModel):
     payload: Dict[str, Any] = Field(default_factory=dict)
     created_at: str = Field(..., alias="createdAt")
     read_at: Optional[str] = Field(None, alias="readAt")
+    resolution: Optional[NotificationResolution] = None

@@ -7,7 +7,7 @@
  * objects it can pass to the task definition and IAM grants module.
  */
 
-import { AppConfig, agentVersionPinningOn, buildCorsOrigins, checklistStepsOn, promptStepsOn } from '../../config';
+import { AppConfig, DEFAULT_SCHEDULE_MAX_COST_PER_DAY, agentVersionPinningOn, buildCorsOrigins, checklistStepsOn, promptStepsOn, sessionPrewarmPrepareOn } from '../../config';
 import { managedKbMetricNamespace } from '../managed-kb/managed-kb-role-construct';
 import { PlatformComputeRefs } from '../platform-compute-refs';
 
@@ -337,6 +337,14 @@ export function buildAppApiEnvironment(
     // only (the fork copy path here, the after-`done` put on the runtime).
     CONVERSATION_ARCHIVE_BUCKET_NAME: params.conversationArchiveBucketName,
     CONVERSATION_INDEX_ENABLED: config.conversationIndex.enabled ? 'true' : 'false',
+    // Quiet watcher (docs/specs/quiet-watcher.md): a schedule's mode and
+    // modelId, and /schedules/{id}/runs and /schedules/{id}/state, only while on.
+    PROACTIVE_RUNS_ENABLED: config.proactiveRuns.enabled ? 'true' : 'false',
+    // The budget a schedule under 60 minutes gets when it names none
+    // (docs/specs/proactive-trust.md §4.3). Configuration, read only while the
+    // flag above is on.
+    SCHEDULE_DEFAULT_MAX_COST_PER_DAY:
+      config.proactiveRuns.scheduleDefaultMaxCostPerDay ?? DEFAULT_SCHEDULE_MAX_COST_PER_DAY,
     // Conversation search (§5): GET /sessions/search 404s while this is off. The
     // retention setting is the search's read-path belt (§3): a turn older than
     // this is dropped from results even before the reconciler deletes it.
@@ -358,6 +366,11 @@ export function buildAppApiEnvironment(
     BFF_POST_LOGIN_REDIRECT_URL: config.domainName
       ? `https://${config.domainName}/`
       : 'http://localhost:4200/',
+    // Native-app sign-in redirect allowlist (docs/specs/native-app-auth.md D7).
+    // Empty by default, which keeps the native login exit and
+    // POST /auth/native/exchange at 404. Not a Cognito callback URL: Cognito
+    // still returns to BFF_AUTH_CALLBACK_URL, and app-api redirects onward.
+    NATIVE_AUTH_REDIRECT_URIS: config.appApi.nativeAuthRedirectUris.join(','),
     INFERENCE_API_URL: params.inferenceApiRuntimeEndpointUrl,
     // Kill switch for the headless "Run now" + headless-grant routes
     // (scheduled-runs PR-1). Cohort access is RBAC (`scheduled-runs`
@@ -390,6 +403,15 @@ export function buildAppApiEnvironment(
     // Session prewarm (opt-in while in development): gates POST /chat/prewarm.
     // app-api only; the Runtime's warm action is a no-op behind this route.
     SESSION_PREWARM_ENABLED: config.sessionPrewarm.enabled ? 'true' : 'false',
+    // Prewarm prepare (opt-in while in development, needs session prewarm): a
+    // prewarm request may carry the selection and the Runtime builds that agent
+    // ahead of the send. app-api only; the request field triggers it, so the
+    // Runtime's environment budget is untouched.
+    SESSION_PREWARM_PREPARE_ENABLED: sessionPrewarmPrepareOn(config) ? 'true' : 'false',
+    // A/B holdout for the prepare readout: always written (like the managed-KB
+    // numerics), '0' while prepare is off.
+    SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT: String(
+      sessionPrewarmPrepareOn(config) ? config.sessionPrewarm.prepareHoldoutPercent : 0),
     // Quota requests (opt-in while in development): gates /quota/* and the
     // admin request queue. app-api only; extensions resolve everywhere.
     QUOTA_REQUESTS_ENABLED: config.quotaRequests.enabled ? 'true' : 'false',
@@ -451,8 +473,8 @@ export function buildAppApiEnvironment(
 
     // Source provenance verification (docs/specs/source-provenance-verification.md).
     // app-api's share is the read side: `GET /messages` replays the stored
-    // `SRCV#` verdicts, which the SSE event does not re-stream. In development,
-    // so only "true" enables.
+    // `SRCV#` verdicts, which the SSE event does not re-stream. Default on; only
+    // "false" turns it off.
     SOURCE_PROVENANCE_ENABLED: config.sourceProvenance.enabled ? 'true' : 'false',
 
     // Attachment planner's token profile (docs/specs/unified-attachment-delivery.md
@@ -473,8 +495,8 @@ export function buildAppApiEnvironment(
 
     // Typed structured extraction (docs/specs/structured-extraction.md).
     // app-api's share is the read side: `GET /messages` replays the stored
-    // `EXTR#` rows, which the SSE event does not re-stream. In development, so
-    // only "true" enables. app-api never makes the extraction call; it reads the
+    // `EXTR#` rows, which the SSE event does not re-stream. Default on; only
+    // "false" turns it off. app-api never makes the extraction call; it reads the
     // model id only to show the deployment's default on the admin Task models tab
     // (docs/specs/admin-model-assignments.md), so it rides along only while on,
     // exactly as the Runtime's copy does.
@@ -485,7 +507,7 @@ export function buildAppApiEnvironment(
 
     // Field-set authoring (docs/specs/field-set-authoring.md §7): the
     // `/skills/mine/{id}/field-sets` routes. app-api only; the Runtime resolves
-    // field sets the same way either way. In development, so only "true" enables.
+    // field sets the same way either way. Default on; only "false" turns it off.
     FIELD_SET_AUTHORING_ENABLED: config.fieldSetAuthoring.enabled ? 'true' : 'false',
     // Skill bundle import: the `/skills/mine/import*` routes (a `.zip` or a
     // public GitHub path). app-api only. In development, so only "true" enables.

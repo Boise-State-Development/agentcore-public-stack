@@ -13,6 +13,7 @@ import time
 from typing import Optional
 
 import pytest
+from types import SimpleNamespace
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
@@ -75,16 +76,19 @@ class FakeGrantService:
     async def get_active_grant(self, user_id: str):
         return self.grant
 
-    async def enable(self, *, user_id, username, refresh_token, token_issued_at=None):
+    async def enable(self, *, user_id, username, refresh_token, token_issued_at=None, session_id=None):
         self.enable_calls.append(
             {
                 "user_id": user_id,
                 "username": username,
                 "refresh_token": refresh_token,
                 "token_issued_at": token_issued_at,
+                "session_id": session_id,
             }
         )
         self.grant = _grant(user_id)
+        self.grant.cognito_refresh_token = refresh_token
+        self.grant.pinned_session_id = session_id
         return self.grant
 
     async def revoke(self, user_id: str) -> bool:
@@ -176,9 +180,34 @@ def _close_undrained_runs():
 class FakeSessionRecord:
     """Just the SessionRecord fields the route reads."""
 
+    user_id = "user-1"
+    session_id = "sess-live"
     username = "user1"
     cognito_refresh_token = "rt-live"
     created_at = NOW - 3600
+    is_native = False
+
+
+class FakeSessionRepository:
+    """The BFF session table, as the grant's token bookkeeping reads it."""
+
+    enabled = True
+
+    def __init__(self, records: Optional[dict] = None):
+        self.records = dict(records or {})
+
+    async def get(self, session_id: str):
+        return self.records.get(session_id)
+
+
+class FakeCognito:
+    enabled = True
+
+    def __init__(self):
+        self.revoked: list[str] = []
+
+    async def revoke(self, *, refresh_token: str) -> None:
+        self.revoked.append(refresh_token)
 
 
 def _completed_result() -> RunResult:
@@ -211,11 +240,14 @@ def _make_client(
     flag: Optional[str] = None,
     grants: Optional[FakeGrantService] = None,
     with_session_record: bool = False,
+    session_kind: str = "web",
     run_result: Optional[RunResult] = None,
     run_error: Optional[Exception] = None,
     mint_error: Optional[Exception] = None,
     audit: Optional[FakeAudit] = None,
     role_tools: Optional[list[str]] = None,
+    sessions: Optional[FakeSessionRepository] = None,
+    cognito: Optional[FakeCognito] = None,
 ) -> tuple[TestClient, Harness]:
     monkeypatch.delenv("SKIP_AUTH", raising=False)
     if flag is None:
@@ -230,6 +262,9 @@ def _make_client(
     monkeypatch.setattr(runs_routes, "get_headless_auth", lambda: h.auth)
     monkeypatch.setattr(runs_routes, "get_app_role_service", lambda: FakeRoleService(role_tools))
     monkeypatch.setattr(runs_routes, "spawn_run", h.spawned.append)
+    h.sessions = sessions or FakeSessionRepository()
+    h.cognito = cognito or FakeCognito()
+    monkeypatch.setattr(runs_routes, "get_grant_token_deps", lambda: (h.sessions, h.cognito))
 
     async def fake_run(**kwargs):
         h.run_calls.append(kwargs)
@@ -248,7 +283,12 @@ def _make_client(
     if with_session_record:
         @app.middleware("http")
         async def attach_session(request: Request, call_next):
-            request.state.bff_session = FakeSessionRecord()
+            record = FakeSessionRecord()
+            # "web": the cookie; "cli": the terminal's `Authorization: BFF`;
+            # "native": the phone (header-presented, and a native row).
+            record.is_native = session_kind == "native"
+            request.state.bff_session = record
+            request.state.bff_session_from_header = session_kind in ("cli", "native")
             return await call_next(request)
 
     app.include_router(runs_routes.router)
@@ -577,6 +617,7 @@ class TestEnableGrant:
         assert enable["username"] == "user1"
         assert enable["refresh_token"] == "rt-live"
         assert enable["token_issued_at"] == NOW - 3600
+        assert enable["session_id"] == "sess-live"
 
     def test_refreshes_an_existing_grant_from_a_new_session(self, monkeypatch):
         grants = FakeGrantService(grant=_grant())
@@ -642,3 +683,135 @@ class TestGrantRoutes:
         assert client.delete("/runs/grant").json() == {"revoked": True}
         assert h.grants.revoke_calls == ["user-1"]
         assert client.delete("/runs/grant").json() == {"revoked": False}
+
+    def test_revoke_also_revokes_a_token_no_session_holds(self, monkeypatch):
+        """Logout kept the token alive for the grant; revoking the grant must end it."""
+        grant = _grant()
+        grant.pinned_session_id = "sess-signed-out"
+        client, h = _make_client(monkeypatch, grants=FakeGrantService(grant))
+
+        assert client.delete("/runs/grant").json() == {"revoked": True}
+        assert h.cognito.revoked == ["rt-stored"]
+
+    def test_revoke_leaves_a_token_its_live_session_still_holds(self, monkeypatch):
+        grant = _grant()
+        grant.pinned_session_id = "sess-live"
+        live = FakeSessionRecord()
+        live.cognito_refresh_token = "rt-stored"
+        client, h = _make_client(
+            monkeypatch, grants=FakeGrantService(grant), sessions=FakeSessionRepository({"sess-live": live})
+        )
+
+        assert client.delete("/runs/grant").json() == {"revoked": True}
+        assert h.cognito.revoked == []
+
+    def test_revoke_leaves_a_legacy_grants_token_alone(self, monkeypatch):
+        """A grant pinned before the session was recorded: its session may still be live."""
+        client, h = _make_client(monkeypatch, grants=FakeGrantService(_grant()))
+
+        client.delete("/runs/grant")
+
+        assert h.cognito.revoked == []
+
+
+class TestPhoneAndTerminalNeverMoveTheGrant:
+    """Only a browser session becomes the grant's pin (``grant_tokens.may_pin``).
+
+    A grant pinned to the phone's or the terminal's session would stop every
+    scheduled run when that device is revoked or signed out, and a phone's
+    session ends 30 days after its sign-in whatever the user does.
+    """
+
+    def test_run_now_from_the_terminal_leaves_the_pin(self, monkeypatch):
+        grant = _grant()
+        grant.pinned_session_id = "sess-web"
+        client, h = _make_client(monkeypatch, grants=FakeGrantService(grant), with_session_record=True, session_kind="cli")
+
+        response = client.post("/runs/now", json={"prompt": "ping"})
+
+        assert response.status_code == 202
+        assert h.grants.enable_calls == []
+        assert h.grants.grant.pinned_session_id == "sess-web"
+
+    def test_enable_from_the_phone_leaves_the_pin(self, monkeypatch):
+        grant = _grant()
+        grant.pinned_session_id = "sess-web"
+        client, h = _make_client(monkeypatch, grants=FakeGrantService(grant), with_session_record=True, session_kind="native")
+
+        assert client.post("/runs/grant").status_code == 200
+        assert h.grants.enable_calls == []
+        assert h.cognito.revoked == []
+
+    @pytest.mark.parametrize("kind", ["cli", "native"])
+    def test_with_no_grant_the_phone_or_terminal_cannot_turn_runs_on(self, monkeypatch, kind):
+        client, h = _make_client(monkeypatch, with_session_record=True, session_kind=kind)
+
+        response = client.post("/runs/grant")
+
+        assert response.status_code == 409
+        assert "web app" in response.json()["detail"]
+        assert h.grants.enable_calls == []
+
+    def test_a_web_session_still_renews(self, monkeypatch):
+        client, h = _make_client(monkeypatch, grants=FakeGrantService(_grant()), with_session_record=True, session_kind="web")
+
+        assert client.post("/runs/grant").status_code == 200
+        (call,) = h.grants.enable_calls
+        assert call["session_id"] == "sess-live"
+
+    @pytest.mark.asyncio
+    async def test_an_inbox_answer_from_the_phone_leaves_the_pin(self, monkeypatch):
+        """``POST /notifications/{id}/respond`` renews through ``_resolve_grant``."""
+        grant = _grant()
+        grant.pinned_session_id = "sess-web"
+        grants = FakeGrantService(grant)
+        monkeypatch.setattr(runs_routes, "get_headless_grant_service", lambda: grants)
+        record = FakeSessionRecord()
+        record.is_native = True
+        request = SimpleNamespace(state=SimpleNamespace(bff_session=record, bff_session_from_header=True))
+
+        resolved = await runs_routes._resolve_grant(request, _user())
+
+        assert resolved is grant
+        assert grants.enable_calls == []
+
+
+class TestRepinSettlesTheExpiryWarning:
+    """A re-pin that moves the grant past the warning window settles its bell rows (§5.1)."""
+
+    def test_enable_settles_with_the_callers_email_and_the_new_expiry(self, monkeypatch):
+        import apis.shared.scheduled_prompts.grant_warning as grant_warning
+
+        calls = []
+        monkeypatch.setattr(grant_warning, "grant_expiry_settled", lambda email, ttl, **_: calls.append((email, ttl)) or 0)
+        client, h = _make_client(monkeypatch, with_session_record=True)
+
+        assert client.post("/runs/grant").status_code == 200
+        assert calls == [(_user().email, h.grants.grant.ttl)]
+
+
+class TestRepinReleasesTheOldToken:
+    def test_repin_revokes_the_token_of_a_signed_out_session(self, monkeypatch):
+        grant = _grant()
+        grant.pinned_session_id = "sess-old"
+        client, h = _make_client(monkeypatch, grants=FakeGrantService(grant), with_session_record=True)
+
+        assert client.post("/runs/grant").status_code == 200
+        assert h.grants.grant.cognito_refresh_token == "rt-live"
+        assert h.cognito.revoked == ["rt-stored"]
+
+    def test_repin_keeps_the_token_of_a_live_session(self, monkeypatch):
+        grant = _grant()
+        grant.pinned_session_id = "sess-old"
+        old = FakeSessionRecord()
+        old.cognito_refresh_token = "rt-stored"
+        client, h = _make_client(
+            monkeypatch,
+            grants=FakeGrantService(grant),
+            with_session_record=True,
+            sessions=FakeSessionRepository({"sess-old": old}),
+        )
+
+        client.post("/runs/grant")
+
+        assert h.cognito.revoked == []
