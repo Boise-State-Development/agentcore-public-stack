@@ -23,6 +23,12 @@ Design notes
   item comes due, so a later triage forces a full run then even if no source changed. Optional
   and additive, so it has no flag of its own: ``report``'s gate gates it. The worker keeps the
   earliest future value, drops a past one and clamps one beyond 30 days (``watch_probe``).
+* **``items[].source`` and ``state.instructionSuggestion``** (proactive-trust spec §3.2–§3.3):
+  where an item came from, which the user's Not useful / Useful marks are counted by, and new
+  standing instructions the model may suggest from those counts. Both optional and additive, so
+  ``report``'s gate gates them too. The worker normalises ``source`` (``watch_feedback``) and
+  keeps a suggestion only on a run whose prompt offered it, and only for the user to accept;
+  nothing applies it on its own. Measured on Haiku 4.5 CountTokens: 416 → 505 tokens (+89).
 """
 
 from __future__ import annotations
@@ -41,6 +47,9 @@ RECORDED = "Recorded."
 MAX_ITEMS = 10
 MAX_TITLE_CHARS = 120
 MAX_SUMMARY_CHARS = 300
+MAX_SOURCE_CHARS = 64
+MAX_INSTRUCTIONS_CHARS = 2000
+MAX_REASON_CHARS = 200
 
 _DESCRIPTION = (
     "You are on an unattended watcher run: nobody is reading this conversation. When you have "
@@ -68,6 +77,11 @@ _INPUT_SCHEMA: Dict[str, Any] = {
                         "title": {"type": "string", "maxLength": MAX_TITLE_CHARS},
                         "summary": {"type": "string", "maxLength": MAX_SUMMARY_CHARS},
                         "urgency": {"type": "string", "enum": ["now", "today", "fyi"]},
+                        "source": {
+                            "type": "string",
+                            "maxLength": MAX_SOURCE_CHARS,
+                            "description": "Where it came from, e.g. github:org/repo",
+                        },
                     },
                     "required": ["key", "title"],
                 },
@@ -80,6 +94,15 @@ _INPUT_SCHEMA: Dict[str, Any] = {
                     "wakeAt": {
                         "type": "string",
                         "description": "ISO 8601. Run the full check at or after this time, even if nothing changes",
+                    },
+                    # Explained in the user message only when the run may suggest (watch_run), and
+                    # kept by the worker only then, so the spec spends nothing on saying when.
+                    "instructionSuggestion": {
+                        "type": "object",
+                        "properties": {
+                            "text": {"type": "string", "maxLength": MAX_INSTRUCTIONS_CHARS},
+                            "reason": {"type": "string", "maxLength": MAX_REASON_CHARS},
+                        },
                     },
                 },
             },

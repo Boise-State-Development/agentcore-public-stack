@@ -9,6 +9,13 @@ The block lives in the user message only, never the system prompt, so a
 watcher's system prompt and ``toolConfig`` are the same on every run. It is
 deterministic for a given state: cursors are sorted by name, and the seen keys
 are the newest :data:`SEEN_IN_PROMPT`, oldest first.
+
+Slice 4 (docs/specs/proactive-trust.md §3) adds, all in the same user message: the
+schedule's standing instructions in a ``<standing_instructions>`` block after
+``<watch_state>``; and, while the watcher may raise a suggestion (none in seven days),
+the user's feedback counts as ``feedback`` inside ``<watch_state>``. Each part and its
+instruction sentence appear only when there is something to show, so a watcher with
+neither gets exactly the message it got before.
 """
 
 from __future__ import annotations
@@ -17,6 +24,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from .watch_feedback import normalize_source, suggestion_from_report
 from .watch_state import MAX_TEXT_CHARS, WatchState, append_seen
 
 #: How many of the newest seen keys the prompt shows the model.
@@ -34,6 +42,16 @@ _INSTRUCTION = (
     "tool exactly once, at the end: outcome nothing_new when nothing is new, otherwise notify with "
     "one item per new finding. Put the cursors and tracking the next run should start from in state."
 )
+#: Added to the paragraph when the schedule has standing instructions (§3.1).
+_INSTRUCTIONS_SENTENCE = (
+    " Follow the standing instructions below; where they conflict with the prompt, the instructions win."
+)
+#: Added when the feedback counts are shown (§3.3): the counts only let the model suggest.
+_FEEDBACK_SENTENCE = (
+    " In watch_state, feedback counts the user's Not useful and Useful marks by item source. Never stop reporting "
+    "something because of it: when it shows the user doesn't want a kind of item, put new standing "
+    "instructions (the whole text) and a one-line reason in state.instructionSuggestion, and the user decides."
+)
 
 
 @dataclass
@@ -43,6 +61,8 @@ class WatchItem:
     key: str
     title: str
     urgency: str = DEFAULT_URGENCY
+    #: Where it came from, normalised (``watch_feedback.normalize_source``); ``(none)`` if unusable.
+    source: str = "(none)"
 
 
 @dataclass
@@ -60,20 +80,47 @@ class WatchOutcome:
     #: which case the previous value is kept.
     cursors: Optional[Dict[str, Any]] = None
     tracking: Optional[List[Any]] = None
+    #: ``report``'s ``state.instructionSuggestion`` as ``{text, reason}``, validated, or ``None``.
+    instruction_suggestion: Optional[Dict[str, str]] = None
 
 
-def build_watch_prompt(prompt_text: str, state: Optional[WatchState]) -> str:
-    """The run's user message: the ``<watch_state>`` block, then the schedule's prompt."""
+def _escape(text: str) -> str:
+    # "<" escaped, so text the model or the user wrote can never close a block.
+    return text.replace("<", "\\u003c")
+
+
+def build_watch_prompt(
+    prompt_text: str,
+    state: Optional[WatchState],
+    *,
+    standing_instructions: Optional[str] = None,
+    feedback: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    """The run's user message: ``<watch_state>``, ``<standing_instructions>`` if any, then the prompt.
+
+    ``feedback`` is ``watch_feedback.feedback_summary``'s list, passed only while the watcher may
+    suggest; empty or ``None`` shows none. With no instructions and no feedback the message is
+    byte-identical to the one before slice 4.
+    """
     block: Dict[str, Any] = {
         "lastRunAt": state.last_run_at if state is not None else None,
         "cursors": dict(sorted(state.cursors.items())) if state is not None else {},
         "tracking": list(state.tracking) if state is not None else [],
         "seen": list(state.seen[-SEEN_IN_PROMPT:]) if state is not None else [],
     }
-    # "<" escaped (still valid JSON), so text the model wrote into its own state
-    # on an earlier run can never close the block.
-    rendered = json.dumps(block, ensure_ascii=False, separators=(", ", ": ")).replace("<", "\\u003c")
-    return f"<watch_state>\n{rendered}\n{_INSTRUCTION}\n</watch_state>\n\n{prompt_text}"
+    instruction = _INSTRUCTION
+    if feedback:
+        block["feedback"] = list(feedback)
+        instruction += _FEEDBACK_SENTENCE
+    instructions = (standing_instructions or "").strip()
+    if instructions:
+        instruction += _INSTRUCTIONS_SENTENCE
+    # Still valid JSON once escaped.
+    rendered = _escape(json.dumps(block, ensure_ascii=False, separators=(", ", ": ")))
+    message = f"<watch_state>\n{rendered}\n{instruction}\n</watch_state>\n\n"
+    if instructions:
+        message += f"<standing_instructions>\n{_escape(instructions)}\n</standing_instructions>\n\n"
+    return message + prompt_text
 
 
 def _key(value: Any) -> str:
@@ -101,6 +148,7 @@ def _items(raw: Any, label: str) -> List[WatchItem]:
                 key=key,
                 title=title[:MAX_TITLE_CHARS],
                 urgency=urgency if urgency in URGENCIES else DEFAULT_URGENCY,
+                source=normalize_source(entry.get("source")),
             )
         )
     return items
@@ -116,6 +164,7 @@ def _keep_for_writes(outcome: WatchOutcome, write_count: int) -> WatchOutcome:
         seen_keys=outcome.seen_keys,
         cursors=outcome.cursors,
         tracking=outcome.tracking,
+        instruction_suggestion=outcome.instruction_suggestion,
     )
 
 
@@ -167,9 +216,10 @@ def _decide_from_report(
     state = report_input.get("state") if isinstance(report_input.get("state"), dict) else {}
     cursors = state.get("cursors") if isinstance(state.get("cursors"), dict) else None
     tracking = state.get("tracking") if isinstance(state.get("tracking"), list) else None
+    suggestion = suggestion_from_report(state)
 
     if report_input.get("outcome") == "nothing_new":
-        return WatchOutcome(notify=False, cursors=cursors, tracking=tracking)
+        return WatchOutcome(notify=False, cursors=cursors, tracking=tracking, instruction_suggestion=suggestion)
 
     already = set(seen)
     reported = _items(report_input.get("items"), label)
@@ -182,6 +232,7 @@ def _decide_from_report(
         seen_keys=seen_keys,
         cursors=cursors,
         tracking=tracking,
+        instruction_suggestion=suggestion,
     )
 
 
