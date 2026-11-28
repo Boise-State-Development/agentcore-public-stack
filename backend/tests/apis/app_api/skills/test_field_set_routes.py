@@ -53,7 +53,7 @@ STRUCTURED = {
 
 
 def _client(app_user, service, monkeypatch, *, enabled=True):
-    monkeypatch.setenv("FIELD_SET_AUTHORING_ENABLED", "true" if enabled else "")
+    monkeypatch.setenv("FIELD_SET_AUTHORING_ENABLED", "true" if enabled else "false")
     monkeypatch.setattr(my_skill_routes, "get_user_skill_service", lambda: service)
     app = FastAPI()
     app.include_router(my_skill_routes.router)
@@ -106,7 +106,7 @@ class TestFlag:
 
     def test_auth_runs_before_the_flag(self, user_skill_service, monkeypatch):
         """Signed out is 401 whether or not the feature exists."""
-        monkeypatch.setenv("FIELD_SET_AUTHORING_ENABLED", "")
+        monkeypatch.setenv("FIELD_SET_AUTHORING_ENABLED", "false")
         monkeypatch.setattr(my_skill_routes, "get_user_skill_service", lambda: user_skill_service)
         app = FastAPI()
         app.include_router(my_skill_routes.router)

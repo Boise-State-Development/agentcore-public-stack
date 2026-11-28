@@ -238,6 +238,7 @@ describe('Runtime environment with the code sandbox', () => {
     'BROWSER_POLICY_S3',
     'CONVERSATION_INDEX_ENABLED',
     'CORS_ORIGINS',
+    'DOCUMENT_EXTRACT_ENABLED',
     'FOLDER_ATTACHMENTS_ENABLED',
     'FRONTEND_URL',
     'LOG_LEVEL',
@@ -250,6 +251,7 @@ describe('Runtime environment with the code sandbox', () => {
     'SESSION_REWIND_ENABLED',
     'SKILLS_ENABLED',
     'SKILL_AUTHORING_ENABLED',
+    'SOURCE_PROVENANCE_ENABLED',
     'WORD_TRACKED_CHANGES_ENABLED',
   ];
 
