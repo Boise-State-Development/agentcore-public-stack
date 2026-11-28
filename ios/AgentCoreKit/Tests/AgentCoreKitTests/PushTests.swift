@@ -14,14 +14,16 @@ struct PushTests {
     private static func model(
         _ transport: StubTransport,
         environment: PushEnvironment = .sandbox,
-        ended: EndedCounter = EndedCounter()
+        ended: EndedCounter = EndedCounter(),
+        preferences: MemoryPushPreferences = MemoryPushPreferences()
     ) throws -> PushModel {
         let api = SignedInAPI(
             client: AgentCoreClient(server: try Fixtures.server, transport: transport), sealed: "sealed-value"
         ) {
             ended.count += 1
         }
-        return PushModel(api: api, environment: environment)
+        return PushModel(
+            api: api, environment: environment, server: try Fixtures.server, preferences: preferences)
     }
 
     private static let token = Data([0x0a, 0xff, 0x00, 0x7b] + Array(repeating: 0x11, count: 28))
@@ -120,9 +122,77 @@ struct PushTests {
         await push.turnOff()
         #expect(transport.requests.last?.httpMethod == "DELETE")
         #expect(!push.registered)
-        // Registering again after turning off sends the token again.
+        // Off stays off: a token arriving later isn't sent.
         await push.register(deviceToken: Self.token)
+        #expect(transport.requests.filter { $0.httpMethod == "PUT" }.count == 1)
+    }
+
+    @Test("Turning off is remembered, and the phone doesn't register again")
+    func turnOffIsRemembered() async throws {
+        let transport = StubTransport { _ in (200, #"{"available": true, "registered": false}"#) }
+        let preferences = MemoryPushPreferences()
+        let push = try Self.model(transport, preferences: preferences)
+
+        await push.turnOff()
+
+        #expect(push.turnedOffHere)
+        #expect(transport.requests.last?.httpMethod == "DELETE")
+        // The next launch reads it back and sends no token.
+        let next = try Self.model(transport, preferences: preferences)
+        #expect(next.turnedOffHere)
+        await next.register(deviceToken: Self.token)
+        #expect(!transport.requests.contains { $0.httpMethod == "PUT" })
+    }
+
+    @Test("A turn-off that didn't reach the server is sent again on the next status read")
+    func turnOffRetried() async throws {
+        let deleteFails = Mutex(true)
+        let transport = StubTransport { request in
+            switch request.httpMethod {
+            case "DELETE":
+                return deleteFails.withLock { $0 } ? (503, "{}") : (200, #"{"available": true, "registered": false}"#)
+            default:
+                return (200, #"{"available": true, "registered": true}"#)
+            }
+        }
+        let preferences = MemoryPushPreferences()
+        let push = try Self.model(transport, preferences: preferences)
+        await push.turnOff()
+        #expect(push.turnedOffHere)
+
+        deleteFails.withLock { $0 = false }
+        await push.refreshStatus()
+
+        #expect(transport.requests.filter { $0.httpMethod == "DELETE" }.count == 2)
+        #expect(!push.registered)
+    }
+
+    @Test("Turning back on registers this launch's token")
+    func turnOn() async throws {
+        let transport = StubTransport { _ in (200, #"{"available": true, "registered": true}"#) }
+        let preferences = MemoryPushPreferences()
+        let push = try Self.model(transport, preferences: preferences)
+        await push.register(deviceToken: Self.token)
+        await push.turnOff()
+
+        await push.turnOn(deviceToken: Self.token)
+
+        #expect(!push.turnedOffHere)
+        #expect(preferences.turnedOff.isEmpty)
         #expect(transport.requests.filter { $0.httpMethod == "PUT" }.count == 2)
+        #expect(push.registered)
+    }
+
+    @Test("Turning back on before iOS has a token waits for the token")
+    func turnOnWithoutToken() async throws {
+        let transport = StubTransport { _ in (200, #"{"available": true, "registered": true}"#) }
+        let push = try Self.model(transport)
+        await push.turnOff()
+        await push.turnOn(deviceToken: nil)
+        #expect(!push.turnedOffHere)
+        #expect(!transport.requests.contains { $0.httpMethod == "PUT" })
+        await push.register(deviceToken: Self.token)
+        #expect(transport.requests.contains { $0.httpMethod == "PUT" })
     }
 
     @Test(

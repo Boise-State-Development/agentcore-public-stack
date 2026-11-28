@@ -1,6 +1,6 @@
 # Push Notifications — Slice 3 of the Proactive Agent Gaps
 
-**Status:** P.1 (registry and sender, #2538) and P.2 (iOS opt-in and tap, #2543) are merged and dev-validated. P.4 (Approve and Decline from the notification) is in review. The developer chose direct APNs over SNS (and approved the `h2` package for it), and APNs before Web Push (2026-11-28). §9 lists what is still open.
+**Status:** P.1 (registry and sender, #2538), P.2 (iOS opt-in and tap, #2543), P.3 (notification preferences, #2555) and P.4 (Approve and Decline from the notification, #2552) are merged and dev-validated, and the app has an off switch (§5.1). P.5 (Web Push) and P.6 (optional) are next. The developer chose direct APNs over SNS (and approved the `h2` package for it), and APNs before Web Push (2026-11-28). §9 lists what is still open.
 **Date:** 2026-11-28
 **Targets branch:** `develop`
 **Parent:** `docs/specs/proactive-agent-gaps.md` (slice 3: G6, reaching the user)
@@ -124,6 +124,7 @@ This slice is the first reader of `NOTIFY_PREFS`. Proactive-trust §6.2 decided 
 - The Inbox tab shows **Turn on notifications** when `GET /auth/devices/current/push` says `available` and the app has no authorization yet. That's the only place the system prompt is triggered (`UNUserNotificationCenter.requestAuthorization` for alert, badge and sound).
 - After the user allows it, the app calls `registerForRemoteNotifications` on every launch, and sends the token with `PUT …/push` while signed in.
 - Sign-out: the session ends on the server, so the sender stops sending. The app also clears its badge.
+- **Off switch.** The account sheet's Notifications section has an **On this phone** toggle while iOS allows notifications (otherwise a link to iOS Settings, or Turn on notifications if the user hasn't been asked). Off calls `DELETE /auth/devices/current/push` and is remembered on the phone per server (`PushPreferenceStore`), so the next launch doesn't register the token again; a delete that didn't get through is sent again on the next status read. On sends this launch's token again. iOS Settings only hides notifications, and the phone would stay registered, so the toggle is the way to stop the sends themselves.
 - `aps-environment` comes from the xcconfig (`development` for Debug, `production` for Release) into an entitlements file that holds no ids. The app reports the same value as `environment`.
 
 ### 5.2 Receiving
