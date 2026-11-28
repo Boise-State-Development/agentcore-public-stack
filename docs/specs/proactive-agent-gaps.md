@@ -141,6 +141,8 @@ The triage pass is metered like any side call (`callKind: "proactive_triage"`). 
 
 ### G6 — Reaching the user: push
 
+**Build plan:** `docs/specs/push-notifications.md` (slice 3). It settles the transport (direct APNs, not SNS), where a phone's token lives (on its device pointer, so a revoke drops it), and the payload (display fields only, never a model-written title).
+
 **Gap.** There is no push channel anywhere in the stack. A proactive agent that can reach the user only while a browser tab is open is not proactive.
 
 **Proposed shape.**
