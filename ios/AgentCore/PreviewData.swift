@@ -41,7 +41,16 @@ enum PreviewData {
             server: server,
             transport: PreviewTransport(sessions: sessions, messages: messages)
         )
-        return PushModel(api: SignedInAPI(client: client, sealed: "preview") {}, environment: .sandbox)
+        return PushModel(
+            api: SignedInAPI(client: client, sealed: "preview") {}, environment: .sandbox, server: server,
+            preferences: PreviewPushPreferences())
+    }
+
+    /// Push preferences that never touch the device's real defaults.
+    final class PreviewPushPreferences: PushPreferenceStore {
+        private var turnedOff = false
+        func isTurnedOff(for server: ServerConfiguration) -> Bool { turnedOff }
+        func setTurnedOff(_ value: Bool, for server: ServerConfiguration) { turnedOff = value }
     }
 
     static let inboxItems = [

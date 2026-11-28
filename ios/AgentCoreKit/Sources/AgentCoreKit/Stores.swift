@@ -88,3 +88,38 @@ public struct UserDefaultsServerStore: ServerStore {
         defaults.removeObject(forKey: Self.key)
     }
 }
+
+/// Whether the user turned notifications off for a server on this phone. Kept
+/// on the phone, per server, so a turned-off phone doesn't register its token
+/// again on the next launch.
+@MainActor
+public protocol PushPreferenceStore {
+    func isTurnedOff(for server: ServerConfiguration) -> Bool
+    func setTurnedOff(_ turnedOff: Bool, for server: ServerConfiguration)
+}
+
+/// `UserDefaults` (required-reason API CA92.1 in the app's privacy manifest).
+@MainActor
+public struct UserDefaultsPushPreferences: PushPreferenceStore {
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public func isTurnedOff(for server: ServerConfiguration) -> Bool {
+        defaults.bool(forKey: Self.key(for: server))
+    }
+
+    public func setTurnedOff(_ turnedOff: Bool, for server: ServerConfiguration) {
+        if turnedOff {
+            defaults.set(true, forKey: Self.key(for: server))
+        } else {
+            defaults.removeObject(forKey: Self.key(for: server))
+        }
+    }
+
+    private static func key(for server: ServerConfiguration) -> String {
+        "pushTurnedOff.\(server.baseURL.absoluteString)"
+    }
+}

@@ -61,6 +61,24 @@ final class MemoryServerStore: ServerStore {
     func clear() { saved = nil }
 }
 
+/// Push preferences that live only as long as the test.
+@MainActor
+final class MemoryPushPreferences: PushPreferenceStore {
+    var turnedOff: Set<String> = []
+
+    func isTurnedOff(for server: ServerConfiguration) -> Bool {
+        turnedOff.contains(server.baseURL.absoluteString)
+    }
+
+    func setTurnedOff(_ value: Bool, for server: ServerConfiguration) {
+        if value {
+            turnedOff.insert(server.baseURL.absoluteString)
+        } else {
+            turnedOff.remove(server.baseURL.absoluteString)
+        }
+    }
+}
+
 enum Fixtures {
     static let base = "https://ai.example.edu/api"
     static let redirect = NativeRedirect(bundleIdentifier: "org.example.AgentCore")

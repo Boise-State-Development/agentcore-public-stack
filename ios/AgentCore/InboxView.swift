@@ -75,7 +75,9 @@ struct InboxView: View {
             }
         }
         .sheet(isPresented: $showingAccount) {
-            AccountView(session: session, user: user, showsDone: true)
+            AccountView(
+                session: session, user: user, showsDone: true,
+                notifications: AccountNotifications(model: pushModel, center: push))
         }
     }
 
