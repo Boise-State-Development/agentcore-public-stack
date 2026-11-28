@@ -261,14 +261,22 @@ immediately as PR-1/2 did; legacy mode is always immediate):
   second over-ceiling turn while a cut is parked is a no-op
   (`compaction_pending_waiting`); it never cuts deeper.
 - **Head of turn decides.** The stream coordinator calls
-  `apply_pending_compaction(agent, prefix_key="<model>|<agent>")` before the
-  first model call of every turn, on cached and freshly restored agents
-  alike. It applies when, in this order: `cache_expired` (more than
-  `cache_ttl_seconds` since the previous turn's save — the entry is gone and
-  the next call re-writes the prefix regardless), `prefix_changed` (the
+  `apply_pending_compaction(agent, prefix_key="<model>|<agent>", model_id=…,
+  model_provider=…)` before the first model call of every turn, on cached and
+  freshly restored agents alike. It applies when, in this order:
+  `cache_expired` (more than the turn's model's cache TTL since the previous
+  turn's save — the entry is gone and the next call re-writes the prefix
+  regardless), `prefix_changed` (the
   model|agent key differs from the persisted `lastPrefixKey` — the cached
   prefix is already invalid), or `hard_ceiling` (the previous turn's input
   reached the hard ceiling the cut was computed under). Otherwise it waits.
+  The TTL is `cache_ttl_seconds_for` the turn's provider
+  (`apis/shared/observability/prompt_cache.py`): an OpenAI Responses
+  (`bedrock-responses`) entry lasts ~600 s in implicit mode and 1,800 s in
+  explicit mode, and every other model keeps the configured
+  `cache_ttl_seconds` (Bedrock's 300 s). The document offload reads the same
+  TTL (`_cache_ttl_seconds`), so the two never disagree about a live cache
+  (issue 2559).
 - **Applied in place.** `messages[:] = [first_with_summary] + messages[k+1:]`
   where `k = pendingCheckpoint − _live_offset`; then `_live_offset` moves to
   the checkpoint and the state is promoted (`checkpoint`, `truncation_anchor`,

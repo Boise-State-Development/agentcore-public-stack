@@ -328,6 +328,12 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         # ``_turn_start_stamp`` is the one every head-of-turn decision reads.
         self._restore_turn_stamp: Optional[str] = None
         self._turn_start_stamp: Optional[str] = None
+        # The turn's model's prompt-cache window, when it differs from the
+        # configured (Bedrock) one: set at the head of every turn from the
+        # model the coordinator names (``_set_turn_cache_ttl``) and read by
+        # both head-of-turn decisions through ``_cache_ttl_seconds``. ``None``
+        # means the configured TTL.
+        self._turn_cache_ttl_seconds: Optional[int] = None
         # Absolute history length at the head of this turn when the head
         # changed the prefix without saving compaction state (a model or agent
         # switch, a document offload); ``update_after_turn`` persists it as
@@ -1163,6 +1169,56 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             {"TruncationAnchorCacheGapSeconds": "Seconds"},
         )
 
+    def _set_turn_cache_ttl(self, model_id: Optional[str], model_provider: Optional[str]) -> None:
+        """Record the turn's model's prompt-cache window for this turn's head-of-turn decisions.
+
+        The configured ``cache_ttl_seconds`` is Bedrock's ~5-minute sliding
+        window. The OpenAI Responses API on bedrock-runtime keeps an entry
+        about 10 minutes in its default implicit mode and 30 minutes when the
+        request asks for it (``apis.shared.observability.prompt_cache``), so
+        judging it against 5 minutes calls a live cache cold and re-writes it.
+        The provider is the signal: ``cache_ttl_seconds_for``'s model-id
+        fallback names one historical model only. Explicit mode is the
+        transport's own rule, asked only for ``bedrock-responses``, as the
+        cost row's classifier does (``sessions.metadata._sent_explicit_cache``).
+
+        A model with no window of its own keeps the configured TTL, so its
+        environment override still applies. An env read and a name match, no
+        I/O. Set every turn, ``None`` included, so a window never outlives the
+        turn that named it.
+        """
+        self._turn_cache_ttl_seconds = None
+        if not model_id and not model_provider:
+            return
+        try:
+            from apis.shared.observability.prompt_cache import (
+                DEFAULT_CACHE_TTL_SECONDS,
+                cache_ttl_seconds_for,
+                explicit_prompt_cache_enabled,
+            )
+
+            explicit = (model_provider or "").lower() == "bedrock-responses" and explicit_prompt_cache_enabled(model_id)
+            ttl = cache_ttl_seconds_for(model_provider, model_id, explicit_cache=explicit)
+        except Exception:  # noqa: BLE001 - an unknown window keeps the configured one
+            logger.debug("Could not resolve the turn's prompt-cache TTL", exc_info=True)
+            return
+        if ttl != DEFAULT_CACHE_TTL_SECONDS:
+            self._turn_cache_ttl_seconds = ttl
+
+    def _cache_ttl_seconds(self) -> int:
+        """The prompt-cache TTL this turn's head-of-turn decisions measure the gap against.
+
+        The turn's model's own window when it has one (``_set_turn_cache_ttl``),
+        else the configured TTL. ``apply_pending_compaction`` and
+        ``_document_offload_reason`` both read it, so a parked cut and an
+        offload never disagree about whether the cache is live.
+        """
+        turn_ttl = getattr(self, "_turn_cache_ttl_seconds", None)
+        if turn_ttl is not None:
+            return turn_ttl
+        config = self.compaction_config
+        return config.cache_ttl_seconds if config else Defaults.COMPACTION_CACHE_TTL_SECONDS
+
     @staticmethod
     def _cache_window_expired(updated_at: Optional[str], ttl_seconds: int) -> bool:
         """True when the previous turn is older than the prompt-cache TTL.
@@ -1971,7 +2027,14 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         mark = getattr(self, "_live_offset", 0) + int(live_len)
         self._prefix_rewritten_at = max(getattr(self, "_prefix_rewritten_at", None) or 0, mark)
 
-    def apply_pending_compaction(self, agent: "Agent", *, prefix_key: Optional[str] = None) -> Optional[str]:
+    def apply_pending_compaction(
+        self,
+        agent: "Agent",
+        *,
+        prefix_key: Optional[str] = None,
+        model_id: Optional[str] = None,
+        model_provider: Optional[str] = None,
+    ) -> Optional[str]:
         """Head-of-turn: apply a parked cut to the live list if the re-write is free.
 
         Called by the stream coordinator before the first model call of every
@@ -1980,9 +2043,10 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         **in place** (slice assignment, never rebinding — the #741 alias) when
         one of these holds, in this order:
 
-        - ``cache_expired`` — more than ``cache_ttl_seconds`` since the last
-          turn: the Bedrock entry is gone and the next call re-writes the
-          prefix anyway, so the cut rides for free;
+        - ``cache_expired`` — more than the turn's model's cache TTL since the
+          last turn (``_cache_ttl_seconds``): the provider's entry is gone and
+          the next call re-writes the prefix anyway, so the cut rides for
+          free;
         - ``prefix_changed`` — ``prefix_key`` (model|agent) differs from the
           last turn's: the cached prefix is already invalid;
         - ``hard_ceiling`` — the last turn's input reached the hard ceiling
@@ -1994,7 +2058,13 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         The gap is measured from the previous turn's stamp as it stood before
         this turn's head saved anything (``_turn_start_stamp``), and that
         stamp is left for ``apply_document_offload``, which runs next.
+
+        ``model_id`` / ``model_provider`` name the turn's model, already on its
+        config, so the window is that model's (``_set_turn_cache_ttl``): set
+        before anything returns, compaction off included, because the offload
+        reads the same TTL.
         """
+        self._set_turn_cache_ttl(model_id, model_provider)
         # Consumed every turn, so a stamp from a turn that never reached here
         # cannot make a later, genuinely warm turn look cold.
         restore_stamp = getattr(self, "_restore_turn_stamp", None)
@@ -2020,10 +2090,9 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             if state.pending_checkpoint is None:
                 return None
 
-            config = self.compaction_config
             gap_seconds = self._seconds_since(turn_stamp)
             reason: Optional[str] = None
-            if self._cache_window_expired(turn_stamp, config.cache_ttl_seconds):
+            if self._cache_window_expired(turn_stamp, self._cache_ttl_seconds()):
                 reason = "cache_expired"
             elif prefix_key and previous_key and prefix_key != previous_key:
                 reason = "prefix_changed"
@@ -2242,8 +2311,9 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         ``document_offload.py``; this method owns the cache-gap decision, the
         same one the parked cut uses:
 
-        - ``cache_expired`` — more than ``cache_ttl_seconds`` since the last
-          turn (the Bedrock entry is gone; the next call re-writes anyway);
+        - ``cache_expired`` — more than the turn's model's cache TTL since the
+          last turn (``_cache_ttl_seconds``; the provider's entry is gone, and
+          the next call re-writes anyway);
         - ``prefix_changed`` — this turn's model|agent key differs from the
           last turn's (the cached prefix is already invalid);
         - ``over_ceiling`` — the last turn's input exceeded the compaction
@@ -2396,7 +2466,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         """
         config = self.compaction_config
         state = self.compaction_state if (config and config.enabled) else None
-        ttl = config.cache_ttl_seconds if config else Defaults.COMPACTION_CACHE_TTL_SECONDS
+        # The parked cut's TTL, so the two mutations stay on one predicate.
+        ttl = self._cache_ttl_seconds()
         # This turn's start stamp first: ``apply_pending_compaction`` runs
         # just before this and, when it applies a cut, re-stamps
         # ``updated_at`` — reading that would call a cold cache warm.
