@@ -98,6 +98,12 @@ enum InboxFixtures {
         }
         """
 
+    /// The route's refusal body: `already_answered` on 409, `expired` on 410.
+    static func refusal(_ status: Int) -> String {
+        let code = status == 409 ? "already_answered" : status == 410 ? "expired" : "unavailable"
+        return #"{"detail": {"code": "\#(code)", "message": "Refused."}}"#
+    }
+
     static func respond(runId: String = "run-bbbbbbbbbbbb") -> String {
         #"{"resumeRunId": "\#(runId)", "resolution": {"state": "applying", "decision": "answered", "at": "2026-11-27T15:01:00Z"}}"#
     }

@@ -150,7 +150,15 @@ public struct AgentCoreClient: Sendable {
         // Answers carry the user's own keys (question headers, form field names), which a
         // key strategy would rewrite.
         request.httpBody = try encode(body, keys: .useDefaultKeys)
-        let (data, _) = try await send(request)
+        let (data, response) = try await sendUnchecked(request)
+        // Two refusals share 409: the row was already answered (`already_answered`), or the
+        // account has no headless grant, which only the web app can turn on.
+        if response.statusCode == 409,
+            (try? JSONDecoder().decode(RefusalBody.self, from: data))?.code != "already_answered"
+        {
+            throw .scheduledRunsOff
+        }
+        try Self.check(response)
         return try decode(RespondResponse.self, from: data, keys: .useDefaultKeys).resumeRunId
     }
 
@@ -226,16 +234,24 @@ public struct AgentCoreClient: Sendable {
     }
 
     private func send(_ request: URLRequest) async throws(AgentCoreClientError) -> (Data, HTTPURLResponse) {
-        let data: Data
-        let response: HTTPURLResponse
+        let (data, response) = try await sendUnchecked(request)
+        try Self.check(response)
+        return (data, response)
+    }
+
+    /// The answer, whatever its status; only no answer at all throws.
+    private func sendUnchecked(_ request: URLRequest) async throws(AgentCoreClientError) -> (Data, HTTPURLResponse) {
         do {
-            (data, response) = try await transport.send(request)
+            return try await transport.send(request)
         } catch {
             throw .unreachable
         }
+    }
+
+    private static func check(_ response: HTTPURLResponse) throws(AgentCoreClientError) {
         switch response.statusCode {
         case 200..<300:
-            return (data, response)
+            return
         case 401:
             throw .unauthorized
         case 404:
@@ -288,6 +304,22 @@ public enum AgentCoreClientError: Error, Equatable, Sendable {
     case rejected
     case serverError(status: Int)
     case unexpectedResponse
+    /// The account's scheduled runs are off (no headless grant), so a waiting run
+    /// can't be answered from here. Only the web app turns them on.
+    case scheduledRunsOff
+}
+
+/// A refusal's `detail` (`{"detail": {"code", "message"}}`), read for its code only.
+private struct RefusalBody: Decodable {
+    let code: String?
+
+    private enum CodingKeys: String, CodingKey { case detail }
+    private struct Detail: Decodable { let code: String? }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        code = (try? container.decode(Detail.self, forKey: .detail))?.code
+    }
 }
 
 private struct ExchangeRequest: Encodable {

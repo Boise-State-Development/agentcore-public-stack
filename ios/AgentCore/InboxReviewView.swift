@@ -55,6 +55,10 @@ struct InboxReviewView: View {
                 detail: "This was answered somewhere else before your answer arrived.")
         case .expired:
             result("Expired", symbol: "clock.badge.xmark", detail: "This expired before it was answered.")
+        case .scheduledRunsOff:
+            result(
+                "Scheduled runs are off", symbol: "pause.circle",
+                detail: "Turn scheduled runs back on in the web app's Schedules page, then answer again.")
         case .openConversationInstead:
             result(
                 "Answer this one on the web", symbol: "safari",

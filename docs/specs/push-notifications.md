@@ -1,6 +1,6 @@
 # Push Notifications — Slice 3 of the Proactive Agent Gaps
 
-**Status:** Proposed. P.1 (registry and sender) is in review in #2538. The developer chose direct APNs over SNS (and approved the `h2` package for it), and APNs before Web Push (2026-11-28). §9 lists what is still open.
+**Status:** P.1 (registry and sender, #2538) and P.2 (iOS opt-in and tap, #2543) are merged and dev-validated. P.4 (Approve and Decline from the notification) is in review. The developer chose direct APNs over SNS (and approved the `h2` package for it), and APNs before Web Push (2026-11-28). §9 lists what is still open.
 **Date:** 2026-11-28
 **Targets branch:** `develop`
 **Parent:** `docs/specs/proactive-agent-gaps.md` (slice 3: G6, reaching the user)
@@ -135,8 +135,9 @@ This slice is the first reader of `NOTIFY_PREFS`. Proactive-trust §6.2 decided 
 ### 5.3 Approve and Decline from the notification
 
 - Category `AGENT_APPROVAL` carries two actions, both `.authenticationRequired`, so neither runs without Face ID or the passcode. **Approve** is not `.destructive`; **Decline** is.
-- The app handles the action in the background. It loads the sealed session from the Keychain (already `AfterFirstUnlockThisDeviceOnly`, so readable once the phone has been unlocked since boot) and posts `{decision: "approved" | "declined"}` to `POST /notifications/{id}/respond`, the slice 2 route.
-- On `409` or `410` it posts a local notification saying "Already answered" or "Expired". On success it posts nothing: the run's own follow-up arrives as a push if it pauses again.
+- The app handles the action in the background (`LockScreenAnswer` in `AgentCoreKit`). It loads the saved server and sealed session (the Keychain item is `AfterFirstUnlockThisDeviceOnly`, so readable once the phone has been unlocked since boot), reads the row's live prompts (`GET /notifications/{id}/prompts`), and posts the review's own answer for that one approval, `{responses: [{interruptId, response: "approved" | "declined"}]}`, to `POST /notifications/{id}/respond`, the slice 2 route. Reading the prompts costs one request and gets the interrupt id, so the push carries no more ids than §4 lists, and a pause that has changed since the push (now more than one prompt, or not an approval) opens the app instead.
+- On `409 already_answered` or `410` it posts a local notification saying "Already answered" or "Expired". On success it posts nothing: the run's own follow-up arrives as a push if it pauses again.
+- **The headless grant is left as it is.** `respond` renews the grant through `_resolve_grant`, which since #2534 never moves the grant onto a phone or terminal session: a native caller uses the active grant unchanged. With no active grant (scheduled runs turned off) it answers 409 with no `already_answered` code, which the app reports as "Scheduled runs are off", not as already answered.
 - **Re-checked on the server, not trusted from the payload.** `respond` already checks the row, its claim and the live pause under `(session, user)`. So a stale or spoofed action fails the way a second tap in the Inbox tab does.
 
 ### 5.4 What the package owns
