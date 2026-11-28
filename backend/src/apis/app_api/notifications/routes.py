@@ -15,6 +15,17 @@ grant, audits, and async-invokes the scheduled-runs worker, which resumes the
 run. Both 404 while ``PROACTIVE_RUNS_ENABLED`` is off. Listing settles rows
 whose pause went another way (answered in the conversation, or lapsed), so a
 wait stops counting toward the badge once it is over.
+
+A watcher's ``agent_item`` row takes the user's **Not useful** or **Useful**
+(docs/specs/proactive-trust.md §3.2): ``POST /{id}/feedback`` sets the row's
+``feedback`` and moves its source's count on the schedule's ``SCHEDFEEDBACK#``
+item in one transaction. 404 while the flag is off.
+
+While notification preferences are on (proactive-trust §6.2, PR 4.5), the list
+reads the caller's ``NOTIFY_PREFS`` beside the page: unread ``now`` rows come
+first, and the unread count leaves out rows whose urgency the user keeps off
+the bell (``fyi`` by choice). Each row says whether it counts
+(``countsTowardBadge``), so a client marking it read knows whether the count drops.
 """
 
 from __future__ import annotations
@@ -23,7 +34,7 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -32,11 +43,13 @@ from apis.app_api.runs import routes as runs_routes
 from apis.shared.auth.dependencies import get_current_user_from_session
 from apis.shared.auth.models import User
 from apis.shared.directory import display_names
-from apis.shared.feature_flags import proactive_runs_enabled
+from apis.shared.feature_flags import notification_preferences_enabled, proactive_runs_enabled
 from apis.shared.handoff.models import RelayedPrompt
 from apis.shared.harness import GovernanceFloor, RunResult
+from apis.shared.notification_prefs import NotificationPrefs, NotificationPrefsRepository, badge_filter, counts_on_badge
 from apis.shared.notifications import Notification, NotificationService
 from apis.shared.notifications.models import NotificationResolution
+from apis.shared.push.rules import NOW, urgency_for
 from apis.shared.scheduled_prompts import inbox_answer
 
 logger = logging.getLogger(__name__)
@@ -53,14 +66,57 @@ def _svc() -> NotificationService:
     return _service
 
 
+_prefs_repository: Optional[NotificationPrefsRepository] = None
+
+
+def _prefs_repo() -> NotificationPrefsRepository:
+    global _prefs_repository
+    if _prefs_repository is None:
+        _prefs_repository = NotificationPrefsRepository()
+    return _prefs_repository
+
+
+async def _bell_prefs(user: User) -> NotificationPrefs:
+    """The caller's preferences for the bell, or the defaults while off or unreadable.
+
+    The defaults order and count the bell exactly as before preferences, so a
+    failed read is a lost refinement, never a broken bell.
+    """
+    if not notification_preferences_enabled():
+        return NotificationPrefs()
+    try:
+        return await _prefs_repo().get(user.user_id)
+    except Exception:
+        logger.warning("Notification preferences unreadable for the bell; using the defaults", exc_info=True)
+        return NotificationPrefs()
+
+
+def _urgent_first(items: List[Notification]) -> List[Notification]:
+    """Unread ``now`` rows first, each group newest first (proactive-trust §6.2).
+
+    Within the page only: the cursor was taken from the newest-first order
+    before this, so paging is unchanged.
+    """
+    urgent = [n for n in items if not n.read_at and urgency_for(n.kind, n.payload or {}) == NOW]
+    if not urgent:
+        return items
+    ids = {n.notification_id for n in urgent}
+    return urgent + [n for n in items if n.notification_id not in ids]
+
+
 class NotificationResponse(Notification):
     actor_name: Optional[str] = Field(None, alias="actorName", description="Null when the directory has no name")
+    counts_toward_badge: bool = Field(
+        True,
+        alias="countsTowardBadge",
+        description="Whether this row, while unread, is part of unreadCount (the user's bell channel for its urgency)",
+    )
 
 
 class NotificationsResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    notifications: List[NotificationResponse] = Field(..., description="Newest first")
+    notifications: List[NotificationResponse] = Field(..., description="Newest first; unread urgent rows first while preferences are on")
     unread_count: int = Field(..., alias="unreadCount")
     next_cursor: Optional[str] = Field(None, alias="nextCursor")
 
@@ -78,8 +134,9 @@ async def list_notifications(
 ) -> NotificationsResponse:
     svc = _svc()
     try:
-        items, next_cursor = await asyncio.to_thread(
-            svc.list, user.email, limit=limit, cursor=cursor, unread_only=unread_only
+        (items, next_cursor), prefs = await asyncio.gather(
+            asyncio.to_thread(svc.list, user.email, limit=limit, cursor=cursor, unread_only=unread_only),
+            _bell_prefs(user),
         )
         # A wait past its expiry reads "Expired" from here on (answer-from-inbox §3.8).
         await asyncio.to_thread(svc.expire_lapsed, user.email, items)
@@ -87,14 +144,21 @@ async def list_notifications(
             # A wait answered in its conversation settles here, so the badge stops counting it
             # (§3.3): one META read per row still waiting on this page, usually none.
             await inbox_answer.settle_unanswered_rows(svc, user.email, user.user_id, items)
-        unread = await asyncio.to_thread(svc.unread_count, user.email)
+        unread = await asyncio.to_thread(svc.unread_count, user.email, counts=badge_filter(prefs, urgency_for))
     except Exception:
         logger.exception("Failed to read notifications")
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Notifications are unavailable.")
+    if notification_preferences_enabled():
+        items = _urgent_first(items)
     names = display_names({n.actor_email for n in items if n.actor_email})
     return NotificationsResponse(
         notifications=[
-            NotificationResponse(**n.model_dump(), actor_name=names.get(n.actor_email or "")) for n in items
+            NotificationResponse(
+                **n.model_dump(),
+                actor_name=names.get(n.actor_email or ""),
+                counts_toward_badge=counts_on_badge(prefs, urgency_for(n.kind, n.payload or {})),
+            )
+            for n in items
         ],
         unread_count=unread,
         next_cursor=next_cursor,
@@ -328,3 +392,74 @@ async def respond_to_inbox_item(
 
     logger.info("Inbox answer %s started for notification %s", resume_run_id, notification_id)
     return RespondResponse(resume_run_id=resume_run_id, resolution=claim)
+
+
+# ─── Not useful / Useful on a watcher's finding (proactive-trust §3.2) ──────
+
+
+class FeedbackRequest(BaseModel):
+    """``null`` clears the row's answer."""
+
+    value: Optional[Literal["useful", "not_useful"]] = None
+
+
+class FeedbackResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    notification_id: str = Field(..., alias="notificationId")
+    feedback: Optional[str] = None
+
+
+@router.post("/{notification_id}/feedback", response_model=FeedbackResponse, response_model_by_alias=True)
+async def give_feedback(
+    body: FeedbackRequest,
+    notification_id: str = _NOTIFICATION_ID,
+    user: User = Depends(get_current_user_from_session),
+) -> FeedbackResponse:
+    """Mark a watcher's finding Not useful or Useful, or clear the mark (§3.2).
+
+    The row must be the caller's and an ``agent_item`` of a schedule they still have. The row's
+    ``feedback`` and the count for its ``source`` (``(none)`` when it has none) are written in one
+    transaction conditional on the row's previous answer, so changing an answer moves one count
+    and two clicks never both count. The counts sit on their own item, never the watcher's state,
+    so a mark given during a run can't fail that run's save.
+    """
+    from apis.shared.notifications.service import INBOX_PK_PREFIX, NOTIF_SK_PREFIX
+    from apis.shared.scheduled_prompts.service import read_scheduled_prompt
+    from apis.shared.scheduled_prompts.watch_feedback import FeedbackConflict, normalize_source, set_item_feedback
+
+    if not proactive_runs_enabled():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    svc = _svc()
+    notification = await asyncio.to_thread(svc.get, user.email, notification_id)
+    payload = notification.payload if notification is not None and isinstance(notification.payload, dict) else {}
+    schedule_id = payload.get("scheduleId")
+    if notification is None or notification.kind != "agent_item" or not isinstance(schedule_id, str) or not schedule_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notification not found")
+    schedule = await asyncio.to_thread(read_scheduled_prompt, user.user_id, schedule_id)
+    if schedule is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This watcher no longer exists.")
+
+    def read_previous() -> Optional[str]:
+        current = svc.get(user.email, notification_id)
+        return current.feedback if current is not None else None
+
+    try:
+        value = await asyncio.to_thread(
+            set_item_feedback,
+            user_id=user.user_id,
+            schedule_id=schedule_id,
+            inbox_table_name=svc.table_name,
+            inbox_key={
+                "PK": f"{INBOX_PK_PREFIX}{notification.recipient_email}",
+                "SK": f"{NOTIF_SK_PREFIX}{notification_id}",
+            },
+            # Normalised again: rows written before the worker normalised carry no source.
+            source=normalize_source(payload.get("source")),
+            previous=notification.feedback,
+            value=body.value,
+            read_previous=read_previous,
+        )
+    except FeedbackConflict:
+        raise _refused(status.HTTP_409_CONFLICT, "conflict", "This changed while you answered. Try again.")
+    return FeedbackResponse(notification_id=notification_id, feedback=value)

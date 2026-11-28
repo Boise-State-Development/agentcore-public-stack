@@ -44,6 +44,10 @@ NotificationKind = Literal[
     # {scheduleId, runId, sessionId, label, title, urgency, key}, never the item's summary.
     # Written with no actor: the recipient is the schedule's owner.
     "agent_item",
+    # A watcher suggests new standing instructions (proactive-trust §3.3): payload {scheduleId,
+    # suggestionId, runId, label}, never the text, which stays on the schedule's SCHEDFEEDBACK#
+    # item until the user accepts or dismisses it. ``fyi``. Written with no actor.
+    "agent_suggestion",
     # A scheduled run paused on the user (answer-from-inbox spec §3.3): one per pause, payload
     # {scheduleId, runId, runFinishedAt, sessionId, label, expiresAt, answerable,
     # prompts: [{interruptId, kind, toolName?, serverName?, headline?}]}, at most 5 prompts and
@@ -107,3 +111,7 @@ class Notification(BaseModel):
     created_at: str = Field(..., alias="createdAt")
     read_at: Optional[str] = Field(None, alias="readAt")
     resolution: Optional[NotificationResolution] = None
+    # The user's mark on an ``agent_item`` row (proactive-trust §3.2), set only through
+    # ``POST /notifications/{id}/feedback``. Absent until they give one.
+    feedback: Optional[Literal["useful", "not_useful"]] = None
+    feedback_at: Optional[str] = Field(None, alias="feedbackAt")

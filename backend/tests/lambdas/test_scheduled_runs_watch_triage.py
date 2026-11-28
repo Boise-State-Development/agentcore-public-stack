@@ -18,6 +18,7 @@ import pytest
 
 from apis.shared.harness import HeadlessAuthError
 from apis.shared.scheduled_prompts.runs import list_schedule_runs
+from apis.shared.scheduled_prompts.watch_feedback import instructions_hash
 from apis.shared.scheduled_prompts.watch_probe import FINGERPRINT_VERSION
 from apis.shared.scheduled_prompts.watch_state import WatchState, save_watch_state
 from apis.shared.scheduled_prompts.watch_triage import TriageVerdict, escalate
@@ -55,6 +56,8 @@ def _seed_probe(schedule, **overrides) -> None:
         "probe_run_id": "run-earlier",
         "last_full_run_at": _iso(now - timedelta(hours=1)),
         "wake_at": None,
+        # What the run was given (proactive-trust §3.1): the schedule as it stands.
+        "instructions_hash": instructions_hash(schedule.prompt_text, schedule.standing_instructions),
     }
     fields.update(overrides)
     from apis.shared.scheduled_prompts.watch_probe import FullRunTriage
@@ -65,6 +68,7 @@ def _seed_probe(schedule, **overrides) -> None:
         probe_run_id=fields["probe_run_id"],
         last_full_run_at=fields["last_full_run_at"],
         wake_at=fields["wake_at"],
+        instructions_hash=fields["instructions_hash"],
     )
     assert save_watch_state(USER_ID, schedule.schedule_id, WatchState(), expected_version=None, triage=triage)
 
@@ -136,6 +140,9 @@ async def test_a_quiet_triage_before_a_notify_is_logged_as_a_shadow_miss(inbox, 
     [
         ({"probe": None}, "no_probe"),
         ({"fingerprint_version": FINGERPRINT_VERSION + 1}, "version_mismatch"),
+        # An edit since the probe (proactive-trust §3.1), and a probe stored before the hash was.
+        ({"instructions_hash": "0" * 64}, "instructions_changed"),
+        ({"instructions_hash": None}, "instructions_changed"),
         ({"wake_at": "2020-01-01T00:00:00Z"}, "wake_due"),
         ({"last_full_run_at": "2020-01-01T00:00:00Z"}, "stale"),
     ],

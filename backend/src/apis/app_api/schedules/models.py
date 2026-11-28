@@ -15,6 +15,7 @@ from apis.shared.scheduled_prompts.models import (
 from apis.shared.scheduled_prompts.actions import ScheduleAction
 from apis.shared.scheduled_prompts.runs import ScheduleRun
 from apis.shared.scheduled_prompts.service import MIN_INTERVAL_MINUTES, interval_to_minutes
+from apis.shared.scheduled_prompts.watch_feedback import MAX_INSTRUCTIONS_CHARS, PendingSuggestion
 from apis.shared.scheduled_prompts.watch_state import WatchState
 
 _MAX_PROMPT_CHARS = 20_000
@@ -113,6 +114,10 @@ class CreatePersonalScheduleRequest(CreateScheduleRequest):
     act_without_asking: Optional[List[str]] = Field(
         None, alias="actWithoutAsking", max_length=MAX_ACT_WITHOUT_ASKING
     )
+    #: What matters to the user (proactive-trust §3.1), watch mode only. Trimmed; empty is none.
+    standing_instructions: Optional[str] = Field(
+        None, alias="standingInstructions", max_length=MAX_INSTRUCTIONS_CHARS + 200
+    )
 
 
 class UpdatePersonalScheduleRequest(UpdateScheduleRequest):
@@ -127,6 +132,10 @@ class UpdatePersonalScheduleRequest(UpdateScheduleRequest):
     #: Replaces the list; ``[]`` or an explicit null clears it. Left out, unchanged.
     act_without_asking: Optional[List[str]] = Field(
         None, alias="actWithoutAsking", max_length=MAX_ACT_WITHOUT_ASKING
+    )
+    #: Replaces the text; ``""`` or an explicit null clears it. Left out, unchanged. Watch mode only.
+    standing_instructions: Optional[str] = Field(
+        None, alias="standingInstructions", max_length=MAX_INSTRUCTIONS_CHARS + 200
     )
 
     @model_validator(mode="after")
@@ -180,6 +189,9 @@ class ScheduledPromptResponse(BaseModel):
     act_without_asking: Optional[List[str]] = Field(
         None, alias="actWithoutAsking", description="Tools a watch run may use without asking first"
     )
+    standing_instructions: Optional[str] = Field(
+        None, alias="standingInstructions", description="What the watcher should and shouldn't tell the user about"
+    )
     created_at: str = Field(..., alias="createdAt")
     updated_at: str = Field(..., alias="updatedAt")
 
@@ -217,6 +229,7 @@ class ScheduledPromptResponse(BaseModel):
             budget_hold_until=schedule.budget_hold_until,
             budget_days_at_limit=schedule.budget_days_at_limit,
             act_without_asking=schedule.act_without_asking,
+            standing_instructions=schedule.standing_instructions,
             created_at=schedule.created_at,
             updated_at=schedule.updated_at,
         )
@@ -244,6 +257,34 @@ class ScheduleActionsResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     actions: List[ScheduleAction] = Field(default_factory=list)
+
+
+class FeedbackSourceCounts(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    source: str
+    not_useful: int = Field(0, alias="notUseful")
+    useful: int = 0
+    last_at: Optional[str] = Field(None, alias="lastAt")
+
+
+class WatchFeedbackResponse(BaseModel):
+    """What the user taught a watcher (proactive-trust §3.2–§3.3): counts by source, most marked
+    first, and the suggestion waiting on them, in full, for the review dialog."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    sources: List[FeedbackSourceCounts] = Field(default_factory=list)
+    pending_suggestion: Optional[PendingSuggestion] = Field(None, alias="pendingSuggestion")
+    last_suggestion_at: Optional[str] = Field(None, alias="lastSuggestionAt")
+
+
+class SuggestionAnswerRequest(BaseModel):
+    """Accept or dismiss: names the suggestion the user saw, so a newer one is never answered blind."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    suggestion_id: str = Field(..., alias="suggestionId", min_length=1, max_length=64)
 
 
 class WatchStateResponse(BaseModel):

@@ -733,6 +733,7 @@ export class PlatformStack extends cdk.Stack {
         projectsTable: this.projectsTable,
         bffSessionsTable: this.bffSessionsTable,
         usersTable: this.usersTable,
+        userSettingsTable: this.userSettingsTable,
         alarmTopic: this.alarmTopic,
       });
     }

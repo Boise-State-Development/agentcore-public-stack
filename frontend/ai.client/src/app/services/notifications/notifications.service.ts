@@ -15,6 +15,11 @@ import {
 
 const PAGE_SIZE = 20;
 
+/** Whether marking `n` read takes one off the badge: absent means it counts, as before preferences. */
+function counted(n: AppNotification): boolean {
+  return n.countsTowardBadge !== false;
+}
+
 /**
  * A refused prompts read or answer (answer-from-inbox §3.4–3.5): the server's `code` and the
  * sentence it gave, or `unavailable` for a transport failure or a body this build can't read.
@@ -108,7 +113,7 @@ export class NotificationsService {
     this.items.update(list =>
       list.map(n => (n.notificationId === notification.notificationId ? { ...n, readAt } : n)),
     );
-    this.unread.update(n => Math.max(0, n - 1));
+    if (counted(notification)) this.unread.update(n => Math.max(0, n - 1));
     try {
       await firstValueFrom(
         this.http.post<void>(`${this.baseUrl()}/${encodeURIComponent(notification.notificationId)}/read`, {}, this.options),
@@ -134,7 +139,7 @@ export class NotificationsService {
     this.items.update(list =>
       list.map(n => {
         if (n.readAt || !match(n)) return n;
-        listed++;
+        if (counted(n)) listed++;
         return { ...n, readAt };
       }),
     );
@@ -188,7 +193,7 @@ export class NotificationsService {
       list.map(n => {
         if (n.notificationId !== notificationId) return n;
         if (resolution.state === 'retry') return { ...n, resolution };
-        if (!n.readAt) dropped++;
+        if (!n.readAt && counted(n)) dropped++;
         return { ...n, resolution, readAt: n.readAt ?? resolution.at };
       }),
     );

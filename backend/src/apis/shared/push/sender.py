@@ -2,13 +2,16 @@
 
 Called by the push-sender Lambda for each inserted ``INBOX#`` row:
 
-1. the row's urgency, and whether it pushes (P.1: ``now`` and ``today``, the
-   default channels; P.3 reads the user's ``NOTIFY_PREFS``);
+1. the row's urgency;
 2. the recipient's user id, from their email (the inbox is keyed by email);
-3. their device pointers with an APNs token, kept only where the session row
+3. their ``NOTIFY_PREFS`` (P.3, proactive-trust §6.1), and whether the row
+   pushes: its urgency's channels must include push, and inside quiet hours
+   only a ``now`` row pushes, unless ``nowBreaksThrough`` is off. A row held
+   back is not pushed later; the badge carries it (§3.4 step 2, §9 Q1);
+4. their device pointers with an APNs token, kept only where the session row
    is still live, so a signed-out, revoked or expired phone gets nothing;
-4. the badge, the inbox's unread count;
-5. one APNs request per device, concurrently; a dead token is removed from its
+5. the badge, the inbox's unread count by the bell's own rule;
+6. one APNs request per device, concurrently; a dead token is removed from its
    pointer, on condition it's still that token.
 
 Best-effort throughout: a push is a nudge, and the inbox row is the record.
@@ -18,15 +21,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
-from typing import Any, Optional, Protocol
+from datetime import datetime, timezone
+from typing import Any, Callable, Optional, Protocol
 
+from apis.shared.notification_prefs.models import NotificationPrefs
+from apis.shared.notification_prefs.rules import badge_filter, in_quiet_hours, push_held_because
 from apis.shared.notifications.models import Notification
 from apis.shared.sessions_bff.models import DEVICE_KIND_NATIVE, DevicePointer
 
 from .apns import ApnsResult
 from .config import ApnsSettings
-from .rules import PUSHED_BY_DEFAULT, ApnsRequest, build_request, urgency_for
+from .rules import ApnsRequest, build_request, urgency_for
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +51,19 @@ class _Sessions(Protocol):
 
 
 class _Inbox(Protocol):
-    def unread_count(self, email: str) -> int: ...
+    def unread_count(self, email: str, *, counts: Optional[Callable[[str, Any], bool]] = None) -> int: ...
+
+
+class _Prefs(Protocol):
+    async def get(self, user_id: str) -> NotificationPrefs: ...
+
+
+#: What the sender assumes when the preferences can't be read: only ``now`` pushes. A
+#: read that fails at 2am must not wake someone who asked not to be woken, and a ``now``
+#: row still reaches them, as it would inside their quiet hours.
+_UNREADABLE_PREFS = NotificationPrefs.model_validate(
+    {"channels": {"now": ["bell", "push"], "today": ["bell"], "fyi": ["bell"]}}
+)
 
 
 class _Apns(Protocol):
@@ -70,22 +89,45 @@ class PushSender:
         users: _Users,
         sessions: _Sessions,
         inbox: _Inbox,
+        prefs: _Prefs,
+        clock: Callable[[], float] = time.time,
     ):
         self._settings = settings
         self._apns = apns
         self._users = users
         self._sessions = sessions
         self._inbox = inbox
+        self._prefs = prefs
+        self._clock = clock
+
+    async def _read_prefs(self, user_id: str) -> NotificationPrefs:
+        try:
+            return await self._prefs.get(user_id)
+        except Exception:
+            logger.warning("Notification preferences unreadable; holding all but now rows", exc_info=True)
+            return _UNREADABLE_PREFS
 
     async def handle(self, notification: Notification) -> SendSummary:
         urgency = urgency_for(notification.kind, notification.payload or {})
-        if urgency not in PUSHED_BY_DEFAULT:
-            return SendSummary(skipped="channel")
 
         user = await self._users.get_user_by_email(notification.recipient_email)
         user_id = getattr(user, "user_id", None)
         if not user_id:
             return SendSummary(skipped="no_user")
+
+        prefs = await self._read_prefs(user_id)
+        at = datetime.fromtimestamp(self._clock(), tz=timezone.utc)
+        held = push_held_because(prefs, urgency, at)
+        if held:
+            # The sender's decision, for the dev check and support: ids and enums only.
+            logger.info(
+                "Push held: kind=%s notification=%s urgency=%s reason=%s",
+                notification.kind,
+                notification.notification_id,
+                urgency,
+                held,
+            )
+            return SendSummary(skipped=held)
 
         pointers = [
             p
@@ -99,8 +141,12 @@ class PushSender:
         if not targets:
             return SendSummary(skipped="no_device")
 
-        badge = await asyncio.to_thread(self._inbox.unread_count, notification.recipient_email)
-        request = build_request(notification, urgency=urgency, badge=badge, bundle_id=self._settings.bundle_id)
+        badge = await asyncio.to_thread(
+            self._inbox.unread_count, notification.recipient_email, counts=badge_filter(prefs, urgency_for)
+        )
+        request = build_request(
+            notification, urgency=urgency, badge=badge, bundle_id=self._settings.bundle_id, now=self._clock()
+        )
 
         results = await asyncio.gather(
             *(self._apns.send(p.apns_token or "", p.apns_environment or "", request) for p in targets)
@@ -125,10 +171,11 @@ class PushSender:
             ):
                 dropped += 1
         logger.info(
-            "Push: kind=%s notification=%s urgency=%s sent=%d failed=%d dropped=%d",
+            "Push: kind=%s notification=%s urgency=%s quiet_hours=%s sent=%d failed=%d dropped=%d",
             notification.kind,
             notification.notification_id,
             urgency,
+            in_quiet_hours(prefs, at),
             sent,
             failed,
             dropped,

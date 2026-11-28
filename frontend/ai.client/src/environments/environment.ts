@@ -47,5 +47,6 @@ export const environment = {
         attachmentCards: false,
         mcpElicitation: false,
         proactiveRuns: false,
+        pushNotifications: false,
     } satisfies FeatureFlags,
 };

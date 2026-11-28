@@ -328,7 +328,9 @@ logic. Replace a document block with its digest when **all** of:
 - the document's estimated tokens ≥ `DOCUMENT_OFFLOAD_MIN_TOKENS` (default
   5,000 — our `clear_at_least`; below this the cache re-write costs more than it
   saves), **and**
-- the prompt cache is already cold (>`cache_ttl_seconds` since the last call),
+- the prompt cache is already cold (more than the turn's model's cache TTL
+  since the last call: the configured `cache_ttl_seconds` for Bedrock, ~600 s
+  implicit or 1,800 s explicit for OpenAI Responses, the parked cut's own TTL),
   *or* the live context exceeds the compaction threshold.
 
 The last condition is the one [[project-prod-cache-write-premium]] found being

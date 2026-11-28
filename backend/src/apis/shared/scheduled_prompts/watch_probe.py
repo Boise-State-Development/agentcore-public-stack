@@ -258,7 +258,11 @@ class FullRunTriage:
     """What a completed full watch run writes for triage on ``SCHEDSTATE#`` (§3.4).
 
     ``probe`` ``None`` means the run left no probe, and the stored one is removed with its
-    version and run id.
+    version, run id and instructions hash.
+
+    ``instructions_hash`` is the hash of the prompt and standing instructions the run was given
+    (proactive-trust §3.1, ``watch_feedback.instructions_hash``), stored with the probe so an
+    edit since makes the next run full.
     """
 
     last_full_run_at: str
@@ -266,11 +270,13 @@ class FullRunTriage:
     probe_run_id: Optional[str] = None
     wake_at: Optional[str] = None
     fingerprint_version: Optional[int] = field(default=None)
+    instructions_hash: Optional[str] = None
 
     def __post_init__(self) -> None:
         if self.probe is None:
             self.probe_run_id = None
             self.fingerprint_version = None
+            self.instructions_hash = None
         elif self.fingerprint_version is None:
             self.fingerprint_version = FINGERPRINT_VERSION
 

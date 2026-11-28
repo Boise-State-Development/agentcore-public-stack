@@ -147,6 +147,12 @@ class ScheduledPrompt(BaseModel):
     act_without_asking: Optional[List[str]] = Field(
         None, alias="actWithoutAsking", description="Tools a watch run may use without asking first"
     )
+    # What matters to the user, apart from what to check (docs/specs/proactive-trust.md §3.1):
+    # rendered in a watch run's user message, never the system prompt. At most 2,000
+    # characters, watch mode only, settable only while PROACTIVE_RUNS_ENABLED is on.
+    standing_instructions: Optional[str] = Field(
+        None, alias="standingInstructions", description="What the watcher should and shouldn't tell the user about"
+    )
     #: Run rows whose cost never arrived (``costPending``), for the next run to fill in
     #: from their sessions' ``C#`` rows. Only a run after a failure pays that read.
     cost_pending_runs: int = Field(0, alias="costPendingRuns")

@@ -213,8 +213,8 @@ async def cli_authorize(request: Request) -> DeviceAuthorizationResponse:
 
 # ─── GET / POST /auth/cli/verify ───────────────────────────────────────
 
-#: Bytes of entropy behind the confirmation form's cookie secret.
-_CONFIRM_SECRET_BYTES = 32
+#: Bytes of entropy in the confirmation form's single-use cookie nonce.
+_CONFIRM_NONCE_BYTES = 32
 
 #: The confirmation page lives no longer than the grant it is answering.
 _CONFIRM_TTL_SECONDS = GRANT_TTL_SECONDS
@@ -236,15 +236,15 @@ def _valid_user_code_shape(raw: str) -> bool:
     return all(ch in USER_CODE_ALPHABET for ch in normalised)
 
 
-def _confirm_token(confirm_secret: str, user_code: str) -> str:
+def _confirm_token(confirm_nonce: str, user_code: str) -> str:
     """The form's proof that it came from the page this browser was shown.
 
-    Keyed on the cookie's secret and bound to the normalised user code, so a
+    Keyed on the cookie's nonce and bound to the normalised user code, so a
     token minted for one code cannot answer another, and a page that cannot
     read the cookie cannot mint one at all.
     """
     return hmac.new(
-        confirm_secret.encode("ascii"),
+        confirm_nonce.encode("ascii"),
         f"cli-verify:{user_code}".encode("ascii"),
         hashlib.sha256,
     ).hexdigest()
@@ -326,15 +326,15 @@ async def cli_verify(request: Request, user_code: Optional[str] = None) -> Respo
     if grant is None:
         return _expired_code_page()
 
-    confirm_secret = secrets.token_urlsafe(_CONFIRM_SECRET_BYTES)
+    confirm_nonce = secrets.token_urlsafe(_CONFIRM_NONCE_BYTES)
     response = device_confirm_page(
         display_code=display_user_code(grant.user_code),
         user_code=normalised,
-        confirm_token=_confirm_token(confirm_secret, normalised),
+        confirm_token=_confirm_token(confirm_nonce, normalised),
     )
     set_cli_confirm_cookie(
         response,
-        confirm_secret=confirm_secret,
+        confirm_nonce=confirm_nonce,
         max_age_seconds=_CONFIRM_TTL_SECONDS,
     )
     return response
@@ -365,12 +365,12 @@ async def cli_verify_answer(request: Request) -> Response:
     user_code = form.get("user_code")
     confirm_token = form.get("confirm_token")
     action = form.get("action")
-    confirm_secret = request.cookies.get(CLI_CONFIRM_COOKIE_NAME)
+    confirm_nonce = request.cookies.get(CLI_CONFIRM_COOKIE_NAME)
 
     if not isinstance(user_code, str) or not _valid_user_code_shape(user_code):
         return _stale_form_page()
     normalised = normalise_user_code(user_code)
-    if not confirm_secret or not isinstance(confirm_token, str) or not hmac.compare_digest(confirm_token, _confirm_token(confirm_secret, normalised)):
+    if not confirm_nonce or not isinstance(confirm_token, str) or not hmac.compare_digest(confirm_token, _confirm_token(confirm_nonce, normalised)):
         logger.info("CLI verify answer refused: missing or mismatched confirmation token")
         return _stale_form_page()
     if action not in (_ACTION_CONTINUE, _ACTION_CANCEL):

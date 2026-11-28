@@ -33,7 +33,7 @@ def test_the_spec_is_pinned():
     spec = make_watch_report_tool().tool_spec
     digest = hashlib.sha256(json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     assert spec["name"] == "report"
-    assert digest == "bd5dee301a4175b9b9c5bc6b3c31c37394152cb126ede342fdae6f054eac471c"
+    assert digest == "8977a9a23519abcc928feb398d5cd2d7809c80f7bdb3cb39948888a5abd36f5a"
 
 
 def test_every_instance_has_the_same_spec():

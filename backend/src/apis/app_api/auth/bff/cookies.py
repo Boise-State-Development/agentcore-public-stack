@@ -132,8 +132,8 @@ def clear_oauth_state_cookie(response: Response) -> None:
     )
 
 
-# Carries the secret behind the CLI sign-in confirmation form
-# (`GET`/`POST /auth/cli/verify`). The form echoes an HMAC of this secret and
+# Carries the single-use nonce behind the CLI sign-in confirmation form
+# (`GET`/`POST /auth/cli/verify`). The form echoes an HMAC of this nonce and
 # the user code, so a `Continue` or `Cancel` only counts when it comes from
 # the confirmation page this browser was shown.
 #
@@ -151,13 +151,13 @@ _CLI_CONFIRM_SAMESITE: Literal["strict"] = "strict"
 def set_cli_confirm_cookie(
     response: Response,
     *,
-    confirm_secret: str,
+    confirm_nonce: str,
     max_age_seconds: int,
 ) -> None:
-    """Hand the browser the secret behind one CLI sign-in confirmation form."""
+    """Hand the browser the nonce behind one CLI sign-in confirmation form."""
     response.set_cookie(
         key=CLI_CONFIRM_COOKIE_NAME,
-        value=confirm_secret,
+        value=confirm_nonce,
         max_age=max_age_seconds,
         path="/",
         secure=True,

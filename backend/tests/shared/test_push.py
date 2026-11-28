@@ -12,6 +12,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from apis.shared.notification_prefs.models import NotificationPrefs
 from apis.shared.notifications.models import Notification
 from apis.shared.push import rules
 from apis.shared.push.apns import ApnsClient, ApnsResult, ProviderToken
@@ -280,8 +281,23 @@ class FakeSessions:
 
 
 class FakeInbox:
-    def unread_count(self, email: str) -> int:
+    def __init__(self) -> None:
+        self.filters: List[Any] = []
+
+    def unread_count(self, email: str, *, counts: Any = None) -> int:
+        self.filters.append(counts)
         return 4
+
+
+class FakePrefs:
+    def __init__(self, prefs: Optional[NotificationPrefs] = None, *, fails: bool = False):
+        self.prefs = prefs or NotificationPrefs()
+        self.fails = fails
+
+    async def get(self, user_id: str) -> NotificationPrefs:
+        if self.fails:
+            raise RuntimeError("throttled")
+        return self.prefs
 
 
 class FakeApns:
@@ -307,8 +323,28 @@ def _pointer(session_id: str, token: Optional[str], *, kind: str = DEVICE_KIND_N
     )
 
 
-def _sender(sessions: FakeSessions, apns: FakeApns, users: Any = None) -> PushSender:
-    return PushSender(settings=SETTINGS, apns=apns, users=users or FakeUsers(), sessions=sessions, inbox=FakeInbox())
+#: 2026-11-28 15:00 UTC: 08:00 in America/Denver, a Saturday.
+AFTERNOON_UTC = 1_795_878_000.0
+
+
+def _sender(
+    sessions: FakeSessions,
+    apns: FakeApns,
+    users: Any = None,
+    *,
+    prefs: Optional[FakePrefs] = None,
+    inbox: Optional[FakeInbox] = None,
+    at: float = AFTERNOON_UTC,
+) -> PushSender:
+    return PushSender(
+        settings=SETTINGS,
+        apns=apns,
+        users=users or FakeUsers(),
+        sessions=sessions,
+        inbox=inbox or FakeInbox(),
+        prefs=prefs or FakePrefs(),
+        clock=lambda: at,
+    )
 
 
 @pytest.mark.asyncio
@@ -333,10 +369,10 @@ async def test_a_waiting_run_goes_to_every_signed_in_phone_and_nowhere_else():
 
 
 @pytest.mark.asyncio
-async def test_an_fyi_row_sends_nothing_and_reads_nothing():
-    users = FakeUsers()
-    users.get_user_by_email = None  # type: ignore[assignment]  # never called
-    summary = await _sender(FakeSessions([], set()), FakeApns({}), users=users).handle(_row("project_invited"))
+async def test_an_fyi_row_sends_nothing_by_default_and_reads_no_devices():
+    sessions = FakeSessions([_pointer("phone", "aa" * 32)], live={"phone"})
+    sessions.list_device_pointers = None  # type: ignore[assignment]  # never called
+    summary = await _sender(sessions, FakeApns({})).handle(_row("project_invited"))
     assert summary.skipped == "channel"
 
 
@@ -357,3 +393,83 @@ async def test_a_dead_token_is_cleared_on_condition_it_is_still_that_token():
 
     assert summary.sent == 0 and summary.failed == 2 and summary.dropped_tokens == 1
     assert sessions.cleared == [("user-1", "dev-phone", "aa" * 32)]
+
+
+# ─── notification preferences (P.3, proactive-trust §6) ─────────────────
+
+DENVER_NIGHTS = NotificationPrefs.model_validate(
+    {"timezone": "America/Denver", "quietHours": {"start": "21:00", "end": "07:00"}}
+)
+#: 12:00 UTC on the same Saturday: 05:00 in Denver, inside 21:00–07:00.
+EARLY_MORNING_UTC = AFTERNOON_UTC - 3 * 3600
+#: 14:00 UTC: 07:00 in Denver, the minute quiet hours end.
+QUIET_ENDS_UTC = AFTERNOON_UTC - 3600
+
+PHONE = [_pointer("phone", "aa" * 32)]
+
+
+def _phone() -> FakeSessions:
+    return FakeSessions(list(PHONE), live={"phone"})
+
+
+@pytest.mark.asyncio
+async def test_a_today_row_inside_quiet_hours_is_held_and_one_after_they_end_is_sent():
+    apns = FakeApns({})
+    item = _row("agent_item", {"label": "w", "urgency": "today"})
+
+    held = await _sender(_phone(), apns, prefs=FakePrefs(DENVER_NIGHTS), at=EARLY_MORNING_UTC).handle(item)
+    assert held.skipped == "quiet_hours" and apns.sent == []
+
+    # Held means dropped, not queued (push-notifications §3.4 step 2): the next row once
+    # quiet hours end goes out, and the badge it carries counts the one held back.
+    sent = await _sender(_phone(), apns, prefs=FakePrefs(DENVER_NIGHTS), at=QUIET_ENDS_UTC).handle(item)
+    assert sent.sent == 1 and len(apns.sent) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_now_row_breaks_through_quiet_hours_unless_the_user_turned_that_off():
+    approval = _row("agent_needs_approval", APPROVAL)
+    apns = FakeApns({})
+    through = await _sender(_phone(), apns, prefs=FakePrefs(DENVER_NIGHTS), at=EARLY_MORNING_UTC).handle(approval)
+    assert through.sent == 1
+
+    strict = DENVER_NIGHTS.model_copy(update={"now_breaks_through": False})
+    held = await _sender(_phone(), apns, prefs=FakePrefs(strict), at=EARLY_MORNING_UTC).handle(approval)
+    assert held.skipped == "quiet_hours" and len(apns.sent) == 1
+
+    outside = await _sender(_phone(), apns, prefs=FakePrefs(strict), at=AFTERNOON_UTC).handle(approval)
+    assert outside.sent == 1
+
+
+@pytest.mark.asyncio
+async def test_channels_decide_which_urgencies_push():
+    prefs = NotificationPrefs.model_validate(
+        {"channels": {"now": ["bell", "push"], "today": ["bell"], "fyi": ["bell", "push"]}}
+    )
+    apns = FakeApns({})
+    assert (await _sender(_phone(), apns, prefs=FakePrefs(prefs)).handle(_row("handoff_needs_input"))).skipped == "channel"
+    assert (await _sender(_phone(), apns, prefs=FakePrefs(prefs)).handle(_row("project_invited"))).sent == 1
+
+
+@pytest.mark.asyncio
+async def test_unreadable_preferences_push_only_now_rows():
+    apns = FakeApns({})
+    broken = FakePrefs(fails=True)
+    assert (await _sender(_phone(), apns, prefs=broken).handle(_row("handoff_needs_input"))).skipped == "channel"
+    assert (await _sender(_phone(), apns, prefs=broken).handle(_row("agent_needs_input"))).sent == 1
+
+
+@pytest.mark.asyncio
+async def test_the_app_badge_follows_the_bell_rule():
+    inbox = FakeInbox()
+    await _sender(_phone(), FakeApns({}), inbox=inbox).handle(_row("agent_needs_input"))
+    assert inbox.filters == [None]  # the default: a plain count
+
+    quiet_fyi = NotificationPrefs.model_validate({"channels": {"now": ["bell", "push"], "today": ["bell", "push"], "fyi": []}})
+    inbox = FakeInbox()
+    await _sender(_phone(), FakeApns({}), inbox=inbox, prefs=FakePrefs(quiet_fyi)).handle(_row("agent_needs_input"))
+    (counts,) = inbox.filters
+    assert counts("project_invited", {}) is False
+    assert counts("agent_item", {"urgency": "fyi"}) is False
+    assert counts("agent_item", {"urgency": "today"}) is True
+    assert counts("agent_needs_input", {}) is True
