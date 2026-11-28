@@ -20,6 +20,7 @@ EXPECTED_DOCKERFILES = [
     "Dockerfile.conversation-index",
     "Dockerfile.memory-maintenance",
     "Dockerfile.large-document-prepare",
+    "Dockerfile.push-sender",
 ]
 
 

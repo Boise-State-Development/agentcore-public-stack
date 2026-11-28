@@ -676,6 +676,9 @@ jobs:
       - name: Build large-document-prepare image
         run: docker build -f backend/Dockerfile.large-document-prepare -t large-document-prepare:scan .
 
+      - name: Build push-sender image
+        run: docker build -f backend/Dockerfile.push-sender -t push-sender:scan .
+
       - name: Trivy scan app-api
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -729,6 +732,15 @@ jobs:
           exit-code: '0'
           severity: 'CRITICAL,HIGH'
           output: trivy-large-document-prepare.txt
+
+      - name: Trivy scan push-sender
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: 'push-sender:scan'
+          format: 'table'
+          exit-code: '0'
+          severity: 'CRITICAL,HIGH'
+          output: trivy-push-sender.txt
 
       - name: Trivy scan rag-ingestion
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

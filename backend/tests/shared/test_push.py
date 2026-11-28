@@ -1,0 +1,359 @@
+"""Push: urgency, text, the APNs request, the APNs client and the sender (push-notifications.md §3–4)."""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any, Dict, List, Optional
+
+import httpx
+import jwt
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+from apis.shared.notifications.models import Notification
+from apis.shared.push import rules
+from apis.shared.push.apns import ApnsClient, ApnsResult, ProviderToken
+from apis.shared.push.config import ApnsSettings, apns_settings, ios_push_available
+from apis.shared.push.sender import PushSender
+from apis.shared.sessions_bff.models import DEVICE_KIND_NATIVE, DEVICE_KIND_TERMINAL, DevicePointer
+
+SETTINGS = ApnsSettings(team_id="TEAM123456", key_id="KEY1234567", bundle_id="edu.example.agentcore")
+
+
+def _key_pair() -> tuple[str, Any]:
+    private = ec.generate_private_key(ec.SECP256R1())
+    pem = private.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    ).decode()
+    return pem, private.public_key()
+
+
+def _row(kind: str, payload: Optional[Dict[str, Any]] = None, **extra: Any) -> Notification:
+    return Notification(
+        notification_id="0001732800000000-abc",
+        recipient_email="user@example.edu",
+        kind=kind,
+        payload=payload or {},
+        created_at="2026-11-28T15:00:00Z",
+        **extra,
+    )
+
+
+APPROVAL = {
+    "scheduleId": "sched-1",
+    "runId": "run-1",
+    "sessionId": "sess-1",
+    "label": "Inbox watcher",
+    "expiresAt": "2026-12-05T15:00:00Z",
+    "answerable": True,
+    "prompts": [{"interruptId": "i-1", "kind": "tool_approval", "toolName": "send_message"}],
+}
+
+
+# ─── config ──────────────────────────────────────────────────────────
+
+
+def test_apns_needs_all_three_ids(monkeypatch):
+    monkeypatch.setenv("APNS_TEAM_ID", "T")
+    monkeypatch.setenv("APNS_KEY_ID", "K")
+    monkeypatch.setenv("APNS_BUNDLE_ID", "")
+    assert apns_settings() is None
+    monkeypatch.setenv("APNS_BUNDLE_ID", "b")
+    assert apns_settings() == ApnsSettings("T", "K", "b")
+    monkeypatch.delenv("PUSH_NOTIFICATIONS_ENABLED", raising=False)
+    assert ios_push_available() is False
+    monkeypatch.setenv("PUSH_NOTIFICATIONS_ENABLED", "true")
+    assert ios_push_available() is True
+
+
+# ─── rules ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "kind,payload,expected",
+    [
+        ("agent_needs_approval", {}, "now"),
+        ("agent_needs_input", {"urgency": "fyi"}, "now"),
+        ("agent_item", {"urgency": "fyi"}, "fyi"),
+        ("agent_item", {}, "today"),
+        ("agent_item", {"urgency": "bogus"}, "today"),
+        ("connection_expiring", {"urgency": "now"}, "now"),
+        ("schedule_paused", {"urgency": "fyi"}, "fyi"),
+        ("handoff_needs_input", {}, "today"),
+        ("handoff_done", {}, "fyi"),
+        ("project_invited", {"urgency": "now"}, "fyi"),
+        ("quota_request_decided", {}, "fyi"),
+    ],
+)
+def test_urgency(kind, payload, expected):
+    assert rules.urgency_for(kind, payload) == expected
+
+
+def test_a_findings_model_written_title_never_reaches_the_lock_screen():
+    row = _row("agent_item", {"label": "Inbox watcher", "title": "Reply from the provost about the budget"})
+    request = rules.build_request(row, urgency="today", badge=1, bundle_id=SETTINGS.bundle_id)
+    assert "provost" not in json.dumps(request.body)
+    assert request.body["aps"]["alert"] == {"title": "Inbox watcher", "body": "Found something new"}
+
+
+def test_a_tool_name_never_reaches_the_lock_screen():
+    request = rules.build_request(_row("agent_needs_approval", APPROVAL), urgency="now", badge=2, bundle_id="b")
+    assert "send_message" not in json.dumps(request.body)
+    assert request.body["aps"]["alert"]["body"] == "Waiting for you: approve a tool call"
+
+
+def test_a_single_answerable_approval_gets_the_action_category_and_is_time_sensitive():
+    now = time.time()
+    request = rules.build_request(_row("agent_needs_approval", APPROVAL), urgency="now", badge=3, bundle_id="b", now=now)
+    aps = request.body["aps"]
+    assert aps["category"] == rules.APPROVAL_CATEGORY
+    assert aps["interruption-level"] == "time-sensitive"
+    assert aps["badge"] == 3 and aps["thread-id"] == "sched-1" and aps["mutable-content"] == 1
+    assert request.body["notificationId"] == "0001732800000000-abc"
+    assert request.body["sessionId"] == "sess-1"
+    assert request.headers["apns-priority"] == "10"
+    assert request.headers["apns-collapse-id"] == "0001732800000000-abc"
+    assert request.headers["apns-topic"] == "b" and request.headers["apns-push-type"] == "alert"
+
+
+def test_the_push_expires_with_the_pause():
+    now = 1_764_000_000.0
+    payload = {**APPROVAL, "expiresAt": "2025-11-25T00:00:00Z"}
+    expected = 1_764_028_800
+    request = rules.build_request(_row("agent_needs_approval", payload), urgency="now", badge=0, bundle_id="b", now=now)
+    assert request.headers["apns-expiration"] == str(expected)
+    item = rules.build_request(_row("agent_item", {"label": "x"}), urgency="today", badge=0, bundle_id="b", now=now)
+    assert item.headers["apns-expiration"] == str(int(now) + rules.DEFAULT_EXPIRY_SECONDS)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {**APPROVAL, "answerable": False},
+        {**APPROVAL, "prompts": APPROVAL["prompts"] * 2},
+    ],
+)
+def test_no_action_category_unless_the_lock_screen_can_answer_it(payload):
+    request = rules.build_request(_row("agent_needs_approval", payload), urgency="now", badge=0, bundle_id="b")
+    assert "category" not in request.body["aps"]
+    assert "interruption-level" in request.body["aps"]
+
+
+def test_a_long_label_is_cut_and_a_missing_one_has_a_fallback():
+    long = rules.alert_text(_row("agent_item", {"label": "x" * 200}))[0]
+    assert len(long) == rules.LABEL_MAX_CHARS and long.endswith("…")
+    assert rules.alert_text(_row("schedule_paused", {}))[0] == "Scheduled run"
+    assert rules.alert_text(_row("project_invited", project_name="Grants"))[0] == "Grants"
+
+
+def test_a_today_row_is_not_time_sensitive():
+    request = rules.build_request(_row("agent_item", {"label": "x"}), urgency="today", badge=0, bundle_id="b")
+    assert "interruption-level" not in request.body["aps"]
+    assert request.headers["apns-priority"] == "5"
+
+
+# ─── APNs client ─────────────────────────────────────────────────────
+
+
+def test_the_provider_token_is_signed_and_reused_for_fifty_minutes():
+    pem, public = _key_pair()
+    clock = [1000.0]
+    provider = ProviderToken(SETTINGS, pem, clock=lambda: clock[0])
+    first = provider.get()
+    assert jwt.get_unverified_header(first)["kid"] == SETTINGS.key_id
+    claims = jwt.decode(first, public, algorithms=["ES256"])
+    assert claims == {"iss": SETTINGS.team_id, "iat": 1000}
+    clock[0] += 49 * 60
+    assert provider.get() == first
+    clock[0] += 2 * 60
+    assert provider.get() != first
+
+
+def _client_with(responses: List[httpx.Response], seen: List[httpx.Request]) -> ApnsClient:
+    pem, _ = _key_pair()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return responses.pop(0)
+
+    return ApnsClient(SETTINGS, pem, transport=httpx.MockTransport(handler), retry_delay=0)
+
+
+@pytest.mark.asyncio
+async def test_a_send_posts_to_the_device_on_its_own_host():
+    seen: List[httpx.Request] = []
+    client = _client_with([httpx.Response(200)], seen)
+    request = rules.build_request(_row("agent_item", {"label": "x"}), urgency="today", badge=1, bundle_id="b")
+
+    result = await client.send("ab" * 32, "sandbox", request)
+
+    assert result.delivered
+    assert str(seen[0].url) == f"https://api.sandbox.push.apple.com/3/device/{'ab' * 32}"
+    assert seen[0].headers["authorization"].startswith("bearer ")
+    assert seen[0].headers["apns-topic"] == "b"
+    assert json.loads(seen[0].content)["aps"]["alert"]["body"] == "Found something new"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_production_tokens_go_to_production():
+    seen: List[httpx.Request] = []
+    client = _client_with([httpx.Response(200)], seen)
+    await client.send("ab" * 32, "production", rules.ApnsRequest(headers={}, body={}))
+    assert seen[0].url.host == "api.push.apple.com"
+
+
+@pytest.mark.asyncio
+async def test_a_dead_token_is_reported_and_not_retried():
+    seen: List[httpx.Request] = []
+    client = _client_with([httpx.Response(410, json={"reason": "Unregistered"})], seen)
+    result = await client.send("ab" * 32, "sandbox", rules.ApnsRequest(headers={}, body={}))
+    assert result.token_dead and not result.delivered and len(seen) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_bad_device_token_is_dead():
+    seen: List[httpx.Request] = []
+    client = _client_with([httpx.Response(400, json={"reason": "BadDeviceToken"})], seen)
+    assert (await client.send("ab" * 32, "sandbox", rules.ApnsRequest(headers={}, body={}))).token_dead
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [429, 500, 503])
+async def test_a_throttle_or_server_error_is_retried_once(status):
+    seen: List[httpx.Request] = []
+    client = _client_with([httpx.Response(status), httpx.Response(200)], seen)
+    assert (await client.send("ab" * 32, "sandbox", rules.ApnsRequest(headers={}, body={}))).delivered
+    assert len(seen) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_stale_provider_token_is_re_signed_once():
+    seen: List[httpx.Request] = []
+    client = _client_with(
+        [httpx.Response(403, json={"reason": "ExpiredProviderToken"}), httpx.Response(200)], seen
+    )
+    assert (await client.send("ab" * 32, "sandbox", rules.ApnsRequest(headers={}, body={}))).delivered
+    assert len(seen) == 2
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_environment_sends_nothing():
+    seen: List[httpx.Request] = []
+    client = _client_with([], seen)
+    assert (await client.send("ab" * 32, "staging", rules.ApnsRequest(headers={}, body={}))).status == 0
+    assert seen == []
+
+
+# ─── sender ──────────────────────────────────────────────────────────
+
+
+class _User:
+    user_id = "user-1"
+
+
+class FakeUsers:
+    def __init__(self, user: Any = _User()):
+        self.user = user
+
+    async def get_user_by_email(self, email: str) -> Any:
+        return self.user
+
+
+class FakeSessions:
+    def __init__(self, pointers: List[DevicePointer], live: set[str]):
+        self.pointers = pointers
+        self.live = live
+        self.cleared: List[tuple] = []
+
+    async def list_device_pointers(self, user_id: str) -> List[DevicePointer]:
+        return self.pointers
+
+    async def live_session_ids(self, session_ids: List[str]) -> set[str]:
+        return {s for s in session_ids if s in self.live}
+
+    async def clear_device_push(self, user_id: str, device_id: str, *, only_token: Optional[str] = None) -> bool:
+        self.cleared.append((user_id, device_id, only_token))
+        return True
+
+
+class FakeInbox:
+    def unread_count(self, email: str) -> int:
+        return 4
+
+
+class FakeApns:
+    def __init__(self, results: Dict[str, ApnsResult]):
+        self.results = results
+        self.sent: List[tuple] = []
+
+    async def send(self, device_token: str, environment: str, request: rules.ApnsRequest) -> ApnsResult:
+        self.sent.append((device_token, environment, request))
+        return self.results.get(device_token, ApnsResult(status=200))
+
+
+def _pointer(session_id: str, token: Optional[str], *, kind: str = DEVICE_KIND_NATIVE, env: str = "sandbox") -> DevicePointer:
+    return DevicePointer(
+        device_id=f"dev-{session_id}",
+        session_id=session_id,
+        user_id="user-1",
+        kind=kind,
+        created_at=0,
+        ttl=0,
+        apns_token=token,
+        apns_environment=env if token else None,
+    )
+
+
+def _sender(sessions: FakeSessions, apns: FakeApns, users: Any = None) -> PushSender:
+    return PushSender(settings=SETTINGS, apns=apns, users=users or FakeUsers(), sessions=sessions, inbox=FakeInbox())
+
+
+@pytest.mark.asyncio
+async def test_a_waiting_run_goes_to_every_signed_in_phone_and_nowhere_else():
+    sessions = FakeSessions(
+        [
+            _pointer("phone", "aa" * 32),
+            _pointer("ipad", "bb" * 32, env="production"),
+            _pointer("signed-out", "cc" * 32),
+            _pointer("no-token", None),
+            _pointer("terminal", "dd" * 32, kind=DEVICE_KIND_TERMINAL),
+        ],
+        live={"phone", "ipad", "terminal", "no-token"},
+    )
+    apns = FakeApns({})
+
+    summary = await _sender(sessions, apns).handle(_row("agent_needs_approval", APPROVAL))
+
+    assert summary.sent == 2 and summary.failed == 0
+    assert sorted((token, env) for token, env, _ in apns.sent) == [("aa" * 32, "sandbox"), ("bb" * 32, "production")]
+    assert apns.sent[0][2].body["aps"]["badge"] == 4
+
+
+@pytest.mark.asyncio
+async def test_an_fyi_row_sends_nothing_and_reads_nothing():
+    users = FakeUsers()
+    users.get_user_by_email = None  # type: ignore[assignment]  # never called
+    summary = await _sender(FakeSessions([], set()), FakeApns({}), users=users).handle(_row("project_invited"))
+    assert summary.skipped == "channel"
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_recipient_or_no_phone_sends_nothing():
+    apns = FakeApns({})
+    assert (await _sender(FakeSessions([], set()), apns, users=FakeUsers(None)).handle(_row("agent_needs_input"))).skipped == "no_user"
+    assert (await _sender(FakeSessions([_pointer("p", "aa" * 32)], set()), apns).handle(_row("agent_needs_input"))).skipped == "no_device"
+    assert apns.sent == []
+
+
+@pytest.mark.asyncio
+async def test_a_dead_token_is_cleared_on_condition_it_is_still_that_token():
+    sessions = FakeSessions([_pointer("phone", "aa" * 32), _pointer("ipad", "bb" * 32)], live={"phone", "ipad"})
+    apns = FakeApns({"aa" * 32: ApnsResult(status=410, reason="Unregistered"), "bb" * 32: ApnsResult(status=500)})
+
+    summary = await _sender(sessions, apns).handle(_row("agent_item", {"label": "w", "urgency": "now"}))
+
+    assert summary.sent == 0 and summary.failed == 2 and summary.dropped_tokens == 1
+    assert sessions.cleared == [("user-1", "dev-phone", "aa" * 32)]

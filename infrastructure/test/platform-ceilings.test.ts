@@ -239,6 +239,7 @@ function allFlagsOn(base: AppConfig): AppConfig {
     inferenceApi: { ...base.inferenceApi, runtimeWarmupHookEnabled: true },
     quotaRequests: { enabled: true },
     awsLimits: { enabled: true },
+    pushNotifications: { enabled: true, apnsTeamId: 'TEAM123456', apnsKeyId: 'KEY1234567', apnsBundleId: 'edu.example.agentcore' },
     organizeLists: { enabled: true },
     handoffs: { enabled: true, briefEnabled: true, suggestionsEnabled: true },
     workflowRuns: { enabled: true },

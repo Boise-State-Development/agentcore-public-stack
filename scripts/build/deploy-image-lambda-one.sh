@@ -14,7 +14,7 @@
 #   kb-migration-reconciler | kb-migration-ingestion-consumer |
 #   conversation-index-consumer
 #   conversation-index-reconciler | memory-maintenance-worker |
-#   large-document-prepare
+#   large-document-prepare | push-sender
 #
 # kb-sync-dispatcher/kb-sync-worker (and scheduled-runs-dispatcher/
 # scheduled-runs-worker) are pairs of Lambda functions sharing a single
@@ -30,7 +30,7 @@ set -euo pipefail
 
 if [[ $# -ne 1 ]]; then
     echo "Usage: $0 <service>" >&2
-    echo "  service: rag-ingestion | kb-sync-dispatcher | kb-sync-worker | scheduled-runs-dispatcher | scheduled-runs-worker | kb-migration-dispatcher | kb-migration-worker | kb-migration-reconciler | kb-migration-ingestion-consumer | conversation-index-consumer | conversation-index-reconciler | memory-maintenance-worker | large-document-prepare" >&2
+    echo "  service: rag-ingestion | kb-sync-dispatcher | kb-sync-worker | scheduled-runs-dispatcher | scheduled-runs-worker | kb-migration-dispatcher | kb-migration-worker | kb-migration-reconciler | kb-migration-ingestion-consumer | conversation-index-consumer | conversation-index-reconciler | memory-maintenance-worker | large-document-prepare | push-sender" >&2
     exit 1
 fi
 
@@ -118,9 +118,16 @@ case "$SERVICE" in
         IMAGE_URI_SSM="/${CDK_PROJECT_PREFIX}/large-document-prepare/image-tag"
         ECR_REPO_URI="${REGISTRY}/${CDK_PROJECT_PREFIX}-large-document-prepare"
         ;;
+    push-sender)
+        # Exists only where CDK_PUSH_NOTIFICATIONS_ENABLED is on; the
+        # first-deploy grace below skips the swap everywhere else.
+        FUNCTION_NAME_SSM="/${CDK_PROJECT_PREFIX}/push-sender/function-name"
+        IMAGE_URI_SSM="/${CDK_PROJECT_PREFIX}/push-sender/image-tag"
+        ECR_REPO_URI="${REGISTRY}/${CDK_PROJECT_PREFIX}-push-sender"
+        ;;
     *)
         echo "Unknown service: $SERVICE" >&2
-        echo "Expected one of: rag-ingestion | kb-sync-dispatcher | kb-sync-worker | scheduled-runs-dispatcher | scheduled-runs-worker | kb-migration-dispatcher | kb-migration-worker | kb-migration-reconciler | kb-migration-document-reconciler | kb-migration-ingestion-consumer | conversation-index-consumer | conversation-index-reconciler | memory-maintenance-worker | large-document-prepare" >&2
+        echo "Expected one of: rag-ingestion | kb-sync-dispatcher | kb-sync-worker | scheduled-runs-dispatcher | scheduled-runs-worker | kb-migration-dispatcher | kb-migration-worker | kb-migration-reconciler | kb-migration-document-reconciler | kb-migration-ingestion-consumer | conversation-index-consumer | conversation-index-reconciler | memory-maintenance-worker | large-document-prepare | push-sender" >&2
         exit 1
         ;;
 esac

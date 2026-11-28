@@ -96,6 +96,7 @@ export interface AppConfig {
   sessionFork: SessionForkConfig;
   quotaRequests: QuotaRequestsConfig;
   awsLimits: AwsLimitsConfig;
+  pushNotifications: PushNotificationsConfig;
   organizeLists: OrganizeListsConfig;
   clientTurnTiming: ClientTurnTimingConfig;
   ttftProbe: TtftProbeConfig;
@@ -641,6 +642,31 @@ export interface QuotaRequestsConfig {
  */
 export interface AwsLimitsConfig {
   enabled: boolean;
+}
+
+/**
+ * Push notifications (docs/specs/push-notifications.md, proactive-agent-gaps
+ * slice 3). **Opt-in while the feature is in development**: off unless
+ * CDK_PUSH_NOTIFICATIONS_ENABLED=true (or a `pushNotifications.enabled: true`
+ * cdk.json context). Sets PUSH_NOTIFICATIONS_ENABLED on app-api, which serves
+ * `/auth/devices/current/push`, and on the push-sender Lambda. No Runtime copy.
+ *
+ * While on it synthesizes the projects table's stream, the push-sender Lambda
+ * (with its log group, event source mapping and error alarm) and the APNs
+ * signing-key secret `{prefix}-apns-signing-key`, which the deployer fills with
+ * `aws secretsmanager put-secret-value` (CDK seeds a placeholder that signs
+ * nothing). While off, none of them exist. `push-sender.test.ts` pins both.
+ *
+ * The three APNs ids are deployment configuration, never in the tree: from
+ * CDK_APNS_TEAM_ID, CDK_APNS_KEY_ID and CDK_APNS_BUNDLE_ID (GitHub
+ * environment variables). Any one empty means no iOS push, the way an empty
+ * `nativeAuthRedirectUris` means no native sign-in.
+ */
+export interface PushNotificationsConfig {
+  enabled: boolean;
+  apnsTeamId: string;
+  apnsKeyId: string;
+  apnsBundleId: string;
 }
 
 /**
@@ -2334,6 +2360,16 @@ export function loadConfig(scope: cdk.App): AppConfig {
       enabled: process.env.CDK_AWS_LIMITS_ENABLED
         ? process.env.CDK_AWS_LIMITS_ENABLED.trim().toLowerCase() === 'true'
         : scope.node.tryGetContext('awsLimits')?.enabled ?? false,
+    },
+    pushNotifications: {
+      // Opt-in while in development, same parsing as quotaRequests above.
+      enabled: process.env.CDK_PUSH_NOTIFICATIONS_ENABLED
+        ? process.env.CDK_PUSH_NOTIFICATIONS_ENABLED.trim().toLowerCase() === 'true'
+        : scope.node.tryGetContext('pushNotifications')?.enabled ?? false,
+      // Unset GitHub variables arrive as "", which means not configured.
+      apnsTeamId: (process.env.CDK_APNS_TEAM_ID ?? scope.node.tryGetContext('pushNotifications')?.apnsTeamId ?? '').trim(),
+      apnsKeyId: (process.env.CDK_APNS_KEY_ID ?? scope.node.tryGetContext('pushNotifications')?.apnsKeyId ?? '').trim(),
+      apnsBundleId: (process.env.CDK_APNS_BUNDLE_ID ?? scope.node.tryGetContext('pushNotifications')?.apnsBundleId ?? '').trim(),
     },
     organizeLists: {
       // Opt-in while in development, same parsing as quotaRequests above.

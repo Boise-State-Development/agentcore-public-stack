@@ -69,6 +69,7 @@ import { SkillResourcesConstruct } from './constructs/skills/skill-resources-con
 import { MemorySpacesConstruct } from './constructs/memory/memory-spaces-construct';
 import { MemoryMaintenanceConstruct } from './constructs/memory/memory-maintenance-construct';
 import { LargeDocumentPrepareConstruct } from './constructs/large-document/large-document-prepare-construct';
+import { PushSenderConstruct } from './constructs/push/push-sender-construct';
 
 // AgentCore (Memory, Code Interpreter, Browser, Gateway).
 // Pure infrastructure — no code, no out-of-band updates needed.
@@ -720,6 +721,21 @@ export class PlatformStack extends cdk.Stack {
     this.projectsTable = new ProjectsConstruct(this, 'Projects', {
       config,
     }).projectsTable;
+
+    // ============================================================
+    // Push notifications (docs/specs/push-notifications.md §3.4). Not
+    // synthesized unless the deployment opts in: no stream on the projects
+    // table, no sender Lambda, no signing-key secret.
+    // ============================================================
+    if (config.pushNotifications.enabled) {
+      new PushSenderConstruct(this, 'PushSender', {
+        config,
+        projectsTable: this.projectsTable,
+        bffSessionsTable: this.bffSessionsTable,
+        usersTable: this.usersTable,
+        alarmTopic: this.alarmTopic,
+      });
+    }
 
     // ============================================================
     // Memory maintenance (Shared Projects 2.6) — the worker app-api
