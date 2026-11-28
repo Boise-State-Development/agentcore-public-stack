@@ -71,7 +71,7 @@ async def test_nothing_queued_emits_nothing(flag_on):
 
 @pytest.mark.asyncio
 async def test_the_drain_is_a_noop_while_the_flag_is_off(monkeypatch):
-    monkeypatch.delenv("SOURCE_PROVENANCE_ENABLED", raising=False)
+    monkeypatch.setenv("SOURCE_PROVENANCE_ENABLED", "false")
     broker.queue_provenance("u1", "s1", {"toolUseId": "tu-1", "claims": _claims()})
     assert await StreamCoordinator._drain_source_provenance_events("s1", "u1") == []
 

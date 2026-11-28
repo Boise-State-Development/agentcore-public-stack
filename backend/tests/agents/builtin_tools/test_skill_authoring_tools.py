@@ -433,13 +433,10 @@ class TestFieldSets:
         assert "document_extract" in text
         assert "turned off" not in text
 
-    @pytest.mark.parametrize("value", [None, "", "false"])
+    @pytest.mark.parametrize("value", ["false", " FALSE "])
     def test_it_says_when_extraction_is_off(self, service, monkeypatch, value):
-        """In development, only "true" enables; unset arrives as ""."""
-        if value is None:
-            monkeypatch.delenv("DOCUMENT_EXTRACT_ENABLED", raising=False)
-        else:
-            monkeypatch.setenv("DOCUMENT_EXTRACT_ENABLED", value)
+        """Default on with a kill switch: only "false" turns it off."""
+        monkeypatch.setenv("DOCUMENT_EXTRACT_ENABLED", value)
         _create()
         result = _tools()["my_skill_write_file"](
             skill_id="grant_review", filename="field-set.award-notice.md", content=FIELD_SET

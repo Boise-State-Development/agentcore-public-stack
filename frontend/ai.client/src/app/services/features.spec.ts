@@ -18,9 +18,6 @@ describe('FEATURES', () => {
     expect(environment.features.sessionPrewarm).toBe(false);
     expect(environment.features.sessionPrewarmPrepare).toBe(false);
     expect(environment.features.attachmentKb).toBe(false);
-    expect(environment.features.sourceProvenance).toBe(false);
-    expect(environment.features.documentExtract).toBe(false);
-    expect(environment.features.fieldSetAuthoring).toBe(false);
     expect(environment.features.skillBundleImport).toBe(false);
     expect(environment.features.quotaRequests).toBe(false);
     expect(environment.features.projectFileReadiness).toBe(false);
@@ -40,6 +37,9 @@ describe('FEATURES', () => {
     expect(environment.features.folderSync).toBe(true);
     expect(environment.features.sessionRewind).toBe(true);
     expect(environment.features.sessionFork).toBe(true);
+    expect(environment.features.sourceProvenance).toBe(true);
+    expect(environment.features.documentExtract).toBe(true);
+    expect(environment.features.fieldSetAuthoring).toBe(true);
   });
 });
 

@@ -90,8 +90,10 @@ export interface FeatureFlags {
    * in the document AND that the value appears in it; a located passage that
    * does not support its value renders as the warning it is. Backend:
    * SOURCE_PROVENANCE_ENABLED (the Runtime builds `verify_sources` and emits
-   * `source_provenance`; app-api replays it). In development, so `false`
-   * everywhere until a deployment turns both sides on.
+   * `source_provenance`; app-api replays it). Default on with a kill switch
+   * (promoted after running in production from 1.36.0), so `true` in every
+   * environment file; a deployment that sets the backend `=false` sets this
+   * `false` too.
    */
   sourceProvenance: boolean;
 
@@ -116,8 +118,8 @@ export interface FeatureFlags {
    * DOCUMENT_EXTRACT_ENABLED (the Runtime mounts `document_extract`, extracts,
    * verifies and emits `document_extraction`; app-api replays the `EXTR#`
    * rows). The SPA renders those rows as a table under the answer, with each
-   * value's provenance state. In development: on only in the deployed dev
-   * build, whose backend is on; off locally and in prod.
+   * value's provenance state. Default on with a kill switch (promoted after
+   * running in production from 1.36.0), so `true` in every environment file.
    */
   documentExtract: boolean;
 
@@ -128,8 +130,9 @@ export interface FeatureFlags {
    * which 404s while off). The UI's share is the editor routes
    * (`/customize/skills/:skillId/field-sets/new` and `/:name`, behind
    * `canMatch`), the Field sets section on a skill's edit form, and an Edit
-   * link on a field-set file in its supporting files. In development: on only
-   * in the deployed dev build, whose backend is on; off locally and in prod.
+   * link on a field-set file in its supporting files. Default on with a kill
+   * switch (promoted after running in production from 1.36.0), so `true` in
+   * every environment file.
    */
   fieldSetAuthoring: boolean;
 
@@ -152,8 +155,8 @@ export interface FeatureFlags {
    * SKILL_VERSION_HISTORY_ENABLED (app-api serves `/skills/mine/{id}/versions*`
    * and `/admin/skills/{id}/versions*`, which 404 while off). The UI's share is
    * the History section on an owned skill's Customize page and on the admin
-   * skill edit form. In development: on only in the deployed dev build (the
-   * `development` GitHub environment sets the backend flag); off locally and in prod.
+   * skill edit form. Off by default (`false` locally); on in the deployed dev
+   * and prod builds, whose GitHub environments set the backend flag.
    */
   skillVersionHistory: boolean;
 
@@ -281,7 +284,8 @@ export interface FeatureFlags {
    * Organizing the Agents and Projects pages: Hide, a Hidden filter and a
    * custom order (docs/specs/agent-project-organization.md). Backend:
    * ORGANIZE_LISTS_ENABLED (app-api; `/users/me/arrangements/*` 404s while
-   * off). In development: `true` only in `environment.development.ts`, `false` locally and in prod.
+   * off). Off by default (`false` locally); on in the deployed dev and prod
+   * builds, whose GitHub environments set the backend flag.
    */
   organizeLists: boolean;
 
