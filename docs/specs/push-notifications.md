@@ -78,7 +78,7 @@ The urgency is derived in one function in `apis/shared/push/` that the bell's ba
 `backend/src/lambdas/push_sender/`, triggered by the projects table's stream (`NEW_IMAGE`). The event source mapping's filter accepts `INSERT` with `PK` beginning `INBOX#`. TTL deletes and every other row never invoke it. For each record:
 
 1. **Recipient.** The row's email resolves to a user id through `UserRepository.get_user_by_email` (the users table's `EmailIndex`, live profile first). No profile means no push.
-2. **Preferences.** Read `USER#{userId}` / `NOTIFY_PREFS` (proactive-trust §6.1; P.1 uses the defaults alone, and P.3 adds the read). No item means the defaults: `now` and `today` push, `fyi` doesn't, and there are no quiet hours. Inside quiet hours only `now` pushes, unless `nowBreaksThrough` is false. A row held back by quiet hours isn't pushed later; the badge carries it.
+2. **Preferences.** Read `USER#{userId}` / `NOTIFY_PREFS` (proactive-trust §6.1; P.1 used the defaults alone, and P.3 added the read, proactive-trust §6.3). A read that fails pushes only `now` rows. No item means the defaults: `now` and `today` push, `fyi` doesn't, and there are no quiet hours. Inside quiet hours only `now` pushes, unless `nowBreaksThrough` is false. A row held back by quiet hours isn't pushed later; the badge carries it.
 3. **Devices.** Query the user's pointers, keep those with an `apnsToken`, and `BatchGetItem` their session rows (keys, `session_id` and `ttl` only). A pointer whose row is gone (signed out, revoked, expired) is skipped. It isn't deleted here: a key DynamoDB left unprocessed can't be told apart from a gone row, and `GET /auth/devices` already drops stale pointers when it reads them.
 4. **Badge.** `NotificationService.unread_count`, the number the Inbox tab shows.
 5. **Send** to each token (§4), concurrently, one HTTP/2 connection per APNs host per warm container. The provider JWT is cached for 50 minutes; APNs accepts a token for an hour and refuses a fresh one more often than every 20 minutes.
@@ -90,7 +90,7 @@ The urgency is derived in one function in `apis/shared/push/` that the bell's ba
 
 ### 3.5 Quiet hours and channels
 
-This slice is the first reader of `NOTIFY_PREFS`. Proactive-trust §6.2 decided the Settings form ships with Push, so that no setting ships that visibly does nothing. If proactive-trust's PR 4.5 hasn't merged by then, P.3 here builds it as §6.1 there defines it (item, routes, validation), plus the form. The form has a timezone, a do-not-disturb window, "urgent items break through", and push on or off for each urgency.
+This slice is the first reader of `NOTIFY_PREFS`. Proactive-trust §6.2 decided the Settings form ships with Push, so that no setting ships that visibly does nothing. **Built** as one PR with proactive-trust 4.5 (its §6.3 records the reconciliation): the item, routes and validation as §6.1 there defines them, the sender's read, and Settings → Notifications. The form has a timezone, a do-not-disturb window (with the days it starts on), "urgent items break through", and push on or off for each urgency; its phone card shows under `features.pushNotifications`.
 
 ## 4. The payload
 
@@ -162,7 +162,7 @@ Sketched here so the registry and sender don't need to change for it:
 
 - **Backend:** app-api (the registration routes and `available`) and the sender. No Runtime copy, so none of the Runtime's environment budget.
 - **CDK:** while on, it synthesizes the stream on the projects table, the sender Lambda with its role, log group and event source mapping, and the signing-key secret. That's about 6 resources, against a platform budget of 432 of 500 on dev. While off, none of them exist and the table has no stream. A CDK test pins both states.
-- **SPA:** `features.pushNotifications` shows the notification preferences form (P.3) and, later, the Web Push opt-in.
+- **SPA:** `features.pushNotifications` shows the phone half of Settings → Notifications (P.3) and, later, the Web Push opt-in. The page itself, with its inbox-badge half, shows while that or `features.proactiveRuns` is on, as the preferences routes do (proactive-trust §6.3).
 - **iOS:** no flag. It asks the server (`available`).
 
 The APNs variables are a second switch beside the flag. Flag on with empty APNs variables: the routes say `available: false` and the sender sends nothing to iOS, so Web Push can run without APNs.
@@ -176,7 +176,7 @@ The APNs variables are a second switch beside the flag. Flag on with empty APNs 
 | **P.0: this spec** | | |
 | **P.1: registry and sender** | The flag (backend, CDK, `platform.yml`, the docs-site row); the pointer fields and the three routes; `apis/shared/push/` (urgency, text, payload, the APNs client with JWT caching); the sender Lambda and its CDK; `h2` added with an exact pin; the docs-site Push notifications page | moto for the routes and pointers; a fake APNs (an `httpx.MockTransport`) for 200, 410, 400 `BadDeviceToken`, 429 and 5xx; a signed-out pointer never sent to and dropped; a quiet-hours `today` row held; a CDK test of both flag states |
 | **P.2: iOS receive and open** | Opt-in, registration on launch, the entitlement via xcconfig, foreground refresh, a tap opening the review or conversation, the badge; `ios/README.md` setup with `Local.xcconfig` | Package tests for `PushRegistration` and `PushRoute`; a `.apns` file for `xcrun simctl push`. On dev with the developer's team, a forced needs-approval run reaches the simulator's lock screen |
-| **P.3: notification preferences** | `NOTIFY_PREFS` and its routes if proactive-trust 4.5 hasn't landed; the Settings form; the sender honouring them | A `today` row inside quiet hours isn't pushed, and a `now` row is unless `nowBreaksThrough` is off |
+| **P.3: notification preferences** (built with proactive-trust 4.5, its §6.3) | `NOTIFY_PREFS` and its routes; the Settings form; the sender honouring them | A `today` row inside quiet hours isn't pushed, and a `now` row is unless `nowBreaksThrough` is off |
 | **P.4: Approve and Decline** | The `AGENT_APPROVAL` category and background action | On dev: approve from the lock screen, the row settles and the run finishes. A second action on the same notification gets "Already answered" |
 | **P.5: Web Push** | §6, with the service worker note | A closed tab gets the notification; a click opens the row |
 | **P.6 (optional): service extension** | §5.5 | Only once P.2–P.4 are in use |

@@ -69,5 +69,7 @@ export const environment = {
         mcpElicitation: true,
         // CDK_PROACTIVE_RUNS_ENABLED is on in the `development` GitHub environment.
         proactiveRuns: true,
+        // CDK_PUSH_NOTIFICATIONS_ENABLED is on in the `development` GitHub environment.
+        pushNotifications: true,
     } satisfies FeatureFlags,
 };

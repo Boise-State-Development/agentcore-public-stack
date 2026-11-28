@@ -1951,3 +1951,17 @@ def push_notifications_enabled() -> bool:
     (``apis.shared.push.config``).
     """
     return os.environ.get("PUSH_NOTIFICATIONS_ENABLED", "").strip().lower() == "true"
+
+
+def notification_preferences_enabled() -> bool:
+    """Whether a user can set notification preferences, and the bell applies them.
+
+    ``docs/specs/proactive-trust.md`` §6 (PR 4.5) and ``push-notifications.md``
+    P.3, built once. Not a variable of its own: the preferences serve the bell
+    (slice 4, ``PROACTIVE_RUNS_ENABLED``) and the push sender (slice 3,
+    ``PUSH_NOTIFICATIONS_ENABLED``), so they are on while either is. While off,
+    ``/users/me/notification-preferences`` 404s after authentication and the
+    bell reads no preferences, so its order and badge are as before. The push
+    sender reads them whenever it runs, since it exists only while push is on.
+    """
+    return proactive_runs_enabled() or push_notifications_enabled()

@@ -344,4 +344,16 @@ export interface FeatureFlags {
    * sets CDK_PROACTIVE_RUNS_ENABLED=true; `false` locally and in prod.
    */
   proactiveRuns: boolean;
+
+  /**
+   * Push notifications (docs/specs/push-notifications.md, P.3): the push half
+   * of Settings → Notifications — quiet hours, "urgent items break through",
+   * and push on or off for each urgency. The bell half of that page shows
+   * while `proactiveRuns` is on. Backend: PUSH_NOTIFICATIONS_ENABLED (app-api
+   * and the push sender; the preferences routes are on while it or
+   * PROACTIVE_RUNS_ENABLED is). In development: `true` only in
+   * `environment.development.ts`, where the `development` GitHub environment
+   * sets CDK_PUSH_NOTIFICATIONS_ENABLED=true; `false` locally and in prod.
+   */
+  pushNotifications: boolean;
 }

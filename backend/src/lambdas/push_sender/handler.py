@@ -22,6 +22,7 @@ from typing import Any, Dict, Optional
 from boto3.dynamodb.types import TypeDeserializer
 
 from apis.shared.feature_flags import push_notifications_enabled
+from apis.shared.notification_prefs.repository import NotificationPrefsRepository
 from apis.shared.notifications.models import Notification
 from apis.shared.notifications.service import NotificationService
 from apis.shared.push.apns import ApnsClient
@@ -72,6 +73,7 @@ def _get_sender() -> Optional[PushSender]:
         users=UserRepository(),
         sessions=SessionRepository(),
         inbox=NotificationService(),
+        prefs=NotificationPrefsRepository(),
     )
     return _sender
 
