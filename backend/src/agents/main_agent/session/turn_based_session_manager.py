@@ -2090,7 +2090,6 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             if state.pending_checkpoint is None:
                 return None
 
-            config = self.compaction_config
             gap_seconds = self._seconds_since(turn_stamp)
             reason: Optional[str] = None
             if self._cache_window_expired(turn_stamp, self._cache_ttl_seconds()):
