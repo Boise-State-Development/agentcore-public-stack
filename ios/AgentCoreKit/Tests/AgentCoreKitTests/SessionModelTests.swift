@@ -37,10 +37,10 @@ struct SessionModelTests {
     /// Plays the sign-in sheet: checks what it was opened with, then lands on `callback`.
     private static func sheet(
         returning callback: String,
-        opened: @escaping @MainActor (URL, String) -> Void = { _, _ in }
+        opened: @escaping @MainActor (URL, String, SignInBrowserSession) -> Void = { _, _, _ in }
     ) -> WebAuthenticator {
-        { url, scheme in
-            opened(url, scheme)
+        { url, scheme, browserSession in
+            opened(url, scheme, browserSession)
             guard let result = URL(string: callback) else { throw URLError(.badURL) }
             return result
         }
@@ -88,10 +88,12 @@ struct SessionModelTests {
         let model = Self.model(transport: transport, sessions: sessions)
         await model.connect(to: Fixtures.base)
 
-        var openedWith: (URL, String)?
+        var openedWith: (URL, String, SignInBrowserSession)?
         await model.signIn(
             with: model.options.providers.first,
-            using: Self.sheet(returning: "org.example.agentcore://auth/callback?handoff=abc") { openedWith = ($0, $1) }
+            using: Self.sheet(returning: "org.example.agentcore://auth/callback?handoff=abc") {
+                openedWith = ($0, $1, $2)
+            }
         )
 
         #expect(
@@ -102,6 +104,7 @@ struct SessionModelTests {
         let opened = try #require(openedWith)
         #expect(opened.1 == "org.example.agentcore")
         #expect(opened.0.absoluteString.contains("provider=ms-entra-id"))
+        #expect(opened.2 == .shared)
 
         let exchange = try #require(transport.requests.first { $0.path == "/api/auth/native/exchange" })
         let challenge = try #require(
@@ -111,11 +114,27 @@ struct SessionModelTests {
         #expect(PKCEPair(verifier: verifier).challenge == challenge)
     }
 
+    @Test("the hosted sign-in opens a private sheet, so a signed-out user can choose another account")
+    func hostedSignInIsEphemeral() async throws {
+        let model = Self.model(transport: Self.server())
+        await model.connect(to: Fixtures.base)
+
+        var openedWith: (URL, SignInBrowserSession)?
+        await model.signIn(
+            with: nil,
+            using: Self.sheet(returning: "org.example.agentcore://auth/callback?handoff=abc") { openedWith = ($0, $2) }
+        )
+
+        let opened = try #require(openedWith)
+        #expect(!opened.0.absoluteString.contains("provider="))
+        #expect(opened.1 == .ephemeral)
+    }
+
     @Test("closing the sheet is not an error")
     func cancelled() async {
         let model = Self.model(transport: Self.server())
         await model.connect(to: Fixtures.base)
-        await model.signIn(with: nil) { _, _ in throw WebAuthenticationCancelled() }
+        await model.signIn(with: nil) { _, _, _ in throw WebAuthenticationCancelled() }
         #expect(model.phase == .signedOut)
         #expect(model.problem == nil)
     }
