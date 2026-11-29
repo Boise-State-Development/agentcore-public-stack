@@ -173,4 +173,29 @@ describe('NotificationsService', () => {
       expect((refusal as InboxRefusal).message).toBe(message);
     });
   });
+  describe('setFeedback (proactive-trust §3.2)', () => {
+    it('shows the mark at once, then keeps what the server answered', async () => {
+      await load([{ ...notif('n1'), kind: 'agent_item' }], 1);
+      const done = service.setFeedback(service.notifications()[0], 'not_useful');
+      expect(service.notifications()[0].feedback).toBe('not_useful');
+      const req = http.expectOne(`${BASE}/n1/feedback`);
+      expect(req.request.method).toBe('POST');
+      expect(req.request.body).toEqual({ value: 'not_useful' });
+      expect(req.request.context.get(SUPPRESS_ERROR_TOAST)).toBe(true);
+      req.flush({ notificationId: 'n1', feedback: 'not_useful' });
+      expect(await done).toBe(true);
+      expect(service.notifications()[0].feedback).toBe('not_useful');
+    });
+
+    it('clears with null, and puts the old mark back when refused', async () => {
+      await load([{ ...notif('n1'), kind: 'agent_item', feedback: 'useful' }], 1);
+      const done = service.setFeedback(service.notifications()[0], null);
+      expect(service.notifications()[0].feedback).toBeNull();
+      const req = http.expectOne(`${BASE}/n1/feedback`);
+      expect(req.request.body).toEqual({ value: null });
+      req.flush({ detail: { code: 'conflict' } }, { status: 409, statusText: 'Conflict' });
+      expect(await done).toBe(false);
+      expect(service.notifications()[0].feedback).toBe('useful');
+    });
+  });
 });

@@ -9,12 +9,13 @@ import { ScheduleDetailPage, compactTokens, runTokens, watchHold } from './sched
 import { NotificationsService } from '../../services/notifications/notifications.service';
 import { AppNotification } from '../../services/notifications/notification.model';
 import { InboxAnswerService } from '../services/inbox-answer.service';
+import { InstructionSuggestionService } from '../services/instruction-suggestion.service';
 import { ScheduleService } from '../services/schedule.service';
 import { ScheduleApiService } from '../services/schedule-api.service';
 import { ModelService } from '../../session/services/model/model.service';
 import { ToastService } from '../../services/toast/toast.service';
 import { FEATURES } from '../../services/features';
-import { ScheduleRun, ScheduledPrompt, WatchState } from '../models/schedule.model';
+import { ScheduleAction, ScheduleRun, ScheduledPrompt, WatchFeedbackResponse, WatchState } from '../models/schedule.model';
 import { expectNamedDialog } from '../../../testing/cdk-dialog';
 
 /**
@@ -89,7 +90,10 @@ describe('ScheduleDetailPage', () => {
     runs: ReturnType<typeof vi.fn>;
     watchState: ReturnType<typeof vi.fn>;
     clearWatchState: ReturnType<typeof vi.fn>;
+    actions: ReturnType<typeof vi.fn>;
+    feedback: ReturnType<typeof vi.fn>;
   };
+  const suggestions = { review: vi.fn().mockResolvedValue(undefined), answeredCount: signal(0) };
   let toast: { success: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> };
   const inboxAnswer = { review: vi.fn().mockResolvedValue(undefined), settledCount: signal(0) };
 
@@ -100,12 +104,16 @@ describe('ScheduleDetailPage', () => {
     state?: WatchState | null;
     runsPending?: boolean;
     inbox?: AppNotification[];
+    actions?: ScheduleAction[];
+    feedback?: WatchFeedbackResponse;
   } = {}): Promise<void> {
     TestBed.resetTestingModule();
     api = {
       runs: vi.fn().mockReturnValue(opts.runsPending ? NEVER : of({ runs: opts.runs ?? RUNS })),
       watchState: vi.fn().mockReturnValue(of({ state: opts.state === undefined ? STATE : opts.state })),
       clearWatchState: vi.fn().mockReturnValue(of(null)),
+      actions: vi.fn().mockReturnValue(of({ actions: opts.actions ?? [] })),
+      feedback: vi.fn().mockReturnValue(of(opts.feedback ?? { sources: [] })),
     };
     toast = { success: vi.fn(), error: vi.fn() };
     const schedule = 'schedule' in opts ? opts.schedule : stubSchedule();
@@ -126,6 +134,7 @@ describe('ScheduleDetailPage', () => {
         { provide: FEATURES, useValue: { proactiveRuns: true } },
         { provide: NotificationsService, useValue: { notifications: signal(opts.inbox ?? []) } },
         { provide: InboxAnswerService, useValue: inboxAnswer },
+        { provide: InstructionSuggestionService, useValue: suggestions },
       ],
     });
     fixture = TestBed.createComponent(ScheduleDetailPage);
@@ -371,6 +380,108 @@ describe('runTokens', () => {
 
   it('says nothing for a run that stopped before it started', () => {
     expect(runTokens({ ...base, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 })).toBe('');
+  });
+});
+
+describe('ScheduleDetailPage — slice 4', () => {
+  // A second suite on the same page, for the budget, the suggestion and Actions
+  // (docs/specs/proactive-trust.md §3.3, §4.2–§4.3, §7.4).
+  let fixture: ComponentFixture<ScheduleDetailPage>;
+  let el: HTMLElement;
+  const suggestions = { review: vi.fn().mockResolvedValue(undefined), answeredCount: signal(0) };
+  let api: Record<string, ReturnType<typeof vi.fn>>;
+
+  async function mount(schedule: ScheduledPrompt, extra: { feedback?: WatchFeedbackResponse; actions?: ScheduleAction[] } = {}) {
+    TestBed.resetTestingModule();
+    api = {
+      runs: vi.fn().mockReturnValue(of({ runs: RUNS })),
+      watchState: vi.fn().mockReturnValue(of({ state: STATE })),
+      clearWatchState: vi.fn(),
+      actions: vi.fn().mockReturnValue(of({ actions: extra.actions ?? [] })),
+      feedback: vi.fn().mockReturnValue(of(extra.feedback ?? { sources: [] })),
+    };
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        { provide: ScheduleService, useValue: { getSchedule: vi.fn().mockResolvedValue(schedule) } },
+        { provide: ScheduleApiService, useValue: api },
+        { provide: ModelService, useValue: { modelNameFor: () => null } },
+        { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
+        { provide: FEATURES, useValue: { proactiveRuns: true } },
+        { provide: NotificationsService, useValue: { notifications: signal([]) } },
+        { provide: InboxAnswerService, useValue: { review: vi.fn(), settledCount: signal(0) } },
+        { provide: InstructionSuggestionService, useValue: suggestions },
+      ],
+    });
+    fixture = TestBed.createComponent(ScheduleDetailPage);
+    fixture.componentRef.setInput('scheduleId', 'sched-1');
+    el = fixture.nativeElement;
+    for (let i = 0; i < 4; i++) {
+      fixture.detectChanges();
+      await fixture.whenStable();
+    }
+    fixture.detectChanges();
+  }
+
+  const text = (selector: string) => el.querySelector(selector)?.textContent?.replace(/\s+/g, ' ').trim() ?? null;
+  const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Boise', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('shows the budget, and today’s spend beside the 24-hour summary', async () => {
+    await mount(stubSchedule({ maxCostPerDay: 0.25, spendToday: 0.04, spendTodayDate: today() }));
+    expect(text('[data-testid="schedule-budget"]')).toBe('$0.25 a day');
+    expect(text('[data-testid="spend-today"]')).toBe('$0.04 of $0.25 today');
+  });
+
+  it('says None and shows no spend for a schedule with no budget', async () => {
+    await mount(stubSchedule({ maxCostPerDay: null, intervalValue: 2, intervalUnit: 'hours' }));
+    expect(text('[data-testid="schedule-budget"]')).toBe('None');
+    expect(el.querySelector('[data-testid="spend-today"]')).toBeNull();
+  });
+
+  it('shows “Paused until midnight” while the day’s budget is spent, with a way to change it', async () => {
+    const until = new Date(Date.now() + 3 * 60 * 60_000).toISOString();
+    await mount(stubSchedule({ maxCostPerDay: 0.25, spendToday: 0.25, spendTodayDate: today(), budgetHoldUntil: until }));
+    const hold = el.querySelector('[data-testid="budget-hold"]')!;
+    expect(hold.getAttribute('role')).toBe('status');
+    expect(hold.textContent).toContain('Paused until midnight');
+    expect(hold.textContent).toContain('It spent its $0.25 budget for today');
+    expect(hold.querySelector('a')!.getAttribute('href')).toBe('/schedules/sched-1/edit');
+  });
+
+  it('shows a watcher’s standing instructions', async () => {
+    await mount(stubSchedule({ standingInstructions: 'Never tell me about Dependabot.' }));
+    expect(text('[data-testid="schedule-instructions"]')).toBe('Never tell me about Dependabot.');
+  });
+
+  it('offers Review for a pending suggestion and opens it with the suggestion’s id', async () => {
+    await mount(stubSchedule(), {
+      feedback: { sources: [], pendingSuggestion: { suggestionId: 'sug-1', text: 'x', reason: 'y', at: ago(5) } },
+    });
+    expect(api['feedback']).toHaveBeenCalledWith('sched-1');
+    const banner = el.querySelector('[data-testid="suggestion-banner"]')!;
+    (banner.querySelector('button') as HTMLButtonElement).click();
+    expect(suggestions.review).toHaveBeenCalledWith({ scheduleId: 'sched-1', label: 'GitHub watch', suggestionId: 'sug-1' });
+  });
+
+  it('asks for no feedback for a standard schedule', async () => {
+    await mount(stubSchedule({ mode: 'standard' }));
+    expect(api['feedback']).not.toHaveBeenCalled();
+    expect(el.querySelector('[data-testid="suggestion-banner"]')).toBeNull();
+  });
+
+  it('lists the schedule’s Actions', async () => {
+    await mount(stubSchedule(), {
+      actions: [
+        {
+          runId: 'run-1', toolUseId: 'tu-1', toolName: 'send_message', class: 'write', approval: 'approved',
+          approvedVia: 'inbox', outcome: 'ok', startedAt: ago(30), rounds: 1, sessionId: 'headless-1',
+        },
+      ],
+    });
+    expect(api['actions']).toHaveBeenCalledWith('sched-1');
+    expect(text('[data-testid="action-list"]')).toContain('Ran send_message');
   });
 });
 

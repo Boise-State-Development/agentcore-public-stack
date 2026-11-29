@@ -9,6 +9,7 @@ import {
   InboxPromptsResponse,
   InboxRefusalCode,
   InboxRespondResponse,
+  ItemFeedback,
   NotificationResolution,
   NotificationsResponse,
 } from './notification.model';
@@ -198,6 +199,33 @@ export class NotificationsService {
       }),
     );
     if (dropped) this.unread.update(n => Math.max(0, n - dropped));
+  }
+
+  /**
+   * Mark a watcher's finding Not useful or Useful, or clear the mark with null (proactive-trust
+   * §3.2). Optimistic: the row shows the new mark at once and goes back to the old one if the
+   * server refuses. Returns whether it was kept.
+   */
+  async setFeedback(notification: AppNotification, value: ItemFeedback | null): Promise<boolean> {
+    const id = notification.notificationId;
+    const previous = this.items().find(n => n.notificationId === id)?.feedback ?? null;
+    const apply = (feedback: ItemFeedback | null) =>
+      this.items.update(list => list.map(n => (n.notificationId === id ? { ...n, feedback } : n)));
+    apply(value);
+    try {
+      const answer = await firstValueFrom(
+        this.http.post<{ notificationId: string; feedback?: ItemFeedback | null }>(
+          `${this.baseUrl()}/${encodeURIComponent(id)}/feedback`,
+          { value },
+          this.options,
+        ),
+      );
+      apply(answer?.feedback ?? null);
+      return true;
+    } catch {
+      apply(previous);
+      return false;
+    }
   }
 
   async markAllRead(): Promise<void> {
