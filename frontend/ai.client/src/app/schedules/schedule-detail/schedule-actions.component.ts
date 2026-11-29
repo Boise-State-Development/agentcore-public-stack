@@ -121,7 +121,9 @@ export function actionRow(action: ScheduleAction, now = Date.now()): ActionRow {
         <ul role="list" data-testid="action-list" class="mt-3 rounded-2xl border border-gray-200 bg-white px-4 dark:border-gray-700 dark:bg-gray-800">
           @for (row of rows(); track row.key) {
             <li class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-gray-100 py-3 last:border-0 dark:border-white/5">
-              <div class="min-w-0 flex-1">
+              <!-- A 14rem basis, not flex-1's 0: on a phone the outcome and the link wrap below the headline
+                   instead of squeezing a tool name into a column one letter wide. -->
+              <div data-testid="action-text" class="min-w-0 grow basis-56">
                 <p class="text-sm/6 break-words text-gray-900 dark:text-white">{{ row.headline }}</p>
                 <p class="text-xs/5 text-gray-600 dark:text-gray-400">
                   <time [attr.datetime]="row.action.startedAt" [attr.title]="row.absolute">{{ row.detail }}</time>

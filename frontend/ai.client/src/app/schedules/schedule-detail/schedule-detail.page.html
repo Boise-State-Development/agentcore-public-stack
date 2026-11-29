@@ -224,7 +224,9 @@
               @for (row of runRows(); track row.run.runId) {
                 <li class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-gray-100 py-3 last:border-0 dark:border-white/5">
                   <span [class]="row.badgeClass">{{ row.label }}</span>
-                  <div class="min-w-0 flex-1">
+                  <!-- A 12rem basis, not flex-1's 0, so on a phone the link wraps below instead of
+                       squeezing the token line into a column one word wide. -->
+                  <div data-testid="run-text" class="min-w-0 grow basis-48">
                     <p class="text-sm/6 text-gray-900 dark:text-white">
                       <time [attr.datetime]="row.run.finishedAt" [attr.title]="row.absolute">{{ row.when }}</time>
                     </p>
