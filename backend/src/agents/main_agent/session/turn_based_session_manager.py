@@ -1727,10 +1727,10 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
 
         policy = CompactionPolicy.resolve(self.compaction_config, context_window)
         # The thresholds this turn ran under, every turn, so the next turn's
-        # ``over_ceiling`` offload judges the model's own ceiling. Until a cut
+        # ceiling offload judges the model's own (hard) ceiling. Until a cut
         # wrote ``policy`` the offload fell back to the window-less fixed
-        # threshold (100k): too high on Haiku 5.5's 50k ceiling, too low under
-        # a 200k cap. Merged, so a cut's own keys (``forced``,
+        # threshold: too high on Haiku 5.5's ceilings, too low under a 200k
+        # cap. Merged, so a cut's own keys (``forced``,
         # ``retainedTokensEstimate``, ``tailBounded``, ``keptTurns``) survive
         # the turns that do not cut.
         state.policy = {**(state.policy or {}), **policy.to_dict()}
@@ -2334,9 +2334,15 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
           the next call re-writes anyway);
         - ``prefix_changed`` — this turn's model|agent key differs from the
           last turn's (the cached prefix is already invalid);
-        - ``over_ceiling`` — the last turn's input exceeded the compaction
-          ceiling (waiting is no longer affordable; the eviction is what
-          brings the prefix down).
+        - ``hard_ceiling`` — the last turn's input reached the hard ceiling,
+          the threshold a parked cut waits for (waiting is no longer
+          affordable, and the cut lands on the same re-write). Between the
+          ceiling and the hard ceiling the documents stay: an offload there
+          would re-write the prefix on its own, and the parked cut would
+          re-write it again when it lands;
+        - ``over_ceiling`` — only with hysteresis or the deferred apply off,
+          where a cut lands as soon as the input passes the ceiling: the
+          last turn's input exceeded it.
 
         Otherwise nothing moves (``document_offload_waiting``). The replacement
         is the restore path's own transformation, so the live block equals
@@ -2378,7 +2384,7 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             if reason is None:
                 if candidates:
                     logger.info(
-                        "document_offload_waiting: candidates=%d gap=%ss (cache live, prefix unchanged, under ceiling)",
+                        "document_offload_waiting: candidates=%d gap=%ss (cache live, prefix unchanged, under the offload ceiling)",
                         len(candidates), gap_seconds,
                     )
                 return None
@@ -2501,15 +2507,45 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             current_key = getattr(self, "_current_prefix_key", None)
             if current_key and state.last_prefix_key and current_key != state.last_prefix_key:
                 return "prefix_changed", gap
-            ceiling = (state.policy or {}).get("ceiling") if isinstance(state.policy, dict) else None
-            if ceiling is None:
-                try:
-                    ceiling = CompactionPolicy.resolve(config, None).ceiling
-                except Exception:  # noqa: BLE001
-                    ceiling = None
-            if ceiling and state.last_input_tokens and state.last_input_tokens > int(ceiling):
-                return "over_ceiling", gap
+            reason, threshold = self._offload_ceiling(state, config)
+            last_input = state.last_input_tokens
+            if threshold and last_input and (
+                last_input >= threshold if reason == "hard_ceiling" else last_input > threshold
+            ):
+                return reason, gap
         return None, gap
+
+    @staticmethod
+    def _offload_ceiling(state: CompactionState, config: Any) -> Tuple[str, Optional[int]]:
+        """``(reason, tokens)``: the input at which a live-cache offload stops waiting.
+
+        The parked cut's threshold, so the two prefix mutations land on one
+        re-write (offload spec decision 21). With hysteresis on, a cut over
+        the ceiling is parked and applied at the head of a turn only once the
+        last input reached the hard ceiling (``apply_pending_compaction``), so
+        an offload between the two ceilings would re-write the prefix on its
+        own and the cut would re-write it again later: ``hard_ceiling``, at
+        ``>=`` like the cut. With hysteresis off (the legacy policy), or the
+        deferred apply switched off, nothing is parked: a cut lands as soon
+        as the input passes the ceiling, and so does the offload:
+        ``over_ceiling``, at ``>``.
+
+        Reads the turn's own ``policy`` snapshot, written every turn, and
+        falls back to the window-less policy before the first one (a
+        conservative threshold, so the offload never fires early).
+        """
+        policy = state.policy if isinstance(state.policy, dict) else {}
+        if "ceiling" in policy:
+            ceiling, floor, hard = policy.get("ceiling"), policy.get("floor"), policy.get("hardCeiling")
+        else:
+            try:
+                resolved = CompactionPolicy.resolve(config, None)
+            except Exception:  # noqa: BLE001
+                return "over_ceiling", None
+            ceiling, floor, hard = resolved.ceiling, resolved.floor, resolved.hard_ceiling
+        if floor is not None and hard and getattr(config, "deferred_apply_enabled", True):
+            return "hard_ceiling", int(hard)
+        return "over_ceiling", int(ceiling) if ceiling else None
 
     def _apply_pending_in_place(self, messages: List[Dict], state: CompactionState) -> bool:
         """Slice the live list at the pending checkpoint, in place.

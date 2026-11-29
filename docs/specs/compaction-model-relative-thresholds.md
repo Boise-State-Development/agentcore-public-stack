@@ -283,6 +283,10 @@ immediately as PR-1/2 did; legacy mode is always immediate):
   records that model's window at construction. Before this, prod slid the
   anchor on nine `bedrock-responses` restores at 311–564 s gaps
   (2026-09-20 to 2026-11-28), each one re-writing a live cache.
+  At the head of the turn, document offload runs right after the cut and
+  waits for the same threshold (`_offload_ceiling`, #2547), so between the ceiling and the hard ceiling
+  neither re-writes a warm prefix, and at the hard ceiling both land on one
+  re-write.
 - **Applied in place.** `messages[:] = [first_with_summary] + messages[k+1:]`
   where `k = pendingCheckpoint − _live_offset`; then `_live_offset` moves to
   the checkpoint and the state is promoted (`checkpoint`, `truncation_anchor`,
