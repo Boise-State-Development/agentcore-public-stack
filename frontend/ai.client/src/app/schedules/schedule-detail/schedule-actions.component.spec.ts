@@ -79,6 +79,10 @@ describe('ScheduleActionsComponent', () => {
     expect(link.getAttribute('href')).toBe('/s/headless-1');
     expect(link.textContent).toContain('for Ran send_message');
     expect(el.querySelector('h2')!.textContent).toBe('Actions');
+    // flex-1's zero basis squeezed the headline to a letter-wide column at 375px; a basis wraps the rest instead.
+    const text = items[0].querySelector('[data-testid="action-text"]')!;
+    expect(text.classList).toContain('basis-56');
+    expect(text.classList).not.toContain('flex-1');
   });
 
   it('says when its runs have only read', async () => {

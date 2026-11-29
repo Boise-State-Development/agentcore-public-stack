@@ -193,6 +193,10 @@ describe('ScheduleDetailPage', () => {
     expect(rows[0].querySelector('a')!.getAttribute('href')).toBe('/s/sess-9');
     // A quiet run has no conversation to open.
     expect(rows[2].querySelector('a')).toBeNull();
+    // flex-1's zero basis squeezed the token line to a word-wide column at 375px; a basis wraps the link instead.
+    const runText = rows[0].querySelector('[data-testid="run-text"]')!;
+    expect(runText.classList).toContain('basis-48');
+    expect(runText.classList).not.toContain('flex-1');
   });
 
   it('sums up the last 24 hours above the list', async () => {
