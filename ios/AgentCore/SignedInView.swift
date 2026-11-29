@@ -190,6 +190,12 @@ struct AccountView: View {
                 }
 
                 Section {
+                    NavigationLink("Open-source licences") {
+                        LicensesView()
+                    }
+                }
+
+                Section {
                     Button("Sign out", role: .destructive) {
                         confirmingSignOut = true
                     }

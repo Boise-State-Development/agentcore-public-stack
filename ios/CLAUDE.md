@@ -18,7 +18,7 @@ This is a public repository. Other organisations clone it and ship **their own**
 - **Derive, don't hard-code.** The sign-in URL scheme is the bundle id (spec), so it follows `PRODUCT_BUNDLE_IDENTIFIER`. Never write `edu.example.agentcore://` or any literal scheme into code.
 - **Example values only** in code, tests, previews and docs: `ai.example.edu`, `user@example.edu`, `ABCDE12345`. Never a real host, user, session id or screenshot of a real deployment.
 - **A fresh clone must build and test unsigned in the simulator** with nothing but Xcode. No Apple account, secrets or local file required. Don't add a step that breaks this.
-- **Dependencies are a decision for every fork.** Prefer Apple's frameworks. Ask before adding a package. If one is approved, pin it with `exact:`, commit `Package.resolved`, and check its licence is compatible with the repo's (PolyForm Noncommercial 1.0.0). Never add analytics, crash reporting or other SDKs that send data off the device: telemetry is each deployment's choice, and the privacy manifest has to stay truthful.
+- **Dependencies are a decision for every fork.** Prefer Apple's frameworks. Ask before adding a package. If one is approved, pin it with `exact:`, commit `Package.resolved`, and check its licence is compatible with the repo's (PolyForm Noncommercial 1.0.0). Pin its own dependencies with `exact:` in `Package.swift` too: the app project names no remote package, so Xcode writes no workspace `Package.resolved`, and a transitive `from:` would otherwise float. Add its licence text to `AgentCore/Licenses/` and a row to `LicensesView`, since a binary has to carry the notices. Today that is `swift-markdown` 0.9.0 and `swift-cmark` 0.9.0, for message markdown. Never add analytics, crash reporting or other SDKs that send data off the device: telemetry is each deployment's choice, and the privacy manifest has to stay truthful.
 - **Anything a deployment must configure** for the app (for example `NATIVE_AUTH_REDIRECT_URIS` on app-api) is documented in `docs-site/`, not only here or in a spec.
 - **Backend support for the app follows the root feature-flag rules:** a capability a deployment may not want defaults off, and an allowlist that is empty by default counts as the switch.
 
@@ -52,6 +52,8 @@ ios/
 │   ├── SignedInView.swift      The signed-in tabs, the conversations split view, and the account sheet (notifications on/off, Sign out).
 │   ├── ConversationListView.swift  Conversations, newest first, paged; pull to refresh.
 │   ├── TranscriptView.swift    One conversation, read-only: markdown, tool rows, attachment chips, paused prompts.
+│   ├── MarkdownView.swift      Message markdown laid out: paragraphs, lists, quotes, code, tables.
+│   ├── LicensesView.swift      Open-source licences (Account → Open-source licences); texts in Licenses/*.txt.
 │   ├── InboxView.swift         The inbox: every row kind, the unread badge, Mark all read.
 │   ├── InboxReviewView.swift   Answer a waiting run: approvals, questions, forms; then how the run ended.
 │   ├── PushCenter.swift        The app delegate and what iOS says about push: permission, the token, taps.
@@ -61,7 +63,7 @@ ios/
 │   ├── PrivacyInfo.xcprivacy   Privacy manifest (UserDefaults, for the saved server).
 │   └── Assets.xcassets/        App icon and accent color.
 ├── AgentCoreKit/               Local Swift package. Most work lands here.
-│   ├── Package.swift           iOS 18, Swift 6 mode, warnings as errors, no third-party deps.
+│   ├── Package.swift           iOS 18, Swift 6 mode, warnings as errors. One dependency: swift-markdown (and its cmark), both `exact:`.
 │   ├── Sources/AgentCoreKit/   Library code: server validation, PKCE, the client, Keychain store, SessionModel, conversation and transcript models.
 │   └── Tests/AgentCoreKitTests/ Swift Testing suites, one file per source file (FooTests.swift).
 ├── Config/                     All build settings, as xcconfig.

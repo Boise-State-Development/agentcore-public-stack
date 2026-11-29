@@ -122,55 +122,6 @@ struct ItemView: View {
     }
 }
 
-struct MarkdownView: View {
-    let text: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(MarkdownBlock.parse(text).enumerated()), id: \.offset) { _, block in
-                blockView(block)
-            }
-        }
-        .textSelection(.enabled)
-    }
-
-    @ViewBuilder
-    private func blockView(_ block: MarkdownBlock) -> some View {
-        switch block {
-        case .paragraph(let text):
-            Text(text)
-        case .heading(let level, let text):
-            Text(text)
-                .font(level <= 1 ? .title3.bold() : level == 2 ? .headline : .subheadline.bold())
-                .accessibilityAddTraits(.isHeader)
-        case .listItem(let marker, let depth, let text):
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(marker)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                Text(text)
-            }
-            .padding(.leading, CGFloat(depth) * 16)
-        case .quote(let text):
-            Text(text)
-                .foregroundStyle(.secondary)
-                .padding(.leading, 10)
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(.quaternary).frame(width: 3)
-                }
-        case .code(let code):
-            ScrollView(.horizontal) {
-                Text(code)
-                    .font(.callout.monospaced())
-                    .padding(10)
-            }
-            .background(.fill.tertiary, in: .rect(cornerRadius: 8))
-        case .rule:
-            Divider()
-        }
-    }
-}
-
 /// One line per tool call: which tool, and how it ended. Never its payloads.
 struct ToolRow: View {
     let name: String

@@ -27,7 +27,8 @@ Sign-in, reading your conversations, and your inbox:
   the unread dot a scheduled run leaves and a "Waiting for your answer" line
   on a conversation paused on a prompt. Pull to refresh.
 - **Read a conversation** (`GET /sessions/{id}/messages`, every page): the
-  text as markdown, each tool call as one line saying whether it finished,
+  text as markdown (GitHub's flavour: tables, task lists, strikethrough;
+  math and diagrams stay text, the web app draws them), each tool call as one line saying whether it finished,
   attachments as labelled chips, and a paused prompt (an approval, a
   question, a form, a sign-in) as a card that says it is waiting. Answering
   it from the app is next. Anything newer than the app (a content type it
@@ -161,9 +162,11 @@ profile or an App Store Connect key.
 - **Swift 6, strict concurrency, warnings are errors.** In the app via
   xcconfig, in the package via `.treatAllWarnings(as: .error)`.
 - **Exact dependency pins**, as everywhere in this repo. A package added to
-  `Package.swift` uses `exact:` and `Package.resolved` is committed. The
-  scaffold has no third-party dependencies, and the bar for adding one is
-  high.
+  `Package.swift` uses `exact:`, so does anything it depends on, and
+  `Package.resolved` is committed. The one dependency is Apple's
+  `swift-markdown` (with its `swift-cmark`), for message markdown; the bar
+  for adding another is high. The app shows each one's licence under
+  Account → Open-source licences.
 - **Thin app, fat package.** Views live in the app target. Models, networking,
   parsing and anything testable without a UI live in `AgentCoreKit`.
 - **Nothing deployment-specific in the tree.** The server URL is entered by
