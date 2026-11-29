@@ -33,6 +33,11 @@ from apis.shared.users.repository import UserRepository
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
+# httpx logs every request's URL at INFO, and an APNs URL ends in the device token
+# (/3/device/<token>). The token is never logged (push-notifications.md §3.1), so
+# the HTTP client's own loggers only speak up for warnings.
+for _name in ("httpx", "httpcore", "hpack", "h2"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
 
 _PEM_HEADER = "-----BEGIN PRIVATE KEY-----"
 _deserializer = TypeDeserializer()
@@ -99,15 +104,18 @@ async def _handle(records: list) -> int:
     sender = _get_sender()
     if sender is None:
         return 0
-    sent = 0
+    sent = ignored = 0
     for record in records:
         notification = notification_from_record(record)
         if notification is None:
+            ignored += 1
             continue
         try:
             sent += (await sender.handle(notification)).sent
         except Exception:
             logger.exception("Push failed for notification %s", notification.notification_id)
+    # One line per batch, so an invocation that sent nothing still says what it was given.
+    logger.info("Push batch: records=%d ignored=%d sent=%d", len(records), ignored, sent)
     return sent
 
 

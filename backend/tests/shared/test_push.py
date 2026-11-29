@@ -380,7 +380,8 @@ async def test_an_fyi_row_sends_nothing_by_default_and_reads_no_devices():
 async def test_an_unknown_recipient_or_no_phone_sends_nothing():
     apns = FakeApns({})
     assert (await _sender(FakeSessions([], set()), apns, users=FakeUsers(None)).handle(_row("agent_needs_input"))).skipped == "no_user"
-    assert (await _sender(FakeSessions([_pointer("p", "aa" * 32)], set()), apns).handle(_row("agent_needs_input"))).skipped == "no_device"
+    assert (await _sender(FakeSessions([], set()), apns).handle(_row("agent_needs_input"))).skipped == "no_device"
+    assert (await _sender(FakeSessions([_pointer("p", "aa" * 32)], set()), apns).handle(_row("agent_needs_input"))).skipped == "no_live_device"
     assert apns.sent == []
 
 
@@ -473,3 +474,22 @@ async def test_the_app_badge_follows_the_bell_rule():
     assert counts("agent_item", {"urgency": "fyi"}) is False
     assert counts("agent_item", {"urgency": "today"}) is True
     assert counts("agent_needs_input", {}) is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "sessions, users, prefs, reason",
+    [
+        (lambda: FakeSessions([], set()), FakeUsers(None), None, "no_user"),
+        (lambda: FakeSessions([], set()), None, None, "no_device"),
+        (lambda: FakeSessions([_pointer("p", "aa" * 32)], set()), None, None, "no_live_device devices=1"),
+        (_phone, None, FakePrefs(DENVER_NIGHTS), "quiet_hours"),
+    ],
+)
+async def test_every_skip_says_why_in_ids_and_enums(caplog, sessions, users, prefs, reason):
+    caplog.set_level("INFO", logger="apis.shared.push.sender")
+    sender = _sender(sessions(), FakeApns({}), users=users, prefs=prefs, at=EARLY_MORNING_UTC)
+    await sender.handle(_row("agent_item", {"label": "w", "urgency": "today"}))
+    (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Push skipped")]
+    assert line == f"Push skipped: kind=agent_item notification=0001732800000000-abc urgency=today reason={reason}"
+    assert "user@example.edu" not in caplog.text and "aa" * 32 not in caplog.text

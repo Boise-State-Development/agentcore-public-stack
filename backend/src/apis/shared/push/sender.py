@@ -107,27 +107,38 @@ class PushSender:
             logger.warning("Notification preferences unreadable; holding all but now rows", exc_info=True)
             return _UNREADABLE_PREFS
 
+    @staticmethod
+    def _skip(notification: Notification, urgency: str, reason: str, **counts: int) -> SendSummary:
+        """Every row that isn't sent says why, in one line of ids, enums and counts.
+
+        ``reason`` is ``no_user``, ``quiet_hours``, ``channel``, ``no_device`` (no
+        native pointer with a token) or ``no_live_device`` (pointers with tokens, but
+        no live session behind any of them).
+        """
+        extra = "".join(f" {name}={value}" for name, value in counts.items())
+        logger.info(
+            "Push skipped: kind=%s notification=%s urgency=%s reason=%s%s",
+            notification.kind,
+            notification.notification_id,
+            urgency,
+            reason,
+            extra,
+        )
+        return SendSummary(skipped=reason)
+
     async def handle(self, notification: Notification) -> SendSummary:
         urgency = urgency_for(notification.kind, notification.payload or {})
 
         user = await self._users.get_user_by_email(notification.recipient_email)
         user_id = getattr(user, "user_id", None)
         if not user_id:
-            return SendSummary(skipped="no_user")
+            return self._skip(notification, urgency, "no_user")
 
         prefs = await self._read_prefs(user_id)
         at = datetime.fromtimestamp(self._clock(), tz=timezone.utc)
         held = push_held_because(prefs, urgency, at)
         if held:
-            # The sender's decision, for the dev check and support: ids and enums only.
-            logger.info(
-                "Push held: kind=%s notification=%s urgency=%s reason=%s",
-                notification.kind,
-                notification.notification_id,
-                urgency,
-                held,
-            )
-            return SendSummary(skipped=held)
+            return self._skip(notification, urgency, held)
 
         pointers = [
             p
@@ -135,11 +146,11 @@ class PushSender:
             if p.kind == DEVICE_KIND_NATIVE and p.apns_token and p.apns_environment
         ]
         if not pointers:
-            return SendSummary(skipped="no_device")
+            return self._skip(notification, urgency, "no_device")
         live = await self._sessions.live_session_ids([p.session_id for p in pointers])
         targets = [p for p in pointers if p.session_id in live]
         if not targets:
-            return SendSummary(skipped="no_device")
+            return self._skip(notification, urgency, "no_live_device", devices=len(pointers))
 
         badge = await asyncio.to_thread(
             self._inbox.unread_count, notification.recipient_email, counts=badge_filter(prefs, urgency_for)
