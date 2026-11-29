@@ -262,6 +262,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         summarization_strategy_id: Optional[str] = None,
         memory_retrieval: bool = True,
         memory_extraction: bool = True,
+        model_id: Optional[str] = None,
+        model_provider: Optional[str] = None,
         **kwargs: Any,
     ):
         """
@@ -280,6 +282,12 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
                 becomes facts about the user (Agent conversations, "read only"
                 and "off"). Compaction then has no extracted summary for the
                 session and uses ``_generate_fallback_summary``.
+            model_id / model_provider: The model the agent is built with (its
+                ``ModelConfig``'s id and ``ModelProvider`` value), so the
+                restore's truncation-anchor advance judges cache expiry against
+                that model's window (``_set_turn_cache_ttl``). The agent cache
+                keys on the model, so one manager only ever serves one. ``None``
+                keeps the configured TTL.
         """
         super().__init__(
             agentcore_memory_config=agentcore_memory_config,
@@ -329,11 +337,14 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         self._restore_turn_stamp: Optional[str] = None
         self._turn_start_stamp: Optional[str] = None
         # The turn's model's prompt-cache window, when it differs from the
-        # configured (Bedrock) one: set at the head of every turn from the
-        # model the coordinator names (``_set_turn_cache_ttl``) and read by
-        # both head-of-turn decisions through ``_cache_ttl_seconds``. ``None``
-        # means the configured TTL.
+        # configured (Bedrock) one: set here from the model the agent is built
+        # with, for the restore's anchor advance (``initialize`` runs before
+        # any head of turn), then again at the head of every turn from the
+        # model the coordinator names (``_set_turn_cache_ttl``), and read by
+        # all three decisions through ``_cache_ttl_seconds``. ``None`` means
+        # the configured TTL.
         self._turn_cache_ttl_seconds: Optional[int] = None
+        self._set_turn_cache_ttl(model_id, model_provider)
         # Absolute history length at the head of this turn when the head
         # changed the prefix without saving compaction state (a model or agent
         # switch, a document offload); ``update_after_turn`` persists it as
@@ -1116,16 +1127,21 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
 
         The anchor normally moves only when the checkpoint advances (that
         slice already forces one full prefix re-write, so folding truncation
-        into it costs nothing extra). But when more than
-        ``cache_ttl_seconds`` have passed since the previous turn, the
-        Bedrock prompt-cache entry has expired anyway — the next call
+        into it costs nothing extra). But when more than the model's cache TTL
+        (``_cache_ttl_seconds``) has passed since the previous turn, the
+        provider's prompt-cache entry has expired anyway — the next call
         re-writes the prefix regardless — so the anchor can slide up to the
         protected-turns boundary for free. Persisted immediately so every
         subsequent restore derives the identical truncated history.
+
+        The window is the one the manager was built for (``model_id`` /
+        ``model_provider`` at construction): Bedrock's configured 5 minutes,
+        or an OpenAI Responses entry's 10 (30 with explicit cache controls),
+        the same predicate the head of turn's parked cut and offload read.
         """
         state = self.compaction_state
         config = self.compaction_config
-        if not self._cache_window_expired(state.updated_at, config.cache_ttl_seconds):
+        if not self._cache_window_expired(state.updated_at, self._cache_ttl_seconds()):
             return
 
         cutoffs = self._valid_cutoff_indices
@@ -1170,7 +1186,7 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         )
 
     def _set_turn_cache_ttl(self, model_id: Optional[str], model_provider: Optional[str]) -> None:
-        """Record the turn's model's prompt-cache window for this turn's head-of-turn decisions.
+        """Record the model's prompt-cache window for the restore and this turn's head-of-turn decisions.
 
         The configured ``cache_ttl_seconds`` is Bedrock's ~5-minute sliding
         window. The OpenAI Responses API on bedrock-runtime keeps an entry
@@ -1184,7 +1200,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
 
         A model with no window of its own keeps the configured TTL, so its
         environment override still applies. An env read and a name match, no
-        I/O. Set every turn, ``None`` included, so a window never outlives the
+        I/O. Set once at construction, for the restore's anchor advance, and
+        again every turn, ``None`` included, so a window never outlives the
         turn that named it.
         """
         self._turn_cache_ttl_seconds = None
@@ -1206,12 +1223,13 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             self._turn_cache_ttl_seconds = ttl
 
     def _cache_ttl_seconds(self) -> int:
-        """The prompt-cache TTL this turn's head-of-turn decisions measure the gap against.
+        """The prompt-cache TTL the cache-expiry decisions measure the gap against.
 
-        The turn's model's own window when it has one (``_set_turn_cache_ttl``),
-        else the configured TTL. ``apply_pending_compaction`` and
-        ``_document_offload_reason`` both read it, so a parked cut and an
-        offload never disagree about whether the cache is live.
+        The model's own window when it has one (``_set_turn_cache_ttl``), else
+        the configured TTL. The restore's ``_maybe_advance_truncation_anchor``,
+        ``apply_pending_compaction`` and ``_document_offload_reason`` all read
+        it, so an anchor advance, a parked cut and an offload never disagree
+        about whether the cache is live.
         """
         turn_ttl = getattr(self, "_turn_cache_ttl_seconds", None)
         if turn_ttl is not None:

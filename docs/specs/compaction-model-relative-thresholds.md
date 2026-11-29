@@ -276,7 +276,13 @@ immediately as PR-1/2 did; legacy mode is always immediate):
   explicit mode, and every other model keeps the configured
   `cache_ttl_seconds` (Bedrock's 300 s). The document offload reads the same
   TTL (`_cache_ttl_seconds`), so the two never disagree about a live cache
-  (issue 2559).
+  (issue 2559). The restore's truncation-anchor advance
+  (`_maybe_advance_truncation_anchor`, run when the agent is built, before
+  any head of turn) reads it too: `BaseAgent` passes its `ModelConfig`'s id
+  and provider to `SessionFactory.create_session_manager`, and the manager
+  records that model's window at construction. Before this, prod slid the
+  anchor on nine `bedrock-responses` restores at 311–564 s gaps
+  (2026-09-20 to 2026-11-28), each one re-writing a live cache.
 - **Applied in place.** `messages[:] = [first_with_summary] + messages[k+1:]`
   where `k = pendingCheckpoint − _live_offset`; then `_live_offset` moves to
   the checkpoint and the state is promoted (`checkpoint`, `truncation_anchor`,
