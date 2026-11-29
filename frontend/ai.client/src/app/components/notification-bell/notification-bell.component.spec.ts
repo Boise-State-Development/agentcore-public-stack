@@ -19,6 +19,8 @@ import { QuotaStatusService } from '../../services/quota/quota-status.service';
 import { environment } from '../../../environments/environment';
 import { HandoffNotificationService } from '../../session/services/handoff/handoff-notification.service';
 import { InboxAnswerService } from '../../schedules/services/inbox-answer.service';
+import { InstructionSuggestionService } from '../../schedules/services/instruction-suggestion.service';
+import { ToastService } from '../../services/toast/toast.service';
 
 function notif(over: Partial<AppNotification> = {}): AppNotification {
   return {
@@ -144,8 +146,10 @@ describe('NotificationBellComponent', () => {
     refresh: vi.fn().mockResolvedValue(undefined),
     markRead: vi.fn().mockResolvedValue(undefined),
     markAllRead: vi.fn().mockResolvedValue(undefined),
+    setFeedback: vi.fn().mockResolvedValue(true),
   };
   const sidenav = { close: vi.fn() };
+  const toast = { success: vi.fn(), info: vi.fn(), error: vi.fn() };
 
   beforeEach(() => {
     TestBed.resetTestingModule();
@@ -161,6 +165,7 @@ describe('NotificationBellComponent', () => {
         provideRouter([]),
         { provide: NotificationsService, useValue: service },
         { provide: SidenavService, useValue: sidenav },
+        { provide: ToastService, useValue: toast },
       ],
     });
   });
@@ -405,6 +410,101 @@ describe('NotificationBellComponent', () => {
     const { component } = render();
     component.open(finding({ sessionId: undefined }));
     expect(navigate).toHaveBeenLastCalledWith(['/schedules']);
+  });
+
+  describe('Not useful and Useful on a finding (proactive-trust §3.2)', () => {
+    beforeEach(() => {
+      TestBed.overrideProvider(FEATURES, { useValue: { ...environment.features, proactiveRuns: true } });
+    });
+
+    it('offers both as menu item checkboxes in a group named for the finding', async () => {
+      notifications.set([finding({ }), notif({ notificationId: 'n2' })]);
+      const { menu } = await openPanel();
+      const groups = menu.querySelectorAll('[data-testid="item-feedback"]');
+      expect(groups.length).toBe(1);
+      const group = groups[0] as HTMLElement;
+      expect(group.getAttribute('role')).toBe('group');
+      expect(group.getAttribute('aria-label')).toBe('Feedback on GitHub watch: PR 2401 needs your review');
+      const items = [...group.querySelectorAll('button')];
+      expect(items.map(b => b.textContent!.trim())).toEqual(['Not useful', 'Useful']);
+      expect(items.every(b => b.getAttribute('role') === 'menuitemcheckbox')).toBe(true);
+      expect(items.map(b => b.getAttribute('aria-checked'))).toEqual(['false', 'false']);
+      // The menu still owns only menu items and groups of them.
+      expect(ownedRoles(menu)).toEqual(['menuitem', 'group', 'menuitem']);
+    });
+
+    it('shows the mark a finding already has', async () => {
+      notifications.set([finding({}) as AppNotification]);
+      notifications.update(list => list.map(n => ({ ...n, feedback: 'not_useful' as const })));
+      const { menu } = await openPanel();
+      const items = [...menu.querySelectorAll('[data-testid="item-feedback"] button')];
+      expect(items.map(b => b.getAttribute('aria-checked'))).toEqual(['true', 'false']);
+    });
+
+    it('marks a finding, says so, and choosing the same mark again clears it', async () => {
+      const { component } = render();
+      await component.giveFeedback(finding(), 'not_useful');
+      expect(service.setFeedback).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'agent_item' }), 'not_useful');
+      expect(toast.success).toHaveBeenCalledWith('Marked Not useful', expect.stringContaining('Nothing changes until you accept'));
+
+      await component.giveFeedback({ ...finding(), feedback: 'not_useful' }, 'not_useful');
+      expect(service.setFeedback).toHaveBeenLastCalledWith(expect.anything(), null);
+      expect(toast.info).toHaveBeenCalledWith('Mark removed');
+
+      await component.giveFeedback({ ...finding(), feedback: 'not_useful' }, 'useful');
+      expect(service.setFeedback).toHaveBeenLastCalledWith(expect.anything(), 'useful');
+    });
+
+    it('says so when the server refuses', async () => {
+      service.setFeedback.mockResolvedValueOnce(false);
+      const { component } = render();
+      await component.giveFeedback(finding(), 'useful');
+      expect(toast.error).toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+  });
+
+  it('offers no feedback with watchers off', async () => {
+    TestBed.overrideProvider(FEATURES, { useValue: { ...environment.features, proactiveRuns: false } });
+    notifications.set([finding()]);
+    const { menu } = await openPanel();
+    expect(menu.querySelector('[data-testid="item-feedback"]')).toBeNull();
+  });
+
+  const suggestion = () =>
+    notif({
+      kind: 'agent_suggestion', projectId: null, projectName: null, actorEmail: null,
+      payload: { scheduleId: 'sch-1', suggestionId: 'sug-1', runId: 'run-1', label: 'GitHub watch' },
+    });
+
+  it('a suggestion reads as one, with no text of its own', () => {
+    expect(describeNotification(suggestion())).toBe('“GitHub watch” suggests a change to what it tells you.');
+    expect(describeNotification(notif({ kind: 'agent_suggestion', payload: {} }))).toBe(
+      'A watcher suggests a change to what it tells you.',
+    );
+  });
+
+  it('a suggestion opens its review dialog with watchers on, and stays unread until answered', async () => {
+    TestBed.overrideProvider(FEATURES, { useValue: { ...environment.features, proactiveRuns: true } });
+    const review = vi.fn().mockResolvedValue(undefined);
+    TestBed.overrideProvider(InstructionSuggestionService, { useValue: { review } });
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const { component } = render();
+    component.open(suggestion());
+    await vi.waitFor(() =>
+      expect(review).toHaveBeenCalledWith({ scheduleId: 'sch-1', suggestionId: 'sug-1', label: 'GitHub watch' }),
+    );
+    expect(service.markRead).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('a suggestion opens /schedules with watchers off', () => {
+    TestBed.overrideProvider(FEATURES, { useValue: { ...environment.features, proactiveRuns: false } });
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const { component } = render();
+    component.open(suggestion());
+    expect(navigate).toHaveBeenLastCalledWith(['/schedules']);
+    expect(service.markRead).toHaveBeenCalled();
   });
 
   it('a shared task opens the shared view, revoked or not', () => {

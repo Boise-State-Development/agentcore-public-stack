@@ -7,6 +7,7 @@ import {
   signal,
 } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { HttpErrorResponse } from '@angular/common/http';
 import { FormBuilder, FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { NgIcon, provideIcons } from '@ng-icons/core';
@@ -19,12 +20,17 @@ import { Tool, ToolService, isRetiring, retirementDetail } from '../../services/
 import {
   CreateScheduleRequest,
   IntervalUnit,
+  MAX_BUDGET_USD,
+  MAX_STANDING_INSTRUCTIONS,
   MIN_INTERVAL_MINUTES,
   RunNowRequest,
   ScheduleCadence,
   ScheduleMode,
+  ScheduleRun,
   UpdateScheduleRequest,
 } from '../models/schedule.model';
+import { ScheduleApiService } from '../services/schedule-api.service';
+import { BUDGET_REQUIRED_MESSAGE, DailyProjection, budgetRequired, projectDailyCost } from '../schedule-budget';
 import { FEATURES } from '../../services/features';
 import { ModelService } from '../../session/services/model/model.service';
 import { isRetiring as isModelRetiring } from '../../shared/utils/retirement';
@@ -43,6 +49,26 @@ import { WEEKDAY_LABELS, runsPerDay } from '../schedule-wording';
 
 /** A watcher this often or more gets the "use a small model" note (quiet-watcher §3.1). */
 const WATCH_NOTE_UNDER_MINUTES = 60;
+
+/**
+ * A budget field's value as a number: null for empty, NaN for something that isn't a number.
+ * A number input's control gives a number, or null when cleared; text from a paste may slip in.
+ */
+export function budgetNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = typeof value === 'number' ? value : Number(String(value).trim().replace(/^\$/, ''));
+  return Number.isFinite(parsed) ? parsed : Number.NaN;
+}
+
+/** The form's sentence for a refused save: the 60-minute rule in words, else the server's own. */
+export function scheduleSaveError(err: unknown): string {
+  const detail = err instanceof HttpErrorResponse ? (err.error as { detail?: unknown } | null)?.detail : null;
+  if (typeof detail === 'string') {
+    if (detail.includes('maxCostPerDay is required')) return BUDGET_REQUIRED_MESSAGE;
+    return detail;
+  }
+  return err instanceof Error ? err.message : 'Failed to save the schedule';
+}
 
 /** One row of the schedule's Model picker. */
 export interface ScheduleModelChoice {
@@ -144,6 +170,8 @@ export class ScheduleFormPage implements OnInit {
    * makes no request it didn't make before.
    */
   private readonly modelService = this.features.proactiveRuns ? inject(ModelService) : null;
+  /** For the budget's projection from the schedule's own runs; only while watchers are on. */
+  private readonly scheduleApi = this.features.proactiveRuns ? inject(ScheduleApiService) : null;
 
   readonly scheduleId = signal<string | null>(null);
   /** Set in project mode: the schedule runs on this project's assistant. */
@@ -222,7 +250,25 @@ export class ScheduleFormPage implements OnInit {
     // `features.proactiveRuns` is on, and only for a personal schedule.
     mode: new FormControl<ScheduleMode>('standard', { nonNullable: true }),
     modelId: new FormControl<string | null>(null),
+    // Slice 4 (proactive-trust §3.1, §4.2), on the same terms as mode and model.
+    maxCostPerDay: new FormControl<number | null>(null),
+    standingInstructions: new FormControl<string>('', {
+      nonNullable: true,
+      validators: [Validators.maxLength(MAX_STANDING_INSTRUCTIONS)],
+    }),
   });
+
+  readonly maxStandingInstructions = MAX_STANDING_INSTRUCTIONS;
+  /** The budget and instructions as loaded, so an edit sends only a change. */
+  private loadedBudget: number | null = null;
+  private loadedInstructions = '';
+  /** Mirrors of the budget and instructions controls, for the template's computeds. */
+  readonly budgetValue = signal<number | null>(null);
+  readonly instructionsLength = signal(0);
+  /** Set when a save is refused for the budget, shown under the field. */
+  readonly budgetError = signal<string | null>(null);
+  /** The schedule's own runs, for the projection, once it has some (edit mode only). */
+  private readonly recentRuns = signal<ScheduleRun[]>([]);
 
   private readonly cadenceValue = signal<ScheduleCadence>('daily');
   readonly isWeekly = computed(() => this.cadenceValue() === 'weekly');
@@ -259,6 +305,46 @@ export class ScheduleFormPage implements OnInit {
     return choices;
   });
   readonly modelsLoading = computed(() => this.modelService?.modelsLoading() ?? false);
+
+  /** Whether the cadence must carry a budget: an interval under 60 minutes (§4.4). */
+  readonly budgetIsRequired = computed(() => budgetRequired(this.cadenceValue(), this.intervalMinutes()));
+
+  /**
+   * "About $0.06 a day at this interval": from the schedule's recent runs once it has some, else
+   * ~6k input tokens a run at the model's input rate (the default model's when it names none).
+   */
+  readonly projection = computed<DailyProjection | null>(() => {
+    if (!this.offersWatchFields()) return null;
+    const service = this.modelService;
+    const models = service?.availableModels() ?? [];
+    const id = this.modelIdValue();
+    const model = id ? models.find((m) => m.modelId === id) : models.find((m) => m.isDefault);
+    return projectDailyCost({
+      cadence: this.cadenceValue(),
+      intervalMinutes: this.intervalMinutes(),
+      runs: this.recentRuns(),
+      inputPricePerMillionTokens: model?.inputPricePerMillionTokens ?? null,
+      modelName: model ? model.modelName : null,
+    });
+  });
+
+  /** The projection set against the budget, when the one would spend the other. */
+  readonly projectionOverBudget = computed(() => {
+    const projection = this.projection();
+    const budget = this.budgetValue();
+    return !!projection && budget !== null && Number.isFinite(budget) && budget > 0 && projection.perDay > budget;
+  });
+
+  /** The budget field's help line: what an empty field means for this cadence. */
+  readonly budgetHelp = computed(() => {
+    if (!this.budgetIsRequired()) {
+      return 'Optional. When a day’s runs reach it, the schedule waits until midnight in its timezone.';
+    }
+    const unset = this.mode() === 'create' || this.loadedBudget === null;
+    return unset
+      ? 'Required because it runs more often than every hour. Leave it empty to start with the default budget.'
+      : 'Required because it runs more often than every hour. When a day’s runs reach it, the schedule waits until midnight.';
+  });
 
   /**
    * The note for a watcher that checks more often than hourly: how many runs a day
@@ -324,6 +410,13 @@ export class ScheduleFormPage implements OnInit {
     this.syncIntervalMinutes();
     this.form.controls.intervalValue.valueChanges.subscribe(() => this.syncIntervalMinutes());
     this.form.controls.intervalUnit.valueChanges.subscribe(() => this.syncIntervalMinutes());
+    this.form.controls.maxCostPerDay.valueChanges.subscribe((value) => {
+      this.budgetValue.set(budgetNumber(value));
+      this.budgetError.set(null);
+    });
+    this.form.controls.standingInstructions.valueChanges.subscribe((value) =>
+      this.instructionsLength.set((value ?? '').length),
+    );
   }
 
   private syncIntervalMinutes(): void {
@@ -360,13 +453,52 @@ export class ScheduleFormPage implements OnInit {
       this.modeValue.set(schedule.mode ?? 'standard');
       this.modelIdValue.set(schedule.modelId ?? null);
       this.loadedModelId = schedule.modelId ?? null;
+      this.loadedBudget = schedule.maxCostPerDay ?? null;
+      this.loadedInstructions = schedule.standingInstructions ?? '';
+      this.form.patchValue({
+        maxCostPerDay: this.loadedBudget,
+        standingInstructions: this.loadedInstructions,
+      });
+      this.budgetValue.set(this.loadedBudget);
+      this.instructionsLength.set(this.loadedInstructions.length);
       this.syncIntervalMinutes();
       this.selectedToolIds.set(new Set(schedule.enabledTools ?? []));
+      if (this.scheduleApi && !schedule.projectId) void this.loadRecentRuns(id);
     } catch {
       this.loadError.set('Failed to load this schedule.');
     } finally {
       this.loadingSchedule.set(false);
     }
+  }
+
+  /** The schedule's runs, for the projection. A failed read leaves the estimate in place. */
+  private async loadRecentRuns(id: string): Promise<void> {
+    try {
+      const response = await firstValueFrom(this.scheduleApi!.runs(id));
+      this.recentRuns.set(response?.runs ?? []);
+    } catch {
+      this.recentRuns.set([]);
+    }
+  }
+
+  /**
+   * The budget check before a save: a number over $0 and at most the cap, and none missing on
+   * a schedule that must have one, unless it never had one (the server's default fills that in).
+   * Sets the field's error and returns false when the save should wait.
+   */
+  private checkBudget(): boolean {
+    if (!this.offersWatchFields()) return true;
+    const value = this.budgetValue();
+    let error: string | null = null;
+    if (value !== null && (Number.isNaN(value) || value <= 0)) {
+      error = 'Enter a daily budget in dollars, more than $0.';
+    } else if (value !== null && value > MAX_BUDGET_USD) {
+      error = `A daily budget can be at most $${MAX_BUDGET_USD.toLocaleString('en-US')}.`;
+    } else if (value === null && this.budgetIsRequired() && this.mode() === 'edit' && this.loadedBudget !== null) {
+      error = BUDGET_REQUIRED_MESSAGE;
+    }
+    this.budgetError.set(error);
+    return error === null;
   }
 
   /** Project mode: the project (for its name and assistant) and, to edit, its schedule. */
@@ -539,6 +671,7 @@ export class ScheduleFormPage implements OnInit {
       await this.saveProjectSchedule(value);
       return;
     }
+    if (!this.checkBudget()) return;
 
     this.saving.set(true);
     try {
@@ -565,6 +698,11 @@ export class ScheduleFormPage implements OnInit {
           // and the body stays exactly what it was before watchers existed.
           request.mode = value.mode;
           if (value.modelId) request.modelId = value.modelId;
+          // Left out, a schedule under 60 minutes gets the deployment's default.
+          const budget = this.budgetValue();
+          if (budget !== null) request.maxCostPerDay = budget;
+          const instructions = value.standingInstructions.trim();
+          if (value.mode === 'watch' && instructions) request.standingInstructions = instructions;
         }
         await this.scheduleService.createSchedule(request);
         this.toast.success('Schedule created', `"${request.label}" will run on the cadence you set.`);
@@ -575,7 +713,8 @@ export class ScheduleFormPage implements OnInit {
       }
       this.router.navigate(['/schedules']);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to save the schedule';
+      const message = scheduleSaveError(err);
+      if (message === BUDGET_REQUIRED_MESSAGE) this.budgetError.set(message);
       this.toast.error('Could not save schedule', message);
     } finally {
       this.saving.set(false);
@@ -660,6 +799,14 @@ export class ScheduleFormPage implements OnInit {
       if (modelId !== this.loadedModelId) {
         if (modelId) request.modelId = modelId;
         else request.clearModel = true;
+      }
+      // The budget and instructions are sent only when they changed. An explicit null clears
+      // either one; the budget's null is refused under 60 minutes, which checkBudget caught.
+      const budget = this.budgetValue();
+      if (budget !== this.loadedBudget) request.maxCostPerDay = budget;
+      if (value.mode === 'watch') {
+        const instructions = value.standingInstructions.trim();
+        if (instructions !== this.loadedInstructions.trim()) request.standingInstructions = instructions || null;
       }
     }
     return request;
