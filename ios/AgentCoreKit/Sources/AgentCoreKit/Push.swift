@@ -106,16 +106,30 @@ public final class PushModel {
     public private(set) var hasLoaded = false
     public var authorization: PushAuthorization = .notDetermined
 
+    /// The user turned notifications off for this server in the app. Remembered on
+    /// the phone, so the next launch doesn't register the token again.
+    public private(set) var turnedOffHere: Bool
+
     /// Show "Turn on notifications": the server sends them and the user hasn't been asked.
     public var offersTurnOn: Bool { available && authorization == .notDetermined }
 
     private let api: SignedInAPI
     private let environment: PushEnvironment
+    private let server: ServerConfiguration
+    private let preferences: any PushPreferenceStore
     private var lastRegistered: String?
 
-    public init(api: SignedInAPI, environment: PushEnvironment) {
+    public init(
+        api: SignedInAPI,
+        environment: PushEnvironment,
+        server: ServerConfiguration,
+        preferences: any PushPreferenceStore
+    ) {
         self.api = api
         self.environment = environment
+        self.server = server
+        self.preferences = preferences
+        self.turnedOffHere = preferences.isTurnedOff(for: server)
     }
 
     public func refreshStatus() async {
@@ -123,6 +137,11 @@ public final class PushModel {
             let status = try await api.pushStatus()
             available = status.available
             registered = status.registered
+            // Turned off, but the server still has the token: the last turn-off's
+            // request didn't get through. Send it again.
+            if turnedOffHere && registered {
+                await unregister()
+            }
         } catch .notSupported {
             available = false
             registered = false
@@ -132,10 +151,11 @@ public final class PushModel {
         hasLoaded = true
     }
 
-    /// Hand the server this launch's token. Sent once per token per sign-in.
+    /// Hand the server this launch's token. Sent once per token per sign-in, and
+    /// never while the user has turned notifications off here.
     public func register(deviceToken: Data) async {
         let token = deviceToken.apnsTokenString
-        guard token != lastRegistered else { return }
+        guard !turnedOffHere, token != lastRegistered else { return }
         do {
             let status = try await api.registerPush(token: token, environment: environment)
             available = status.available
@@ -149,8 +169,25 @@ public final class PushModel {
         }
     }
 
-    /// Stop notifications to this phone, on the server.
+    /// Stop notifications to this phone. Remembered at once, so a failed request is
+    /// sent again on the next status read rather than the phone registering again.
     public func turnOff() async {
+        turnedOffHere = true
+        preferences.setTurnedOff(true, for: server)
+        await unregister()
+    }
+
+    /// Start them again. With no token yet, the next one iOS hands over registers.
+    public func turnOn(deviceToken: Data?) async {
+        turnedOffHere = false
+        preferences.setTurnedOff(false, for: server)
+        lastRegistered = nil
+        if let deviceToken {
+            await register(deviceToken: deviceToken)
+        }
+    }
+
+    private func unregister() async {
         do {
             try await api.unregisterPush()
             registered = false
@@ -163,9 +200,12 @@ public final class PushModel {
 
 extension SessionModel {
     /// Push for whoever is signed in, or `nil` when nobody is.
-    public func makePush(environment: PushEnvironment) -> PushModel? {
-        guard case .signedIn = phase, let api = signedInAPI() else { return nil }
-        return PushModel(api: api, environment: environment)
+    public func makePush(
+        environment: PushEnvironment,
+        preferences: any PushPreferenceStore = UserDefaultsPushPreferences()
+    ) -> PushModel? {
+        guard case .signedIn = phase, let server, let api = signedInAPI() else { return nil }
+        return PushModel(api: api, environment: environment, server: server, preferences: preferences)
     }
 }
 

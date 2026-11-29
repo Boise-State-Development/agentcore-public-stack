@@ -49,7 +49,7 @@ ios/
 │   ├── RootView.swift          Switches screens on SessionModel.phase.
 │   ├── ServerView.swift        Enter and check the server address.
 │   ├── SignInView.swift        Providers and the ASWebAuthenticationSession sheet.
-│   ├── SignedInView.swift      The signed-in tabs, the conversations split view, and the account sheet with Sign out.
+│   ├── SignedInView.swift      The signed-in tabs, the conversations split view, and the account sheet (notifications on/off, Sign out).
 │   ├── ConversationListView.swift  Conversations, newest first, paged; pull to refresh.
 │   ├── TranscriptView.swift    One conversation, read-only: markdown, tool rows, attachment chips, paused prompts.
 │   ├── InboxView.swift         The inbox: every row kind, the unread badge, Mark all read.

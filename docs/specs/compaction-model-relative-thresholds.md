@@ -276,9 +276,15 @@ immediately as PR-1/2 did; legacy mode is always immediate):
   explicit mode, and every other model keeps the configured
   `cache_ttl_seconds` (Bedrock's 300 s). The document offload reads the same
   TTL (`_cache_ttl_seconds`), so the two never disagree about a live cache
-  (issue 2559).
-  Document offload runs next and waits for the same threshold
-  (`_offload_ceiling`, #2547), so between the ceiling and the hard ceiling
+  (issue 2559). The restore's truncation-anchor advance
+  (`_maybe_advance_truncation_anchor`, run when the agent is built, before
+  any head of turn) reads it too: `BaseAgent` passes its `ModelConfig`'s id
+  and provider to `SessionFactory.create_session_manager`, and the manager
+  records that model's window at construction. Before this, prod slid the
+  anchor on nine `bedrock-responses` restores at 311–564 s gaps
+  (2026-09-20 to 2026-11-28), each one re-writing a live cache.
+  At the head of the turn, document offload runs right after the cut and
+  waits for the same threshold (`_offload_ceiling`, #2547), so between the ceiling and the hard ceiling
   neither re-writes a warm prefix, and at the hard ceiling both land on one
   re-write.
 - **Applied in place.** `messages[:] = [first_with_summary] + messages[k+1:]`

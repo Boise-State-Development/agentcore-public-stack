@@ -51,7 +51,9 @@ Sign-in, reading your conversations, and your inbox:
   `production` from a Release one). A tap opens the item's review, or its
   conversation; the icon badge is the inbox's unread count. A notification
   carries only ids and the schedule's name, and the app reads the rest over
-  the signed-in API. Signing the phone out stops them.
+  the signed-in API. Signing the phone out stops them, and so does the
+  **On this phone** toggle in the account sheet, which removes the phone's
+  token from the server and is remembered across launches.
 - **Approve or Decline from the notification** when a run waits on a single
   tool approval: long-press, unlock with Face ID or the passcode, and the app
   sends the same answer the Inbox would, in the background. It says so only
