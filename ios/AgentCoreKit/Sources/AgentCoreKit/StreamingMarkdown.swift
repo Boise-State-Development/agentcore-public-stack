@@ -36,41 +36,38 @@ public final class StreamingMarkdown {
     /// `startIndex` when there is none.
     static func settledEnd(of markdown: String) -> String.Index {
         var split = markdown.startIndex
-        var fence: Character?
+        // The same fence rules as the parser, so a split never lands inside one.
+        var fence: MarkdownBlock.Fence?
         var previousBlank = false
         var index = markdown.startIndex
 
         while index < markdown.endIndex {
             let lineEnd = markdown[index...].firstIndex(of: "\n") ?? markdown.endIndex
-            let line = markdown[index..<lineEnd]
             // Only a line that has ended is known; the last one may still grow.
             guard lineEnd < markdown.endIndex else { break }
-            let trimmed = line.drop(while: { $0 == " " })
-            let indent = line.count - trimmed.count
+            let line = String(markdown[index..<lineEnd])
+            let indent = MarkdownBlock.indent(of: line)
 
             if let open = fence {
-                if indent < 4, trimmed.hasPrefix(String(repeating: open, count: 3)) {
-                    fence = nil
-                }
-            } else if trimmed.allSatisfy(\.isWhitespace) {
+                if open.isClosed(by: line) { fence = nil }
+            } else if MarkdownBlock.isBlank(line) {
                 previousBlank = true
             } else {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
                 if previousBlank, indent == 0, !startsListItem(trimmed) {
                     split = index
                 }
                 previousBlank = false
-                if indent < 4, let first = trimmed.first, first == "`" || first == "~",
-                    trimmed.hasPrefix(String(repeating: first, count: 3))
-                {
-                    fence = first
-                }
+                if indent < 4 { fence = MarkdownBlock.Fence(opening: trimmed) }
             }
             index = markdown.index(after: lineEnd)
         }
         return split
     }
 
-    private static func startsListItem(_ line: Substring) -> Bool {
+    /// Deliberately wider than the parser's list marker (any digits, no space
+    /// needed): a line that might start another item is never split before.
+    private static func startsListItem(_ line: String) -> Bool {
         if let first = line.first, "-*+".contains(first), line.dropFirst().first?.isWhitespace ?? true {
             return true
         }

@@ -177,6 +177,96 @@ struct MarkdownBlocksTests {
         #expect(MarkdownBlock.parse("<div>hi</div>") == [.paragraph(Self.text("<div>hi</div>"))])
     }
 
+    @Test("a tag inside a sentence stays, a < in code stays literal, and <https://…> links")
+    func angleBrackets() throws {
+        guard
+            case .paragraph(let text) = try #require(
+                MarkdownBlock.parse("Use <br> or `a<b` when 1 < 2, see <https://example.com>").first)
+        else {
+            Issue.record("expected a paragraph")
+            return
+        }
+        #expect(String(text.characters) == "Use <br> or a<b when 1 < 2, see <https://example.com>")
+        #expect(text.runs.compactMap { $0.link?.absoluteString } == ["https://example.com"])
+    }
+
+    @Test("a nested list indented two spaces under a number still nests")
+    func shortNestedIndent() {
+        let inner = MarkdownList(items: [Self.item("inside")])
+        #expect(
+            MarkdownBlock.parse("1. one\n  - inside\n2. two") == [
+                .list(
+                    MarkdownList(items: [
+                        MarkdownListItem(number: 1, task: nil, blocks: [.paragraph(Self.text("one")), .list(inner)]),
+                        Self.item("two", number: 2),
+                    ]))
+            ])
+    }
+
+    @Test("an unindented line right after an item carries on its text")
+    func lazyContinuation() {
+        #expect(
+            MarkdownBlock.parse("- first\nstill first\n\nAfter.") == [
+                .list(MarkdownList(items: [Self.item("first\nstill first")])),
+                .paragraph(Self.text("After.")),
+            ])
+    }
+
+    @Test("a list right under a sentence starts, unless it's a number other than 1")
+    func listAfterParagraph() {
+        #expect(
+            MarkdownBlock.parse("Options:\n- a") == [
+                .paragraph(Self.text("Options:")),
+                .list(MarkdownList(items: [Self.item("a")])),
+            ])
+        #expect(MarkdownBlock.parse("It grew in\n2025. Then") == [.paragraph(Self.text("It grew in\n2025. Then"))])
+    }
+
+    @Test("a different marker starts a new list")
+    func markerChange() {
+        #expect(
+            MarkdownBlock.parse("- a\n* b\n1. c") == [
+                .list(MarkdownList(items: [Self.item("a")])),
+                .list(MarkdownList(items: [Self.item("b")])),
+                .list(MarkdownList(items: [Self.item("c", number: 1)])),
+            ])
+    }
+
+    @Test("a table can follow a sentence, ends at a blank line, and keeps an escaped pipe")
+    func tableEdges() throws {
+        let blocks = MarkdownBlock.parse("Rooms:\n| Name | Note |\n|---|---|\n| A | a \\| b |\n\nAfter.")
+        #expect(blocks.count == 3)
+        #expect(blocks.first == .paragraph(Self.text("Rooms:")))
+        #expect(blocks.last == .paragraph(Self.text("After.")))
+        guard case .table(let table) = blocks[1] else {
+            Issue.record("expected a table")
+            return
+        }
+        #expect(table.rows.map { $0.map { String($0.characters) } } == [["A", "a | b"]])
+    }
+
+    @Test("a heading's closing hashes, tabs and Windows line ends are read as meant")
+    func normalizing() {
+        #expect(
+            MarkdownBlock.parse("## Plan ##\r\n- one\r\n\t- two") == [
+                .heading(level: 2, Self.text("Plan")),
+                .list(
+                    MarkdownList(items: [
+                        MarkdownListItem(
+                            number: nil, task: nil,
+                            blocks: [.paragraph(Self.text("one")), .list(MarkdownList(items: [Self.item("two")]))])
+                    ])),
+            ])
+    }
+
+    @Test("a longer fence holds a shorter one")
+    func nestedFence() {
+        #expect(
+            MarkdownBlock.parse("````md\n```swift\nlet x = 1\n```\n````") == [
+                .code(language: "md", "```swift\nlet x = 1\n```")
+            ])
+    }
+
     @Test("empty text is no blocks")
     func empty() {
         #expect(MarkdownBlock.parse("  \n\n").isEmpty)
