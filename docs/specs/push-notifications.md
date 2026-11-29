@@ -86,7 +86,7 @@ The urgency is derived in one function in `apis/shared/push/` that the bell's ba
 
 **Retries can't double-notify.** The stream retries a failed batch (`retryAttempts: 2`, `bisectBatchOnFunctionError`), and every push sets `apns-collapse-id` to the notification id, so a repeat replaces the first on the device instead of adding a second.
 
-**Logging** holds the kind, the notification id, the device id, the APNs status and reason. Never the token, the email or the text.
+**Logging** holds the kind, the notification id, the device id, the APNs status and reason. Never the token, the email or the text. Every row the sender doesn't send logs one `Push skipped: … reason=…` line (`quiet_hours`, `channel`, `no_user`, `no_device`, `no_live_device`), and every invocation one `Push batch: records=… ignored=… sent=…` line, so a quiet invocation still says what it was given. The HTTP client's own loggers (`httpx`, `httpcore`, `h2`, `hpack`) are held at WARNING in the handler, because httpx logs each request URL at INFO and an APNs URL ends in the device token.
 
 ### 3.5 Quiet hours and channels
 
