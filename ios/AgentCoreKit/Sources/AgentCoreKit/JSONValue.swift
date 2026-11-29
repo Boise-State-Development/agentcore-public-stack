@@ -50,4 +50,35 @@ public enum JSONValue: Sendable, Equatable, Codable {
         if case .string(let value) = self { return value }
         return nil
     }
+
+    var boolValue: Bool? {
+        if case .bool(let value) = self { return value }
+        return nil
+    }
+
+    var arrayValue: [JSONValue]? {
+        if case .array(let value) = self { return value }
+        return nil
+    }
+
+    var objectValue: [String: JSONValue]? {
+        if case .object(let value) = self { return value }
+        return nil
+    }
+
+    /// The member at `key` of an object, else `nil`.
+    subscript(key: String) -> JSONValue? {
+        objectValue?[key]
+    }
+
+    /// The first non-empty string among `keys`. The stream spells some ids two
+    /// ways (`toolUseId` and `tool_use_id`) depending on the path that wrote them.
+    func string(_ keys: String...) -> String? {
+        for key in keys {
+            if let value = self[key]?.stringValue, !value.isEmpty {
+                return value
+            }
+        }
+        return nil
+    }
 }

@@ -8,7 +8,7 @@ This adds to the repo-root `CLAUDE.MD` and doesn't replace it. The root file's c
 - **Swift 6.2 toolchain** (`.swift-version`, `swift-tools-version: 6.2`), Swift 6 language mode, `SWIFT_STRICT_CONCURRENCY = complete`, **every warning is an error** in both the app and the package. Xcode 26 or newer; CI builds with Xcode 27.
 - **Thin app, fat package.** The app target holds views and app lifecycle only. Models, networking, SSE parsing, auth and anything testable without a UI go in the local `AgentCoreKit` package.
 - Bundle id `org.example.agentcore` is a placeholder. A real one comes from the untracked `Config/Local.xcconfig`.
-- Status: sign-in works end to end against a deployment (`docs/specs/native-app-auth.md`), and the signed-in app has two tabs: a read-only conversation list and transcript, and the inbox, which answers a waiting scheduled run from the phone. A session signed out from the web app's Signed-in apps and terminals card is noticed when the app returns to the foreground (`SessionModel.revalidate`). Push (`docs/specs/push-notifications.md` P.2, P.4): the Inbox offers Turn on notifications when the server sends push, the app registers its APNs token each launch, a tap opens the item, and a run waiting on one approval can be approved or declined from the notification after Face ID (`LockScreenAnswer`). Next is chat with streaming.
+- Status: sign-in works end to end against a deployment (`docs/specs/native-app-auth.md`), and the signed-in app has two tabs: conversations, which the user can read and write in (`ChatModel`, streaming `POST /chat/stream`, Stop), and the inbox, which answers a waiting scheduled run from the phone. A session signed out from the web app's Signed-in apps and terminals card is noticed when the app returns to the foreground (`SessionModel.revalidate`). Push (`docs/specs/push-notifications.md` P.2, P.4): the Inbox offers Turn on notifications when the server sends push, the app registers its APNs token each launch, a tap opens the item, and a run waiting on one approval can be approved or declined from the notification after Face ID (`LockScreenAnswer`). Next: answering a paused prompt inside a conversation, and attachments.
 
 ## Open source first
 
@@ -51,7 +51,8 @@ ios/
 │   ├── SignInView.swift        Providers and the ASWebAuthenticationSession sheet.
 │   ├── SignedInView.swift      The signed-in tabs, the conversations split view, and the account sheet (notifications on/off, Sign out).
 │   ├── ConversationListView.swift  Conversations, newest first, paged; pull to refresh.
-│   ├── TranscriptView.swift    One conversation, read-only: markdown, tool rows, attachment chips, paused prompts.
+│   ├── ChatView.swift          One conversation to write in: the transcript, the streaming answer, the composer with Send and Stop.
+│   ├── TranscriptView.swift    The transcript's pieces (markdown, tool rows, attachment chips, prompt cards), and the read-only view the Inbox opens.
 │   ├── InboxView.swift         The inbox: every row kind, the unread badge, Mark all read.
 │   ├── InboxReviewView.swift   Answer a waiting run: approvals, questions, forms; then how the run ended.
 │   ├── PushCenter.swift        The app delegate and what iOS says about push: permission, the token, taps.
@@ -101,6 +102,9 @@ ios/
 - **Two key spellings.** The `/auth/*` routes answer in snake_case; the `/sessions` routes answer in their Pydantic aliases (camelCase). `AgentCoreClient.decode` takes the key strategy per call.
 - **Push carries ids only.** A notification's custom keys are `notificationId`, `kind` and `sessionId`; the app reads everything else over the API (`PushRoute`). Ask for permission only from Turn on notifications, never at launch, and register the token (`PUT /auth/devices/current/push`) only while the server says push is `available`.
 - **Errors arrive as assistant messages** (`stream_error`) inside a 200 stream, not as HTTP error codes. Render them in the conversation.
+- **A turn sends what the web app's send sends** (`TurnSelectionService`): `enabled_tools` from `GET /tools/` (always sent: absent means every tool the role grants), `enabled_skills` from `GET /skills/`, and the conversation's `lastModel`, `assistantId` (as `rag_assistant_id`) and `selectedPromptId` from `GET /sessions/{id}/metadata`. The tool list and model are in the prompt-cache prefix, so a phone turn that differed would re-write the conversation's cached prefix. No `client_surface` yet: the phone gets the web prompt.
+- **Never resend a turn the stream lost.** The server keeps the message and may have run tools, so a dropped connection or a stream without `done` reads the transcript again; it never retries. Stop is `POST /sessions/{id}/interrupt` with `user_stopped`, sent before the stream is closed, and skipped once `done` has come.
+- **SSE lines keep their blank lines.** `URLSession.AsyncBytes.lines` drops them, and a blank line ends an event, so `URLSessionTransport.lines(for:)` splits the bytes itself.
 - **Auth** (`docs/specs/native-app-auth.md`):
   - The app presents its session as `Authorization: BFF <sealed>`, the same header transport the terminal client uses. Never `Bearer`, which upstream means a Cognito JWT. The app never holds Cognito tokens.
   - Sign-in is the app-bound handoff: `/auth/login?client=native` in an `ASWebAuthenticationSession` (shared with Safari for a provider's button, so SSO carries over; ephemeral for the hosted sign-in, which would otherwise reuse Cognito's session of whoever signed in last; `NativeSignIn.browserSession`), a one-time handoff code, an app-side PKCE verifier, then `POST /auth/native/exchange`. Don't use the terminal's device grant (`/auth/cli/*`): it isn't bound to the device that started it.

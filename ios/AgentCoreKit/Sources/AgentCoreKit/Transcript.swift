@@ -66,6 +66,8 @@ public enum TranscriptItem: Sendable, Equatable {
 }
 
 public enum ToolOutcome: Sendable, Equatable {
+    /// Still running, in a turn that is streaming now.
+    case running
     case succeeded
     case failed
     /// Paused on a prompt that is still waiting on the user.

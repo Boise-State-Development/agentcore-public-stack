@@ -195,6 +195,94 @@ public struct AgentCoreClient: Sendable {
         _ = try await send(request(path: "auth/devices/current/push", method: "DELETE", session: session))
     }
 
+    // MARK: - Chat
+
+    /// `GET /tools/`: the ids of the tools the user has on, in the server's order.
+    public func enabledTools(session: String) async throws(AgentCoreClientError) -> [String] {
+        // Trailing slash: the router mounts it that way, and the bare path redirects.
+        let (data, _) = try await send(request(components: ["tools"], session: session, trailingSlash: true))
+        return try decode(UserToolsPage.self, from: data, keys: .useDefaultKeys).enabledIds
+    }
+
+    /// `GET /skills/`: the ids of the skills the user has on. Empty when the
+    /// deployment has skills off (the route 404s).
+    public func enabledSkills(session: String) async throws(AgentCoreClientError) -> [String] {
+        do {
+            let (data, _) = try await send(request(components: ["skills"], session: session, trailingSlash: true))
+            return try decode(UserSkillsPage.self, from: data, keys: .useDefaultKeys).enabledIds
+        } catch .notSupported {
+            return []
+        }
+    }
+
+    /// `GET /sessions/{id}/metadata`: the model, Agent and mode the conversation runs with.
+    public func conversationSettings(
+        session: String,
+        conversationId: String
+    ) async throws(AgentCoreClientError) -> ConversationSettings {
+        let path = ["sessions", conversationId, "metadata"]
+        let (data, _) = try await send(request(components: path, session: session))
+        return try decode(ConversationSettings.self, from: data, keys: .useDefaultKeys)
+    }
+
+    /// `POST /chat/stream`: send one message and stream the answer.
+    ///
+    /// Throws before any event for a refusal: `.serverError(409)` while the
+    /// conversation is already answering, `.unauthorized` when signed out. A
+    /// failure after that arrives as a `.failure` event, because the server
+    /// has already answered 200. The event stream throws only when the
+    /// connection drops. Never resend a turn on a dropped connection: the
+    /// server has kept the message and may have run tools.
+    public func chatStream(
+        session: String,
+        turn: ChatTurnRequest
+    ) async throws(AgentCoreClientError) -> AsyncThrowingStream<ChatEvent, any Error> {
+        var request = request(path: "chat/stream", method: "POST", session: session)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        // A tool can keep a turn quiet for minutes; the server's own budget is 600 s.
+        request.timeoutInterval = 600
+        request.httpBody = try encode(turn, keys: .useDefaultKeys)
+
+        let response: HTTPURLResponse
+        let lines: AsyncThrowingStream<String, any Error>
+        do {
+            (response, lines) = try await transport.lines(for: request)
+        } catch {
+            throw .unreachable
+        }
+        try Self.check(response)
+
+        return AsyncThrowingStream { continuation in
+            let reader = Task {
+                var decoder = ServerSentEventDecoder()
+                do {
+                    for try await line in lines {
+                        if let event = decoder.feed(line) {
+                            continuation.yield(ChatEvent.parse(event))
+                        }
+                    }
+                    if let event = decoder.flush() {
+                        continuation.yield(ChatEvent.parse(event))
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in reader.cancel() }
+        }
+    }
+
+    /// `POST /sessions/{id}/interrupt` with `user_stopped`: the web app's Stop.
+    /// The server cancels the turn and records that the user stopped it.
+    public func stopTurn(session: String, conversationId: String) async throws(AgentCoreClientError) {
+        var request = request(components: ["sessions", conversationId, "interrupt"], method: "POST", session: session)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(#"{"reason":"user_stopped"}"#.utf8)
+        _ = try await send(request)
+    }
+
     /// 50 pages of 200 is far past any conversation compaction allows.
     static let maxTranscriptPages = 50
 
@@ -215,11 +303,13 @@ public struct AgentCoreClient: Sendable {
         components: [String],
         method: String = "GET",
         query: [URLQueryItem] = [],
-        session: String? = nil
+        session: String? = nil,
+        trailingSlash: Bool = false
     ) -> URLRequest {
         var url = server.baseURL
-        for component in components {
-            url.append(component: component, directoryHint: .notDirectory)
+        for (index, component) in components.enumerated() {
+            let last = index == components.count - 1
+            url.append(component: component, directoryHint: last && trailingSlash ? .isDirectory : .notDirectory)
         }
         if !query.isEmpty {
             url.append(queryItems: query)
