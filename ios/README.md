@@ -5,7 +5,7 @@ RBAC, same quotas and the same cost tracking as the web app, on a phone.
 
 ## What it does today
 
-Sign-in, reading your conversations, and your inbox:
+Sign-in, your conversations (to read and to write in), and your inbox:
 
 - **Choose a server.** The user enters the deployment's app-api address. It
   is checked (`https` anywhere, `http` only on loopback) and must answer
@@ -29,12 +29,25 @@ Sign-in, reading your conversations, and your inbox:
 - **Read a conversation** (`GET /sessions/{id}/messages`, every page): the
   text as markdown (GitHub's flavour: tables, task lists, strikethrough;
   math and diagrams stay text, the web app draws them), each tool call as
-  one line saying whether it finished, attachments as labelled chips, and
-  a paused prompt (an approval, a question, a form, a sign-in) as a card
-  that says it is waiting. Answering it from the app is next. Anything
-  newer than the app (a content type it doesn't know) shows as "Not shown
-  in this app" rather than failing.
-  Side by side on iPad, pushed on iPhone.
+  one line saying whether it finished, attachments as labelled chips, and a
+  paused prompt (an approval, a question, a form, a sign-in) as a card that
+  says it is waiting, with **Open in the web app** to answer it there.
+  Anything newer than the app (a content type it doesn't know) shows as
+  "Not shown in this app" rather than failing. Side by side on iPad, pushed
+  on iPhone.
+- **Chat** (`POST /chat/stream`): write in a conversation, or start a new one
+  from the compose button. The answer streams in as it is written: text, one
+  line per tool call that turns from Running to Done or Failed, a server error
+  shown as the answer, and a paused prompt as its card. It sends what the web
+  app sends: your tools and skills as you set them, and the conversation's own
+  model, Agent and conversation mode, so a conversation continued on the
+  phone runs, and is billed, the same as on the web. **Stop** cancels the turn
+  as the web app's Stop does (`POST /sessions/{id}/interrupt`). Once a turn
+  ends the transcript is read again, so what stays on screen is what the
+  server kept. A dropped connection, including the app being in the
+  background too long, never resends the message: the app says so and shows
+  the answer when the server has it. Not yet: attachments, choosing a model or
+  an Agent, and `@`-mentions.
 - **Inbox** (`GET /notifications`), with an unread badge on its tab: a
   scheduled run waiting on you, a watcher's finding, a handoff that finished,
   a project or quota update. Opening one marks it read.
@@ -68,10 +81,8 @@ app-api, off until a deployment lists the app's redirect address in
 `NATIVE_AUTH_REDIRECT_URIS`. A server that has not answers the exchange with a
 404, which the app reports as "doesn't support signing in from the app yet".
 
-Next up, in order:
-
-1. **Chat**: sending a turn, SSE streaming, the event types in the root
-   `CLAUDE.md`.
+Next up: answering a paused prompt in a conversation from the phone, and
+attachments.
 
 ### Trying sign-in
 

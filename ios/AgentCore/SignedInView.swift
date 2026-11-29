@@ -106,23 +106,37 @@ struct ConversationsView: View {
     @State private var selection: String?
     @State private var showingAccount = false
 
+    /// The detail's selection while a new conversation is open. Not a server id.
+    static let newConversation = "new-conversation"
+
     var body: some View {
         NavigationSplitView {
             ConversationListView(list: list, selection: $selection)
                 .navigationTitle("Conversations")
-                .toolbar { AccountButton(showingAccount: $showingAccount) }
+                .toolbar {
+                    AccountButton(showingAccount: $showingAccount)
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            selection = Self.newConversation
+                        } label: {
+                            Label("New conversation", systemImage: "square.and.pencil")
+                        }
+                    }
+                }
         } detail: {
-            if let selection {
-                TranscriptView(
-                    model: list.transcript(for: selection),
-                    title: list.conversations.first { $0.id == selection }?.title
+            if selection == Self.newConversation {
+                ChatView(model: list.newChat())
+                    .id(Self.newConversation)
+            } else if let selection {
+                ChatView(
+                    model: list.chat(for: selection, title: list.conversations.first { $0.id == selection }?.title)
                 )
                 .id(selection)
             } else {
                 ContentUnavailableView(
                     "Choose a conversation",
                     systemImage: "bubble.left.and.bubble.right",
-                    description: Text("Pick one from the list to read it.")
+                    description: Text("Pick one from the list, or start a new one.")
                 )
             }
         }

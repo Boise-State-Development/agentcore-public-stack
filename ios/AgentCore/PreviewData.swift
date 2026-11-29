@@ -26,6 +26,18 @@ enum PreviewData {
         return ConversationListModel(source: SignedInAPI(client: client, sealed: "preview") {})
     }
 
+    /// A conversation to write in, with the example transcript.
+    @MainActor
+    static func chat() -> ChatModel {
+        list().chat(for: "c-3", title: "Plan the field trip")
+    }
+
+    /// A conversation not started yet.
+    @MainActor
+    static func newChat() -> ChatModel {
+        list().newChat()
+    }
+
     @MainActor
     static func inbox() -> InboxModel {
         let client = AgentCoreClient(

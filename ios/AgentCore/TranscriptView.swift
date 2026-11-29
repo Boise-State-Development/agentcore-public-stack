@@ -75,6 +75,8 @@ struct TranscriptContent: View {
 
 struct MessageView: View {
     let message: TranscriptMessage
+    /// Where a waiting prompt can be answered, when the phone can't answer it.
+    var webURL: URL?
 
     var body: some View {
         VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 8) {
@@ -90,7 +92,7 @@ struct MessageView: View {
                 items
             }
             ForEach(message.prompts) { prompt in
-                PromptCard(prompt: prompt)
+                PromptCard(prompt: prompt, webURL: webURL)
             }
         }
         .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
@@ -149,6 +151,12 @@ struct ToolRow: View {
     @ViewBuilder
     private var outcomeLabel: some View {
         switch outcome {
+        case .running:
+            HStack(spacing: 4) {
+                ProgressView().controlSize(.mini)
+                Text("Running")
+            }
+            .foregroundStyle(.secondary)
         case .succeeded:
             Label("Done", systemImage: "checkmark.circle").foregroundStyle(.green)
         case .failed:
@@ -184,9 +192,11 @@ struct AttachmentChip: View {
     }
 }
 
-/// A paused prompt, read-only. Answering from the app comes later.
+/// A paused prompt, read-only. A waiting scheduled run is answered from the
+/// Inbox; anything else opens in the web app.
 struct PromptCard: View {
     let prompt: PendingPrompt
+    var webURL: URL?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -197,6 +207,12 @@ struct PromptCard: View {
             Text("Waiting for your answer. You can answer it on the web for now.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+            if let webURL {
+                Link(destination: webURL) {
+                    Label("Open in the web app", systemImage: "safari")
+                }
+                .font(.callout.weight(.semibold))
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
