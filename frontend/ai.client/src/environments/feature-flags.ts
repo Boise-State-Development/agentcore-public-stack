@@ -356,4 +356,14 @@ export interface FeatureFlags {
    * sets CDK_PUSH_NOTIFICATIONS_ENABLED=true; `false` locally and in prod.
    */
   pushNotifications: boolean;
+
+  /**
+   * Coding-tool gateway (docs/specs/api-key-coding-tool-gateway.md §5.10): the
+   * "Use with coding tools" tab on Settings → API Keys, with setup for Claude
+   * Code, the Anthropic and OpenAI SDKs, Cline and Continue. Copy only; it calls
+   * nothing. Backend: API_KEY_GATEWAY_ENABLED (app-api; every `/v1` route 404s
+   * while off), set from CDK_API_KEY_GATEWAY_ENABLED. In development, so `false`
+   * everywhere until a deployment turns the backend on.
+   */
+  apiKeyGateway: boolean;
 }

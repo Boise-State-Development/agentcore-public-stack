@@ -11,7 +11,7 @@ import {
   heroCheck, heroChevronDown, heroChevronUp, heroShieldCheck,
   heroExclamationTriangle, heroInformationCircle, heroCpuChip,
   heroCodeBracket, heroCommandLine, heroClock, heroXMark,
-  heroQuestionMarkCircle,
+  heroQuestionMarkCircle, heroWrenchScrewdriver,
 } from '@ng-icons/heroicons/outline';
 import { ToastService } from '../../../services/toast/toast.service';
 import { ConfigService } from '../../../services/config.service';
@@ -19,15 +19,18 @@ import { ModelService } from '../../../session/services/model/model.service';
 import { ApiKeyService, ApiKey, CreateApiKeyResponse } from './api-key.service';
 import { parseIso } from '../../../utils/date';
 import { SpinnerComponent } from '../../../components/spinner/spinner.component';
+import { FEATURES } from '../../../services/features';
+import { CodingToolsSetupComponent } from './coding-tools-setup.component';
 
 type ResponseType = 'non-streaming' | 'streaming';
 type ExampleFormat = 'simple' | 'conversation';
 type ExampleLanguage = 'curl' | 'python' | 'javascript';
 type TooltipField = 'responseType' | 'exampleFormat' | 'optionalParams' | null;
+type ExampleView = 'api' | 'coding-tools';
 
 @Component({
   selector: 'app-api-keys',
-  imports: [NgIcon, SpinnerComponent],
+  imports: [NgIcon, SpinnerComponent, CodingToolsSetupComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   providers: [
     provideIcons({
@@ -35,7 +38,7 @@ type TooltipField = 'responseType' | 'exampleFormat' | 'optionalParams' | null;
       heroCheck, heroChevronDown, heroChevronUp, heroShieldCheck,
       heroExclamationTriangle, heroInformationCircle, heroCpuChip,
       heroCodeBracket, heroCommandLine, heroClock, heroXMark,
-      heroQuestionMarkCircle,
+      heroQuestionMarkCircle, heroWrenchScrewdriver,
     }),
   ],
   host: { class: 'block' },
@@ -286,6 +289,27 @@ type TooltipField = 'responseType' | 'exampleFormat' | 'optionalParams' | null;
 
           <!-- RIGHT COLUMN -->
           <div class="flex flex-col gap-5">
+            @if (gatewayEnabled) {
+              <div role="tablist" aria-label="Examples" class="flex gap-1 rounded-sm border border-gray-200 bg-white p-1 dark:border-gray-700 dark:bg-gray-800">
+                @for (view of exampleViews; track view.id) {
+                  <button type="button" role="tab"
+                    [id]="'api-keys-view-' + view.id"
+                    [attr.aria-selected]="exampleView() === view.id"
+                    [tabindex]="exampleView() === view.id ? 0 : -1"
+                    (click)="exampleView.set(view.id)"
+                    (keydown.arrowRight)="toggleExampleView()" (keydown.arrowLeft)="toggleExampleView()"
+                    [class]="(exampleView() === view.id
+                      ? 'bg-secondary-accessible text-white shadow-xs'
+                      : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-white')
+                      + ' inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xs px-3 py-2 text-sm/6 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary-accessible dark:focus-visible:outline-secondary-accessible-dark'">
+                    <ng-icon [name]="view.icon" class="size-4" aria-hidden="true" /> {{ view.label }}
+                  </button>
+                }
+              </div>
+            }
+            @if (gatewayEnabled && exampleView() === 'coding-tools') {
+              <app-coding-tools-setup role="tabpanel" aria-labelledby="api-keys-view-coding-tools" [baseUrl]="apiBaseUrl()" />
+            } @else {
             <div class="rounded-sm border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-800">
               <p class="text-xs/5 font-semibold uppercase tracking-wider text-secondary-500 dark:text-secondary-400">Interactive examples with your available models</p>
               <div class="mt-2 flex items-center gap-3">
@@ -434,6 +458,7 @@ type TooltipField = 'responseType' | 'exampleFormat' | 'optionalParams' | null;
                 <pre class="overflow-x-auto bg-gray-950 p-4 text-sm/6"><code class="font-mono text-gray-300">{{ codeExample() }}</code></pre>
               </div>
             </div>
+            }
           </div>
         </div>
       </div>
@@ -445,6 +470,14 @@ export class ApiKeysPage {
   private apiKeyService = inject(ApiKeyService);
   private configService = inject(ConfigService);
   readonly modelService = inject(ModelService);
+  /** The "Use with coding tools" tab; backend: API_KEY_GATEWAY_ENABLED (`/v1` 404s while off). */
+  readonly gatewayEnabled = inject(FEATURES).apiKeyGateway;
+
+  readonly exampleViews = [
+    { id: 'api' as const, label: 'API examples', icon: 'heroCodeBracket' },
+    { id: 'coding-tools' as const, label: 'Use with coding tools', icon: 'heroWrenchScrewdriver' },
+  ];
+  readonly exampleView = signal<ExampleView>('api');
 
   readonly showCreateDialog = signal(false);
   readonly showConfirmReplace = signal(false);
@@ -542,6 +575,12 @@ export class ApiKeysPage {
     if (lang === 'python') return this.buildPythonExample(model, conversation, streaming, opts, baseUrl);
     return this.buildJsExample(model, conversation, streaming, opts, baseUrl);
   });
+
+  toggleExampleView(): void {
+    const next: ExampleView = this.exampleView() === 'api' ? 'coding-tools' : 'api';
+    this.exampleView.set(next);
+    document.getElementById('api-keys-view-' + next)?.focus();
+  }
 
   handleCreateClick(): void {
     const current = this.apiKey();

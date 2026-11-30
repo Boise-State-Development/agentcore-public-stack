@@ -48,5 +48,6 @@ export const environment = {
         mcpElicitation: false,
         proactiveRuns: false,
         pushNotifications: false,
+        apiKeyGateway: false,
     } satisfies FeatureFlags,
 };
