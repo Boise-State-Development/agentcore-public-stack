@@ -256,6 +256,11 @@ def reset_cancellation_state(agent: Any, session_manager: Any) -> None:
     if session_manager is not None and getattr(session_manager, "cancelled", False):
         logger.info("Clearing a stale cancel flag left by a previous turn")
         session_manager.cancelled = False
+    # Messages a late cancel refused with no stop arm left to take them back
+    # out describe a turn that is over; never let this turn act on them.
+    take_refused = getattr(session_manager, "take_unpersisted_while_cancelled", None)
+    if callable(take_refused):
+        take_refused()
 
 
 def _is_interrupt_resume_prompt(prompt: Any) -> bool:
@@ -2011,6 +2016,7 @@ class StreamCoordinator:
                 turn_pasted_chars=turn_pasted_chars,
                 meter_usage=meter_usage,
                 model_retries=model_retries_seen,
+                session_manager=session_manager,
             )
             # Terminal frames so any still-connected client ends cleanly; the
             # SPA already stopped rendering on Stop, so this is belt-and-braces.
@@ -2064,6 +2070,7 @@ class StreamCoordinator:
                 turn_pasted_chars=turn_pasted_chars,
                 meter_usage=meter_usage,
                 model_retries=model_retries_seen,
+                session_manager=session_manager,
             )
             raise
         except Exception as e:
@@ -2346,6 +2353,55 @@ class StreamCoordinator:
             )
             return False
 
+    @staticmethod
+    def _drop_unpersisted_tail(agent: Any, session_manager: Any, session_id: str) -> int:
+        """Take back out of ``agent.messages`` what Memory refused after the cancel.
+
+        A Stop sets ``session_manager.cancelled`` and the turn's
+        ``cancel_signal`` together. Strands checks the signal before each
+        model chunk, so a cut generation ends inside Strands: it appends its
+        own ``"Cancelled by user"`` assistant message (and a cancelled tool
+        batch its tool results) before any event reaches the stop check in
+        ``stream_response``. ``append_message`` refuses each one because the
+        turn is cancelled, so they sit in the live list and nowhere else.
+
+        Left there, the alternation decision below reads an assistant tail
+        that Memory does not have and persists nothing: the partial is lost,
+        Memory ends on the user turn, and the next turn stores user → user
+        under an ``<interruption_note>`` pointing at a partial that is not
+        there. The next model call on the cached agent would also be sent
+        Strands' stand-in, which no restore reproduces.
+
+        Pops, in place (the list is aliased across agents), only messages at
+        the tail that are the very objects refused, so nothing Memory holds is
+        touched. Returns how many it removed.
+        """
+        take_refused = getattr(session_manager, "take_unpersisted_while_cancelled", None)
+        if not callable(take_refused):
+            return 0
+        try:
+            refused = take_refused()
+            messages = getattr(agent, "messages", None)
+            if not refused or not isinstance(messages, list):
+                return 0
+            removed = 0
+            while messages and any(messages[-1] is message for message in refused):
+                messages.pop()
+                removed += 1
+            if removed:
+                logger.info(
+                    "Session %s: took %d message(s) Memory refused after the cancel "
+                    "out of the live conversation",
+                    session_id, removed,
+                )
+            return removed
+        except Exception:  # noqa: BLE001 - best-effort, like the rest of the teardown
+            logger.error(
+                "Could not reconcile the live conversation with Memory after a cancel for session %s",
+                session_id, exc_info=True,
+            )
+            return 0
+
     async def _persist_interruption(
         self,
         agent: Any,
@@ -2371,6 +2427,7 @@ class StreamCoordinator:
         model_retries: int = 0,
         original_message: Optional[str] = None,
         archive_appended_count: Optional[int] = None,
+        session_manager: Any = None,
     ) -> None:
         """Persist the in-flight partial assistant turn + an interrupted
         marker when a turn is torn down mid-stream, meter the model calls
@@ -2431,7 +2488,22 @@ class StreamCoordinator:
         the "interrupted before any content" placeholder), so a stopped turn
         is searchable and survives Memory expiry like any other
         (docs/specs/conversation-search.md §4).
+
+        ``session_manager`` is the turn's own (it defaults to the wrapper's):
+        whatever it refused to persist after the cancel is first taken back
+        out of the live list (``_drop_unpersisted_tail``), so every decision
+        below reads the tail Memory actually holds.
         """
+        turn_session_manager = (
+            session_manager
+            if session_manager is not None
+            else getattr(main_agent_wrapper, "session_manager", None)
+        )
+        # Synchronous, before anything can yield: the live list must mirror
+        # Memory before the alternation decision, the in-flight estimate
+        # (keyed to the request's message count) and the archive read it.
+        refused_removed = self._drop_unpersisted_tail(agent, turn_session_manager, session_id)
+
         async def _do() -> None:
             base_index = initial_message_count
             if history_count is not None:
@@ -2497,7 +2569,8 @@ class StreamCoordinator:
                 try:
                     from apis.shared.conversation_archive.live import schedule_turn_archive
 
-                    appended = archive_appended_count
+                    # The caller counted before the refused tail came out.
+                    appended = max(0, archive_appended_count - refused_removed)
                     if partial_persisted and text:
                         archive_messages.append({"role": "assistant", "content": [{"text": text}]})
                         appended += 1

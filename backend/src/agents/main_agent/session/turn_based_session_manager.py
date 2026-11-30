@@ -353,6 +353,14 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
 
         # Session control
         self.cancelled = False
+        # Messages Strands appended to ``agent.messages`` this turn that
+        # ``append_message`` refused because the turn was already cancelled:
+        # Strands' own "Cancelled by user" stand-in for a cut model call, or
+        # the tool results of a cancelled batch. They are in the live list and
+        # not in Memory, so the stop arm takes them back out before it decides
+        # what to persist (``take_unpersisted_while_cancelled``). Per turn:
+        # consumed at teardown and cleared with the flag at the next turn's head.
+        self._unpersisted_while_cancelled: List[Dict] = []
 
         # This turn's single-flight lease, which doubles as the mid-turn
         # steering inbox (docs/specs/mid-turn-steering.md). Per-turn state, so
@@ -406,10 +414,20 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
     # SDK Overrides — minimal surface area
     # =========================================================================
 
+    def take_unpersisted_while_cancelled(self) -> List[Dict]:
+        """Hand over, and forget, the messages refused since the cancel.
+
+        The very objects Strands appended to ``agent.messages``, so a caller
+        can find them there by identity. Each call starts a fresh list.
+        """
+        refused, self._unpersisted_while_cancelled = self._unpersisted_while_cancelled, []
+        return refused
+
     def append_message(self, message: Dict, agent: "Agent", **kwargs: Any) -> None:
         """Append message with empty-content filtering and cancellation check."""
         if self.cancelled:
             logger.warning("Session cancelled, ignoring message")
+            self._unpersisted_while_cancelled.append(message)
             return
 
         # Filter out empty content blocks before saving
