@@ -54,6 +54,7 @@ PUBLIC_ROUTE_PATTERNS: set[str] = {
     # Authorization: Bearer, never a session. 404 while API_KEY_GATEWAY_ENABLED
     # is off; its key checks are tested in tests/routes/v1/.
     "/v1/messages",
+    "/v1/messages/count_tokens",
     "/v1/models",
     "/system/status",
     "/system/first-boot",
