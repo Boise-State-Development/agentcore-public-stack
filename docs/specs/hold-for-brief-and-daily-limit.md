@@ -144,7 +144,7 @@ A Chief of Staff agent with a watcher and a morning brief ran on dev. Three find
 
 | Found | Effect | Proposed |
 |---|---|---|
-| A watch run is never told the current time. The brief's model wrote "I don't have a clock reading" and worked out the day from a memory file's timestamp | A brief can describe the wrong day, and got the timezone's name wrong | `<watch_state>` gains `now` (the run's start, in the schedule's timezone, with the zone's name). It is in the user message, so no prefix moves. Unflagged fix, its own PR |
+| A watch run is never told the current time. The brief's model wrote "I don't have a clock reading" and worked out the day from a memory file's timestamp | A brief can describe the wrong day, and got the timezone's name wrong | `<watch_state>` gains `now` (the run's start, in the schedule's timezone, with the zone's name). It is in the user message, so no prefix moves. Unflagged fix, its own PR. **Built (H.0):** `now` to the minute with its offset, `weekday` and `timezone`, plus one sentence saying what they are; an unknown zone reads as UTC and says so |
 | A brief keyed `brief-2026-11-30` that runs twice on one day is deduped the second time, and the run goes quiet | A test run the evening before silently cancels the real morning brief | Document it on the schedule page's "Start over". No code change: the dedupe is doing its job |
 | The lock screen says "*label* · Found something new" for every finding | A brief's push says nothing about the day | Out of scope here. It is `proactive-agent-gaps.md` §6 Q6, and the answer may be a per-deployment opt-in for a one-line summary |
 

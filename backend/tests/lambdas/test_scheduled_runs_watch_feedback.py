@@ -15,6 +15,7 @@ the flag, and a schedule's delete taking the item with it.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 
 import boto3
@@ -36,6 +37,7 @@ from apis.shared.scheduled_prompts.watch_feedback import (
     instructions_hash,
 )
 from apis.shared.scheduled_prompts.watch_probe import FINGERPRINT_VERSION, FullRunTriage
+from apis.shared.scheduled_prompts.watch_run import _CLOCK_SENTENCE
 from apis.shared.scheduled_prompts.watch_state import WatchState, get_watch_state, save_watch_state
 from lambdas.scheduled_runs_worker import worker
 from tests.lambdas.test_scheduled_runs_watch import EMAIL, USER_ID, _report, _result, _run, _stub
@@ -222,13 +224,22 @@ async def test_the_routes_authenticate_first(inbox, monkeypatch):
 # ── the run ─────────────────────────────────────────────────────────────
 
 
+def _without_clock(prompt: str) -> str:
+    """The run's message with its start time taken out: the three keys and their sentence."""
+    prompt = re.sub(r'"now": "[^"]+", "weekday": "[^"]+", "timezone": "[^"]+", ', "", prompt, count=1)
+    return prompt.replace(_CLOCK_SENTENCE, "", 1)
+
+
 async def test_a_watcher_with_neither_runs_the_message_it_always_did(inbox, monkeypatch):
     from tests.shared.test_watch_feedback import _before_slice_4
 
     schedule = await _watcher()
     calls = _stub(monkeypatch, _result(trace=[_report(outcome="nothing_new")]))
     await _run(schedule)
-    assert calls[0]["prompt"] == _before_slice_4(schedule.prompt_text, None)
+    prompt = calls[0]["prompt"]
+    # When the run started is the one thing every run's message has gained since; the rest is unchanged.
+    assert f'"timezone": "{schedule.timezone}"' in prompt and _CLOCK_SENTENCE in prompt
+    assert _without_clock(prompt) == _before_slice_4(schedule.prompt_text, None)
 
 
 async def test_the_run_carries_the_instructions_and_the_counts(client, monkeypatch):
