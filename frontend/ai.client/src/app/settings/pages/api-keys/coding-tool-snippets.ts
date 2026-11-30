@@ -48,7 +48,7 @@ export function buildCodingToolSnippets(apiBaseUrl: string): CodingToolSnippet[]
       id: 'claude-code',
       label: 'Claude Code',
       caption: 'Shell (add to your shell profile to keep it)',
-      code: `# A personal Anthropic key would be sent too, and the gateway refuses two keys
+      code: `# The gateway refuses a second key, so drop any personal Anthropic key
 unset ANTHROPIC_API_KEY
 export ANTHROPIC_BASE_URL="${base}"
 export ANTHROPIC_AUTH_TOKEN="${KEY_PLACEHOLDER}"
@@ -56,8 +56,9 @@ export ANTHROPIC_MODEL="${MAIN_MODEL}"
 # Background tasks: keep this on a model with no long-context surcharge
 export ANTHROPIC_DEFAULT_HAIKU_MODEL="${BACKGROUND_MODEL}"
 export CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1
-# If "/model opus" or "/model sonnet" says "not offered", pin it to an ID from Available Models:
-# export ANTHROPIC_DEFAULT_OPUS_MODEL="<an Opus model ID from Available Models>"
+# If /model opus or /model sonnet says "not offered", pin it
+# to a model ID from Available Models:
+# export ANTHROPIC_DEFAULT_OPUS_MODEL="<Opus model ID>"
 # export ANTHROPIC_DEFAULT_SONNET_MODEL="${MAIN_MODEL}"
 
 claude`,
