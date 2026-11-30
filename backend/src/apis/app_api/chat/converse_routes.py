@@ -14,16 +14,10 @@ and ``GET /ping`` — any other path (like ``/chat/api-converse``) is
 unreachable in cloud. app-api reaches Bedrock directly via its task role, so
 there is no inference-api hop and no dependency on ``INFERENCE_API_URL``.
 
-RBAC model access is enforced via ``AppRoleService.can_access_model()``
-before any Bedrock invocation occurs. Requests for models the caller's
-role does not permit are rejected with HTTP 403. Only Bedrock-provider
-models are supported — non-Bedrock catalog models (e.g. provider ``mantle``)
-are rejected by Bedrock with HTTP 400.
-
-Because an API key stores no roles of its own, the caller's roles are read
-back from the Users table per request (``_build_user_from_api_key``) so this
-surface resolves the *same* grants as the cookie-session path. Any new check
-added here must take that hydrated ``User`` — never a synthesized one.
+Every check that decides whether the call may run (key, rate limit, the
+key owner's real roles, quota, retirement, RBAC, routing, the in-flight cap)
+lives in ``api_key_guard.authorize_api_key_call()``, shared with every other
+API-key route. Add a new check there, not here.
 """
 
 import json
@@ -34,13 +28,9 @@ from typing import AsyncGenerator, Callable, Optional
 
 import boto3
 from botocore.exceptions import ClientError as BotoClientError
-from fastapi import APIRouter, Header, HTTPException, status
+from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import StreamingResponse
 
-from apis.shared.auth.models import User
-from apis.shared.users import UserRepository
-from apis.shared import quota as shared_quota
-from apis.shared.rbac.service import get_app_role_service
 from apis.shared.costs.calculator import CostCalculator
 from apis.shared.costs.pricing_config import create_pricing_snapshot
 from apis.shared.observability import fingerprint_canonical_json
@@ -56,20 +46,18 @@ from apis.shared.sessions.models import (
 from apis.shared.models.bedrock_responses import build_bedrock_responses_model
 from apis.shared.models.cache_points import bedrock_cache_points_supported
 from apis.shared.models.models import ManagedModel
-from apis.shared.models.retirement import resolve_effective_model, retired_model_message
 from apis.shared.models.mantle import (
     MantleApiMode,
     build_mantle_model,
     param_map_for,
 )
 
-from .bedrock_offload import (
-    RETRY_AFTER_SECONDS,
-    CapacityExceeded,
-    get_in_flight_cap,
-    iterate_stream_in_thread,
-    run_in_thread,
+from .api_key_guard import (
+    ApiKeyCall,
+    _no_slot,
+    authorize_api_key_call,
 )
+from .bedrock_offload import iterate_stream_in_thread, run_in_thread
 from .models import ConverseRequest, ConverseResponse
 
 logger = logging.getLogger(__name__)
@@ -78,79 +66,8 @@ router = APIRouter(prefix="/chat", tags=["api-converse"])
 
 
 # ---------------------------------------------------------------------------
-# API key validation dependency
-# ---------------------------------------------------------------------------
-
-async def _validate_api_key(api_key: str):
-    """Validate the raw API key and return the ValidatedApiKey, or raise 401."""
-    from apis.shared.auth.api_keys.service import get_api_key_service
-
-    service = get_api_key_service()
-    validated = await service.validate_key(api_key)
-    if validated is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired API key",
-        )
-    return validated
-
-
-# ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-_user_repository: Optional[UserRepository] = None
-
-
-def get_user_repository() -> Optional[UserRepository]:
-    """Module-level UserRepository, or None when no Users table is configured."""
-    global _user_repository
-    if _user_repository is None:
-        repo = UserRepository()
-        if repo.enabled:
-            _user_repository = repo
-    return _user_repository
-
-
-async def _build_user_from_api_key(validated_key) -> User:
-    """Resolve the key owner's real identity for quota and RBAC checks.
-
-    An API key stores only ``key_id``/``user_id``/``name`` — never roles — so
-    the caller's roles have to be read back from the Users table, the same
-    record the cookie-session path enriches from (``_enrich_user_from_store``
-    in ``apis.shared.auth.dependencies``). That record holds the IdP roles
-    parsed from the Entra ID token at BFF callback, which is exactly the
-    shape ``AppRoleService.resolve_user_permissions`` expects.
-
-    This previously passed a hardcoded ``roles=["user"]`` placeholder. No
-    AppRole maps the JWT role ``user``, so permission resolution matched
-    nothing and fell back to the ``default`` role — which grants no models —
-    and *every* api-converse request 403'd regardless of the owner's actual
-    grants.
-
-    Fails closed: a key whose owner has no profile row (deprovisioned, or
-    never synced) gets 401 rather than silently degrading to ``default``.
-    """
-    repo = get_user_repository()
-    profile = await repo.get_user(validated_key.user_id) if repo else None
-
-    if profile is None:
-        logger.warning(
-            "API key %s references user %s with no profile row; refusing request",
-            validated_key.key_id,
-            validated_key.user_id,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired API key",
-        )
-
-    return User(
-        email=profile.email or f"{validated_key.user_id}@api-key",
-        user_id=validated_key.user_id,
-        name=profile.name or validated_key.name,
-        roles=profile.roles or [],
-    )
 
 def _prefix_fingerprints(request: ConverseRequest) -> dict:
     """Prompt-cache prefix hashes for one api-converse request.
@@ -431,10 +348,6 @@ class _NoStreamReturned(Exception):
     """``converse_stream`` answered without a ``stream`` key."""
 
 
-def _no_slot() -> None:
-    """Release callable for a path that holds no in-flight slot."""
-
-
 async def _stream_converse(
     request: ConverseRequest,
     user_id: str,
@@ -513,10 +426,6 @@ async def _stream_converse(
 # The two surfaces differ only in construction: host, auth scope and model-id
 # shape. Everything downstream of `_build_request_openai_model` is shared.
 # ---------------------------------------------------------------------------
-
-# Providers that ride the OpenAI wire protocol rather than Bedrock Converse.
-OPENAI_SURFACE_PROVIDERS = ("mantle", "bedrock-responses")
-
 
 def _build_openai_params(request: ConverseRequest, api_mode: MantleApiMode) -> dict:
     """Translate the request's canonical inference params to OpenAI-native names.
@@ -667,25 +576,6 @@ async def _openai_surface_converse(
     )
 
 
-async def _resolve_model_routing(model_id: str) -> tuple[str, Optional[str], Optional[str]]:
-    """Resolve (provider, mantle_api_mode, mantle_region) for an external model id.
-
-    Looks the model up in the managed-models catalog by its external id. Falls
-    back to the Bedrock Converse path when the model isn't found or the lookup
-    fails (fail-safe: unknown ids behave exactly as before this change).
-    """
-    try:
-        from apis.shared.models.managed_models import list_managed_models
-
-        for model in await list_managed_models():
-            if model.model_id == model_id:
-                return (model.provider or "bedrock", model.mantle_api_mode, model.mantle_region)
-    except Exception:
-        logger.warning("Model routing lookup failed; defaulting to bedrock", exc_info=True)
-    return ("bedrock", None, None)
-
-
-
 def _sse(event_type: str, data: dict) -> str:
     """Format a single SSE event."""
     return f"event: {event_type}\ndata: {json.dumps(data)}\n\n"
@@ -714,141 +604,39 @@ async def api_converse(
     Supports streaming (SSE) and non-streaming responses, multi-turn
     conversations, and reasoning models that return extended thinking blocks.
     """
-    # 1. Validate API key
-    validated_key = await _validate_api_key(x_api_key)
-    logger.info("api-converse request received")
-
-    # 1.5 Per-key rate limit (fail-open)
-    from apis.shared.rate_limit import get_rate_limiter
-
-    try:
-        limiter = get_rate_limiter()
-        if not await limiter.check_rate_limit(validated_key.key_id):
-            logger.warning(
-                f"Rate limit exceeded for key {validated_key.key_id} "
-                f"(user={validated_key.user_id})"
-            )
-            raise HTTPException(
-                status_code=429,
-                detail="Rate limit exceeded. Max 60 requests per minute.",
-                headers={"Retry-After": "60"},
-            )
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error(f"Rate limit check error: {exc}", exc_info=True)
-
-    # 2. Basic validation
+    # Body checks first: a malformed request is refused before it spends a
+    # rate-limit token or a quota read.
     if not request.messages:
         raise HTTPException(status_code=400, detail="messages array must not be empty")
 
-    # 2.5 Build User and synthetic session_id for quota / cost accounting
-    user = await _build_user_from_api_key(validated_key)
-    session_id = f"api-converse-{validated_key.key_id}"
-
-    # 2.6 Quota check (fail-open: errors are logged but don't block the request)
-    if shared_quota.is_quota_enforcement_enabled():
-        try:
-            quota_checker = shared_quota.get_quota_checker()
-            quota_result = await quota_checker.check_quota(user=user, session_id=session_id)
-            if not quota_result.allowed:
-                if quota_result.quota_limit is None:
-                    # No quota tier configured for this API-key user — fail-open
-                    # per Requirement 3.6 (don't block on internal/config issues)
-                    logger.warning(
-                        f"No quota tier for user {validated_key.user_id}; "
-                        f"proceeding (fail-open)"
-                    )
-                else:
-                    logger.warning(
-                        f"Quota exceeded for user {validated_key.user_id}: {quota_result.message}"
-                    )
-                    raise HTTPException(status_code=429, detail=quota_result.message)
-        except HTTPException:
-            raise
-        except Exception as exc:
-            logger.error(
-                f"Error checking quota for user {validated_key.user_id}: {exc}",
-                exc_info=True,
-            )
-
-    # 2.65 Model retirement (docs/specs/model-retirement.md §7): a retired model
-    # runs as its successor — the response's ``model_id`` then names the model
-    # that actually answered — or, with no successor, is gone.
-    effective = await resolve_effective_model(request.model_id)
-    if effective is not None and effective.denied:
-        raise HTTPException(
-            status_code=status.HTTP_410_GONE,
-            detail=retired_model_message(effective.retired),
-        )
-    if effective is not None and effective.redirected:
-        request.model_id = effective.model_id
-
-    # 2.7 Model access check (RBAC)
-    app_role_service = get_app_role_service()
-    access_kwargs = (
-        {"record": effective.record, "catalog_read": effective.catalog_read}
-        if effective is not None
-        else {}
-    )
-    if not await app_role_service.can_access_model(user, request.model_id, **access_kwargs):
-        if effective is not None and effective.uncataloged:
-            # No catalog row means no pricing: the call would be stored at no
-            # cost and counted against no quota, so it is refused for everyone.
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Model is not offered on this platform: {request.model_id}",
-            )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Access denied to model: {request.model_id}",
-        )
-
-    # 2.8 Provider routing — Bedrock Converse vs an OpenAI-compatible Bedrock
-    # surface (Mantle, or the Responses API on bedrock-runtime).
-    provider, mantle_api_mode, mantle_region = await _resolve_model_routing(request.model_id)
-    normalized_provider = (provider or "").lower()
-    is_openai_surface = normalized_provider in OPENAI_SURFACE_PROVIDERS
+    # Every check that decides whether the call may run; a refusal raises
+    # ApiKeyCallRefused, which renders as today's {"detail": ...} body.
+    call = await authorize_api_key_call(x_api_key, request.model_id, transport="converse")
+    logger.info("api-converse request received")
+    release_slot = call.release_slot
+    # From here the route owns the slot: anything that fails before the
+    # Bedrock call takes it over must give it back (release is idempotent).
     try:
-        api_mode = (
-            MantleApiMode(mantle_api_mode) if mantle_api_mode else MantleApiMode.CHAT_COMPLETIONS
-        )
-    except ValueError:
-        api_mode = MantleApiMode.CHAT_COMPLETIONS
-    if normalized_provider == "bedrock-responses":
-        # Not admin-selectable: that transport exists because GPT-5.6 caches
-        # only over the Responses API. Mirrors the same normalization applied
-        # when the model record is written (apis/shared/models/managed_models.py),
-        # so a legacy row that predates it can't silently downgrade the model
-        # to an uncached Chat Completions call.
-        api_mode = MantleApiMode.RESPONSES
+        return await _converse_authorized(request, call)
+    except BaseException:
+        release_slot()
+        raise
+
+
+async def _converse_authorized(request: ConverseRequest, call: ApiKeyCall):
+    """Run an api-converse request the guard has let through."""
+    validated_key = call.key
+    release_slot = call.release_slot
+    # A retired model runs as its successor; the response's ``model_id`` then
+    # names the model that actually answered.
+    request.model_id = call.model_id
+    normalized_provider = call.provider
+    is_openai_surface = call.is_openai_surface
+    api_mode = call.api_mode
+    mantle_region = call.region
     # Read only by the Bedrock Converse paths; the OpenAI surfaces cache
     # server-side or not at all, and take no cachePoint.
-    cache_prompt = _caches_prompt(
-        request.model_id, effective.record if effective is not None else None
-    )
-
-    # 2.9 In-flight cap for the Bedrock Converse paths. Those run boto3 on a
-    # bounded worker pool (``bedrock_offload``), and a call the pool cannot
-    # take is refused here, as an HTTP 429 the caller's script can act on,
-    # rather than queued against the ALB's 60s idle timeout. The OpenAI
-    # surfaces ride Strands' async client and hold no worker thread, so they
-    # are not counted. Taken before the generator is built so the streaming
-    # path can refuse with a status code instead of an SSE error frame.
-    release_slot: Callable[[], None] = _no_slot
-    if not is_openai_surface:
-        try:
-            release_slot = get_in_flight_cap().acquire()
-        except CapacityExceeded:
-            logger.warning(
-                "api-converse in-flight cap reached; refusing request "
-                f"(user={validated_key.user_id}, key={validated_key.key_id})"
-            )
-            raise HTTPException(
-                status_code=429,
-                detail="Too many model calls in flight on this server. Please retry shortly.",
-                headers={"Retry-After": RETRY_AFTER_SECONDS},
-            )
+    cache_prompt = _caches_prompt(request.model_id, call.record)
 
     # 3. Streaming path
     if request.stream:

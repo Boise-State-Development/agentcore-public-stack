@@ -154,20 +154,20 @@ def route_stubs():
     role_service = MagicMock()
     role_service.can_access_model = AsyncMock(return_value=True)
     with patch(
-        "apis.app_api.chat.converse_routes._validate_api_key",
+        "apis.app_api.chat.api_key_guard._validate_api_key",
         new_callable=AsyncMock,
         return_value=ValidatedApiKey(key_id="k", user_id="u", name="Key"),
     ), patch(
-        "apis.app_api.chat.converse_routes.shared_quota.is_quota_enforcement_enabled",
+        "apis.app_api.chat.api_key_guard.shared_quota.is_quota_enforcement_enabled",
         return_value=False,
     ), patch(
-        "apis.app_api.chat.converse_routes.get_app_role_service", return_value=role_service,
+        "apis.app_api.chat.api_key_guard.get_app_role_service", return_value=role_service,
     ), patch(
-        "apis.app_api.chat.converse_routes.resolve_effective_model",
+        "apis.app_api.chat.api_key_guard.resolve_effective_model",
         new_callable=AsyncMock,
         return_value=None,
     ), patch(
-        "apis.app_api.chat.converse_routes._resolve_model_routing",
+        "apis.app_api.chat.api_key_guard._resolve_model_routing",
         new_callable=AsyncMock,
         return_value=("bedrock", None, None),
     ), patch(
@@ -211,7 +211,7 @@ class TestRoute:
             record=SimpleNamespace(supports_caching=False),
         )
         with patch(
-            "apis.app_api.chat.converse_routes.resolve_effective_model",
+            "apis.app_api.chat.api_key_guard.resolve_effective_model",
             new_callable=AsyncMock,
             return_value=effective,
         ):

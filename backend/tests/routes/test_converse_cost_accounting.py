@@ -90,7 +90,7 @@ def client(app):
 def mock_validate_api_key():
     """Patch _validate_api_key to return a canned ValidatedApiKey."""
     with patch(
-        "apis.app_api.chat.converse_routes._validate_api_key",
+        "apis.app_api.chat.api_key_guard._validate_api_key",
         new_callable=AsyncMock,
         return_value=MOCK_VALIDATED_KEY,
     ) as m:
@@ -164,7 +164,7 @@ def mock_quota_disabled():
     Patches at the converse_routes module level where shared_quota is used.
     """
     with patch(
-        "apis.app_api.chat.converse_routes.shared_quota.is_quota_enforcement_enabled",
+        "apis.app_api.chat.api_key_guard.shared_quota.is_quota_enforcement_enabled",
         return_value=False,
     ) as m:
         yield m
@@ -176,7 +176,7 @@ def mock_app_role_service():
     svc = MagicMock()
     svc.can_access_model = AsyncMock(return_value=True)
     with patch(
-        "apis.app_api.chat.converse_routes.get_app_role_service",
+        "apis.app_api.chat.api_key_guard.get_app_role_service",
         return_value=svc,
     ):
         yield svc
@@ -713,7 +713,7 @@ class TestAuthPreservation:
     def test_invalid_api_key_returns_401(self, client):
         """Invalid API key must return 401 with correct error detail."""
         with patch(
-            "apis.app_api.chat.converse_routes._validate_api_key",
+            "apis.app_api.chat.api_key_guard._validate_api_key",
             new_callable=AsyncMock,
             side_effect=HTTPException(
                 status_code=401, detail="Invalid or expired API key"
