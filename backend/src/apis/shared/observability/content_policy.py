@@ -194,7 +194,8 @@ CALL_ROW_PROJECTION: Tuple[str, ...] = (
     # cost by design (side_call_metering): a boolean.
     "unpricedDefault",
     # Which API-key route served the call ("api-converse" for scripts,
-    # "v1-messages" for coding tools): a closed vocabulary, no content.
+    # "v1-messages" or "v1-chat-completions" for coding tools): a closed
+    # vocabulary, no content.
     "apiSurface",
     "prefixFingerprints",
     "contextWindow",

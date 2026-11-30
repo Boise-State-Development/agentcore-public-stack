@@ -5,6 +5,10 @@ OpenAI clients alike; each entry carries both formats' fields, and both read
 ``data[].id``. Claude Code's discovery calls ``GET /v1/models?limit=1000``
 with a 3 s timeout and follows no redirect, so the path is declared without a
 trailing slash and the whole catalog is returned on one page.
+
+Only models a ``/v1`` route serves are listed: Bedrock Claude, today. Both
+``/v1/messages`` and ``/v1/chat/completions`` refuse anything else as
+``model_not_served``, and OpenAI clients (Continue, Cline) show the whole list.
 """
 
 import logging
@@ -20,6 +24,7 @@ from apis.shared.models.models import ManagedModel, ModelStatus
 
 from .common import api_key_from_headers, v1_rate_limit
 from .errors import anthropic_error, render_refusal_anthropic
+from .messages import anthropic_aliases
 
 logger = logging.getLogger(__name__)
 
@@ -39,9 +44,14 @@ def _model_entry(model: ManagedModel) -> Dict[str, Any]:
     }
 
 
+def _served(model: ManagedModel) -> bool:
+    """A model a ``/v1`` route serves: Claude on the Bedrock provider."""
+    return (model.provider or "bedrock").lower() == "bedrock" and bool(anthropic_aliases(model.model_id))
+
+
 def _listable(model: ManagedModel) -> bool:
-    """A chat model a call could run: enabled, not retired, not speech-only."""
-    return model.enabled and model.status != ModelStatus.RETIRED and not is_speech_model(model)
+    """A chat model a call could run: enabled, not retired, not speech-only, served here."""
+    return model.enabled and model.status != ModelStatus.RETIRED and not is_speech_model(model) and _served(model)
 
 
 @router.get("/models", summary="Models this API key's owner may use")
