@@ -281,10 +281,10 @@ class TestApiConverse:
             "usage": {"inputTokens": 10, "outputTokens": 5},
             "stopReason": "end_turn",
         }
-        with patch("apis.app_api.chat.converse_routes._validate_api_key", new_callable=AsyncMock, return_value=key), \
-             patch("apis.app_api.chat.converse_routes._build_user_from_api_key", new_callable=AsyncMock, return_value=_user()), \
-             patch("apis.app_api.chat.converse_routes.get_app_role_service", return_value=svc), \
-             patch("apis.app_api.chat.converse_routes.resolve_effective_model", _resolve), \
+        with patch("apis.app_api.chat.api_key_guard._validate_api_key", new_callable=AsyncMock, return_value=key), \
+             patch("apis.app_api.chat.api_key_guard._build_user_from_api_key", new_callable=AsyncMock, return_value=_user()), \
+             patch("apis.app_api.chat.api_key_guard.get_app_role_service", return_value=svc), \
+             patch("apis.app_api.chat.api_key_guard.resolve_effective_model", _resolve), \
              patch("apis.app_api.chat.converse_routes._get_bedrock_client", return_value=bedrock), \
              patch("apis.app_api.chat.converse_routes._record_cost", new_callable=AsyncMock), \
              patch("apis.shared.rate_limit.get_rate_limiter", return_value=limiter), \
