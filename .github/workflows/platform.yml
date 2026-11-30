@@ -310,6 +310,11 @@ jobs:
       # in an environment to turn it on there. app-api only. The SPA's matching
       # switch will be `features.quotaRequests` in src/environments/*.ts.
       CDK_QUOTA_REQUESTS_ENABLED: ${{ vars.CDK_QUOTA_REQUESTS_ENABLED }}
+      # Coding-tool gateway: /v1/messages and /v1/models for API-key holders
+      # (docs/specs/api-key-coding-tool-gateway.md). Opt-in while in
+      # development: set `CDK_API_KEY_GATEWAY_ENABLED` to "true" in an
+      # environment to turn it on there. app-api only.
+      CDK_API_KEY_GATEWAY_ENABLED: ${{ vars.CDK_API_KEY_GATEWAY_ENABLED }}
       # Push notifications (docs/specs/push-notifications.md). Opt-in while in
       # development: set `CDK_PUSH_NOTIFICATIONS_ENABLED` to "true" in an
       # environment to turn it on there. It adds the projects table's stream,

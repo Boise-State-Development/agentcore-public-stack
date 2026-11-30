@@ -193,6 +193,9 @@ CALL_ROW_PROJECTION: Tuple[str, ...] = (
     # A task-model side call on its slot's uncataloged default, which carries no
     # cost by design (side_call_metering): a boolean.
     "unpricedDefault",
+    # Which API-key route served the call ("api-converse" for scripts,
+    # "v1-messages" for coding tools): a closed vocabulary, no content.
+    "apiSurface",
     "prefixFingerprints",
     "contextWindow",
     # The call billed on its model's long-context row: a boolean, and the

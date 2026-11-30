@@ -336,9 +336,12 @@ were retired in the BFF migration" — true, but the useful consequence is that
 adding a *session* resolution path costs one middleware branch and changes no
 route.
 
-The only API-key endpoint in all of app-api is `POST /chat/api-converse`, which
-is a bare Bedrock Converse wrapper — **no tools, no memory, no session
-persistence**. Everything richer is session-authenticated.
+The API-key endpoints in app-api are `POST /chat/api-converse`, a bare Bedrock
+Converse wrapper, and the coding-tool gateway (`POST /v1/messages`, `GET
+/v1/models`, behind `API_KEY_GATEWAY_ENABLED`), an Anthropic Messages
+pass-through to Bedrock for tools like Claude Code. Both are stateless: **no
+server-side memory, no session persistence**, and the gateway's tools run in
+the client, not here. Everything richer is session-authenticated.
 
 `/invocations` accepts `Authorization: Bearer` via `get_current_user_trusted`,
 which decodes with `verify_signature: False` because AgentCore's JWT authorizer

@@ -127,6 +127,10 @@ dev = [
     # rich>=15, which moves rich for every extra since the lock is shared;
     # strands-agents-tools allows rich>=14,<16.
     "strands-agents-evals==1.7.0",
+    # The contract test for the coding-tool gateway: the official Anthropic SDK
+    # parses /v1/messages responses (tests/routes/v1/). Tests only; the route
+    # forwards bytes and needs no SDK.
+    "anthropic==2.15.0",
 ]
 
 # All dependencies (convenience)

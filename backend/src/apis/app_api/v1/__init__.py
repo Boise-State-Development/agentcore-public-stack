@@ -1,0 +1,25 @@
+"""The coding-tool gateway: OpenAI- and Anthropic-compatible routes for API keys.
+
+docs/specs/api-key-coding-tool-gateway.md. Mounted at the app-api root under
+``/v1`` (CloudFront strips ``/api``, so clients use ``https://<host>/api`` or
+``https://<host>/api/v1`` as their base URL). Every route 404s while
+``API_KEY_GATEWAY_ENABLED`` is off (``common.gateway_available``).
+
+One module per route family (``messages``, ``models``), registered here once,
+so a new family is a new file and one ``include_router`` line. Shared parts:
+``common`` (credential, rate limit, availability), ``errors`` (every refusal
+kind in both wire formats), ``upstream_anthropic`` (the Bedrock call, relay
+and usage) and ``stream_cap`` (open calls per key). Cost rows are written by
+``apis.app_api.chat.api_key_costs``, shared with api-converse.
+"""
+
+from fastapi import APIRouter, Depends
+
+from . import messages, models
+from .common import gateway_available
+
+router = APIRouter(prefix="/v1", dependencies=[Depends(gateway_available)])
+router.include_router(messages.router)
+router.include_router(models.router)
+
+__all__ = ["router"]

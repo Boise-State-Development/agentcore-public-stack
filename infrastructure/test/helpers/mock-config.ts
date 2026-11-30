@@ -200,6 +200,9 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     quotaRequests: {
       enabled: false,
     },
+    apiKeyGateway: {
+      enabled: false,
+    },
     awsLimits: {
       enabled: false,
     },

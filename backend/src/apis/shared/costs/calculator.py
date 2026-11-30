@@ -86,6 +86,7 @@ class CostCalculator:
         pricing: Dict[str, float],
         *,
         long_ttl_static_prefix_tokens: Optional[int] = None,
+        long_ttl_write_tokens: Optional[int] = None,
     ) -> Tuple[float, CostBreakdown]:
         """
         Calculate cost for a single message
@@ -102,6 +103,12 @@ class CostCalculator:
                 history at 5m; otherwise the unread remainder of the static
                 segment was written at 1h. ``None`` (the default) prices every
                 cache write at the catalog's 5m rate — today's behavior.
+            long_ttl_write_tokens: The exact share of ``cacheWriteInputTokens``
+                written with the 1h TTL, when the provider reports it (Anthropic
+                usage's ``cache_creation.ephemeral_1h_input_tokens``). Billed at
+                the 1h premium, the rest of the write at the 5m rate. Takes
+                precedence over ``long_ttl_static_prefix_tokens``, which only
+                infers the split. Clamped to the write total.
 
         Returns:
             Tuple of (total_cost, cost_breakdown)
@@ -164,7 +171,9 @@ class CostCalculator:
         cache_read_cost = (cache_read_tokens / 1_000_000) * cache_read_price
 
         long_ttl_written = 0
-        if long_ttl_static_prefix_tokens and long_ttl_static_prefix_tokens > 0 and cache_write_tokens > 0:
+        if long_ttl_write_tokens is not None:
+            long_ttl_written = max(0, min(cache_write_tokens, int(long_ttl_write_tokens)))
+        elif long_ttl_static_prefix_tokens and long_ttl_static_prefix_tokens > 0 and cache_write_tokens > 0:
             long_ttl_written = max(0, min(cache_write_tokens, int(long_ttl_static_prefix_tokens) - cache_read_tokens))
         long_ttl_write_price = input_price * CostCalculator.LONG_TTL_CACHE_WRITE_MULTIPLIER
         cache_write_cost = (

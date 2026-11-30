@@ -107,3 +107,28 @@ def test_query_users_by_status_stays_synchronous_for_its_sync_callers():
     repo.table = _RecordingTable(query={"Items": []})
     assert repo.query_users_by_status("active") == ([], None)
     assert repo.table.threads["query"] == threading.get_ident()
+
+
+@pytest.mark.asyncio
+async def test_rate_limiter_buckets_get_their_own_counter():
+    """``bucket`` keys a separate counter, so /v1 traffic never spends api-converse's."""
+    seen: list = []
+
+    class _Table:
+        def update_item(self, **kwargs):
+            seen.append(kwargs["Key"]["PK"])
+            return {"Attributes": {"requestCount": 3}}
+
+    limiter = RateLimiter(table_name="t")
+    limiter.table = _Table()
+    assert await limiter.check_rate_limit("k") is True
+    assert await limiter.check_rate_limit("k", bucket="v1", max_requests=2) is False
+    assert seen == ["RATE#k", "RATE#v1#k"]
+
+
+def test_seconds_left_in_window_is_never_above_the_window():
+    from apis.shared.rate_limit import seconds_left_in_window
+
+    assert seconds_left_in_window(60, now=120) == 60
+    assert seconds_left_in_window(60, now=179) == 1
+    assert seconds_left_in_window(60, now=150.9) == 30

@@ -50,6 +50,11 @@ PUBLIC_ROUTE_PATTERNS: set[str] = {
     "/auth/cli/token",  # the 256-bit device_code in the body *is* the credential, and it is single-use.
     "/auth/native/exchange",  # the 256-bit single-use handoff plus the app's PKCE verifier are the credential. Rate-limited per IP; 404 until NATIVE_AUTH_REDIRECT_URIS is set.
     "/chat/api-converse",
+    # The coding-tool gateway: platform API key in x-api-key or
+    # Authorization: Bearer, never a session. 404 while API_KEY_GATEWAY_ENABLED
+    # is off; its key checks are tested in tests/routes/v1/.
+    "/v1/messages",
+    "/v1/models",
     "/system/status",
     "/system/first-boot",
     "/openapi.json",

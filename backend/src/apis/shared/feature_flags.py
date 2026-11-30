@@ -1965,3 +1965,22 @@ def notification_preferences_enabled() -> bool:
     sender reads them whenever it runs, since it exists only while push is on.
     """
     return proactive_runs_enabled() or push_notifications_enabled()
+
+
+def api_key_gateway_enabled() -> bool:
+    """Whether the coding-tool gateway (``/v1/messages``, ``/v1/models``) is served.
+
+    ``docs/specs/api-key-coding-tool-gateway.md`` §5.9. Gates app-api's ``/v1``
+    routes, which 404 while off; they authenticate with the caller's platform
+    API key. **Opt-in while the feature is in development** (CLAUDE.md "Feature
+    flags"): only ``"true"`` (case-insensitive) enables it, so an unset GitHub
+    variable (``""``) is off. CDK sets it on app-api from
+    ``config.apiKeyGateway.enabled``. No Runtime copy: the gateway never reaches
+    the Runtime. A **feature switch** once finished: letting key holders point
+    coding tools at the platform is a budget choice a deployment may not want.
+
+    The routes also 404 while quota enforcement is off
+    (``ENABLE_QUOTA_ENFORCEMENT=false``), since quota is the gateway's only
+    spend control (``apis.app_api.v1.common.gateway_available``).
+    """
+    return os.environ.get("API_KEY_GATEWAY_ENABLED", "").strip().lower() == "true"
