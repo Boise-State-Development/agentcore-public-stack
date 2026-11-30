@@ -236,7 +236,12 @@ def _mark_session_cancelled(agent, cancel_signal: Optional[threading.Event] = No
       at a point where our own code regains control. Set FIRST, so the
       coordinator's in-loop check always sees it before any event that
       Strands' own cancellation produces, and the coordinator's stop arm
-      stays the single place a stopped turn is persisted.
+      stays the single place a stopped turn is persisted. Strands does act
+      before that event: a cut model call appends its own "Cancelled by
+      user" message, which ``append_message`` refuses while the flag is set,
+      and the stop arm takes it back out of the live list
+      (``StreamCoordinator._drop_unpersisted_tail``) before it persists the
+      partial.
     - ``cancel_signal`` is this turn's caller-owned event, passed to
       Strands' ``stream_async(cancel_signal=...)``. Strands mirrors it onto
       its internal signal, which it forwards into an **in-flight MCP tool
