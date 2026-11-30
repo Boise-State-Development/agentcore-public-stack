@@ -15,11 +15,12 @@ and usage) and ``stream_cap`` (open calls per key). Cost rows are written by
 
 from fastapi import APIRouter, Depends
 
-from . import messages, models
+from . import count_tokens, messages, models
 from .common import gateway_available
 
 router = APIRouter(prefix="/v1", dependencies=[Depends(gateway_available)])
 router.include_router(messages.router)
+router.include_router(count_tokens.router)
 router.include_router(models.router)
 
 __all__ = ["router"]
