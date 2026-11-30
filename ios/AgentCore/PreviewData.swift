@@ -128,6 +128,35 @@ enum PreviewData {
         ),
     ])
 
+    static let markdownSample = """
+        ## Room options
+
+        Three rooms are free on **Tuesday**; the ~~library~~ is booked.
+
+        | Room | Seats | Projector | Notes |
+        |:-----|------:|:---------:|:------|
+        | A-101 | 12 | Yes | Next to the elevator, quiet in the afternoon |
+        | B-204 | 30 | Yes | Needs a key from the front desk |
+        | C-002 | 8 | No | |
+
+        - [x] Check availability
+        - [ ] Book the room
+          1. Pick a time
+          2. Send the invite
+
+        > Rooms book up fast, so reserve today.
+
+        ```python
+        print("booked")
+        ```
+
+        More at https://example.edu/rooms.
+
+        | Room | Mon | Tue | Wed | Thu | Fri | Building |
+        |------|-----|-----|-----|-----|-----|----------|
+        | A-101 | Free | Booked | Free | Free | Booked | Administration |
+        """
+
     private static var server: ServerConfiguration {
         do {
             return try ServerConfiguration(validating: "https://ai.example.edu/api")

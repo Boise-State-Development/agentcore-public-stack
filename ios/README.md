@@ -27,12 +27,14 @@ Sign-in, your conversations (to read and to write in), and your inbox:
   the unread dot a scheduled run leaves and a "Waiting for your answer" line
   on a conversation paused on a prompt. Pull to refresh.
 - **Read a conversation** (`GET /sessions/{id}/messages`, every page): the
-  text as markdown, each tool call as one line saying whether it finished,
-  attachments as labelled chips, and a paused prompt (an approval, a
-  question, a form, a sign-in) as a card that says it is waiting, with
-  **Open in the web app** to answer it there. Anything newer than the app (a
-  content type it doesn't know) shows as "Not shown in this app" rather than
-  failing. Side by side on iPad, pushed on iPhone.
+  text as markdown (GitHub's flavour: tables, task lists, strikethrough;
+  math and diagrams stay text, the web app draws them), each tool call as
+  one line saying whether it finished, attachments as labelled chips, and a
+  paused prompt (an approval, a question, a form, a sign-in) as a card that
+  says it is waiting, with **Open in the web app** to answer it there.
+  Anything newer than the app (a content type it doesn't know) shows as
+  "Not shown in this app" rather than failing. Side by side on iPad, pushed
+  on iPhone.
 - **Chat** (`POST /chat/stream`): write in a conversation, or start a new one
   from the compose button. The answer streams in as it is written: text, one
   line per tool call that turns from Running to Done or Failed, a server error
