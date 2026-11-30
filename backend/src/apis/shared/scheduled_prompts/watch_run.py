@@ -47,6 +47,12 @@ _INSTRUCTION = (
     "cursors, everything is new). Report only findings whose keys are not in seen. Call the report "
     "tool exactly once, at the end: outcome nothing_new when nothing is new, otherwise notify with "
     "one item per new finding. Put the cursors and tracking the next run should start from in state."
+    # What the three urgencies do (hold-for-brief-and-daily-limit.md §3.2). The report spec lists
+    # them with no description, so without this a watcher picks one by guessing. It is said here,
+    # in the user message, so the spec and every watcher's toolConfig stay as they are.
+    " Give each item an urgency: now interrupts the user at once, so use it only when waiting an "
+    "hour would cost them something; today notifies them outside their quiet hours; fyi sends no "
+    "notification and waits in their inbox."
 )
 #: Added when the block says when the run started.
 _CLOCK_SENTENCE = (
