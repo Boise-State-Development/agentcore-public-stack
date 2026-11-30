@@ -8,7 +8,12 @@ import {
   heroKey,
   heroWrenchScrewdriver,
 } from '@ng-icons/heroicons/outline';
-import { buildCodingToolSnippets, CodingToolId, gatewayBaseUrl } from './coding-tool-snippets';
+import {
+  anthropicBaseUrl,
+  buildCodingToolSnippets,
+  CodingToolId,
+  gatewayBaseUrl,
+} from './coding-tool-snippets';
 
 const FOCUS_RING =
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary-accessible dark:focus-visible:outline-secondary-accessible-dark';
@@ -57,38 +62,49 @@ const FOCUS_RING =
           quota, like the web app.
         </p>
 
-        <p
-          id="gateway-url-label"
-          class="mt-4 text-xs/5 font-medium text-gray-500 dark:text-gray-400"
-        >
-          Your base URL
-        </p>
-        <div class="mt-1 flex items-center gap-2">
-          <code
-            data-testid="gateway-base-url"
-            aria-labelledby="gateway-url-label"
-            class="block min-w-0 flex-1 break-all rounded-xs bg-gray-100 px-3 py-2 font-mono text-sm/6 text-gray-900 dark:bg-gray-900 dark:text-gray-100"
-            >{{ v1Url() }}</code
-          >
-          <button
-            type="button"
-            (click)="copy(v1Url(), 'base-url')"
-            class="inline-flex size-11 shrink-0 items-center justify-center rounded-sm text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-white {{
-              focusRing
-            }}"
-            aria-label="Copy base URL"
-          >
-            <ng-icon
-              [name]="copied() === 'base-url' ? 'heroCheck' : 'heroClipboardDocument'"
-              class="size-5"
-              aria-hidden="true"
-            />
-          </button>
-        </div>
+        <dl class="mt-4 flex flex-col gap-3">
+          @for (url of baseUrls(); track url.id) {
+            <div>
+              <dt
+                [id]="'gateway-url-label-' + url.id"
+                class="text-xs/5 font-medium text-gray-500 dark:text-gray-400"
+              >
+                {{ url.label }}
+              </dt>
+              <dd class="mt-1 flex items-center gap-2">
+                <code
+                  [attr.data-testid]="'gateway-base-url-' + url.id"
+                  [attr.aria-labelledby]="'gateway-url-label-' + url.id"
+                  class="block min-w-0 flex-1 break-all rounded-xs bg-gray-100 px-3 py-2 font-mono text-sm/6 text-gray-900 dark:bg-gray-900 dark:text-gray-100"
+                  >{{ url.value }}</code
+                >
+                <button
+                  type="button"
+                  (click)="copy(url.value, 'base-url-' + url.id)"
+                  class="inline-flex size-11 shrink-0 items-center justify-center rounded-sm text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-white {{
+                    focusRing
+                  }}"
+                  [attr.aria-label]="'Copy ' + url.label + ' base URL'"
+                >
+                  <ng-icon
+                    [name]="
+                      copied() === 'base-url-' + url.id ? 'heroCheck' : 'heroClipboardDocument'
+                    "
+                    class="size-5"
+                    aria-hidden="true"
+                  />
+                </button>
+              </dd>
+            </div>
+          }
+        </dl>
         <p class="mt-2 text-xs/5 text-gray-500 dark:text-gray-400">
           Claude Code, the Anthropic SDK and Cline add
-          <code class="font-mono">/v1</code> themselves, so their setup below leaves it off.
+          <code class="font-mono">/v1</code> themselves, so they take the first address.
         </p>
+        <span class="sr-only" aria-live="polite" data-testid="copy-status">{{
+          copied() ? 'Copied' : ''
+        }}</span>
       </div>
 
       <ul
@@ -158,17 +174,6 @@ const FOCUS_RING =
               "
             >
               {{ tool.label }}
-              @if (tool.comingSoon) {
-                <span
-                  class="rounded-full px-2 text-xs/5 font-semibold"
-                  [class]="
-                    selectedId() === tool.id
-                      ? 'bg-white/20 text-white'
-                      : 'bg-state-info-100 text-state-info-800 dark:bg-state-info-900/40 dark:text-state-info-200'
-                  "
-                  >Soon</span
-                >
-              }
             </button>
           }
         </div>
@@ -185,7 +190,7 @@ const FOCUS_RING =
               <button
                 type="button"
                 (click)="copy(tool.code, 'snippet')"
-                class="inline-flex min-h-11 items-center gap-1.5 rounded-xs px-3 text-xs/5 font-medium text-secondary-300 hover:bg-gray-700 {{
+                class="inline-flex min-h-11 items-center gap-1.5 rounded-xs px-3 text-xs/5 font-medium text-secondary-accessible-dark hover:bg-gray-700 {{
                   focusRing
                 }}"
                 [attr.aria-label]="'Copy ' + tool.label + ' setup'"
@@ -198,16 +203,6 @@ const FOCUS_RING =
                 {{ copied() === 'snippet' ? 'Copied' : 'Copy' }}
               </button>
             </div>
-            @if (tool.comingSoon) {
-              <p
-                data-testid="coming-soon"
-                class="border-b border-gray-700 bg-gray-900 px-4 py-2 text-xs/5 text-state-info-300"
-              >
-                Coming soon. This needs the OpenAI-format endpoint (<code class="font-mono"
-                  >/v1/chat/completions</code
-                >), which isn't available yet. Setup will look like this.
-              </p>
-            }
             <pre
               class="overflow-x-auto bg-gray-950 p-4 text-sm/6"
             ><code data-testid="coding-tool-snippet" class="font-mono text-gray-300">{{ tool.code }}</code></pre>
@@ -225,7 +220,19 @@ export class CodingToolsSetupComponent {
   readonly selectedId = signal<CodingToolId>('claude-code');
   readonly copied = signal<string | null>(null);
 
-  readonly v1Url = computed(() => gatewayBaseUrl(this.baseUrl()));
+  /** Two bases, by wire format: a `/v1` pasted into an Anthropic-format tool becomes `/v1/v1` (r3 #8). */
+  readonly baseUrls = computed(() => [
+    {
+      id: 'anthropic',
+      label: 'Anthropic-format tools',
+      value: anthropicBaseUrl(this.baseUrl()),
+    },
+    {
+      id: 'openai',
+      label: 'OpenAI-format tools and Continue',
+      value: gatewayBaseUrl(this.baseUrl()),
+    },
+  ]);
   readonly snippets = computed(() => buildCodingToolSnippets(this.baseUrl()));
   readonly selected = computed(
     () => this.snippets().find((s) => s.id === this.selectedId()) ?? this.snippets()[0],

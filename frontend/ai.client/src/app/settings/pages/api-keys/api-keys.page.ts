@@ -295,6 +295,7 @@ type ExampleView = 'api' | 'coding-tools';
                   <button type="button" role="tab"
                     [id]="'api-keys-view-' + view.id"
                     [attr.aria-selected]="exampleView() === view.id"
+                    [attr.aria-controls]="exampleView() === view.id ? 'api-keys-panel-' + view.id : null"
                     [tabindex]="exampleView() === view.id ? 0 : -1"
                     (click)="exampleView.set(view.id)"
                     (keydown.arrowRight)="toggleExampleView()" (keydown.arrowLeft)="toggleExampleView()"
@@ -308,8 +309,12 @@ type ExampleView = 'api' | 'coding-tools';
               </div>
             }
             @if (gatewayEnabled && exampleView() === 'coding-tools') {
-              <app-coding-tools-setup role="tabpanel" aria-labelledby="api-keys-view-coding-tools" [baseUrl]="apiBaseUrl()" />
+              <app-coding-tools-setup id="api-keys-panel-coding-tools" role="tabpanel" aria-labelledby="api-keys-view-coding-tools" [baseUrl]="apiBaseUrl()" />
             } @else {
+            <!-- A tab panel only while the tablist above exists (gateway flag on). -->
+            <div id="api-keys-panel-api" class="flex flex-col gap-5"
+              [attr.role]="gatewayEnabled ? 'tabpanel' : null"
+              [attr.aria-labelledby]="gatewayEnabled ? 'api-keys-view-api' : null">
             <div class="rounded-sm border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-800">
               <p class="text-xs/5 font-semibold uppercase tracking-wider text-secondary-500 dark:text-secondary-400">Interactive examples with your available models</p>
               <div class="mt-2 flex items-center gap-3">
@@ -457,6 +462,7 @@ type ExampleView = 'api' | 'coding-tools';
                 </div>
                 <pre class="overflow-x-auto bg-gray-950 p-4 text-sm/6"><code class="font-mono text-gray-300">{{ codeExample() }}</code></pre>
               </div>
+            </div>
             </div>
             }
           </div>
