@@ -17,8 +17,6 @@ export interface CodingToolSnippet {
   /** Shown above the code block: the language, or where the text goes. */
   caption: string;
   code: string;
-  /** True while the gateway route this tool needs is not built yet (`/v1/chat/completions`). */
-  comingSoon: boolean;
 }
 
 export const KEY_PLACEHOLDER = 'YOUR_API_KEY';
@@ -32,26 +30,36 @@ export const MAIN_MODEL = 'us.anthropic.claude-sonnet-4-6';
  */
 export const BACKGROUND_MODEL = 'us.anthropic.claude-haiku-4-5-20251001-v1:0';
 
-/** The gateway's own base, `<apiBaseUrl>/v1`: what the tab shows as "your base URL". */
+/** The base Anthropic-format tools take, `<apiBaseUrl>` with no trailing slash; they append `/v1` themselves. */
+export function anthropicBaseUrl(apiBaseUrl: string): string {
+  return apiBaseUrl.replace(/\/+$/, '');
+}
+
+/** The base OpenAI-format tools and Continue take, `<apiBaseUrl>/v1`. */
 export function gatewayBaseUrl(apiBaseUrl: string): string {
-  return `${apiBaseUrl.replace(/\/+$/, '')}/v1`;
+  return `${anthropicBaseUrl(apiBaseUrl)}/v1`;
 }
 
 export function buildCodingToolSnippets(apiBaseUrl: string): CodingToolSnippet[] {
-  const base = apiBaseUrl.replace(/\/+$/, '');
+  const base = anthropicBaseUrl(apiBaseUrl);
   const v1 = gatewayBaseUrl(base);
   return [
     {
       id: 'claude-code',
       label: 'Claude Code',
       caption: 'Shell (add to your shell profile to keep it)',
-      comingSoon: false,
-      code: `export ANTHROPIC_BASE_URL="${base}"
+      code: `# The gateway refuses a second key, so drop any personal Anthropic key
+unset ANTHROPIC_API_KEY
+export ANTHROPIC_BASE_URL="${base}"
 export ANTHROPIC_AUTH_TOKEN="${KEY_PLACEHOLDER}"
 export ANTHROPIC_MODEL="${MAIN_MODEL}"
 # Background tasks: keep this on a model with no long-context surcharge
 export ANTHROPIC_DEFAULT_HAIKU_MODEL="${BACKGROUND_MODEL}"
 export CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1
+# If /model opus or /model sonnet says "not offered", pin it
+# to a model ID from Available Models:
+# export ANTHROPIC_DEFAULT_OPUS_MODEL="<Opus model ID>"
+# export ANTHROPIC_DEFAULT_SONNET_MODEL="${MAIN_MODEL}"
 
 claude`,
     },
@@ -59,7 +67,6 @@ claude`,
       id: 'anthropic-python',
       label: 'Anthropic SDK',
       caption: 'Python (pip install anthropic)',
-      comingSoon: false,
       code: `from anthropic import Anthropic
 
 client = Anthropic(
@@ -80,18 +87,17 @@ with client.messages.stream(
       id: 'cline',
       label: 'Cline',
       caption: 'Cline settings',
-      comingSoon: false,
       code: `API Provider:          Anthropic
 Anthropic API Key:     ${KEY_PLACEHOLDER}
 Use custom base URL:   on
 Base URL:              ${base}
-Model:                 a Claude model that is also in your Available Models list`,
+Model:                 pick the Claude model whose name matches one in Available Models
+                       (for example Claude Sonnet 4.6)`,
     },
     {
       id: 'continue',
       label: 'Continue',
       caption: 'YAML (~/.continue/config.yaml)',
-      comingSoon: false,
       code: `models:
   - name: Claude Sonnet
     provider: anthropic
@@ -103,7 +109,6 @@ Model:                 a Claude model that is also in your Available Models list
       id: 'openai-python',
       label: 'OpenAI SDK',
       caption: 'Python (pip install openai)',
-      comingSoon: true,
       code: `from openai import OpenAI
 
 client = OpenAI(
@@ -111,6 +116,7 @@ client = OpenAI(
     api_key="${KEY_PLACEHOLDER}",
 )
 
+# model: any Claude model ID from your Available Models list.
 stream = client.chat.completions.create(
     model="${MAIN_MODEL}",
     messages=[{"role": "user", "content": "Hello, what can you help me with?"}],

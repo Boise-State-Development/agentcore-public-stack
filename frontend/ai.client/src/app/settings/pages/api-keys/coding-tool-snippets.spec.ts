@@ -1,4 +1,5 @@
 import {
+  anthropicBaseUrl,
   BACKGROUND_MODEL,
   buildCodingToolSnippets,
   gatewayBaseUrl,
@@ -12,6 +13,7 @@ describe('coding tool snippets', () => {
   it('derives the gateway base URL as <apiBaseUrl>/v1, trailing slash or not', () => {
     expect(gatewayBaseUrl(base)).toBe('https://ai.example.edu/api/v1');
     expect(gatewayBaseUrl(base + '/')).toBe('https://ai.example.edu/api/v1');
+    expect(anthropicBaseUrl(base + '/')).toBe(base);
   });
 
   it('gives Anthropic-format clients the base without /v1, since they append it', () => {
@@ -32,11 +34,33 @@ describe('coding tool snippets', () => {
     expect(BACKGROUND_MODEL).not.toMatch(/haiku-5/);
   });
 
-  it('marks only the OpenAI-format snippet coming soon (no /v1/chat/completions yet)', () => {
-    const soon = buildCodingToolSnippets(base)
-      .filter((s) => s.comingSoon)
-      .map((s) => s.id);
-    expect(soon).toEqual(['openai-python']);
+  it('unsets a personal ANTHROPIC_API_KEY before Claude Code sets the gateway token', () => {
+    const code = byId('claude-code').code;
+    expect(code).toMatch(/^unset ANTHROPIC_API_KEY$/m);
+    expect(code.indexOf('unset ANTHROPIC_API_KEY')).toBeLessThan(
+      code.indexOf('ANTHROPIC_AUTH_TOKEN'),
+    );
+  });
+
+  it('offers the Opus and Sonnet pins commented out, so they change nothing by default', () => {
+    const code = byId('claude-code').code;
+    expect(code).toMatch(/^# export ANTHROPIC_DEFAULT_OPUS_MODEL=/m);
+    expect(code).toMatch(/^# export ANTHROPIC_DEFAULT_SONNET_MODEL=/m);
+  });
+
+  it('tells Cline users to pick the model by its display name', () => {
+    expect(byId('cline').code).toContain(
+      'pick the Claude model whose name matches one in Available Models',
+    );
+    expect(byId('cline').code).toContain('Claude Sonnet 4.6');
+  });
+
+  it('gives a working OpenAI SDK example against /v1/chat/completions', () => {
+    const code = byId('openai-python').code;
+    expect(code).toContain('from openai import OpenAI');
+    expect(code).toContain(`api_key="${KEY_PLACEHOLDER}",`);
+    expect(code).toContain('client.chat.completions.create(');
+    expect(code).toMatch(/model="us\.anthropic\.claude-/);
   });
 
   it('never carries a key, only the placeholder', () => {
