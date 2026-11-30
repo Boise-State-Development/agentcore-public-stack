@@ -257,6 +257,7 @@ from apis.app_api.costs.routes import router as costs_router
 from apis.app_api.quota.routes import router as quota_requests_router
 from apis.app_api.chat.routes import router as chat_router
 from apis.app_api.chat.converse_routes import router as converse_router
+from apis.app_api.v1 import router as v1_gateway_router
 from apis.app_api.chat.proxy_routes import router as bff_chat_proxy_router
 from apis.app_api.telemetry.routes import router as telemetry_router
 from apis.app_api.mcp_apps.routes import router as mcp_apps_router
@@ -334,6 +335,7 @@ app.include_router(costs_router)
 app.include_router(quota_requests_router)  # /quota/* quota requests; 404s while QUOTA_REQUESTS_ENABLED is off
 app.include_router(chat_router)  # Application-specific chat endpoints
 app.include_router(converse_router)  # API-key authenticated /chat/api-converse (Bedrock Converse)
+app.include_router(v1_gateway_router)  # API-key coding-tool gateway (/v1/messages, /v1/models); 404s while API_KEY_GATEWAY_ENABLED is off
 app.include_router(bff_chat_proxy_router)  # Cookie-authenticated SSE proxy (Phase 4, dormant until SPA cutover)
 app.include_router(telemetry_router)  # POST /telemetry/turn-timing; 404s while CLIENT_TURN_TIMING_ENABLED is off
 app.include_router(mcp_apps_router)  # MCP Apps app-initiated tools/call proxy (PR #5; inert until host flag on)

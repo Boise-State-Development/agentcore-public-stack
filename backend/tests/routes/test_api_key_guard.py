@@ -110,7 +110,8 @@ class TestGuardOutcomes:
         env.limiter.check_rate_limit.return_value = False
         resp = _post()
         _assert_refused_cleanly(env, resp, 429)
-        assert resp.headers["retry-after"] == "60"
+        # The seconds left in the current minute window, never above 60.
+        assert 1 <= int(resp.headers["retry-after"]) <= 60
 
     def test_no_quota_tier_is_403(self, env):
         # The real checker, with a resolver that finds no tier: the exact

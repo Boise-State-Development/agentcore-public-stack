@@ -114,6 +114,16 @@ describe('buildAppApiEnvironment — session prewarm prepare', () => {
   });
 });
 
+describe('buildAppApiEnvironment — coding-tool gateway', () => {
+  it('forwards the flag, off by default', () => {
+    const off = buildAppApiEnvironment(createMockConfig(), stubParams());
+    expect(off.API_KEY_GATEWAY_ENABLED).toBe('false');
+
+    const on = buildAppApiEnvironment(createMockConfig({ apiKeyGateway: { enabled: true } }), stubParams());
+    expect(on.API_KEY_GATEWAY_ENABLED).toBe('true');
+  });
+});
+
 describe('buildAppApiEnvironment — quota requests', () => {
   it('forwards the flag, off by default', () => {
     const off = buildAppApiEnvironment(createMockConfig(), stubParams());

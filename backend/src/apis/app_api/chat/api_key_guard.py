@@ -191,11 +191,76 @@ async def _resolve_model_routing(model_id: str) -> tuple[str, Optional[str], Opt
 # The guard
 # ---------------------------------------------------------------------------
 
+@dataclass(frozen=True)
+class RateLimitPolicy:
+    """One route family's per-key request allowance per minute.
+
+    ``bucket`` picks the counter (``None`` is api-converse's original
+    ``RATE#<key>``; the gateway uses ``"v1"``), so traffic on one surface
+    never spends another's allowance.
+    """
+
+    max_requests: int = 60
+    bucket: Optional[str] = None
+
+
+API_CONVERSE_RATE_LIMIT = RateLimitPolicy()
+RATE_WINDOW_SECONDS = 60
+
+
+async def _check_rate_limit(validated_key: ValidatedApiKey, policy: RateLimitPolicy) -> None:
+    """Spend one request of the key's allowance, or raise 429. Fail-open on errors.
+
+    ``Retry-After`` is the seconds left in the current window (1..60): what
+    the caller must actually wait, and never above 60, past which Claude Code
+    stops retrying.
+    """
+    from apis.shared.rate_limit import get_rate_limiter, seconds_left_in_window
+
+    try:
+        limiter = get_rate_limiter()
+        allowed = await limiter.check_rate_limit(
+            validated_key.key_id,
+            window_seconds=RATE_WINDOW_SECONDS,
+            max_requests=policy.max_requests,
+            bucket=policy.bucket,
+        )
+        if not allowed:
+            logger.warning(
+                f"Rate limit exceeded for key {validated_key.key_id} "
+                f"(user={validated_key.user_id}, bucket={policy.bucket})"
+            )
+            raise ApiKeyCallRefused(
+                429,
+                "rate_limited",
+                f"Rate limit exceeded. Max {policy.max_requests} requests per minute.",
+                retry_after=str(seconds_left_in_window(RATE_WINDOW_SECONDS)),
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(f"Rate limit check error: {exc}", exc_info=True)
+
+
+async def authenticate_api_key(
+    raw_key: str, *, rate_limit: RateLimitPolicy = API_CONVERSE_RATE_LIMIT
+) -> tuple[ValidatedApiKey, User]:
+    """Steps 1-3 alone: the key, its rate limit, and its hydrated owner.
+
+    For a route that runs no model (``GET /v1/models``) but must still answer
+    only to a valid key and only with what the owner's roles allow.
+    """
+    validated_key = await _validate_api_key(raw_key)
+    await _check_rate_limit(validated_key, rate_limit)
+    return validated_key, await _build_user_from_api_key(validated_key)
+
+
 async def authorize_api_key_call(
     raw_key: str,
     model_id: str,
     *,
     transport: Transport,
+    rate_limit: RateLimitPolicy = API_CONVERSE_RATE_LIMIT,
 ) -> ApiKeyCall:
     """Run every API-key check for one model call, or raise ``ApiKeyCallRefused``.
 
@@ -203,33 +268,12 @@ async def authorize_api_key_call(
     boto3 on the bounded Bedrock worker pool for Bedrock-provider models, so
     those take an in-flight slot; the OpenAI surfaces ride Strands' async
     client and take none. ``"async"`` never holds a worker thread.
+
+    ``rate_limit`` is the route family's allowance; api-converse keeps 60 a
+    minute on its original counter.
     """
-    # 1. Key
-    validated_key = await _validate_api_key(raw_key)
-
-    # 2. Per-key rate limit (fail-open)
-    from apis.shared.rate_limit import get_rate_limiter
-
-    try:
-        limiter = get_rate_limiter()
-        if not await limiter.check_rate_limit(validated_key.key_id):
-            logger.warning(
-                f"Rate limit exceeded for key {validated_key.key_id} "
-                f"(user={validated_key.user_id})"
-            )
-            raise ApiKeyCallRefused(
-                429,
-                "rate_limited",
-                "Rate limit exceeded. Max 60 requests per minute.",
-                retry_after="60",
-            )
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error(f"Rate limit check error: {exc}", exc_info=True)
-
-    # 3. The key owner, hydrated, and the key's pseudo-session for quota
-    user = await _build_user_from_api_key(validated_key)
+    # 1. Key, 2. per-key rate limit (fail-open), 3. the key owner, hydrated
+    validated_key, user = await authenticate_api_key(raw_key, rate_limit=rate_limit)
     session_id = f"api-converse-{validated_key.key_id}"
 
     # 4. Quota. A user with no quota tier is refused, as in web chat. Only an

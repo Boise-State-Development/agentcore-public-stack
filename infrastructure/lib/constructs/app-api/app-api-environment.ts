@@ -415,6 +415,9 @@ export function buildAppApiEnvironment(
     // Quota requests (opt-in while in development): gates /quota/* and the
     // admin request queue. app-api only; extensions resolve everywhere.
     QUOTA_REQUESTS_ENABLED: config.quotaRequests.enabled ? 'true' : 'false',
+    // Coding-tool gateway (opt-in while in development): gates /v1/messages
+    // and /v1/models. app-api only; the gateway never reaches the Runtime.
+    API_KEY_GATEWAY_ENABLED: config.apiKeyGateway.enabled ? 'true' : 'false',
     // AWS Limits (opt-in while in development): gates /admin/aws-limits.
     // app-api only; the Runtime never reads Service Quotas.
     AWS_LIMITS_ENABLED: config.awsLimits.enabled ? 'true' : 'false',

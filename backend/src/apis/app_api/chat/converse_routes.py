@@ -23,7 +23,6 @@ API-key route. Add a new check there, not here.
 import json
 import logging
 import os
-from datetime import datetime, timezone
 from typing import AsyncGenerator, Callable, Optional
 
 import boto3
@@ -31,17 +30,7 @@ from botocore.exceptions import ClientError as BotoClientError
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import StreamingResponse
 
-from apis.shared.costs.calculator import CostCalculator
-from apis.shared.costs.pricing_config import create_pricing_snapshot
 from apis.shared.observability import fingerprint_canonical_json
-from apis.shared.sessions.metadata import store_message_metadata
-from apis.shared.sessions.models import (
-    MessageMetadata,
-    TokenUsage,
-    ModelInfo,
-    Attribution,
-    PricingSnapshot,
-)
 
 from apis.shared.models.bedrock_responses import build_bedrock_responses_model
 from apis.shared.models.cache_points import bedrock_cache_points_supported
@@ -52,6 +41,7 @@ from apis.shared.models.mantle import (
     param_map_for,
 )
 
+from .api_key_costs import record_api_key_call_cost
 from .api_key_guard import (
     ApiKeyCall,
     _no_slot,
@@ -102,19 +92,6 @@ def _prefix_fingerprints(request: ConverseRequest) -> dict:
     }
 
 
-def _pricing_snapshot_model(pricing: dict) -> Optional[PricingSnapshot]:
-    """Validate the pricing dict for ``ModelInfo``, or None if it doesn't fit.
-
-    ``wastedUsd`` reads the cache rates off this snapshot. A dict that does
-    not validate costs the row its snapshot, never the row itself.
-    """
-    try:
-        return PricingSnapshot.model_validate(pricing)
-    except Exception:
-        logger.warning("Pricing snapshot did not validate; recording cost without it")
-        return None
-
-
 async def _record_cost(
     user_id: str,
     model_id: str,
@@ -125,59 +102,24 @@ async def _record_cost(
 ) -> None:
     """Calculate and store cost metadata for an api-converse request.
 
-    Fail-open: any error is logged but never re-raised so the caller's
-    response is not blocked.
+    The row itself is written by the shared API-key cost helper; this adds
+    api-converse's prefix fingerprints. Fail-open, as the helper is.
     """
     try:
-        pricing = await create_pricing_snapshot(model_id)
-        if pricing is None:
-            logger.warning(
-                "No pricing snapshot for model; skipping cost recording"
-            )
-            return
-
-        total_cost, breakdown = CostCalculator.calculate_message_cost(usage, pricing)
-
-        token_usage = TokenUsage(
-            inputTokens=usage.get("inputTokens", 0),
-            outputTokens=usage.get("outputTokens", 0),
-            totalTokens=usage.get("inputTokens", 0) + usage.get("outputTokens", 0),
-            cacheReadInputTokens=usage.get("cacheReadInputTokens"),
-            cacheWriteInputTokens=usage.get("cacheWriteInputTokens"),
-        )
-
-        model_info = ModelInfo(
-            modelId=model_id,
-            modelName=model_id,
-            provider=provider,
-            pricing_snapshot=_pricing_snapshot_model(pricing),
-        )
-
-        attribution = Attribution(
-            userId=user_id,
-            sessionId=f"api-converse-{key_id}",
-            timestamp=datetime.now(timezone.utc).isoformat(),
-        )
-
-        metadata = MessageMetadata(
-            token_usage=token_usage,
-            model_info=model_info,
-            attribution=attribution,
-            cost=total_cost,
-            prefixFingerprints=_prefix_fingerprints(request),
-        )
-
-        await store_message_metadata(
-            session_id=f"api-converse-{key_id}",
-            user_id=user_id,
-            message_id=0,
-            message_metadata=metadata,
-        )
-    except Exception as exc:
-        logger.error(
-            "Failed to record cost",
-            exc_info=True,
-        )
+        fingerprints = _prefix_fingerprints(request)
+    except Exception:
+        logger.warning("Prefix fingerprints failed; recording cost without them", exc_info=True)
+        fingerprints = None
+    await record_api_key_call_cost(
+        user_id,
+        key_id,
+        model_id,
+        usage,
+        None,  # the pricing snapshot carries the long-context line
+        fingerprints,
+        api_surface="api-converse",
+        provider=provider,
+    )
 
 
 def _get_bedrock_client():

@@ -1241,6 +1241,36 @@ describe('RAG Ingestion Configuration', () => {
   });
 
   // ============================================================
+  // Coding-tool gateway feature flag — opt-in while in development
+  // ============================================================
+
+  describe('Coding-tool gateway feature flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_API_KEY_GATEWAY_ENABLED;
+    });
+
+    test('defaults to disabled when CDK_API_KEY_GATEWAY_ENABLED is unset', () => {
+      delete process.env.CDK_API_KEY_GATEWAY_ENABLED;
+      expect(loadConfig(app).apiKeyGateway.enabled).toBe(false);
+    });
+
+    test('treats empty string (unset GitHub Actions variable) as disabled', () => {
+      process.env.CDK_API_KEY_GATEWAY_ENABLED = '';
+      expect(loadConfig(app).apiKeyGateway.enabled).toBe(false);
+    });
+
+    test('CDK_API_KEY_GATEWAY_ENABLED="true" turns it on', () => {
+      process.env.CDK_API_KEY_GATEWAY_ENABLED = ' TRUE ';
+      expect(loadConfig(app).apiKeyGateway.enabled).toBe(true);
+    });
+
+    test('anything but "true" leaves it off', () => {
+      process.env.CDK_API_KEY_GATEWAY_ENABLED = 'yes';
+      expect(loadConfig(app).apiKeyGateway.enabled).toBe(false);
+    });
+  });
+
+  // ============================================================
   // Field-set authoring feature flag — default on with a kill switch
   // ============================================================
 

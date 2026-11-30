@@ -117,13 +117,13 @@ def mock_bedrock_client():
 
 @pytest.fixture
 def mock_store_metadata():
-    """Patch store_message_metadata where it is imported in converse_routes.
+    """Patch store_message_metadata where the shared cost helper imports it.
 
-    The fixed converse_routes.py imports store_message_metadata directly, so
-    we must patch at the converse_routes module level for the mock to intercept.
+    ``_record_cost`` writes through ``api_key_costs.record_api_key_call_cost``,
+    which imports store_message_metadata directly, so the patch goes there.
     """
     with patch(
-        "apis.app_api.chat.converse_routes.store_message_metadata",
+        "apis.app_api.chat.api_key_costs.store_message_metadata",
         new_callable=AsyncMock,
     ) as m:
         yield m
@@ -133,8 +133,8 @@ def mock_store_metadata():
 def mock_pricing():
     """Patch create_pricing_snapshot to return canned pricing (avoids DynamoDB).
 
-    The fixed converse_routes.py calls create_pricing_snapshot inside
-    _record_cost; without this mock the call hits DynamoDB and fails.
+    The shared cost helper (``api_key_costs``) calls create_pricing_snapshot
+    for ``_record_cost``; without this mock the call hits DynamoDB and fails.
 
     ``autouse`` since 2026-09-18: it was opt-in, and the tests that did not
     request it were issuing live DynamoDB calls — ``_record_cost`` is fail-open,
@@ -150,7 +150,7 @@ def mock_pricing():
         "snapshotAt": "2025-01-15T00:00:00Z",
     }
     with patch(
-        "apis.app_api.chat.converse_routes.create_pricing_snapshot",
+        "apis.app_api.chat.api_key_costs.create_pricing_snapshot",
         new_callable=AsyncMock,
         return_value=pricing,
     ) as m:

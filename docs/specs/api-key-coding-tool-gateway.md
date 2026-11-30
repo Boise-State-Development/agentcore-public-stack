@@ -1,7 +1,8 @@
 # Coding-tool gateway: OpenAI- and Anthropic-compatible routes for API keys
 
 **Status:** Accepted. PR-0 spike done 2026-11-30
-([findings](api-key-coding-tool-gateway-spike.md)); no route built yet.
+([findings](api-key-coding-tool-gateway-spike.md)). PR-1 (the shared guard,
+#2591) merged; PR-2 builds `/v1/messages` and `/v1/models`.
 **Date:** 2026-11-19
 **Targets branch:** `develop`
 **Related:** `backend/src/apis/app_api/chat/converse_routes.py` (the one API-key
@@ -53,19 +54,21 @@ and this AWS account.
 
 ## 3. What exists today, and the gaps
 
-`POST /chat/api-converse` (`converse_routes.py:708`) runs this pipeline:
+`POST /chat/api-converse` runs this pipeline. Since PR-1, every step except
+the last lives in `authorize_api_key_call()` (`apis/app_api/chat/api_key_guard.py`),
+which every API-key route calls:
 
 | Step | What it does | Where |
 | --- | --- | --- |
 | 1 | Validate `X-API-Key` (SHA-256 lookup, expiry) | `_validate_api_key` |
-| 1.5 | 60 requests/minute per key, fail-open | `converse_routes.py:726` |
+| 1.5 | 60 requests/minute per key, fail-open | `_check_rate_limit` |
 | 2.5 | Read the owner's real roles from the Users table, fail closed on no profile | `_build_user_from_api_key` |
-| 2.6 | Quota check, fail-open on error **and on "no tier"** | `converse_routes.py:755` |
+| 2.6 | Quota check: 403 on "no tier" (PR-1, D1), fail-open on error | guard step 4 |
 | 2.65 | Retired model → successor, or 410 | `resolve_effective_model` |
 | 2.7 | RBAC model access via the one shared predicate | `can_access_model` → `grants_model_access` |
 | 2.8 | Provider routing: Bedrock Converse vs Mantle vs bedrock-runtime Responses | `_resolve_model_routing` |
-| 2.9 | In-flight cap (16 boto3 worker slots per task) for Converse paths | `converse_routes.py:841`, `bedrock_offload.py` |
-| after | Price the call and write a `C#` cost row under the `api-converse-<key>` pseudo-session | `_record_cost` |
+| 2.9 | In-flight cap (16 boto3 worker slots per task) for Converse paths | guard step 8, `bedrock_offload.py` |
+| after | Price the call and write a `C#` cost row under the `api-converse-<key>` pseudo-session | `record_api_key_call_cost` (`chat/api_key_costs.py`, PR-2) |
 
 All of that carries over. What a coding tool needs and the route lacks:
 
@@ -103,9 +106,11 @@ and [Chat Completions API](https://docs.aws.amazon.com/bedrock/latest/userguide/
   OpenAI and open-weight families (the docs' example is `openai.gpt-oss-120b`).
   Claude is not on that surface. Bedrock Mantle serves the same API for its
   roster.
-- **Token counting** for cross-Region-only Claude models goes through the
+- **Token counting:** the docs point cross-Region-only Claude models at the
   `bedrock-mantle` `count_tokens` path
-  ([Count tokens](https://docs.aws.amazon.com/bedrock/latest/userguide/count-tokens.html)).
+  ([Count tokens](https://docs.aws.amazon.com/bedrock/latest/userguide/count-tokens.html)),
+  but the spike found it works only for Mantle-roster models; §5.5 uses the
+  SigV4 `CountTokens` operation instead (F7).
 
 What we already have that this reuses:
 
@@ -196,8 +201,17 @@ class ApiKeyCall:
     release_slot: Callable[[], None]
 
 async def authorize_api_key_call(raw_key: str, model_id: str, *,
-                                 needs_worker_slot: bool) -> ApiKeyCall: ...
+                                 transport: Literal["converse", "async"],
+                                 rate_limit: RateLimitPolicy = ...) -> ApiKeyCall: ...
+
+async def authenticate_api_key(raw_key: str, *,
+                               rate_limit: RateLimitPolicy = ...) -> tuple[ValidatedApiKey, User]: ...
 ```
+
+The guard decides whether a call takes an in-flight slot from the provider
+it resolves plus `transport`: `"converse"` (boto3 on the worker pool) takes
+one for Bedrock-provider models, `"async"` never does. `authenticate_api_key`
+is steps 1 to 3 alone, for a route that runs no model (`GET /v1/models`).
 
 Quota is always enforced, on every API-key route, api-converse included
 (D1). A user with no quota tier gets 403 "no quota assigned". There is no
@@ -216,8 +230,10 @@ Each route renders that refusal in its own format:
 
 Status codes stay as today (401, 403, 410, 429). `api_converse` is
 rewritten to call the guard first, as its own PR, in two commits. Commit 1 is
-a pure extraction with no behavior change. Commit 2 closes the no-tier hole on
-api-converse (fail-open becomes 403), which is the only behavior change. The
+a pure extraction, apart from one ordering change: the empty-`messages` 400
+now comes before the key check, so a malformed body spends no rate-limit token
+or quota read. Commit 2 closes the no-tier hole on api-converse (fail-open
+becomes 403). The
 2026-11-19 audit found no key holder without a tier in dev or prod, so commit
 2 refuses nobody today. The existing tests are the safety net for commit 1: `test_api_converse_mantle.py`,
 `test_api_converse_offload.py`, `test_api_converse_prompt_cache.py`,
@@ -235,8 +251,13 @@ diverged twice in this repo when it existed in more than one place.
 2. Resolve `model` to a catalog row. Accept the catalog id
    (`us.anthropic.claude-sonnet-4-6`) and the Anthropic id Claude Code sends
    by default (`claude-sonnet-4-6`). The Anthropic id resolves through a
-   small alias index built from the catalog: strip the profile prefix and
-   `anthropic.`, then match. Rewrite `model` to the catalog id. That is the only
+   small alias index built from the enabled catalog rows: strip the profile
+   prefix and `anthropic.`, then also the `-vN:M` suffix, then also the date,
+   so `us.anthropic.claude-haiku-4-5-20251001-v1:0` answers to
+   `claude-haiku-4-5-20251001` and `claude-haiku-4-5`, the ids Claude Code
+   sends. When two rows answer to one alias the call is refused with a 400
+   naming both ids; one is never picked silently. Rewrite `model` to the
+   catalog id. That is the only
    change to the body. The rewrite is required: Bedrock answers 400 "The
    provided model identifier is invalid." to `claude-sonnet-4-6`, and 400
    "on-demand throughput isn't supported" to a bare `anthropic.` id (F6). Do
@@ -254,11 +275,22 @@ diverged twice in this repo when it existed in more than one place.
    `event: ping`. That covers Claude Code's watchdog, CloudFront's 60-second
    origin read timeout (`spa-distribution-construct.ts:227`) and the ALB's
    60-second idle timeout. Pings are harmless if Bedrock sends its own too.
-6. **Errors:** forward Bedrock's status and body byte for byte (§4). Map a
-   throttle to 429 with an integer `retry-after`.
-7. **Cost:** record in a `finally`, so a client disconnect still records what
-   Bedrock already billed. A disconnect after `message_start` still costs the
-   input and cache tokens, and on a coding turn those are most of the bill.
+6. **Errors:** forward Bedrock's status and body byte for byte (§4) for the
+   errors the client can act on (400, 404, 413, 429, 529), adding an integer
+   `retry-after` (5) to 429, 503 and 529. An upstream 401 or 403 is our fault
+   (IAM, an SCP, a bad minted token), not the user's key, and its body names
+   our account and role: it becomes a 502 `api_error` with fixed text, and the
+   real body goes to the log. No body containing `arn:aws:` is ever relayed.
+7. **Cost:** record when the upstream stream closes, however it closes, so a
+   client disconnect still records what Bedrock already billed. A disconnect
+   after `message_start` still costs the input and cache tokens, and on a
+   coding turn those are most of the bill. A stream that ends with no
+   `message_delta` has no real output count (`message_start`'s is a
+   placeholder): the row takes the number of streamed content deltas and is
+   marked `usageEstimated`, which keeps it out of cache classification. The
+   row also carries `apiSurface: "v1-messages"` and prefix fingerprints of the
+   body with every `cache_control` key removed (Claude Code moves its marker
+   each turn).
    Map the usage like this:
 
    | Anthropic usage | Our usage dict |
@@ -385,9 +417,9 @@ Non-Claude Converse models (Nova, Llama, and others) are out of v1.
 
 | Limit | Today | Proposal |
 | --- | --- | --- |
-| Rate limit | 60/min per key, hardcoded (`apis/shared/rate_limit.py`) | A setting, `API_KEY_GATEWAY_RATE_LIMIT_PER_MINUTE`, for the `/v1` routes. Each tool round trip is one request, Claude Code makes background calls, and subagents run in parallel, so one busy session can pass 60. Start at 120 and measure (D2). |
+| Rate limit | 60/min per key on api-converse (`apis/shared/rate_limit.py`) | **Built in PR-2:** `API_KEY_GATEWAY_RATE_LIMIT_PER_MINUTE` (an app-api env var, no CDK plumbing yet) for the `/v1` routes, on its own counter (`RATE#v1#<key>`), so coding traffic never spends a key's api-converse allowance. `Retry-After` is the seconds left in the window, never above 60, on api-converse too. Each tool round trip is one request, Claude Code makes background calls, and subagents run in parallel, so one busy session can pass 60. Start at 120 and measure (D2). |
 | Concurrency | none on async paths | Per-key cap on open `/v1` streams (default 8), so one user's subagent fan-out cannot crowd out a task |
-| Quota with no tier | fail-open on api-converse (`converse_routes.py:755`) | **Decided (D1): fail closed on every API-key route, api-converse included.** No tier means 403 "no quota assigned", in the route's own error format. PR-1 closes it on api-converse; `/v1` is born closed. |
+| Quota with no tier | 403 on every API-key route since PR-1 (was fail-open on api-converse) | **Decided and done (D1).** No tier means 403 "no quota assigned", in the route's own error format. `/v1` is born closed, and adds `x-should-retry: false` so the SDKs do not retry it. |
 | Quota error | fail-open | unchanged |
 | Overshoot | quota checked before the call | unchanged: one request at most. The `max_tokens` cap bounds it. |
 | Non-streaming duration | CloudFront and ALB cut at 60 s | Document "use `stream: true`". Coding tools always stream. Long non-streamed notebook calls 504; raising CloudFront's origin read timeout (a quota increase, up to 180 s) is a follow-up if notebooks hit it. |
@@ -445,11 +477,11 @@ every tool, and that creating a new key revokes the old one everywhere.
 | --- | --- | --- |
 | PR-0 | **Done 2026-11-30. Findings: [`api-key-coding-tool-gateway-spike.md`](api-key-coding-tool-gateway-spike.md); fixture: `backend/tests/fixtures/bedrock_anthropic_messages_tool_stream.sse`.** Spike, dev only. From the app-api task role in dev, call `/anthropic/v1/messages` with a minted token. Record: which header form the route accepts (`x-api-key` vs `Authorization`), which IAM action it evaluates, whether the stream carries `ping`, the exact error bodies for a rejected `anthropic-beta` value and for `context_management`, the usage fields on a cache-hit turn, which model-id forms it accepts (`us.` / `global.`), and whether a 5 MB body survives CloudFront. Capture one real tool-using stream as a test fixture. Findings go back into this spec. | 0.5 day |
 | PR-1 | Extract `authorize_api_key_call()`; `api_converse` uses it. Commit 1: pure extraction, no behavior change, existing tests unchanged except patch targets. Commit 2: close the no-tier hole on api-converse (403), D1. | 1 day |
-| PR-2 | Flag, credential headers, `/v1/messages` pass-through, `/v1/models`, cost recording, ping keepalive, per-key stream cap, fail-closed quota (D1). | 2–3 days |
+| PR-2 | Flag, credential headers, `/v1/messages` pass-through, `/v1/models`, cost recording, ping keepalive, per-key stream cap, and the `/v1` rate-limit setting (was PR-6). Fail-closed quota (D1) landed in PR-1. | 2–3 days |
 | PR-3 | `/v1/messages/count_tokens`. | 0.5 day |
 | PR-4 | `/v1/chat/completions`: OpenAI → Anthropic translation for Claude, pass-through for Chat-Completions-mode Mantle models. | 3–4 days |
 | PR-5 | SPA tab and user docs. | 1 day |
-| PR-6 | Rate limit setting (after D2 is decided). | 0.5 day |
+| PR-6 | Folded into PR-2. | — |
 
 About two weeks of work for one developer. PR-2 alone makes Claude Code,
 Cline and the `anthropic` SDK work, so it can ship to dev on its own.

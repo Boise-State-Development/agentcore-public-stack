@@ -95,6 +95,7 @@ export interface AppConfig {
   sessionRewind: SessionRewindConfig;
   sessionFork: SessionForkConfig;
   quotaRequests: QuotaRequestsConfig;
+  apiKeyGateway: ApiKeyGatewayConfig;
   awsLimits: AwsLimitsConfig;
   pushNotifications: PushNotificationsConfig;
   organizeLists: OrganizeListsConfig;
@@ -624,6 +625,21 @@ export interface SessionPrewarmConfig {
  * requests, extensions and the policy live in the existing user-quotas table.
  */
 export interface QuotaRequestsConfig {
+  enabled: boolean;
+}
+
+/**
+ * Coding-tool gateway (docs/specs/api-key-coding-tool-gateway.md): Anthropic-
+ * and OpenAI-compatible `/v1` routes on app-api, authenticated by the
+ * platform API key, so Claude Code and similar tools can use Bedrock through
+ * the platform's quotas and cost rows. **Opt-in while the feature is in
+ * development**: off unless CDK_API_KEY_GATEWAY_ENABLED=true (or an
+ * `apiKeyGateway.enabled: true` cdk.json context). Sets API_KEY_GATEWAY_ENABLED
+ * on **app-api only**. No new resources and no IAM change: Bedrock's
+ * `/anthropic` route authorizes as bedrock:InvokeModel, which the task role
+ * already holds (spike F2).
+ */
+export interface ApiKeyGatewayConfig {
   enabled: boolean;
 }
 
@@ -2358,6 +2374,12 @@ export function loadConfig(scope: cdk.App): AppConfig {
       enabled: process.env.CDK_QUOTA_REQUESTS_ENABLED
         ? process.env.CDK_QUOTA_REQUESTS_ENABLED.trim().toLowerCase() === 'true'
         : scope.node.tryGetContext('quotaRequests')?.enabled ?? false,
+    },
+    apiKeyGateway: {
+      // Opt-in while in development, same parsing as quotaRequests above.
+      enabled: process.env.CDK_API_KEY_GATEWAY_ENABLED
+        ? process.env.CDK_API_KEY_GATEWAY_ENABLED.trim().toLowerCase() === 'true'
+        : scope.node.tryGetContext('apiKeyGateway')?.enabled ?? false,
     },
     awsLimits: {
       // Opt-in while in development, same parsing as quotaRequests above.
