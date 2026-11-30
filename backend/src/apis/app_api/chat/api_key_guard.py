@@ -6,7 +6,7 @@ model. It runs, in this order:
 1. key validation (401)
 2. per-key rate limit (429, fail-open on errors)
 3. key owner hydration from the Users table (401 when no profile)
-4. quota (429 over the limit; quota *errors* fail open)
+4. quota (403 with no tier, 429 over the limit; quota *errors* fail open)
 5. model retirement (410, or a redirect to the successor)
 6. RBAC model access (403)
 7. provider routing (Bedrock Converse vs an OpenAI-compatible surface)
@@ -232,24 +232,26 @@ async def authorize_api_key_call(
     user = await _build_user_from_api_key(validated_key)
     session_id = f"api-converse-{validated_key.key_id}"
 
-    # 4. Quota (fail-open: errors are logged but don't block the request)
+    # 4. Quota. A user with no quota tier is refused, as in web chat. Only an
+    # *error* checking quota fails open: an outage must not take the route down.
     if shared_quota.is_quota_enforcement_enabled():
         try:
             quota_checker = shared_quota.get_quota_checker()
             quota_result = await quota_checker.check_quota(user=user, session_id=session_id)
             if not quota_result.allowed:
-                if quota_result.quota_limit is None:
-                    # No quota tier configured for this API-key user — fail-open
-                    # per Requirement 3.6 (don't block on internal/config issues)
+                # Keyed on the tier, as the agent path is: ``quota_limit`` is
+                # also None on an allowed unlimited result.
+                if quota_result.tier is None:
                     logger.warning(
-                        f"No quota tier for user {validated_key.user_id}; "
-                        f"proceeding (fail-open)"
+                        f"No quota tier for user {validated_key.user_id}; refusing request"
                     )
-                else:
-                    logger.warning(
-                        f"Quota exceeded for user {validated_key.user_id}: {quota_result.message}"
+                    raise ApiKeyCallRefused(
+                        status.HTTP_403_FORBIDDEN, "no_quota_tier", quota_result.message
                     )
-                    raise ApiKeyCallRefused(429, "quota_exceeded", quota_result.message)
+                logger.warning(
+                    f"Quota exceeded for user {validated_key.user_id}: {quota_result.message}"
+                )
+                raise ApiKeyCallRefused(429, "quota_exceeded", quota_result.message)
         except HTTPException:
             raise
         except Exception as exc:

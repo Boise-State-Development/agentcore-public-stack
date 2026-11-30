@@ -318,11 +318,21 @@ class TestQuotaEnforcement:
         mock_bedrock_client,
     ):
         """Request should be rejected with 429 when quota is exceeded."""
-        from agents.main_agent.quota.models import QuotaCheckResult
+        from agents.main_agent.quota.models import QuotaCheckResult, QuotaTier
 
         mock_checker = AsyncMock()
         mock_checker.check_quota.return_value = QuotaCheckResult(
             allowed=False,
+            # The checker always names the tier on an exceeded result; a
+            # refused result with no tier means "no tier assigned" (403).
+            tier=QuotaTier(
+                tierId="standard",
+                tierName="Standard",
+                monthlyCostLimit=Decimal("10.00"),
+                createdAt="2026-01-01T00:00:00Z",
+                updatedAt="2026-01-01T00:00:00Z",
+                createdBy="admin",
+            ),
             message="Monthly quota exceeded. Current usage: $10.05 / $10.00 limit.",
             current_usage=Decimal("10.05"),
             quota_limit=Decimal("10.00"),
