@@ -71,5 +71,6 @@ export const environment = {
         proactiveRuns: true,
         // CDK_PUSH_NOTIFICATIONS_ENABLED is on in the `development` GitHub environment.
         pushNotifications: true,
+        apiKeyGateway: false,
     } satisfies FeatureFlags,
 };
