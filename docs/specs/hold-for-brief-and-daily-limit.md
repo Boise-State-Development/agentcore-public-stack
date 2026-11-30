@@ -50,6 +50,8 @@ The last case means a brief can repeat something the user saw on the lock screen
 
 > Give each item an urgency: `now` interrupts the user at once, so use it only when waiting an hour would cost them something; `today` notifies them today; `fyi` sends no notification and waits for their next brief.
 
+**Built (H.1)** with two changes to the wording, so the sentence is true before §3.3 exists and whatever the user's settings: `today` "notifies them outside their quiet hours", and `fyi` "sends no notification and waits in their inbox". H.2 adds "and their next brief" for a user who has one. Measured with CountTokens: 49 tokens a run on Haiku 4.5 and Sonnet 4.6 (the estimate in §6 was 45).
+
 - It goes in the **user message**, not the `report` spec. The spec stays byte-identical, so its digest pin and every watcher's `toolConfig` are unchanged.
 - Every watcher's user message changes once. That message is new on every run, so no cached prefix moves.
 - The triage stage's `instructionsHash` covers the schedule's prompt and standing instructions only, so this causes no `instructions_changed` skip.

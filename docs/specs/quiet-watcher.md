@@ -72,7 +72,7 @@ report(outcome: "nothing_new" | "notify",
 - the last run's time;
 - the cursors and tracking list;
 - the 50 most recent seen keys;
-- one paragraph of instruction: check from the cursors, report only what's new, and call `report` once at the end.
+- one paragraph of instruction: check from the cursors, report only what's new, call `report` once at the end, and what each urgency does (`now` interrupts, `today` notifies outside quiet hours, `fyi` waits in the inbox).
 
 It never goes in the system prompt, so the system prompt and `toolConfig` stay constant across a watcher's runs.
 

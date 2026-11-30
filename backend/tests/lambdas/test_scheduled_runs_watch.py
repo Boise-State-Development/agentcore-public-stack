@@ -386,6 +386,15 @@ class TestPrompt:
         assert prompt.count('"k') == SEEN_IN_PROMPT
         assert "call the report tool exactly once" in prompt.lower()
 
+    def test_the_instruction_says_what_each_urgency_does(self):
+        prompt = build_watch_prompt("Check.", None)
+        assert "now interrupts the user at once" in prompt
+        assert "today notifies them outside their quiet hours" in prompt
+        assert "fyi sends no notification and waits in their inbox" in prompt
+        # Said once, inside the block, ahead of the schedule's own prompt.
+        assert prompt.count("Give each item an urgency") == 1
+        assert prompt.index("Give each item an urgency") < prompt.index("</watch_state>")
+
     def test_a_first_run_has_an_empty_block(self):
         prompt = build_watch_prompt("Check.", None)
         assert '{"lastRunAt": null, "cursors": {}, "tracking": [], "seen": []}' in prompt
