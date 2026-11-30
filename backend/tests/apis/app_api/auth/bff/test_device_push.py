@@ -225,3 +225,30 @@ async def test_live_session_ids_skips_gone_and_expired_rows(repository):
 
     assert await repository.live_session_ids(["sess-live", "sess-expired", "sess-gone"]) == {"sess-live"}
     assert await repository.live_session_ids([]) == set()
+
+
+# ─── Daily push count (hold-for-brief-and-daily-limit.md §4.3) ─────────
+
+
+@pytest.mark.asyncio
+async def test_a_day_takes_pushes_up_to_its_limit_and_no_further(repository):
+    ttl = int(time.time()) + 3 * 86_400
+    taken = [await repository.take_push_slot(USER, "2026-11-30", limit=2, ttl=ttl) for _ in range(4)]
+    assert taken == [True, True, False, False]
+
+    item = repository._table.get_item(Key={"PK": f"DEVICES#{USER}", "SK": "PUSHDAY#2026-11-30"})["Item"]
+    assert item["pushCount"] == 2 and item["ttl"] == ttl  # a refused slot counts nothing
+
+    # The next local day starts again, and a higher limit set mid-day frees more slots.
+    assert await repository.take_push_slot(USER, "2026-12-01", limit=2, ttl=ttl) is True
+    assert await repository.take_push_slot(USER, "2026-11-30", limit=3, ttl=ttl) is True
+
+
+@pytest.mark.asyncio
+async def test_a_push_count_never_reads_as_a_device(repository):
+    phone = _record("sess-phone")
+    device_id = await _seed(repository, phone)
+    assert await repository.take_push_slot(USER, "2026-11-30", limit=5, ttl=int(time.time()) + 86_400) is True
+
+    pointers = await repository.list_device_pointers(USER)
+    assert [p.device_id for p in pointers] == [device_id]

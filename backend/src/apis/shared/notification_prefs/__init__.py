@@ -2,7 +2,7 @@
 
 from .models import Channels, NotificationPrefs, NotificationPrefsUpdate, QuietHours
 from .repository import NotificationPrefsConflict, NotificationPrefsRepository, NotificationPrefsUnavailable
-from .rules import badge_filter, counts_on_badge, in_quiet_hours, push_held_because
+from .rules import badge_filter, counts_on_badge, in_quiet_hours, limited_daily, push_day, push_held_because
 
 __all__ = [
     "Channels",
@@ -15,5 +15,7 @@ __all__ = [
     "badge_filter",
     "counts_on_badge",
     "in_quiet_hours",
+    "limited_daily",
+    "push_day",
     "push_held_because",
 ]

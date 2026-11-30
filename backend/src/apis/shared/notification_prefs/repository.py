@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 SK = "NOTIFY_PREFS"
 
 #: Everything the item holds besides its keys. The sender's IAM statement lists the same names.
-ATTRIBUTES = ("timezone", "quietHours", "nowBreaksThrough", "channels", "version", "updatedAt")
+ATTRIBUTES = ("timezone", "quietHours", "nowBreaksThrough", "channels", "dailyPushLimit", "version", "updatedAt")
 
 
 class NotificationPrefsUnavailable(RuntimeError):
@@ -94,6 +94,7 @@ class NotificationPrefsRepository:
             quiet_hours=update.quiet_hours,
             now_breaks_through=update.now_breaks_through,
             channels=update.channels,
+            daily_push_limit=update.daily_push_limit,
             version=expected + 1,
             updated_at=utc_now_iso(),
         )
@@ -114,6 +115,8 @@ class NotificationPrefsRepository:
             "version": stored.version,
             "updatedAt": stored.updated_at,
         }
+        if stored.daily_push_limit is not None:
+            item["dailyPushLimit"] = stored.daily_push_limit
         try:
             self.table.put_item(Item=item, **condition)
         except ClientError as e:

@@ -20,6 +20,8 @@ export interface NotificationPreferences {
   quietHours: QuietHours | null;
   nowBreaksThrough: boolean;
   channels: Record<NotificationUrgency, NotificationChannel[]>;
+  /** At most this many findings pushed a day, 1–50; `null` (or absent, from an older server) is no limit. */
+  dailyPushLimit?: number | null;
   version: number;
   updatedAt: string | null;
 }

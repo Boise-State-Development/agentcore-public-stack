@@ -22,6 +22,14 @@ Device pointers (one per app or terminal session, for the devices list):
     Optional, set while the phone is registered for push: apns_token,
     apns_environment, apns_updated_at (docs/specs/push-notifications.md §3.1).
 
+Daily push count, beside the pointers (hold-for-brief-and-daily-limit.md §4.3),
+written by the push sender only for a user with a daily limit:
+
+    PK = DEVICES#<user_id>
+    SK = PUSHDAY#<yyyy-mm-dd, the user's local day>
+
+    Attrs: pushCount, ttl
+
 Revocation feed (`revocations.py`):
 
     PK = REVOKED
@@ -64,7 +72,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from .models import DEVICE_SK_PREFIX, DEVICES_PK_PREFIX, DevicePointer, SessionRecord
+from .models import DEVICE_SK_PREFIX, DEVICES_PK_PREFIX, PUSH_DAY_SK_PREFIX, DevicePointer, SessionRecord
 
 logger = logging.getLogger(__name__)
 
@@ -618,6 +626,33 @@ class SessionRepository:
         if only_token is not None:
             kwargs["ConditionExpression"] = "apns_token = :t"
             kwargs["ExpressionAttributeValues"] = {":t": only_token}
+
+        def _call() -> bool:
+            try:
+                self._table.update_item(**kwargs)
+                return True
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                    return False
+                raise
+
+        return await asyncio.to_thread(_call)
+
+    async def take_push_slot(self, user_id: str, day: str, *, limit: int, ttl: int) -> bool:
+        """Count one push against ``day``'s limit. False, and nothing counted, once ``limit`` are used.
+
+        One conditional ``UpdateItem`` on ``PUSHDAY#<day>``, which creates the item on
+        the day's first push. Raises on any other failure; the sender then pushes anyway.
+        """
+        if not self._enabled:
+            return True
+        kwargs: dict = {
+            "Key": {"PK": f"{DEVICES_PK_PREFIX}{user_id}", "SK": f"{PUSH_DAY_SK_PREFIX}{day}"},
+            "UpdateExpression": "ADD pushCount :one SET #ttl = :ttl",
+            "ConditionExpression": "attribute_not_exists(pushCount) OR pushCount < :limit",
+            "ExpressionAttributeNames": {"#ttl": "ttl"},
+            "ExpressionAttributeValues": {":one": 1, ":limit": limit, ":ttl": ttl},
+        }
 
         def _call() -> bool:
             try:

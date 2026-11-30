@@ -42,6 +42,7 @@ export const NOTIFY_PREFS_ATTRIBUTES = [
   'quietHours',
   'nowBreaksThrough',
   'channels',
+  'dailyPushLimit',
   'version',
   'updatedAt',
 ];
@@ -166,7 +167,8 @@ export class PushSenderConstruct extends Construct {
     usersTable.grantReadData(this.senderLambda);
     // Sessions. The session rows hold Cognito tokens, so this is narrower than a
     // table read: the user's pointers (Query and UpdateItem under DEVICES#, the
-    // latter to remove a dead token), and whether each pointer's session row is
+    // latter to remove a dead token and to count a day's limited pushes on
+    // DEVICES#<user>/PUSHDAY#<day>), and whether each pointer's session row is
     // still there (BatchGetItem under SESSION#, projecting only the keys,
     // session_id and ttl, so the sender can never read a token).
     this.senderLambda.addToRolePolicy(

@@ -6,10 +6,12 @@ data)::
 
     PK = USER#{userId}   SK = NOTIFY_PREFS
     timezone, quietHours: {start, end, days?} | null, nowBreaksThrough,
-    channels: {now, today, fyi}, version, updatedAt
+    channels: {now, today, fyi}, dailyPushLimit?, version, updatedAt
 
-No item means :data:`DEFAULT_CHANNELS`, no quiet hours and ``now`` breaking
-through: exactly what the bell and the push sender did before preferences.
+No item means :data:`DEFAULT_CHANNELS`, no quiet hours, ``now`` breaking
+through and no daily push limit: exactly what the bell and the push sender did
+before preferences. ``dailyPushLimit`` (hold-for-brief-and-daily-limit.md §4)
+is stored only while set.
 
 Stdlib and pydantic only: the push-sender Lambda image copies this package.
 """
@@ -17,7 +19,7 @@ Stdlib and pydantic only: the push-sender Lambda image copies this package.
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Literal, Optional
+from typing import Annotated, Dict, List, Literal, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
@@ -37,6 +39,13 @@ DEFAULT_CHANNELS: Dict[str, List[str]] = {
 }
 
 DEFAULT_TIMEZONE = "UTC"
+
+#: The most findings a day a user may ask to be pushed (hold-for-brief-and-daily-limit.md §4.1).
+DAILY_PUSH_LIMIT_MIN = 1
+DAILY_PUSH_LIMIT_MAX = 50
+
+#: ``null`` means no limit. Strict, so ``true`` or ``"5"`` is refused rather than coerced.
+DailyPushLimit = Annotated[int, Field(strict=True, ge=DAILY_PUSH_LIMIT_MIN, le=DAILY_PUSH_LIMIT_MAX)]
 
 _HHMM = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 _CHANNEL_ORDER = {BELL: 0, PUSH: 1}
@@ -138,6 +147,7 @@ class NotificationPrefsUpdate(BaseModel):
     quiet_hours: Optional[QuietHours] = Field(None, alias="quietHours")
     now_breaks_through: bool = Field(True, alias="nowBreaksThrough")
     channels: Channels = Field(default_factory=Channels)
+    daily_push_limit: Optional[DailyPushLimit] = Field(None, alias="dailyPushLimit")
     version: int = Field(..., ge=0)
 
     @field_validator("timezone")
@@ -155,5 +165,7 @@ class NotificationPrefs(BaseModel):
     quiet_hours: Optional[QuietHours] = Field(None, alias="quietHours")
     now_breaks_through: bool = Field(True, alias="nowBreaksThrough")
     channels: Channels = Field(default_factory=Channels)
+    #: Read leniently: a stored value is trusted, since every write was validated.
+    daily_push_limit: Optional[int] = Field(None, alias="dailyPushLimit")
     version: int = 0
     updated_at: Optional[str] = Field(None, alias="updatedAt")

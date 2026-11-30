@@ -268,6 +268,10 @@ class FakeSessions:
         self.pointers = pointers
         self.live = live
         self.cleared: List[tuple] = []
+        #: ``PUSHDAY#`` counts by local day, and every slot asked for.
+        self.push_days: Dict[str, int] = {}
+        self.slots: List[tuple] = []
+        self.count_fails = False
 
     async def list_device_pointers(self, user_id: str) -> List[DevicePointer]:
         return self.pointers
@@ -277,6 +281,15 @@ class FakeSessions:
 
     async def clear_device_push(self, user_id: str, device_id: str, *, only_token: Optional[str] = None) -> bool:
         self.cleared.append((user_id, device_id, only_token))
+        return True
+
+    async def take_push_slot(self, user_id: str, day: str, *, limit: int, ttl: int) -> bool:
+        self.slots.append((user_id, day, limit, ttl))
+        if self.count_fails:
+            raise RuntimeError("throttled")
+        if self.push_days.get(day, 0) >= limit:
+            return False
+        self.push_days[day] = self.push_days.get(day, 0) + 1
         return True
 
 
@@ -493,3 +506,73 @@ async def test_every_skip_says_why_in_ids_and_enums(caplog, sessions, users, pre
     (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Push skipped")]
     assert line == f"Push skipped: kind=agent_item notification=0001732800000000-abc urgency=today reason={reason}"
     assert "user@example.edu" not in caplog.text and "aa" * 32 not in caplog.text
+
+
+# ─── the daily push limit (hold-for-brief-and-daily-limit.md §4) ──────
+
+LIMIT_TWO = NotificationPrefs.model_validate({"timezone": "America/Denver", "dailyPushLimit": 2})
+FINDING = _row("agent_item", {"label": "w", "urgency": "today"})
+
+
+@pytest.mark.asyncio
+async def test_findings_past_the_daily_limit_are_held_and_read_no_devices():
+    sessions, apns = _phone(), FakeApns({})
+    sender = _sender(sessions, apns, prefs=FakePrefs(LIMIT_TWO))
+
+    assert [(await sender.handle(FINDING)).sent for _ in range(2)] == [1, 1]
+    sessions.list_device_pointers = None  # type: ignore[assignment]  # never called once held
+    held = await sender.handle(FINDING)
+
+    assert held.skipped == "daily_limit" and len(apns.sent) == 2
+    # Counted on the user's local day: 08:00 Saturday in Denver.
+    assert sessions.push_days == {"2026-11-28": 2}
+    assert {(user, day, limit) for user, day, limit, _ in sessions.slots} == {("user-1", "2026-11-28", 2)}
+
+
+@pytest.mark.asyncio
+async def test_now_items_and_waiting_runs_are_never_limited_and_use_no_slot():
+    sessions, apns = _phone(), FakeApns({})
+    sessions.push_days = {"2026-11-28": 2}  # the day's limit is already used
+    sender = _sender(sessions, apns, prefs=FakePrefs(LIMIT_TWO))
+
+    assert (await sender.handle(_row("agent_item", {"label": "w", "urgency": "now"}))).sent == 1
+    assert (await sender.handle(_row("agent_needs_approval", APPROVAL))).sent == 1
+    assert (await sender.handle(_row("agent_needs_input"))).sent == 1
+    assert (await sender.handle(_row("schedule_paused", {"label": "w"}))).sent == 1
+    assert sessions.slots == [] and sessions.push_days == {"2026-11-28": 2}
+
+
+@pytest.mark.asyncio
+async def test_a_row_held_for_another_reason_uses_no_slot():
+    prefs = LIMIT_TWO.model_copy(update={"quiet_hours": DENVER_NIGHTS.quiet_hours})
+    sessions = _phone()
+    # Inside quiet hours, and an fyi finding that doesn't push by default.
+    assert (await _sender(sessions, FakeApns({}), prefs=FakePrefs(prefs), at=EARLY_MORNING_UTC).handle(FINDING)).skipped == "quiet_hours"
+    assert (await _sender(sessions, FakeApns({}), prefs=FakePrefs(LIMIT_TWO)).handle(_row("agent_item", {"urgency": "fyi"}))).skipped == "channel"
+    assert sessions.slots == []
+
+
+@pytest.mark.asyncio
+async def test_no_limit_writes_no_count():
+    sessions = _phone()
+    for _ in range(3):
+        assert (await _sender(sessions, FakeApns({})).handle(FINDING)).sent == 1
+    assert sessions.slots == []
+
+
+@pytest.mark.asyncio
+async def test_a_count_that_cant_be_written_pushes_anyway():
+    sessions = _phone()
+    sessions.count_fails = True
+    assert (await _sender(sessions, FakeApns({}), prefs=FakePrefs(LIMIT_TWO)).handle(FINDING)).sent == 1
+    assert len(sessions.slots) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_push_held_by_the_daily_limit_says_so(caplog):
+    caplog.set_level("INFO", logger="apis.shared.push.sender")
+    sessions = _phone()
+    sessions.push_days = {"2026-11-28": 2}
+    await _sender(sessions, FakeApns({}), prefs=FakePrefs(LIMIT_TWO)).handle(FINDING)
+    (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Push skipped")]
+    assert line == "Push skipped: kind=agent_item notification=0001732800000000-abc urgency=today reason=daily_limit limit=2"

@@ -8,6 +8,12 @@ disagree. The row's urgency comes from ``apis.shared.push.rules.urgency_for``.
   channels include ``push``, and, inside quiet hours, only when it is ``now``
   and ``nowBreaksThrough`` is on. A row held back isn't pushed later; the badge
   carries it (§9 Q1 proposes no catch-up, and none is built).
+- **Daily limit** (hold-for-brief-and-daily-limit.md §4.2): only a finding a
+  model chose to raise counts, an ``agent_item`` that isn't ``now``. A paused
+  run, a ``now`` item and the rare setup rows (``schedule_paused``,
+  ``connection_expiring``, handoffs) are never limited and never use a slot.
+  The sender keeps the count (``PUSHDAY#`` on bff-sessions); a row over the
+  limit stays in the bell and isn't pushed later.
 - **Badge** (proactive-trust.md §6.2): an unread row counts when its urgency's
   channels include ``bell``. ``now`` always does (validation keeps ``bell`` in
   it). Every row is still listed; the channel decides the count only.
@@ -27,6 +33,13 @@ logger = logging.getLogger(__name__)
 #: Why a row wasn't pushed, as the sender logs it.
 HELD_CHANNEL = "channel"
 HELD_QUIET_HOURS = "quiet_hours"
+HELD_DAILY_LIMIT = "daily_limit"
+
+#: The one kind the daily limit applies to: a watcher's finding.
+_LIMITED_KIND = "agent_item"
+
+#: How long a day's push count is kept after the day ends (§4.3).
+PUSH_DAY_RETENTION = timedelta(days=2)
 
 
 def _zone(name: str) -> ZoneInfo:
@@ -73,6 +86,24 @@ def push_held_because(prefs: NotificationPrefs, urgency: str, at: datetime) -> O
     if in_quiet_hours(prefs, at) and not (urgency == "now" and prefs.now_breaks_through):
         return HELD_QUIET_HOURS
     return None
+
+
+def limited_daily(prefs: NotificationPrefs, kind: str, urgency: str) -> bool:
+    """Whether this row uses one of the user's daily pushes: a limit is set, and it's a non-``now`` finding."""
+    return prefs.daily_push_limit is not None and kind == _LIMITED_KIND and urgency != "now"
+
+
+def push_day(prefs: NotificationPrefs, at: datetime) -> tuple[str, int]:
+    """``(yyyy-mm-dd, ttl)``: the user's local day at ``at``, and when its count may go.
+
+    The ttl is epoch seconds, :data:`PUSH_DAY_RETENTION` after the local day ends.
+    """
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    zone = _zone(prefs.timezone)
+    local = at.astimezone(zone)
+    next_midnight = datetime.combine(local.date() + timedelta(days=1), datetime.min.time(), tzinfo=zone)
+    return local.date().isoformat(), int((next_midnight + PUSH_DAY_RETENTION).timestamp())
 
 
 def counts_on_badge(prefs: NotificationPrefs, urgency: str) -> bool:
