@@ -757,6 +757,9 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
                 watch_state,
                 standing_instructions=schedule.standing_instructions,
                 feedback=shown_feedback,
+                # A brief has to know what "today" is; the model has no clock of its own.
+                now=datetime.now(timezone.utc),
+                timezone_name=schedule.timezone,
             )
             # The triage and the full run share one session, so they land on one microVM (§4.1).
             run_config["session_id"] = f"{HEADLESS_SESSION_PREFIX}{uuid.uuid4().hex[:16]}"

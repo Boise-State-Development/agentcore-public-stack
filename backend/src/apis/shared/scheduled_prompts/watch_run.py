@@ -16,13 +16,19 @@ schedule's standing instructions in a ``<standing_instructions>`` block after
 the user's feedback counts as ``feedback`` inside ``<watch_state>``. Each part and its
 instruction sentence appear only when there is something to show, so a watcher with
 neither gets exactly the message it got before.
+
+The block also says when the run started (``now``, ``weekday``, ``timezone``), in the
+schedule's time zone: a brief has to know what "today" is, and a model with no clock
+guesses. The worker passes the time in; this module still reads no clock.
 """
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .watch_feedback import normalize_source, suggestion_from_report
 from .watch_state import MAX_TEXT_CHARS, WatchState, append_seen
@@ -42,6 +48,12 @@ _INSTRUCTION = (
     "tool exactly once, at the end: outcome nothing_new when nothing is new, otherwise notify with "
     "one item per new finding. Put the cursors and tracking the next run should start from in state."
 )
+#: Added when the block says when the run started.
+_CLOCK_SENTENCE = (
+    " In watch_state, now is when this run started, in the user's time zone: use it for \"today\" and \"tomorrow\"."
+)
+#: ``datetime.weekday()`` order. Never ``strftime("%A")``, which follows the process's locale.
+_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 #: Added to the paragraph when the schedule has standing instructions (§3.1).
 _INSTRUCTIONS_SENTENCE = (
     " Follow the standing instructions below; where they conflict with the prompt, the instructions win."
@@ -89,26 +101,54 @@ def _escape(text: str) -> str:
     return text.replace("<", "\\u003c")
 
 
+def _clock(now: datetime, timezone_name: Optional[str]) -> Dict[str, str]:
+    """``now`` as the block shows it: local time to the minute with its offset, the weekday, the zone.
+
+    A zone this build doesn't know reads as UTC, and the block says so, so the run still
+    happens and the model is never told a zone the time isn't in.
+    """
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    try:
+        zone, name = ZoneInfo(timezone_name or "UTC"), timezone_name or "UTC"
+    except (ZoneInfoNotFoundError, ValueError, TypeError, OSError):
+        zone, name = ZoneInfo("UTC"), "UTC"
+    local = now.astimezone(zone)
+    return {
+        "now": local.isoformat(timespec="minutes"),
+        "weekday": _WEEKDAYS[local.weekday()],
+        "timezone": name,
+    }
+
+
 def build_watch_prompt(
     prompt_text: str,
     state: Optional[WatchState],
     *,
     standing_instructions: Optional[str] = None,
     feedback: Optional[List[Dict[str, Any]]] = None,
+    now: Optional[datetime] = None,
+    timezone_name: Optional[str] = None,
 ) -> str:
     """The run's user message: ``<watch_state>``, ``<standing_instructions>`` if any, then the prompt.
 
     ``feedback`` is ``watch_feedback.feedback_summary``'s list, passed only while the watcher may
-    suggest; empty or ``None`` shows none. With no instructions and no feedback the message is
-    byte-identical to the one before slice 4.
+    suggest; empty or ``None`` shows none. ``now`` is when the run started, shown in
+    ``timezone_name`` (the schedule's zone); the worker always passes it. With no instructions,
+    no feedback and no ``now`` the message is byte-identical to the one before slice 4.
     """
-    block: Dict[str, Any] = {
-        "lastRunAt": state.last_run_at if state is not None else None,
-        "cursors": dict(sorted(state.cursors.items())) if state is not None else {},
-        "tracking": list(state.tracking) if state is not None else [],
-        "seen": list(state.seen[-SEEN_IN_PROMPT:]) if state is not None else [],
-    }
+    block: Dict[str, Any] = _clock(now, timezone_name) if now is not None else {}
+    block.update(
+        {
+            "lastRunAt": state.last_run_at if state is not None else None,
+            "cursors": dict(sorted(state.cursors.items())) if state is not None else {},
+            "tracking": list(state.tracking) if state is not None else [],
+            "seen": list(state.seen[-SEEN_IN_PROMPT:]) if state is not None else [],
+        }
+    )
     instruction = _INSTRUCTION
+    if now is not None:
+        instruction += _CLOCK_SENTENCE
     if feedback:
         block["feedback"] = list(feedback)
         instruction += _FEEDBACK_SENTENCE

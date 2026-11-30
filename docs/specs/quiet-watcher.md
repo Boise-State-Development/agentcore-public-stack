@@ -68,6 +68,7 @@ report(outcome: "nothing_new" | "notify",
 
 **The prompt.** The worker puts a bounded `<watch_state>` block in the user message:
 
+- when this run started, in the schedule's time zone, with the weekday and the zone's name (added after the first chief-of-staff dry run, where a brief's model had no clock and guessed the day; `hold-for-brief-and-daily-limit.md` §5);
 - the last run's time;
 - the cursors and tracking list;
 - the 50 most recent seen keys;
