@@ -5,22 +5,24 @@ docs/specs/api-key-coding-tool-gateway.md. Mounted at the app-api root under
 ``https://<host>/api/v1`` as their base URL). Every route 404s while
 ``API_KEY_GATEWAY_ENABLED`` is off (``common.gateway_available``).
 
-One module per route family (``messages``, ``models``), registered here once,
+One module per route family (``messages``, ``count_tokens``, ``models``,
+``chat_completions``), registered here once,
 so a new family is a new file and one ``include_router`` line. Shared parts:
 ``common`` (credential, rate limit, availability), ``errors`` (every refusal
 kind in both wire formats), ``upstream_anthropic`` (the Bedrock call, relay
-and usage) and ``stream_cap`` (open calls per key). Cost rows are written by
+and usage), ``openai_translate`` (OpenAI <-> Anthropic shapes) and ``stream_cap`` (open calls per key). Cost rows are written by
 ``apis.app_api.chat.api_key_costs``, shared with api-converse.
 """
 
 from fastapi import APIRouter, Depends
 
-from . import count_tokens, messages, models
+from . import chat_completions, count_tokens, messages, models
 from .common import gateway_available
 
 router = APIRouter(prefix="/v1", dependencies=[Depends(gateway_available)])
 router.include_router(messages.router)
 router.include_router(count_tokens.router)
 router.include_router(models.router)
+router.include_router(chat_completions.router)
 
 __all__ = ["router"]

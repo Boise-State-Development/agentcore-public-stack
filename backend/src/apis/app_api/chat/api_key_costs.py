@@ -3,7 +3,8 @@
 One call writes one ``C#`` row under the key's ``api-converse-<key>``
 pseudo-session, whichever route served it, so quota, the release ledger and
 the per-user cost summaries count it with no change. ``apiSurface`` says which
-route that was ("api-converse" for scripts, "v1-messages" for coding tools),
+route that was ("api-converse" for scripts, "v1-messages" and
+"v1-chat-completions" for coding tools),
 since the session id alone cannot tell them apart
 (docs/specs/api-key-coding-tool-gateway.md §5.4 step 7).
 """
@@ -26,7 +27,7 @@ from apis.shared.sessions.models import (
 
 logger = logging.getLogger(__name__)
 
-ApiSurface = Literal["api-converse", "v1-messages"]
+ApiSurface = Literal["api-converse", "v1-messages", "v1-chat-completions"]
 
 
 def api_key_session_id(key_id: str) -> str:
