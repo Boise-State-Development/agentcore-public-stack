@@ -1,6 +1,7 @@
 # Coding-tool gateway: OpenAI- and Anthropic-compatible routes for API keys
 
-**Status:** Proposed (feature request). Nothing built.
+**Status:** Accepted. PR-0 spike done 2026-11-30
+([findings](api-key-coding-tool-gateway-spike.md)); no route built yet.
 **Date:** 2026-11-19
 **Targets branch:** `develop`
 **Related:** `backend/src/apis/app_api/chat/converse_routes.py` (the one API-key
@@ -112,7 +113,7 @@ What we already have that this reuses:
   task role's credentials. app-api already uses it for Mantle and the
   bedrock-runtime Responses surface.
 - The app-api task role already holds `bedrock:CallWithBearerToken`
-  (`app-api-iam-grants.ts:691`, sid `BedrockRuntimeCallWithBearerToken`).
+  (`app-api-iam-grants.ts:695`, sid `BedrockRuntimeCallWithBearerToken`).
 
 Claude Code's own
 [gateway compatibility guide](https://code.claude.com/docs/en/llm-gateway-protocol.md)
@@ -131,7 +132,9 @@ says what a gateway must do. The rules that shape this design:
   `message_stop`.
 - Keep bytes flowing. Claude Code aborts a stream after its idle watchdog, and
   during a long thinking pause the upstream's `ping` events may be the only
-  bytes. The guide notes Bedrock's event stream has no pings.
+  bytes. The guide notes Bedrock's event stream has no pings. The `/anthropic`
+  route does send them, but rarely: one `ping` in a 51-second thinking turn,
+  none in short turns (spike finding F3). We still send our own.
 - `retry-after` in integer seconds; above 60 makes Claude Code stop retrying.
 - Model discovery is `GET /v1/models?limit=1000` with a 3-second timeout and
   no redirects. It keeps entries whose `id` contains `claude` or `anthropic`,
@@ -166,7 +169,8 @@ guide says is harmless.
   `ApiKeyService.validate_key`. It is never decoded as a JWT. This keeps the
   `CLAUDE.MD` rule that `get_current_user_trusted` stays off app-api.
 - No middleware change. `SessionRefreshMiddleware` resolves only the `BFF`
-  scheme and lets `Bearer` fall through (`session_refresh.py:87`), and
+  scheme and lets `Bearer` fall through
+  (`apis/shared/middleware/session_refresh.py:91-99`), and
   `CSRFMiddleware` enforces only when a session cookie is present.
 - **The client's credential never goes upstream, and ours never comes back.**
   The upstream request carries a freshly minted bearer token (re-minted per
@@ -192,12 +196,14 @@ class ApiKeyCall:
     release_slot: Callable[[], None]
 
 async def authorize_api_key_call(raw_key: str, model_id: str, *,
-                                 needs_worker_slot: bool,
-                                 require_quota_tier: bool) -> ApiKeyCall: ...
+                                 needs_worker_slot: bool) -> ApiKeyCall: ...
 ```
 
-`require_quota_tier` is `True` on every `/v1` route (D1) and `False` on
-api-converse, which keeps its current behavior.
+Quota is always enforced, on every API-key route, api-converse included
+(D1). A user with no quota tier gets 403 "no quota assigned". There is no
+`require_quota_tier` switch, because it would always be on. Detect "no tier"
+as `tier is None` on the checker result, not `quota_limit is None` (an
+unlimited *allowed* result also has no limit).
 
 It raises one typed `ApiKeyCallRefused(status, kind, message, retry_after)`.
 Each route renders that refusal in its own format:
@@ -208,9 +214,12 @@ Each route renders that refusal in its own format:
 | Anthropic | `{"type": "error", "error": {"type": "rate_limit_error", "message": "..."}}` |
 | OpenAI | `{"error": {"message": "...", "type": "rate_limit_exceeded", "code": "..."}}` |
 
-Status codes stay exactly as today (401, 403, 410, 429). `api_converse` is
-rewritten to call the guard first, as its own PR, with no behavior change. Its
-existing tests are the safety net: `test_api_converse_mantle.py`,
+Status codes stay as today (401, 403, 410, 429). `api_converse` is
+rewritten to call the guard first, as its own PR, in two commits. Commit 1 is
+a pure extraction with no behavior change. Commit 2 closes the no-tier hole on
+api-converse (fail-open becomes 403), which is the only behavior change. The
+2026-11-19 audit found no key holder without a tier in dev or prod, so commit
+2 refuses nobody today. The existing tests are the safety net for commit 1: `test_api_converse_mantle.py`,
 `test_api_converse_offload.py`, `test_api_converse_prompt_cache.py`,
 `test_api_converse_cache_classification.py`, `test_converse_cost_accounting.py`,
 `test_model_access_convergence.py` and `test_pbt_model_access.py` under
@@ -228,7 +237,12 @@ diverged twice in this repo when it existed in more than one place.
    by default (`claude-sonnet-4-6`). The Anthropic id resolves through a
    small alias index built from the catalog: strip the profile prefix and
    `anthropic.`, then match. Rewrite `model` to the catalog id. That is the only
-   change to the body.
+   change to the body. The rewrite is required: Bedrock answers 400 "The
+   provided model identifier is invalid." to `claude-sonnet-4-6`, and 400
+   "on-demand throughput isn't supported" to a bare `anthropic.` id (F6). Do
+   not trust the `model` Bedrock echoes back either; it is `claude-sonnet-4-6`
+   for Sonnet 4.6 but `anthropic.claude-haiku-4-5-20251001-v1:0` for Haiku 4.5.
+   Price from the catalog id the guard resolved.
 3. Run the guard. A model whose provider is not Bedrock Claude gets a 400 in
    Anthropic's error format. v1 serves Claude only on this route.
 4. Send the request to `bedrock-runtime.{region}/anthropic/v1/messages` with
@@ -253,6 +267,12 @@ diverged twice in this repo when it existed in more than one place.
    | `output_tokens` (last `message_delta`) | `outputTokens` |
    | `cache_read_input_tokens` | `cacheReadInputTokens` |
    | `cache_creation_input_tokens` | `cacheWriteInputTokens` |
+   | `cache_creation.ephemeral_1h_input_tokens` (`message_start` only) | the 1h share of the writes, priced at 2× input (D4) |
+
+   Bedrock fills the `cache_creation` split exactly (F4): a `ttl: "1h"`
+   breakpoint reports its whole write under `ephemeral_1h_input_tokens`, and a
+   default one under `ephemeral_5m_input_tokens`. The split rides on
+   `message_start` only; `message_delta.usage` carries the flat totals.
 
    Anthropic's `input_tokens` excludes the cache buckets, the same as Converse,
    so no inclusive-to-exclusive correction is needed (the OpenAI surfaces need
@@ -269,10 +289,18 @@ diverged twice in this repo when it existed in more than one place.
 ### 5.5 `POST /v1/messages/count_tokens`
 
 The guard runs (key, rate limit, RBAC), but the call is not counted against
-quota. It forwards to Bedrock's count-tokens path. Our catalog uses
-cross-Region profile ids, so that is most likely the Mantle `count_tokens`
-path; the spike confirms it. This route is optional: without it, Claude Code
-estimates from character counts. It ships in its own PR.
+quota. The spike (finding F7) ruled out both forwarding paths this section
+first assumed. `bedrock-runtime`'s `/anthropic/v1/messages/count_tokens`
+answers **200** with an `UnknownOperationException` body, so a naive forward
+would look like success. Mantle's `count_tokens` works only for models on the
+Mantle roster, which in us-west-2 has one Claude model. What works is the SigV4
+`bedrock-runtime` `CountTokens` operation (boto3 `count_tokens`) on the
+**base** model id (`anthropic.claude-sonnet-4-6`, profile prefix stripped).
+It is already granted (`bedrock:CountTokens` in sid `BedrockInvokeModel`) and
+proven under the task role. It counts the InvokeModel body, so it reads about
+17 tokens above Messages `input_tokens` on a short prompt; that is fine for an
+estimate. This route is optional: without it, Claude Code estimates from
+character counts. It ships in its own PR.
 
 ### 5.6 `GET /v1/models`
 
@@ -357,13 +385,13 @@ Non-Claude Converse models (Nova, Llama, and others) are out of v1.
 
 | Limit | Today | Proposal |
 | --- | --- | --- |
-| Rate limit | 60/min per key, hardcoded (`rate_limit.py`) | A setting, `API_KEY_GATEWAY_RATE_LIMIT_PER_MINUTE`, for the `/v1` routes. Each tool round trip is one request, Claude Code makes background calls, and subagents run in parallel, so one busy session can pass 60. Start at 120 and measure (D2). |
+| Rate limit | 60/min per key, hardcoded (`apis/shared/rate_limit.py`) | A setting, `API_KEY_GATEWAY_RATE_LIMIT_PER_MINUTE`, for the `/v1` routes. Each tool round trip is one request, Claude Code makes background calls, and subagents run in parallel, so one busy session can pass 60. Start at 120 and measure (D2). |
 | Concurrency | none on async paths | Per-key cap on open `/v1` streams (default 8), so one user's subagent fan-out cannot crowd out a task |
-| Quota with no tier | fail-open (`converse_routes.py:755`) | **Decided (D1): fail closed on `/v1`.** No tier means 403 "no quota assigned", in the route's own error format. Quota is always enforced for these routes. Coding traffic is far more expensive than script traffic. |
+| Quota with no tier | fail-open on api-converse (`converse_routes.py:755`) | **Decided (D1): fail closed on every API-key route, api-converse included.** No tier means 403 "no quota assigned", in the route's own error format. PR-1 closes it on api-converse; `/v1` is born closed. |
 | Quota error | fail-open | unchanged |
 | Overshoot | quota checked before the call | unchanged: one request at most. The `max_tokens` cap bounds it. |
 | Non-streaming duration | CloudFront and ALB cut at 60 s | Document "use `stream: true`". Coding tools always stream. Long non-streamed notebook calls 504; raising CloudFront's origin read timeout (a quota increase, up to 180 s) is a follow-up if notebooks hit it. |
-| Request size | not measured | Coding agents send multi-MB bodies. The spike sends a 5 MB body through CloudFront → ALB → app-api → Bedrock. |
+| Request size | 5 MB proven (F8) | Coding agents send multi-MB bodies. A 5 MB JSON body crossed CloudFront → ALB → app-api in dev and got app-api's own 401. Sent straight to Bedrock `/anthropic`, a 5 MB body was read and refused only on token count (400 "prompt is too long"), so the HTTP layer takes it. |
 | Keys per user | one; minting revokes the old key (`service.py:38`); 90-day expiry (`service.py:13`) | **Decided (D6): stays at one key per user.** The same key works in every tool. The setup tab (§5.10) says so, and warns that making a new key signs out every tool using the old one. |
 
 ### 5.9 Flag, config, infrastructure
@@ -373,10 +401,13 @@ Non-Claude Converse models (Nova, Llama, and others) are out of v1.
   the setup tab. Plumb the flag the usual way: `config.ts`,
   `scripts/common/load-env.sh`, the `platform.yml` job env, and the
   `createMockConfig` test mock.
-- **No new AWS resources.** The IAM grants already exist (§4). The spike must
-  still confirm which action the `/anthropic` route authorizes against. If it
-  is not covered by the task role's existing `bedrock:InvokeModel*` grant,
-  that is a one-statement CDK change.
+- **No new AWS resources and no IAM change.** The spike proved from inside the
+  dev app-api task (ECS Exec, task role) that `/anthropic/v1/messages`
+  authorizes as `bedrock:InvokeModel` for both JSON and streaming calls, which
+  sid `BedrockInvokeModel` already grants, together with
+  `bedrock:CallWithBearerToken` for the minted token (finding F2). `global.`
+  profile ids are refused by an organization SCP for every principal, the task
+  role included; the dev catalog has none (F6).
 - No change to the Runtime, the agent, or `inference_api`. This is app-api
   only, which also keeps it clear of the import boundaries.
 
@@ -412,8 +443,8 @@ every tool, and that creating a new key revokes the old one everywhere.
 
 | PR | Content | Size |
 | --- | --- | --- |
-| PR-0 | **Spike, dev only, no merge.** From the app-api task role in dev, call `/anthropic/v1/messages` with a minted token. Record: which header form the route accepts (`x-api-key` vs `Authorization`), which IAM action it evaluates, whether the stream carries `ping`, the exact error bodies for a rejected `anthropic-beta` value and for `context_management`, the usage fields on a cache-hit turn, which model-id forms it accepts (`us.` / `global.`), and whether a 5 MB body survives CloudFront. Capture one real tool-using stream as a test fixture. Findings go back into this spec. | 0.5 day |
-| PR-1 | Extract `authorize_api_key_call()`; `api_converse` uses it. No behavior change. | 1 day |
+| PR-0 | **Done 2026-11-30. Findings: [`api-key-coding-tool-gateway-spike.md`](api-key-coding-tool-gateway-spike.md); fixture: `backend/tests/fixtures/bedrock_anthropic_messages_tool_stream.sse`.** Spike, dev only. From the app-api task role in dev, call `/anthropic/v1/messages` with a minted token. Record: which header form the route accepts (`x-api-key` vs `Authorization`), which IAM action it evaluates, whether the stream carries `ping`, the exact error bodies for a rejected `anthropic-beta` value and for `context_management`, the usage fields on a cache-hit turn, which model-id forms it accepts (`us.` / `global.`), and whether a 5 MB body survives CloudFront. Capture one real tool-using stream as a test fixture. Findings go back into this spec. | 0.5 day |
+| PR-1 | Extract `authorize_api_key_call()`; `api_converse` uses it. Commit 1: pure extraction, no behavior change, existing tests unchanged except patch targets. Commit 2: close the no-tier hole on api-converse (403), D1. | 1 day |
 | PR-2 | Flag, credential headers, `/v1/messages` pass-through, `/v1/models`, cost recording, ping keepalive, per-key stream cap, fail-closed quota (D1). | 2–3 days |
 | PR-3 | `/v1/messages/count_tokens`. | 0.5 day |
 | PR-4 | `/v1/chat/completions`: OpenAI → Anthropic translation for Claude, pass-through for Chat-Completions-mode Mantle models. | 3–4 days |
@@ -435,10 +466,11 @@ Cline and the `anthropic` SDK work, so it can ship to dev on its own.
   mocked. They run non-streaming, streaming, a tool call and a tool result
   round trip. The SDKs' own parsers are the strictest check that our shapes are
   right.
-- **Guard parity.** PR-1 changes no existing assertion. A property test runs
-  the same refusal cases through all three routes and checks they agree on the
-  status code. A user with no quota tier gets 403 on every `/v1` route and
-  still passes on api-converse.
+- **Guard parity.** PR-1's first commit changes no existing assertion. Its
+  second commit changes only the no-tier assertion on api-converse (pass
+  becomes 403). A property test runs the same refusal cases through all three
+  routes and checks they agree on the status code. A user with no quota tier
+  gets 403 on every API-key route, api-converse included.
 - **Security.** A `Bearer` JWT is rejected and never decoded. The client's
   `Authorization` and `x-api-key` never appear on the upstream request. The
   minted token never appears in a response body, a header or a log record.
@@ -453,10 +485,10 @@ Cline and the `anthropic` SDK work, so it can ship to dev on its own.
 
 | # | Question | Recommendation |
 | --- | --- | --- |
-| D1 | Should `/v1` refuse a user with no quota tier? | **Decided 2026-11-19: yes.** Quota is always enforced on `/v1`. api-converse is unchanged. |
+| D1 | Should API-key routes refuse a user with no quota tier? | **Decided 2026-11-19, widened 2026-11-30: yes, on every key route, api-converse included.** Quota is always enforced; a no-tier user gets 403. PR-1 commit 2 closes the api-converse hole. |
 | D2 | `/v1` rate limit default | 120/min, then measure in dev |
 | D3 | Can every key holder use `/v1`, or only a role permission? | Every key holder. Model grants and quota already gate it, and a second permission is one more thing an admin can misconfigure. |
-| D4 | One-hour cache writes (`cache_creation.ephemeral_1h_input_tokens`) cost 2× input, not 1.25×, and the pricing snapshot has one write rate | v1 prices all writes at the 5-minute rate and logs the 1-hour volume; add the second rate if it turns out to matter |
+| D4 | One-hour cache writes (`cache_creation.ephemeral_1h_input_tokens`) cost 2× input, not 1.25× | **Decided 2026-11-30: price 1h writes at 2× from the usage field; no follow-up.** The calculator already has the rate (`LONG_TTL_CACHE_WRITE_MULTIPLIER`, `costs/calculator.py:20`); PR-2 passes the exact 1h count from usage as a small explicit input instead of the agent's `long_ttl_static_prefix_tokens` heuristic. |
 | D5 | Show Claude thinking to OpenAI clients? | No, not in v1 (§5.7) |
 | D6 | Multiple named keys per user? | **Decided 2026-11-19: no.** One key per user, used in every tool. |
 
