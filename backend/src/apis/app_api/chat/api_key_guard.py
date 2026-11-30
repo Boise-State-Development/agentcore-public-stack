@@ -304,39 +304,8 @@ async def authorize_api_key_call(
                 exc_info=True,
             )
 
-    # 5. Model retirement (docs/specs/model-retirement.md §7): a retired model
-    # runs as its successor — the caller's response then names the model that
-    # actually answered — or, with no successor, is gone.
-    effective = await resolve_effective_model(model_id)
-    if effective is not None and effective.denied:
-        raise ApiKeyCallRefused(
-            status.HTTP_410_GONE, "model_retired", retired_model_message(effective.retired)
-        )
-    if effective is not None and effective.redirected:
-        model_id = effective.model_id
-    record = effective.record if effective is not None else None
-
-    # 6. Model access (RBAC)
-    app_role_service = get_app_role_service()
-    access_kwargs = (
-        {"record": effective.record, "catalog_read": effective.catalog_read}
-        if effective is not None
-        else {}
-    )
-    if not await app_role_service.can_access_model(user, model_id, **access_kwargs):
-        if effective is not None and effective.uncataloged:
-            # No catalog row means no pricing: the call would be stored at no
-            # cost and counted against no quota, so it is refused for everyone.
-            raise ApiKeyCallRefused(
-                status.HTTP_403_FORBIDDEN,
-                "model_not_offered",
-                f"Model is not offered on this platform: {model_id}",
-            )
-        raise ApiKeyCallRefused(
-            status.HTTP_403_FORBIDDEN,
-            "model_access_denied",
-            f"Access denied to model: {model_id}",
-        )
+    # 5. Model retirement, 6. model access (RBAC)
+    model_id, record = await check_model_access(user, model_id)
 
     # 7. Provider routing — Bedrock Converse vs an OpenAI-compatible Bedrock
     # surface (Mantle, or the Responses API on bedrock-runtime).
@@ -387,3 +356,46 @@ async def authorize_api_key_call(
         region=mantle_region,
         release_slot=release_slot,
     )
+
+
+async def check_model_access(user: User, model_id: str) -> tuple[str, Optional[ManagedModel]]:
+    """Steps 5-6 alone: retirement, then RBAC. Returns ``(model_id, record)``.
+
+    ``model_id`` is the successor when a retired model redirects. For a route
+    that runs a model call but spends no quota (``/v1/messages/count_tokens``).
+    """
+    # 5. Model retirement (docs/specs/model-retirement.md §7): a retired model
+    # runs as its successor — the caller's response then names the model that
+    # actually answered — or, with no successor, is gone.
+    effective = await resolve_effective_model(model_id)
+    if effective is not None and effective.denied:
+        raise ApiKeyCallRefused(
+            status.HTTP_410_GONE, "model_retired", retired_model_message(effective.retired)
+        )
+    if effective is not None and effective.redirected:
+        model_id = effective.model_id
+    record = effective.record if effective is not None else None
+
+    # 6. Model access (RBAC)
+    app_role_service = get_app_role_service()
+    access_kwargs = (
+        {"record": effective.record, "catalog_read": effective.catalog_read}
+        if effective is not None
+        else {}
+    )
+    if not await app_role_service.can_access_model(user, model_id, **access_kwargs):
+        if effective is not None and effective.uncataloged:
+            # No catalog row means no pricing: the call would be stored at no
+            # cost and counted against no quota, so it is refused for everyone.
+            raise ApiKeyCallRefused(
+                status.HTTP_403_FORBIDDEN,
+                "model_not_offered",
+                f"Model is not offered on this platform: {model_id}",
+            )
+        raise ApiKeyCallRefused(
+            status.HTTP_403_FORBIDDEN,
+            "model_access_denied",
+            f"Access denied to model: {model_id}",
+        )
+
+    return model_id, record
