@@ -1,8 +1,10 @@
 # Coding-tool gateway: OpenAI- and Anthropic-compatible routes for API keys
 
 **Status:** Accepted. PR-0 spike done 2026-11-30
-([findings](api-key-coding-tool-gateway-spike.md)). PR-1 (the shared guard,
-#2591) merged; PR-2 builds `/v1/messages` and `/v1/models`.
+([findings](api-key-coding-tool-gateway-spike.md)). Merged: PR-1 (the shared
+guard, #2591), PR-2 (`/v1/messages`, `/v1/models`, #2592), PR-3
+(`count_tokens`, #2593), PR-5 (the SPA tab, #2594). PR-4
+(`/v1/chat/completions`, Claude only) is §5.7 as built.
 **Date:** 2026-11-19
 **Targets branch:** `develop`
 **Related:** `backend/src/apis/app_api/chat/converse_routes.py` (the one API-key
@@ -338,7 +340,11 @@ character counts. It ships in its own PR.
 
 One route serves both formats. It lists the catalog models the caller's roles
 allow, via `filter_accessible_models` (which delegates to
-`grants_model_access`), and drops non-chat models. Each entry carries both
+`grants_model_access`), and drops non-chat models. It also drops every model
+no `/v1` route serves, which today means everything but Bedrock Claude: both
+`/v1/messages` and `/v1/chat/completions` would refuse a Nova, Llama or Mantle
+model as `model_not_served`, and OpenAI clients (Continue, Cline) show the
+whole list. Each entry carries both
 formats' fields, since clients of both read `data[].id` and ignore the rest:
 
 ```json
@@ -363,55 +369,104 @@ Code's discovery filter.
 
 ### 5.7 `POST /v1/chat/completions`
 
-Routing depends on the catalog row's provider:
+**Claude only (PR-4).** A Claude model is translated from OpenAI to Anthropic
+Messages and sent over the §5.4 transport (`v1/openai_translate.py`,
+`v1/chat_completions.py`). We chose this over Converse because §5.4 already
+does async streaming with no worker slot, and it has one usage parser and one
+error path. Translating to Converse would put every IDE stream on the 16-slot
+boto3 pool. Every other model gets 400 `model_not_served`, as on
+`/v1/messages`, and `/v1/models` does not list it (§5.6).
 
-**(a) `mantle` or `bedrock-responses` models in Chat Completions mode:**
-pass-through to Bedrock's own OpenAI endpoint, with the same pattern as §5.4.
-Usage goes through the existing `usage_normalization.py`, because OpenAI's
-`prompt_tokens` includes cached tokens. Caveat: GPT-5.6 caches only over the
-Responses API (`bedrock_responses.py`), so Chat Completions calls to it run
-uncached. A `/v1/responses` route would fix that (§9).
+**Not in PR-4: pass-through for Mantle models in Chat Completions mode.** It
+needs its own upstream module (Mantle's URL and base path, OpenAI usage through
+`usage_normalization.py`, since `prompt_tokens` includes cached tokens). The
+dev catalog has one such model (`google.gemma-4-31b`); the GPT models there are
+Responses-only. A follow-up, with `/v1/responses` (§9).
 
-**(b) Claude models:** translate OpenAI to Anthropic Messages, then reuse the
-§5.4 transport. We chose this over Converse because §5.4 already does async
-streaming with no worker slot, and it has one usage parser and one error path.
-Translating to Converse would put every IDE stream on the 16-slot boto3 pool.
+The upstream call always carries `anthropic-version: 2023-06-01`. Bedrock's
+`/anthropic` route answers 400 "anthropic_version: Field required" to a
+translated request without it (measured live in dev, 2026-11-30); Anthropic
+clients send the header themselves, OpenAI clients never do. No
+`anthropic-beta` is sent.
+
+The Anthropic body is built from an allow-list: only the fields in this table
+are read, and everything else is dropped without an error.
 
 | OpenAI request | Anthropic request |
 | --- | --- |
-| `system` / `developer` messages | `system` blocks, in order |
-| `content` string or parts (`text`, `image_url` with a `data:` URI) | content blocks (`text`, `image` base64). Remote image URLs are refused with 400, so the gateway never fetches URLs. |
-| assistant `tool_calls[]` | `tool_use` blocks (`id`, `name`, `input` = parsed `arguments`) |
-| `role: "tool"` messages | `tool_result` blocks; consecutive ones merge into one user turn |
-| `tools[].function` | `tools[]` (`name`, `description`, `input_schema` = `parameters`) |
+| `system` / `developer` messages | `system` text blocks, in order, wherever they appear (see the caching caveat below) |
+| `content` string or parts (`text`, `image_url` with a `data:` URI) | content blocks (`text`, `image` base64; JPEG, PNG, GIF, WebP). Empty strings are skipped, since Anthropic refuses empty text blocks. Remote image URLs are refused with 400, so the gateway never fetches URLs. Audio and file parts: 400. |
+| assistant `tool_calls[]` | `tool_use` blocks (`id`, `name`, `input` = parsed `arguments`; `""` reads as `{}`). The `content: ""` or `null` that usually comes with them adds no block. |
+| `role: "tool"` messages | `tool_result` blocks. Consecutive turns of one role merge, so the tool results and a user message right after them form one user turn, results first. |
+| `tools[].function` | `tools[]` (`name`, `description`, `input_schema` = `parameters`). A missing or `{}` schema becomes `{"type":"object","properties":{}}`, and a schema with no `type` gets `"object"`. `strict` is not copied: Anthropic's needs a beta header. Non-function tools: 400. |
 | `tool_choice` `auto` / `required` / named / `none` | `auto` / `any` / `{"type":"tool","name":…}` / `none` |
-| `max_tokens` or `max_completion_tokens` | `max_tokens` (required by Anthropic; default from the catalog row's output cap) |
-| `temperature`, `top_p`, `stop` | `temperature`, `top_p`, `stop_sequences` |
-| `n > 1`, `logprobs`, `response_format: json_schema` | 400 in v1 (structured output is a follow-up) |
+| `parallel_tool_calls: false` | `tool_choice.disable_parallel_tool_use: true` (on `auto` when no choice is sent) |
+| `max_completion_tokens`, else `max_tokens` | `max_tokens`. Anthropic requires it; when the client sends neither, the catalog row's `maxOutputTokens`, else 8192. That widens the per-request overshoot (§5.8) to the model's whole output cap for clients that omit it. |
+| `temperature`, `top_p` | `temperature` clamped to 0..1 (OpenAI's range is 0..2). When both are sent, only `temperature`. Then both follow the catalog row's `supportedParams`, the gate the agent path uses: a row that does not list one drops it. Claude 4.7 and the 5.x models answer 400 "`temperature` is deprecated for this model" to any non-default value, and their rows list neither (measured live on all 7 dev Claude ids). |
+| `stop` (string or list) | `stop_sequences` (a list; whitespace-only entries dropped) |
+| `stream`, `stream_options.include_usage` | `stream`; the usage chunk below |
+| `n > 1`, `logprobs`, `top_logprobs`, `response_format` `json_schema` or `json_object`, `functions` / `function_call`, `audio`, `role: "function"` | 400 in v1. Ignoring them would silently change the answer. Structured output is a follow-up. |
+| `user`, `seed`, `frequency_penalty`, `presence_penalty`, `logit_bias`, `store`, `metadata`, `service_tier`, `prediction`, `modalities`, `reasoning_effort`, `verbosity`, `safety_identifier`, `prompt_cache_key`, `prompt_cache_retention`, `web_search_options`, and any unknown field | dropped. `reasoning_effort` is logged by name only, never the body. |
 
 **Prompt caching:** OpenAI clients send no cache markers, so we place them
-ourselves, using the policy `_with_cache_points` already applies to
-api-converse. Mark the last tool, the end of the system prompt, and the last
-message when there are two or more messages. Coding agents re-send 50k to
+ourselves, up to Anthropic's four: after the last tool, after the system
+prompt, after the last message when there are two or more, and after the
+*previous* request's last message (the one before the newest assistant turn).
+Anthropic looks for an earlier entry only about 20 blocks back from a
+breakpoint, and one coding round trip with parallel tool calls adds a
+`tool_use` and a `tool_result` per call. The fourth breakpoint sits where the
+previous request wrote, so the next turn reads it however many blocks came
+after. Live in dev: after a round trip of 12 parallel tool results, a turn read
+7,460 of its 7,463 prompt tokens from the cache. Coding agents re-send 50k to
 150k tokens of the same prefix on every tool round trip, so this decides
 whether the route is affordable. A cache read costs about a tenth of input.
 
+Caveat: a `system` or `developer` message that arrives mid-conversation is
+hoisted into the system prompt, so the cached prefix changes the turn one
+appears. Folding late ones into user text would keep the prefix stable; do
+that if a client turns out to send them often.
+
 **Response:** a `chat.completion` object, or a `chat.completion.chunk` stream.
 The stream sends `delta.role` first, then `delta.content`, then
-`delta.tool_calls[{index, id, function: {name, arguments}}]` as Anthropic's
-`input_json_delta` arrives. Then a final chunk with `finish_reason`, a usage
-chunk when `stream_options.include_usage` is set, and `data: [DONE]`.
-`finish_reason` maps `end_turn` / `stop_sequence` to `stop`, `tool_use` to
-`tool_calls`, `max_tokens` to `length`, and refusals to `content_filter`.
-Usage reports `prompt_tokens` = input + cache read + cache write, with
-`prompt_tokens_details.cached_tokens` = cache read.
+`delta.tool_calls`. A tool call's `index` is its own ordinal (0, 1, …), not
+Anthropic's content-block index (in "text, tool, tool" the tools are blocks 1
+and 2). Its first delta carries `index`, `id`, `type: "function"`,
+`function.name` and `arguments: ""`; argument fragments follow as
+`input_json_delta` arrives, and a tool that streamed no arguments gets `"{}"`
+when its block closes. Then a final chunk with `finish_reason`, a usage chunk
+(`choices: []`) when `stream_options.include_usage` is set, and
+`data: [DONE]`. After 15 s of upstream silence the stream carries the SSE
+comment `: ping`, never an Anthropic `event: ping` frame: the OpenAI SDKs parse
+every `data:` as a chunk, and a chunk with no `choices` breaks clients that
+read `choices[0]`.
 
-**Thinking stays off on this path in v1.** With thinking on, Claude requires
-earlier thinking blocks to be sent back inside a tool-use loop, and an OpenAI
-client has nowhere to keep them. A `reasoning_effort` field is ignored and
-logged. Anthropic-format clients get thinking through §5.4.
+`finish_reason` maps `end_turn`, `stop_sequence` and `pause_turn` to `stop`,
+`tool_use` to `tool_calls`, `max_tokens` and `model_context_window_exceeded`
+to `length`, and `refusal` to `content_filter`. Usage reports
+`prompt_tokens` = input + cache read + cache write, with
+`prompt_tokens_details.cached_tokens` = cache read. The cost row is the §5.4
+row with `apiSurface: "v1-chat-completions"`, its prefix fingerprints taken
+over the translated body.
 
-Non-Claude Converse models (Nova, Llama, and others) are out of v1.
+**Errors.** Refusals use the OpenAI shape
+`{"error": {"message", "type", "param": null, "code": <kind>}}` (§5.3).
+Bedrock's errors arrive Anthropic-shaped and are converted: status and
+`retry-after` unchanged, Bedrock's wording kept in `message`. The §5.4 step 6
+rule applies first, so a Bedrock 401/403 or any body naming an ARN is the
+fixed-text 502. A mid-stream error (Bedrock's own `event: error`, or the
+stream breaking) becomes `data: {"error": {...}}`, which the OpenAI SDKs
+raise, with no `[DONE]` after it. An upstream that ends without
+`message_stop` gets the same error frame, never a clean `[DONE]`.
+
+**Thinking stays off on this path in v1 (D5).** With thinking on, Claude
+requires earlier thinking blocks to be sent back inside a tool-use loop, and
+an OpenAI client has nowhere to keep them. No `thinking` is sent, and any
+`thinking`, `redacted_thinking`, `thinking_delta` or `signature_delta` that
+arrives anyway is dropped. Anthropic-format clients get thinking through §5.4.
+
+**Cursor.** Its "Override OpenAI Base URL" traffic comes from Cursor's servers,
+so the user's key leaves their machine, and its key check may call a default
+OpenAI model name we refuse. Test it live before listing Cursor anywhere.
 
 ### 5.8 Limits sized for coding traffic
 
@@ -430,9 +485,10 @@ Non-Claude Converse models (Nova, Llama, and others) are out of v1.
 
 - `API_KEY_GATEWAY_ENABLED` / `CDK_API_KEY_GATEWAY_ENABLED`, app-api only. All
   `/v1` routes 404 while it is off. SPA flag `features.apiKeyGateway` controls
-  the setup tab. Plumb the flag the usual way: `config.ts`,
-  `scripts/common/load-env.sh`, the `platform.yml` job env, and the
-  `createMockConfig` test mock.
+  the setup tab. The flag is plumbed like the other app-api feature switches:
+  `config.ts`, `app-api-environment.ts`, the `platform.yml` job env, the
+  `createMockConfig` test mock and a row in `.github/ACTIONS-REFERENCE.md`.
+  It does not go through `scripts/common/load-env.sh`.
 - **No new AWS resources and no IAM change.** The spike proved from inside the
   dev app-api task (ECS Exec, task role) that `/anthropic/v1/messages`
   authorizes as `bedrock:InvokeModel` for both JSON and streaming calls, which
@@ -479,7 +535,7 @@ every tool, and that creating a new key revokes the old one everywhere.
 | PR-1 | Extract `authorize_api_key_call()`; `api_converse` uses it. Commit 1: pure extraction, no behavior change, existing tests unchanged except patch targets. Commit 2: close the no-tier hole on api-converse (403), D1. | 1 day |
 | PR-2 | Flag, credential headers, `/v1/messages` pass-through, `/v1/models`, cost recording, ping keepalive, per-key stream cap, and the `/v1` rate-limit setting (was PR-6). Fail-closed quota (D1) landed in PR-1. | 2–3 days |
 | PR-3 | `/v1/messages/count_tokens`. | 0.5 day |
-| PR-4 | `/v1/chat/completions`: OpenAI → Anthropic translation for Claude, pass-through for Chat-Completions-mode Mantle models. | 3–4 days |
+| PR-4 | `/v1/chat/completions`: OpenAI → Anthropic translation, **Claude only** (§5.7). Pass-through for Chat-Completions-mode Mantle models is out of PR-4 and left for a follow-up. | 3–4 days |
 | PR-5 | SPA tab and user docs. | 1 day |
 | PR-6 | Folded into PR-2. | — |
 
@@ -511,7 +567,13 @@ Cline and the `anthropic` SDK work, so it can ship to dev on its own.
   `cacheReadInputTokens > 0`. A client disconnect after `message_start` still
   writes a row.
 - **Live, in dev:** one tool-using Claude Code task, one streamed OpenAI SDK
-  tool call, and Cline against both routes.
+  tool call, and Cline against both routes. For `/v1/chat/completions`, the
+  route ran in-process against dev Bedrock with the `openai` SDK
+  (2026-11-30; key, quota, RBAC and the cost store stubbed): a streamed tool
+  call on `claude-haiku-4-5` (alias rewritten), a non-streamed tool-result
+  round trip on Sonnet 4.6, a Bedrock 400 in OpenAI's shape, a cache read on
+  the second of two identical turns (7,225 of 7,228), the fourth-breakpoint
+  read in §5.7, and `temperature` / `top_p` on all 7 dev Claude ids.
 
 ## 8. Decisions needed
 
@@ -525,6 +587,9 @@ Cline and the `anthropic` SDK work, so it can ship to dev on its own.
 | D6 | Multiple named keys per user? | **Decided 2026-11-19: no.** One key per user, used in every tool. |
 
 ## 9. Out of scope and alternatives rejected
+
+- **Mantle models on `/v1/chat/completions`** (pass-through to Mantle's own
+  Chat Completions endpoint). Left out of PR-4 (§5.7); a follow-up.
 
 - **`/v1/responses`** (OpenAI Responses API, used by Codex CLI and needed for
   GPT-5.6 caching). A follow-up; it reuses the guard and the pass-through.
