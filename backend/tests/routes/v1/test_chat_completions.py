@@ -316,6 +316,8 @@ class TestUpstreamRequest:
         sent = gw.upstream.requests[0]
         assert str(sent.url) == "https://bedrock-runtime.us-west-2.amazonaws.com/anthropic/v1/messages"
         assert sent.headers["authorization"] == f"Bearer {MINTED_TOKEN}"
+        # Bedrock answers 400 "anthropic_version: Field required" without it (live, dev).
+        assert sent.headers["anthropic-version"] == "2023-06-01"
         assert "x-custom" not in sent.headers and "anthropic-beta" not in sent.headers
         assert API_KEY not in str(sent.headers) and API_KEY.encode() not in sent.content
         body = _sent(gw)

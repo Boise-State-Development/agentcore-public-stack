@@ -68,6 +68,11 @@ PING_INTERVAL_SECONDS = 15.0
 
 API_SURFACE: ApiSurface = "v1-chat-completions"
 
+#: Sent on every upstream call. Bedrock's ``/anthropic`` route answers 400
+#: "anthropic_version: Field required" to a request with no version (measured
+#: live in dev, 2026-11-30); Anthropic clients send the header themselves.
+ANTHROPIC_VERSION = "2023-06-01"
+
 
 def _openai_error(status_code: int, kind: str, message: str) -> JSONResponse:
     return render_refusal_openai(refusal(status_code, kind, message))
@@ -198,7 +203,7 @@ async def _run(
         result = await call_messages(
             json.dumps(anthropic_body, ensure_ascii=False).encode("utf-8"),
             streaming=streaming,
-            anthropic_version=None,
+            anthropic_version=ANTHROPIC_VERSION,
             anthropic_beta=None,
             ping_interval=PING_INTERVAL_SECONDS,
             on_close=on_close,
