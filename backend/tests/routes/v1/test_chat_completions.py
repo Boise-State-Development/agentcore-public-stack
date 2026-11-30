@@ -47,6 +47,9 @@ TOOLS = [
     },
     {"type": "function", "function": {"name": "read_file", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}},
 ]
+#: The SDK's stream helper (ChatCompletionStreamState) accepts strict tools only;
+#: it also shows the client's ``strict`` is dropped on the way up.
+STRICT_TOOLS = [{**t, "function": {**t["function"], "strict": True}} for t in TOOLS]
 USAGE = {
     "input_tokens": 9,
     "cache_creation_input_tokens": 100,
@@ -213,6 +216,54 @@ class TestRequestTranslation:
         assert out["tools"][0]["description"] == "List a directory"
         assert out["tools"][0]["input_schema"] == TOOLS[0]["function"]["parameters"]
 
+    def test_assistant_tool_call_turns_with_empty_content_send_no_empty_text(self):
+        call = {"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}
+        messages = [
+            {"role": "user", "content": "go"},
+            {"role": "assistant", "content": "", "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": "c1", "content": "x"},
+        ]
+        out = _translate({"tools": TOOLS, "messages": messages})
+        assert [b["type"] for b in out["messages"][1]["content"]] == ["tool_use"]
+
+    @pytest.mark.parametrize(
+        "parameters,expected",
+        [
+            (None, {"type": "object", "properties": {}}),
+            ({}, {"type": "object", "properties": {}}),
+            ({"properties": {"a": {"type": "string"}}}, {"type": "object", "properties": {"a": {"type": "string"}}}),
+        ],
+    )
+    def test_tool_schema_is_always_an_object_schema_and_strict_is_dropped(self, parameters, expected):
+        function = {"name": "f", "strict": True}
+        if parameters is not None:
+            function["parameters"] = parameters
+        out = _translate({"messages": BODY["messages"], "tools": [{"type": "function", "function": function}]})
+        assert out["tools"][0]["input_schema"] == expected
+        assert "strict" not in out["tools"][0]  # Anthropic's strict needs a beta header
+
+    def test_twelve_parallel_tool_results_still_reach_the_previous_write(self):
+        """The fourth breakpoint sits on the previous request's last message, so a
+        round trip adding 24 blocks stays inside Anthropic's ~20-block lookback."""
+        calls = [{"id": f"c{i}", "type": "function", "function": {"name": "read_file", "arguments": "{}"}} for i in range(12)]
+        out = _translate(
+            {
+                "tools": TOOLS,
+                "messages": [
+                    {"role": "system", "content": "sys"},
+                    {"role": "user", "content": "first"},
+                    {"role": "assistant", "content": "ok"},
+                    {"role": "user", "content": "read twelve files"},
+                    {"role": "assistant", "content": None, "tool_calls": calls},
+                    *[{"role": "tool", "tool_call_id": f"c{i}", "content": "x"} for i in range(12)],
+                ],
+            }
+        )
+        marked = [(i, j) for i, m in enumerate(out["messages"]) for j, b in enumerate(m["content"]) if "cache_control" in b]
+        assert marked == [(2, 0), (4, 11)]  # "read twelve files" and the last tool_result
+        total = sum("cache_control" in t for t in out["tools"]) + sum("cache_control" in b for b in out["system"])
+        assert total + len(marked) == 4  # Anthropic's maximum
+
     @pytest.mark.parametrize(
         "choice,expected",
         [
@@ -262,7 +313,9 @@ class TestRequestTranslation:
         assert out["tools"][-1]["cache_control"] == marker and "cache_control" not in out["tools"][0]
         assert out["system"][-1]["cache_control"] == marker
         assert out["messages"][-1]["content"][-1]["cache_control"] == marker
-        assert "cache_control" not in out["messages"][0]["content"][-1]
+        # The previous request's last message ("one", before the newest assistant turn).
+        assert out["messages"][0]["content"][-1]["cache_control"] == marker
+        assert "cache_control" not in out["messages"][1]["content"][-1]
 
     def test_a_one_message_request_gets_no_message_cache_point(self):
         out = _translate({"messages": BODY["messages"]})
@@ -325,6 +378,25 @@ class TestUpstreamRequest:
         assert body["tools"][-1]["cache_control"] == {"type": "ephemeral"}
         assert MINTED_TOKEN.encode() not in resp.content and MINTED_TOKEN not in str(resp.headers)
 
+    @pytest.mark.parametrize(
+        "params,expected",
+        [
+            (None, {"temperature": 0.5}),  # no capability map: sent as given
+            ({"max_tokens": {}, "temperature": {}, "top_p": {}}, {"temperature": 0.5}),
+            ({"max_tokens": {}, "effort": {}}, {}),  # Claude 4.7 / 5.x rows: refused upstream, so dropped
+            ({"temperature": {"supported": False}}, {}),
+        ],
+    )
+    def test_sampling_follows_the_catalog_capability_map(self, gw, params, expected):
+        from apis.shared.models.models import SupportedParams
+
+        row = gw.catalog[0]
+        row.supported_params = SupportedParams(params=params) if params is not None else None
+        gw.upstream.body = json.dumps(TEXT_REPLY).encode()
+        assert _post(body={**BODY, "temperature": 0.5}).status_code == 200
+        sent = _sent(gw)
+        assert {k: sent[k] for k in ("temperature", "top_p") if k in sent} == expected
+
     def test_anthropic_alias_is_rewritten_and_the_default_cap_comes_from_the_catalog(self, gw):
         row = catalog_row(HAIKU, sort_order=2)
         row.max_output_tokens = 32000
@@ -371,16 +443,83 @@ class TestSdkContract:
         assert usage_chunk.usage.prompt_tokens == 657
         assert {c.id for c in chunks} == {"chatcmpl-msg_bdrk_SCRUBBED01"}
 
-    def test_raw_stream_ends_with_done_and_carries_keepalive_comments(self, gw, monkeypatch):
+    def test_raw_stream_ends_with_done_and_keepalives_are_comments(self, gw, monkeypatch):
         monkeypatch.setattr(chat_completions, "PING_INTERVAL_SECONDS", 0.05)
         gw.upstream.chunks = fixture_frames()
         gw.upstream.gaps = {3: 0.2}
         resp = _post()
         assert resp.headers["content-type"].startswith("text/event-stream")
-        assert b": keepalive\n\n" in resp.content
+        assert b": ping\n\n" in resp.content
+        assert b"event:" not in resp.content and b'"ping"' not in resp.content
         assert resp.content.endswith(b"data: [DONE]\n\n")
         # No usage chunk unless asked for.
         assert all(b'"choices": []' not in f for f in _data_frames(resp.content))
+
+    @pytest.mark.asyncio
+    async def test_keepalives_add_no_chunk_for_the_sdk(self, gw, monkeypatch):
+        monkeypatch.setattr(chat_completions, "PING_INTERVAL_SECONDS", 0.05)
+
+        async def chunks_with(gaps):
+            gw.upstream.chunks, gw.upstream.gaps = fixture_frames(), gaps
+            async with _sdk() as client:
+                stream = await client.chat.completions.create(**BODY, stream=True)
+                return [c async for c in stream]
+
+        quiet = await chunks_with({})
+        gappy = await chunks_with({0: 0.2, 8: 0.2})
+        assert len(gappy) == len(quiet)
+        assert all(c.choices for c in gappy)  # nothing choices-less for a client reading choices[0]
+
+    @pytest.mark.asyncio
+    async def test_sdk_stream_state_accumulates_tool_calls_by_ordinal(self, gw):
+        gw.upstream.chunks = fixture_frames()
+        async with _sdk() as client:
+            async with client.chat.completions.stream(**BODY, tools=STRICT_TOOLS) as stream:
+                final = await stream.get_final_completion()
+        calls = final.choices[0].message.tool_calls
+        assert [c.id for c in calls] == ["toolu_bdrk_SCRUBBED01", "toolu_bdrk_SCRUBBED02"]
+        assert [c.function.name for c in calls] == ["list_directory", "read_file"]
+        assert all(c.type == "function" and isinstance(json.loads(c.function.arguments), dict) for c in calls)
+        assert final.choices[0].finish_reason == "tool_calls"
+
+    def test_first_tool_delta_is_complete_and_tool_ordinals_start_at_zero(self, gw):
+        gw.upstream.chunks = fixture_frames()
+        deltas = []
+        for frame in _data_frames(_post().content):
+            if frame != b"data: [DONE]":
+                deltas += json.loads(frame[len(b"data: ") :])["choices"][0]["delta"].get("tool_calls") or []
+        first = [d for d in deltas if "id" in d]
+        assert [d["index"] for d in first] == [0, 1]  # Anthropic blocks 1 and 2
+        assert first[0] == {
+            "index": 0,
+            "id": "toolu_bdrk_SCRUBBED01",
+            "type": "function",
+            "function": {"name": "list_directory", "arguments": ""},
+        }
+
+    @pytest.mark.asyncio
+    async def test_a_tool_called_with_no_arguments_gets_an_empty_object(self, gw):
+        start = {"type": "message_start", "message": {"id": "msg_2", "usage": {"input_tokens": 5, "output_tokens": 1}}}
+        tool = {"type": "tool_use", "id": "toolu_1", "name": "now", "input": {}}
+        gw.upstream.chunks = [
+            _sse("message_start", start),
+            _sse("content_block_start", {"type": "content_block_start", "index": 0, "content_block": tool}),
+            _sse("content_block_stop", {"type": "content_block_stop", "index": 0}),
+            _sse("message_delta", {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 3}}),
+            _sse("message_stop", {"type": "message_stop"}),
+        ]
+        async with _sdk() as client:
+            async with client.chat.completions.stream(**BODY, tools=STRICT_TOOLS) as stream:
+                final = await stream.get_final_completion()
+        [call] = final.choices[0].message.tool_calls
+        assert call.function.arguments == "{}"
+
+    def test_no_done_after_a_mid_stream_error(self, gw):
+        error = {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
+        gw.upstream.chunks = fixture_frames()[:3] + [_sse("error", error)]
+        frames = _data_frames(_post().content)
+        assert json.loads(frames[-1][len(b"data: ") :])["error"]["type"] == "server_error"
+        assert b"data: [DONE]" not in frames
 
     @pytest.mark.asyncio
     async def test_non_streamed_tool_reply_hides_thinking(self, gw):

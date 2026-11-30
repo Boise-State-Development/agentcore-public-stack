@@ -11,7 +11,7 @@ async, no worker slot, one usage parser and one error path.
 2. Map an Anthropic model id (``claude-sonnet-4-6``) to its catalog id, then
    run the shared API-key guard. Only Bedrock Claude models are served.
 3. Call Bedrock. A stream is relayed as ``chat.completion.chunk`` frames, with
-   a ``: keepalive`` comment after 15 s of upstream silence (CloudFront and
+   a ``: ping`` SSE comment after 15 s of upstream silence (CloudFront and
    the ALB cut an idle connection at 60 s), ending in ``data: [DONE]``.
 4. Price the call from Bedrock's usage and write a ``C#`` row (``apiSurface:
    "v1-chat-completions"``), even when the client disconnects mid-stream.
@@ -42,6 +42,7 @@ from .openai_translate import (
     DEFAULT_MAX_TOKENS,
     KEEPALIVE,
     ChunkTranslator,
+    drop_unsupported_sampling,
     include_usage,
     openai_error_body,
     to_anthropic_request,
@@ -62,7 +63,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["v1-gateway"])
 
-#: Seconds of upstream silence before a ``: keepalive`` comment, under
+#: Seconds of upstream silence before a ``: ping`` comment, under
 #: CloudFront's 60 s origin read timeout and the ALB's 60 s idle timeout.
 PING_INTERVAL_SECONDS = 15.0
 
@@ -171,6 +172,7 @@ async def create_chat_completion(
         return render_refusal_openai(refused)
 
     anthropic_body["model"] = call.model_id
+    drop_unsupported_sampling(anthropic_body, getattr(call.record, "supported_params", None))
     if body.get("max_completion_tokens") is None and body.get("max_tokens") is None:
         cap = getattr(call.record, "max_output_tokens", None)
         anthropic_body["max_tokens"] = cap if isinstance(cap, int) and cap > 0 else DEFAULT_MAX_TOKENS

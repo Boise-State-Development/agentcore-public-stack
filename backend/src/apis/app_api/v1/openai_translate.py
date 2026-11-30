@@ -212,7 +212,13 @@ def _tools(raw: Any) -> List[Dict[str, Any]]:
         name = function.get("name")
         if not isinstance(name, str) or not name:
             raise _bad("tools: function.name is required")
+        # Anthropic requires an object schema; OpenAI lets it be missing or {}.
+        # ``strict`` is not copied: Anthropic's needs a beta header.
         schema = function.get("parameters") or {"type": "object", "properties": {}}
+        if not isinstance(schema, dict):
+            raise _bad("tools: function.parameters must be a JSON Schema object")
+        if "type" not in schema:
+            schema = {"type": "object", **schema}
         out: Dict[str, Any] = {"name": name, "input_schema": schema}
         if function.get("description"):
             out["description"] = function["description"]
@@ -264,19 +270,39 @@ def _stop_sequences(stop: Any) -> Optional[List[str]]:
     return kept or None
 
 
+def _mark(block_holder: Dict[str, Any]) -> None:
+    content = block_holder.get("content")
+    if isinstance(content, list) and content:
+        content[-1]["cache_control"] = dict(CACHE_CONTROL)
+
+
 def _with_cache_points(out: Dict[str, Any]) -> None:
-    """Place breakpoints as api-converse does (``_with_cache_points``): after the
-    tools, after the system prompt, and after the last message when there are
-    two or more. A coding agent re-sends the same long prefix each round trip,
-    so this decides what the route costs. Mutates ``out``, which owns every
-    block it touches."""
+    """Place up to four breakpoints, Anthropic's maximum. Mutates ``out``, which
+    owns every block it touches.
+
+    - after the tools and after the system prompt, as api-converse does;
+    - after the last message, when there are two or more;
+    - after the *previous* request's last message: the one before the newest
+      assistant turn. Anthropic looks back only about 20 blocks from a
+      breakpoint for an earlier entry, and one coding round trip with parallel
+      tool calls adds more than that (a ``tool_use`` and a ``tool_result``
+      each). This breakpoint sits exactly where the previous request wrote, so
+      the turn reads it however many blocks came after.
+
+    A coding agent re-sends the same long prefix each round trip, so this
+    decides what the route costs.
+    """
     if out.get("tools"):
         out["tools"][-1]["cache_control"] = dict(CACHE_CONTROL)
     if out.get("system"):
         out["system"][-1]["cache_control"] = dict(CACHE_CONTROL)
     messages = out["messages"]
-    if len(messages) > 1 and messages[-1]["content"]:
-        messages[-1]["content"][-1]["cache_control"] = dict(CACHE_CONTROL)
+    if len(messages) < 2:
+        return
+    _mark(messages[-1])
+    last_assistant = max((i for i, m in enumerate(messages) if m["role"] == "assistant"), default=None)
+    if last_assistant is not None and 0 < last_assistant < len(messages) - 1:
+        _mark(messages[last_assistant - 1])
 
 
 def to_anthropic_request(body: Dict[str, Any], *, model_id: str, default_max_tokens: Optional[int]) -> Dict[str, Any]:
@@ -320,6 +346,24 @@ def to_anthropic_request(body: Dict[str, Any], *, model_id: str, default_max_tok
 
     _with_cache_points(out)
     return out
+
+
+def drop_unsupported_sampling(out: Dict[str, Any], supported_params: Any) -> None:
+    """Remove ``temperature`` / ``top_p`` the catalog row does not list as supported.
+
+    The same runtime gate the agent path applies (``ModelParamSpec.supported``).
+    Claude 4.7 and the 5.x models refuse a non-default ``temperature`` or
+    ``top_p`` with 400 "`temperature` is deprecated for this model" (measured
+    live in dev on every catalog Claude id, 2026-11-30), and their rows list
+    neither. A row with no capability map keeps what the client sent.
+    """
+    params = getattr(supported_params, "params", None)
+    if not isinstance(params, dict):
+        return
+    for name in ("temperature", "top_p"):
+        spec = params.get(name)
+        if name in out and (spec is None or not getattr(spec, "supported", True)):
+            del out[name]
 
 
 def include_usage(body: Dict[str, Any]) -> bool:
@@ -428,7 +472,10 @@ def openai_error_body(anthropic_body: bytes, status_code: int) -> Dict[str, Any]
 # Streams
 # ---------------------------------------------------------------------------
 
-KEEPALIVE = b": keepalive\n\n"
+#: The keepalive, an SSE comment every parser skips. Never an Anthropic
+#: ``event: ping`` frame: the OpenAI SDKs parse each ``data:`` as a chunk, and
+#: a chunk with no ``choices`` crashes clients that read ``choices[0]``.
+KEEPALIVE = b": ping\n\n"
 DONE = b"data: [DONE]\n\n"
 
 _STREAM_ERROR_MESSAGE = "The model stream was interrupted."
@@ -452,7 +499,10 @@ class ChunkTranslator:
         self._usage = usage
         self.id = "chatcmpl-gateway"
         self.created = int(time.time())
-        self._tool_index: Dict[Any, int] = {}  # Anthropic block index -> OpenAI tool_calls index
+        # Anthropic numbers every content block; OpenAI's tool_calls index is
+        # the call's own ordinal (0, 1, ...), so "text, tool, tool" is 0 and 1.
+        self._tool_index: Dict[Any, int] = {}
+        self._tool_args_seen: set = set()  # Anthropic block indexes that streamed argument bytes
         self.finished = False
         self._closed = False
 
@@ -509,6 +559,7 @@ class ChunkTranslator:
             if delta.get("type") == "text_delta" and delta.get("text"):
                 return [self._chunk({"content": delta["text"]})]
             if delta.get("type") == "input_json_delta" and index in self._tool_index and delta.get("partial_json"):
+                self._tool_args_seen.add(index)
                 return [
                     self._chunk(
                         {
@@ -522,6 +573,13 @@ class ChunkTranslator:
                     )
                 ]
             return []
+        if kind == "content_block_stop":
+            index = data.get("index")
+            if index in self._tool_index and index not in self._tool_args_seen:
+                # A tool called with no arguments may stream no input_json_delta;
+                # "" would fail the client's JSON.parse.
+                return [self._chunk({"tool_calls": [{"index": self._tool_index[index], "function": {"arguments": "{}"}}]})]
+            return []
         if kind == "message_delta":
             stop_reason = (data.get("delta") or {}).get("stop_reason")
             self.finished = True
@@ -529,8 +587,8 @@ class ChunkTranslator:
         if kind == "message_stop":
             return self.close()
         if kind == "error":
-            return [self.error_frame(data.get("error")), DONE]
-        return []  # ping, content_block_stop, anything new
+            return [self.error_frame(data.get("error"))]  # no [DONE] after an error
+        return []  # ping, anything new
 
     def close(self) -> List[bytes]:
         """The usage chunk (when asked for) and ``[DONE]``; once."""
