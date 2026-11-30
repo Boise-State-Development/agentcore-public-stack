@@ -238,6 +238,7 @@ function allFlagsOn(base: AppConfig): AppConfig {
     // Adds no resource: a property on the Runtime, and only on V2.
     inferenceApi: { ...base.inferenceApi, runtimeWarmupHookEnabled: true },
     quotaRequests: { enabled: true },
+    apiKeyGateway: { enabled: true },
     awsLimits: { enabled: true },
     pushNotifications: { enabled: true, apnsTeamId: 'TEAM123456', apnsKeyId: 'KEY1234567', apnsBundleId: 'edu.example.agentcore' },
     organizeLists: { enabled: true },
