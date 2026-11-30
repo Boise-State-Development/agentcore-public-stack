@@ -515,12 +515,11 @@ FINDING = _row("agent_item", {"label": "w", "urgency": "today"})
 
 
 @pytest.mark.asyncio
-async def test_findings_past_the_daily_limit_are_held_and_read_no_devices():
+async def test_findings_past_the_daily_limit_are_held():
     sessions, apns = _phone(), FakeApns({})
     sender = _sender(sessions, apns, prefs=FakePrefs(LIMIT_TWO))
 
     assert [(await sender.handle(FINDING)).sent for _ in range(2)] == [1, 1]
-    sessions.list_device_pointers = None  # type: ignore[assignment]  # never called once held
     held = await sender.handle(FINDING)
 
     assert held.skipped == "daily_limit" and len(apns.sent) == 2
@@ -550,6 +549,15 @@ async def test_a_row_held_for_another_reason_uses_no_slot():
     assert (await _sender(sessions, FakeApns({}), prefs=FakePrefs(prefs), at=EARLY_MORNING_UTC).handle(FINDING)).skipped == "quiet_hours"
     assert (await _sender(sessions, FakeApns({}), prefs=FakePrefs(LIMIT_TWO)).handle(_row("agent_item", {"urgency": "fyi"}))).skipped == "channel"
     assert sessions.slots == []
+
+
+@pytest.mark.asyncio
+async def test_no_phone_to_buzz_uses_no_slot():
+    signed_out = FakeSessions([_pointer("phone", "aa" * 32)], live=set())
+    assert (await _sender(signed_out, FakeApns({}), prefs=FakePrefs(LIMIT_TWO)).handle(FINDING)).skipped == "no_live_device"
+    no_phone = FakeSessions([], set())
+    assert (await _sender(no_phone, FakeApns({}), prefs=FakePrefs(LIMIT_TWO)).handle(FINDING)).skipped == "no_device"
+    assert signed_out.slots == [] and no_phone.slots == []
 
 
 @pytest.mark.asyncio

@@ -8,12 +8,12 @@ Called by the push-sender Lambda for each inserted ``INBOX#`` row:
    pushes: its urgency's channels must include push, and inside quiet hours
    only a ``now`` row pushes, unless ``nowBreaksThrough`` is off. A row held
    back is not pushed later; the badge carries it (§3.4 step 2, §9 Q1);
-3a. for a user with a ``dailyPushLimit``, a non-``now`` finding takes one of the
-   day's slots, by one conditional count on ``PUSHDAY#`` in their local day
-   (hold-for-brief-and-daily-limit.md §4.3). Past the limit it's held like a
-   quiet-hours row; a count that can't be written pushes anyway;
 4. their device pointers with an APNs token, kept only where the session row
    is still live, so a signed-out, revoked or expired phone gets nothing;
+4a. for a user with a ``dailyPushLimit``, a non-``now`` finding then takes one
+   of the day's slots, by one conditional count on ``PUSHDAY#`` in their local
+   day (hold-for-brief-and-daily-limit.md §4.3). Past the limit it's held like a
+   quiet-hours row; a count that can't be written pushes anyway;
 5. the badge, the inbox's unread count by the bell's own rule;
 6. one APNs request per device, concurrently; a dead token is removed from its
    pointer, on condition it's still that token.
@@ -161,9 +161,6 @@ class PushSender:
         held = push_held_because(prefs, urgency, at)
         if held:
             return self._skip(notification, urgency, held)
-        if limited_daily(prefs, notification.kind, urgency) and not await self._take_slot(user_id, prefs, at):
-            return self._skip(notification, urgency, HELD_DAILY_LIMIT, limit=prefs.daily_push_limit or 0)
-
         pointers = [
             p
             for p in await self._sessions.list_device_pointers(user_id)
@@ -175,6 +172,9 @@ class PushSender:
         targets = [p for p in pointers if p.session_id in live]
         if not targets:
             return self._skip(notification, urgency, "no_live_device", devices=len(pointers))
+        # Counted only once there is a phone to buzz, so a signed-out phone uses no slot.
+        if limited_daily(prefs, notification.kind, urgency) and not await self._take_slot(user_id, prefs, at):
+            return self._skip(notification, urgency, HELD_DAILY_LIMIT, limit=prefs.daily_push_limit or 0)
 
         badge = await asyncio.to_thread(
             self._inbox.unread_count, notification.recipient_email, counts=badge_filter(prefs, urgency_for)

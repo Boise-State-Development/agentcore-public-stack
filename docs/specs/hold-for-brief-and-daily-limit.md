@@ -127,7 +127,7 @@ ttl: two days after the day ends
 ```
 
 - The day is the user's local day in `NOTIFY_PREFS.timezone`.
-- After the quiet-hours check and before the devices are read, the sender runs one conditional `UpdateItem`: `ADD pushCount 1` with the condition `attribute_not_exists(pushCount) OR pushCount < :limit`. A failed condition means the limit is reached.
+- After the quiet-hours check and the live-device check (as built in H.3: a user whose phone is signed out uses no slot), the sender runs one conditional `UpdateItem`: `ADD pushCount 1` with the condition `attribute_not_exists(pushCount) OR pushCount < :limit`. A failed condition means the limit is reached.
 - A row over the limit is not pushed and logs `Push skipped … reason=daily_limit`, ids and enums only. It is not pushed later; the badge and the next brief carry it (§3.1).
 - A user with no limit costs nothing more: the write happens only when `dailyPushLimit` is set.
 - The sender already holds `UpdateItem` under `DEVICES#*` on this table (it clears dead tokens), so its bff-sessions grants do not change. `list_device_pointers` queries with `begins_with(SK, "DEVICE#")`, so the counter never reads as a device.
