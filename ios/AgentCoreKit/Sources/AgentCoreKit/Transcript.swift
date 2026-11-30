@@ -262,13 +262,27 @@ extension Transcript {
 /// What the server adds to a stored user message that the user didn't type.
 enum UserText {
     /// A quiet watcher's run puts its state ahead of the schedule's prompt
-    /// (`build_watch_prompt`); the web app strips it the same way (`watch-state.ts`).
+    /// (`build_watch_prompt`), then its standing instructions and a morning
+    /// brief's held items when it has them, in that order; the web app strips
+    /// them the same way (`watch-state.ts`). The server escapes every `<`
+    /// inside them, so each block ends at its own closing tag.
     static func withoutWatchState(_ text: String) -> String {
-        let trimmed = text.drop(while: \.isWhitespace)
-        guard trimmed.hasPrefix("<watch_state>"), let end = trimmed.range(of: "</watch_state>") else {
+        guard var rest = block("watch_state", leading: Substring(text)) else {
             return text
         }
-        return String(trimmed[end.upperBound...])
+        for tag in ["standing_instructions", "held_items"] {
+            if let after = block(tag, leading: rest) { rest = after }
+        }
+        return String(rest)
+    }
+
+    /// What follows a leading `<tag>…</tag>` block, or `nil` when `text` doesn't start with one.
+    private static func block(_ tag: String, leading text: Substring) -> Substring? {
+        let trimmed = text.drop(while: \.isWhitespace)
+        guard trimmed.hasPrefix("<\(tag)>"), let end = trimmed.range(of: "</\(tag)>") else {
+            return nil
+        }
+        return trimmed[end.upperBound...]
     }
 
     /// A message typed mid-turn rides on the tool results, wrapped for the

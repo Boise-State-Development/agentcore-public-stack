@@ -74,7 +74,9 @@ report(outcome: "nothing_new" | "notify",
 - the 50 most recent seen keys;
 - one paragraph of instruction: check from the cursors, report only what's new, call `report` once at the end, and what each urgency does (`now` interrupts, `today` notifies outside quiet hours, `fyi` waits in the inbox).
 
-It never goes in the system prompt, so the system prompt and `toolConfig` stay constant across a watcher's runs.
+After it come the schedule's `<standing_instructions>` when it has some (`proactive-trust.md` §3.1), and, for a schedule with `includeHeld` (a morning brief, `hold-for-brief-and-daily-limit.md` §3.3), a `<held_items>` block: the owner's unread `agent_item` rows from other runs since the brief's last notifying run (at most 20, display fields only, escaped like the rest), and how many runs wait on the user's answer. A brief that notifies marks those rows read. Each block is absent when it has nothing to show, and the SPA and the iOS app strip all three from the run's user bubble.
+
+None of it goes in the system prompt, so the system prompt and `toolConfig` stay constant across a watcher's runs.
 
 **Outcome rules, applied by the worker:**
 

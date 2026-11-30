@@ -316,6 +316,57 @@ describe('ScheduleFormPage — budget and standing instructions', () => {
       expect(scheduleService.updateSchedule.mock.calls[1][1].standingInstructions).toBeNull();
     });
   });
+
+  describe('include held items (hold-for-brief-and-daily-limit §3.3)', () => {
+    it('is offered for a watcher only, as a labelled checkbox', async () => {
+      await mount({ proactiveRuns: true });
+      expect(el.querySelector('#schedule-include-held')).toBeNull();
+      component.form.controls.mode.setValue('watch');
+      fixture.detectChanges();
+      const box = el.querySelector('#schedule-include-held') as HTMLInputElement;
+      expect(box.type).toBe('checkbox');
+      expect(box.getAttribute('aria-describedby')).toBe('schedule-include-held-help');
+      expect(el.querySelector('label[for="schedule-include-held"]')!.textContent).toContain(
+        'Include what I haven’t opened since the last run',
+      );
+    });
+
+    it('is never offered or sent while the flag is off', async () => {
+      await mount({ proactiveRuns: false });
+      expect(el.querySelector('#schedule-include-held')).toBeNull();
+      fillBasics();
+      component.form.controls.includeHeld.setValue(true);
+      await component.onSubmit();
+      expect(Object.keys(scheduleService.createSchedule.mock.calls[0][0])).not.toContain('includeHeld');
+    });
+
+    it('is sent on a watcher’s create only when ticked, and never on a standard one', async () => {
+      await mount({ proactiveRuns: true });
+      fillBasics();
+      component.form.controls.includeHeld.setValue(true);
+      await component.onSubmit();
+      expect(Object.keys(scheduleService.createSchedule.mock.calls[0][0])).not.toContain('includeHeld');
+
+      component.form.controls.mode.setValue('watch');
+      await component.onSubmit();
+      expect(scheduleService.createSchedule.mock.calls[1][0].includeHeld).toBe(true);
+
+      component.form.controls.includeHeld.setValue(false);
+      await component.onSubmit();
+      expect(Object.keys(scheduleService.createSchedule.mock.calls[2][0])).not.toContain('includeHeld');
+    });
+
+    it('loads into the edit form, and an edit sends it only when it changed', async () => {
+      await mount({ proactiveRuns: true, scheduleId: 'sched-1', loaded: stubSchedule({ includeHeld: true }) });
+      expect(component.form.controls.includeHeld.value).toBe(true);
+      await component.onSubmit();
+      expect(Object.keys(scheduleService.updateSchedule.mock.calls[0][1])).not.toContain('includeHeld');
+
+      component.form.controls.includeHeld.setValue(false);
+      await component.onSubmit();
+      expect(scheduleService.updateSchedule.mock.calls[1][1].includeHeld).toBe(false);
+    });
+  });
 });
 
 describe('budgetNumber', () => {

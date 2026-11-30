@@ -71,6 +71,11 @@ export interface ScheduledPrompt {
   actWithoutAsking?: string[] | null;
   /** What a watcher should and shouldn't tell the user about (§3.1); watch mode only. */
   standingInstructions?: string | null;
+  /**
+   * A morning brief (hold-for-brief-and-daily-limit §3.3): each run also lists the findings the
+   * user hasn't opened since its last run, and marks them read once it notifies. Watch mode only.
+   */
+  includeHeld?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -99,6 +104,8 @@ export interface CreateScheduleRequest {
   maxCostPerDay?: number | null;
   /** Watch mode only, at most {@link MAX_STANDING_INSTRUCTIONS} characters. */
   standingInstructions?: string | null;
+  /** Watch mode only; sent only when true, so every other request is unchanged. */
+  includeHeld?: boolean;
 }
 
 /**
@@ -143,6 +150,8 @@ export interface UpdateScheduleRequest {
   maxCostPerDay?: number | null;
   /** Text sets them, and null or empty text clears them; left out, unchanged. */
   standingInstructions?: string | null;
+  /** Sets or clears it; left out, unchanged. Watch mode only: leaving watch mode clears it. */
+  includeHeld?: boolean;
 }
 
 /** The longest standing instructions a watcher takes (backend `MAX_INSTRUCTIONS_CHARS`). */

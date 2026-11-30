@@ -34,6 +34,10 @@ PR 4.4 (proactive-trust §3) adds ``standingInstructions`` (watch mode only, at 
 it is off: ``GET …/feedback`` (the user's Not useful / Useful counts and the pending
 suggestion, in full) and ``POST …/instruction-suggestion/accept|dismiss``, each naming
 the ``suggestionId`` the user saw; a replaced one is a 409.
+
+H.2 (hold-for-brief-and-daily-limit.md §3.3) adds ``includeHeld`` (watch mode only,
+``true`` accepted only while the flag is on): each run also lists the user's unread
+findings from other runs. A schedule that leaves watch mode loses it.
 """
 
 from __future__ import annotations
@@ -250,6 +254,26 @@ def _check_standing_instructions(value: Optional[str], *, mode: Optional[str]) -
     return text
 
 
+_HELD_OFF_DETAIL = "Including held items is not available here."
+_HELD_WATCH_ONLY_DETAIL = "Including held items is for a schedule in watch mode."
+
+
+def _check_include_held(value: Optional[bool], *, mode: Optional[str]) -> None:
+    """Refuse ``includeHeld: true`` (hold-for-brief-and-daily-limit.md §3.3) while the flag is
+    off, and on a schedule whose mode (after the edit) isn't ``watch``. ``false`` and absent are
+    always accepted, so an older client's request is unchanged.
+
+    Project schedules never get here: their requests carry no such field, and a PATCH of one
+    is refused before the field is read.
+    """
+    if not value:
+        return
+    if not proactive_runs_enabled():
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=_HELD_OFF_DETAIL)
+    if mode != "watch":
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=_HELD_WATCH_ONLY_DETAIL)
+
+
 def _resume_time(schedule) -> str:
     """A resumed schedule's ``nextRunAt``: its cadence from now, never inside a budget hold.
 
@@ -362,6 +386,7 @@ async def create_schedule(
     await _check_watch_fields(user, mode=request.mode, model_id=request.model_id)
     budget = _create_budget(request)
     instructions = _check_standing_instructions(request.standing_instructions, mode=request.mode)
+    _check_include_held(request.include_held, mode=request.mode)
     exemptions = await _check_act_without_asking(user, request.act_without_asking)
     enabled_tools = await _resolve_enabled_tools_snapshot(user, request.enabled_tools)
     try:
@@ -385,6 +410,7 @@ async def create_schedule(
             max_cost_per_day=budget,
             act_without_asking=exemptions or None,
             standing_instructions=instructions,
+            include_held=request.include_held,
         )
     except ScheduledPromptLimitExceeded as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -476,6 +502,16 @@ async def update_schedule(
     else:
         instructions_arg = UNSET
 
+    effective_mode = request.mode or schedule.mode
+    _check_include_held(request.include_held, mode=effective_mode)
+    if request.include_held is not None:
+        held_arg: Optional[bool] = request.include_held
+    elif effective_mode != "watch" and schedule.include_held:
+        # A schedule leaving watch mode stops collecting held items: no run would read the field.
+        held_arg = False
+    else:
+        held_arg = None
+
     budget_arg = _update_budget(
         request,
         schedule,
@@ -530,6 +566,7 @@ async def update_schedule(
             max_cost_per_day=budget_arg,
             act_without_asking=exemptions_arg,
             standing_instructions=instructions_arg,
+            include_held=held_arg,
         )
     except InvalidTimezoneError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

@@ -256,12 +256,15 @@ export class ScheduleFormPage implements OnInit {
       nonNullable: true,
       validators: [Validators.maxLength(MAX_STANDING_INSTRUCTIONS)],
     }),
+    // A morning brief (hold-for-brief-and-daily-limit §3.3), on the same terms; watch mode only.
+    includeHeld: new FormControl<boolean>(false, { nonNullable: true }),
   });
 
   readonly maxStandingInstructions = MAX_STANDING_INSTRUCTIONS;
   /** The budget and instructions as loaded, so an edit sends only a change. */
   private loadedBudget: number | null = null;
   private loadedInstructions = '';
+  private loadedIncludeHeld = false;
   /** Mirrors of the budget and instructions controls, for the template's computeds. */
   readonly budgetValue = signal<number | null>(null);
   readonly instructionsLength = signal(0);
@@ -455,9 +458,11 @@ export class ScheduleFormPage implements OnInit {
       this.loadedModelId = schedule.modelId ?? null;
       this.loadedBudget = schedule.maxCostPerDay ?? null;
       this.loadedInstructions = schedule.standingInstructions ?? '';
+      this.loadedIncludeHeld = schedule.includeHeld ?? false;
       this.form.patchValue({
         maxCostPerDay: this.loadedBudget,
         standingInstructions: this.loadedInstructions,
+        includeHeld: this.loadedIncludeHeld,
       });
       this.budgetValue.set(this.loadedBudget);
       this.instructionsLength.set(this.loadedInstructions.length);
@@ -703,6 +708,7 @@ export class ScheduleFormPage implements OnInit {
           if (budget !== null) request.maxCostPerDay = budget;
           const instructions = value.standingInstructions.trim();
           if (value.mode === 'watch' && instructions) request.standingInstructions = instructions;
+          if (value.mode === 'watch' && value.includeHeld) request.includeHeld = true;
         }
         await this.scheduleService.createSchedule(request);
         this.toast.success('Schedule created', `"${request.label}" will run on the cadence you set.`);
@@ -807,6 +813,8 @@ export class ScheduleFormPage implements OnInit {
       if (value.mode === 'watch') {
         const instructions = value.standingInstructions.trim();
         if (instructions !== this.loadedInstructions.trim()) request.standingInstructions = instructions || null;
+        // Sent only when it changed. Leaving watch mode clears it on the server.
+        if (value.includeHeld !== this.loadedIncludeHeld) request.includeHeld = value.includeHeld;
       }
     }
     return request;

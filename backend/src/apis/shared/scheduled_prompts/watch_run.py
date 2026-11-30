@@ -10,6 +10,10 @@ watcher's system prompt and ``toolConfig`` are the same on every run. It is
 deterministic for a given state: cursors are sorted by name, and the seen keys
 are the newest :data:`SEEN_IN_PROMPT`, oldest first.
 
+A schedule with ``includeHeld`` (docs/specs/hold-for-brief-and-daily-limit.md §3.3) also
+gets a ``<held_items>`` block after those: the user's unread findings from other runs and how
+many runs wait on an answer, read by the worker (``held_items``). Absent when there are none.
+
 Slice 4 (docs/specs/proactive-trust.md §3) adds, all in the same user message: the
 schedule's standing instructions in a ``<standing_instructions>`` block after
 ``<watch_state>``; and, while the watcher may raise a suggestion (none in seven days),
@@ -27,9 +31,10 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .held_items import HeldItems, render_held_items
 from .watch_feedback import normalize_source, suggestion_from_report
 from .watch_state import MAX_TEXT_CHARS, WatchState, append_seen
 
@@ -107,6 +112,14 @@ def _escape(text: str) -> str:
     return text.replace("<", "\\u003c")
 
 
+def _zone(timezone_name: Optional[str]) -> Tuple[ZoneInfo, str]:
+    """The schedule's zone and its name, or UTC (named so) when this build doesn't know it."""
+    try:
+        return ZoneInfo(timezone_name or "UTC"), timezone_name or "UTC"
+    except (ZoneInfoNotFoundError, ValueError, TypeError, OSError):
+        return ZoneInfo("UTC"), "UTC"
+
+
 def _clock(now: datetime, timezone_name: Optional[str]) -> Dict[str, str]:
     """``now`` as the block shows it: local time to the minute with its offset, the weekday, the zone.
 
@@ -115,10 +128,7 @@ def _clock(now: datetime, timezone_name: Optional[str]) -> Dict[str, str]:
     """
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
-    try:
-        zone, name = ZoneInfo(timezone_name or "UTC"), timezone_name or "UTC"
-    except (ZoneInfoNotFoundError, ValueError, TypeError, OSError):
-        zone, name = ZoneInfo("UTC"), "UTC"
+    zone, name = _zone(timezone_name)
     local = now.astimezone(zone)
     return {
         "now": local.isoformat(timespec="minutes"),
@@ -135,13 +145,19 @@ def build_watch_prompt(
     feedback: Optional[List[Dict[str, Any]]] = None,
     now: Optional[datetime] = None,
     timezone_name: Optional[str] = None,
+    held: Optional[HeldItems] = None,
 ) -> str:
-    """The run's user message: ``<watch_state>``, ``<standing_instructions>`` if any, then the prompt.
+    """The run's user message: ``<watch_state>``, ``<standing_instructions>`` if any,
+    ``<held_items>`` if any, then the prompt.
 
     ``feedback`` is ``watch_feedback.feedback_summary``'s list, passed only while the watcher may
     suggest; empty or ``None`` shows none. ``now`` is when the run started, shown in
     ``timezone_name`` (the schedule's zone); the worker always passes it. With no instructions,
     no feedback and no ``now`` the message is byte-identical to the one before slice 4.
+
+    ``held`` is what a schedule with ``includeHeld`` read from the inbox
+    (hold-for-brief-and-daily-limit.md §3.3). ``None`` or empty adds nothing, so every other
+    run's message is byte-identical to the one before it.
     """
     block: Dict[str, Any] = _clock(now, timezone_name) if now is not None else {}
     block.update(
@@ -166,6 +182,10 @@ def build_watch_prompt(
     message = f"<watch_state>\n{rendered}\n{instruction}\n</watch_state>\n\n"
     if instructions:
         message += f"<standing_instructions>\n{_escape(instructions)}\n</standing_instructions>\n\n"
+    held_text = render_held_items(held, _zone(timezone_name)[0])
+    if held_text:
+        # Titles are model-written: escaped like every block, so none can close it.
+        message += f"<held_items>\n{_escape(held_text)}\n</held_items>\n\n"
     return message + prompt_text
 
 

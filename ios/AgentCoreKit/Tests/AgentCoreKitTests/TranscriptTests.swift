@@ -127,6 +127,16 @@ struct TranscriptTests {
         #expect(user.items == [.text("Any new grants?")])
     }
 
+    @Test("a watcher's standing instructions and held items go with its state block")
+    func watchStateFollowers() throws {
+        let body = #"""
+            {"messages": [{"id": "m-0", "role": "user", "content": [{"type": "text",
+              "text": "<watch_state>\n{}\n</watch_state>\n\n<standing_instructions>\nNever newsletters\n</standing_instructions>\n\n<held_items>\n[{\"title\": \"PR 12\"}]\n</held_items>\n\nBrief me on my day."}]}]}
+            """#
+        let user = try message("m-0", in: transcript(body))
+        #expect(user.items == [.text("Brief me on my day.")])
+    }
+
     @Test("a message typed mid-turn shows without the tags the model reads")
     func steering() throws {
         let body = #"""
