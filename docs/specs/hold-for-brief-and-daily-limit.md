@@ -127,12 +127,15 @@ ttl: two days after the day ends
 ```
 
 - The day is the user's local day in `NOTIFY_PREFS.timezone`.
-- After the quiet-hours check and before the devices are read, the sender runs one conditional `UpdateItem`: `ADD pushCount 1` with the condition `attribute_not_exists(pushCount) OR pushCount < :limit`. A failed condition means the limit is reached.
+- After the quiet-hours check and the live-device check (as built in H.3: a user whose phone is signed out uses no slot), the sender runs one conditional `UpdateItem`: `ADD pushCount 1` with the condition `attribute_not_exists(pushCount) OR pushCount < :limit`. A failed condition means the limit is reached.
 - A row over the limit is not pushed and logs `Push skipped … reason=daily_limit`, ids and enums only. It is not pushed later; the badge and the next brief carry it (§3.1).
 - A user with no limit costs nothing more: the write happens only when `dailyPushLimit` is set.
-- The sender already holds `UpdateItem` under `DEVICES#*` on this table (it clears dead tokens), so the role does not change. `list_device_pointers` queries with `begins_with(SK, "DEVICE#")`, so the counter never reads as a device.
+- The sender already holds `UpdateItem` under `DEVICES#*` on this table (it clears dead tokens), so its bff-sessions grants do not change. `list_device_pointers` queries with `begins_with(SK, "DEVICE#")`, so the counter never reads as a device.
+- **One IAM change, on user-settings** (found while building H.3): the sender reads `NOTIFY_PREFS` with a `GetItem` restricted by `dynamodb:Attributes` to the item's named fields (`NOTIFY_PREFS_ATTRIBUTES`, pinned to the repository's `ATTRIBUTES`), so `dailyPushLimit` joins that list. Until the platform deploy adds it, a sender image that projects it is refused the read and falls back to "only `now` pushes" (`_UNREADABLE_PREFS`); a deployment with push on should run the platform deploy first.
 - If the counter write fails, the row is pushed. A missed count is better than a lost notification.
 - The count is taken before APNs answers. A send that then fails still used a slot. That is acceptable at this size and avoids a second write.
+
+**Built (H.3)** as above. The field is stored only while set; the sender's check is `limited_daily` then `take_push_slot` (`apis/shared/notification_prefs/rules.py`, `sessions_bff/repository.py`), logging `Push skipped … reason=daily_limit limit=N`. Settings → Notifications shows it on the phone card as a **Daily limit** checkbox and "Notify me about at most N findings a day".
 
 ### 4.4 Considered and not proposed yet
 

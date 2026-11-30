@@ -248,6 +248,18 @@ describe('push sender in PlatformStack', () => {
       expect(statements.flatMap(actions)).not.toContain('dynamodb:GetItem*');
     });
 
+    it('counts daily pushes under DEVICES# with the grants it already had (hold-for-brief §4.3)', () => {
+      // The PUSHDAY#<day> counter sits in the user's DEVICES# partition, so the
+      // DevicePointers statement's UpdateItem already covers it: no new action,
+      // no new statement, no attribute list, and nothing outside DEVICES#.
+      const onSessions = senderStatements().filter((s) => JSON.stringify(s.Resource).includes('BFFSessionsTable'));
+      expect(onSessions.map((s) => s.Sid).sort()).toEqual(['DevicePointers', 'SessionRowLiveness']);
+      const pointers = onSessions.find((s) => s.Sid === 'DevicePointers')!;
+      expect(actions(pointers).sort()).toEqual(['dynamodb:Query', 'dynamodb:UpdateItem']);
+      expect(pointers.Condition).toEqual({ 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['DEVICES#*'] } });
+      expect(actions(onSessions.find((s) => s.Sid === 'SessionRowLiveness')!)).toEqual(['dynamodb:BatchGetItem']);
+    });
+
     it('reads only the NOTIFY_PREFS attributes from user-settings, never personal instructions', () => {
       const onSettings = senderStatements().filter((s) => JSON.stringify(s.Resource).includes('UserSettingsTable'));
       expect(onSettings).toHaveLength(1);

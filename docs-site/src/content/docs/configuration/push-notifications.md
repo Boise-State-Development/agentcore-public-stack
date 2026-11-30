@@ -97,3 +97,10 @@ answer) are sent, and the user can turn that off too. A notification held back
 by quiet hours isn't sent later; it waits in the inbox and on the badge. The
 same page decides whether low-priority updates count on the inbox badge, and
 the app's icon badge follows the same rule.
+
+A user can also set a **daily limit** on how many findings from scheduled
+watchers reach their phone (1 to 50 a day, counted in their own time zone; no
+limit unless they set one). Past it, findings wait in the inbox and on the badge
+and aren't sent later. Urgent items and runs waiting for an answer always come
+through and don't count. The limit needs no extra infrastructure: the sender
+keeps one small count per user and day beside their device registrations.
