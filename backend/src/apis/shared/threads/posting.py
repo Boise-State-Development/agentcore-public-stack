@@ -17,8 +17,9 @@ model call**:
 swap is a conditional write on the pointer's ``version`` and ``day``, so two posts racing at
 midnight rotate once; only the winner creates the new session's row, carrying a bounded
 ``threadSeed`` (the notes, the last :data:`SEED_TAIL_MESSAGES` messages as text, open side
-threads and ``previousSessionId``) and the old row's pending posts. ST.5's notes sweep runs here
-later; until then the notes are carried as they are.
+threads and ``previousSessionId``) and the old row's pending posts. Before the seed is built,
+the closed day is swept into the notes (§7, ``sweep.py``) when the poster has a sweeper; a sweep
+that fails or proposes nothing leaves the notes as they were.
 
 Every key is under the owner's ``USER#`` partition; a session id alone never names a thread.
 Nothing here runs on the interactive turn path. Blocking: the worker calls it in a thread.
@@ -33,11 +34,14 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Literal, Optional, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Union
 from zoneinfo import ZoneInfo
 
 from .models import RECENT_MAX, RECENT_TEXT_MAX_CHARS, RecentLine, StandingThread
 from .repository import ThreadRepository, _is_conditional_failure
+
+if TYPE_CHECKING:
+    from .sweep import SweepContext, SweepResult
 
 logger = logging.getLogger(__name__)
 
@@ -331,11 +335,13 @@ class ThreadPoster:
         threads: Optional[ThreadRepository] = None,
         *,
         read_messages: Optional[Callable[[str, str], List[Dict[str, Any]]]] = None,
+        sweep: Optional[Callable[["SweepContext"], Optional["SweepResult"]]] = None,
         now: Callable[[], datetime] = _now,
         sleep: Callable[[float], None] = time.sleep,
     ):
         self.threads = threads or ThreadRepository()
         self._read_messages = read_messages
+        self._sweep = sweep
         self._now = now
         self._sleep = sleep
 
@@ -529,24 +535,61 @@ class ThreadPoster:
             return (current or thread), False
 
         rotated = self.threads._get(user_id, thread.scope) or thread
-        seed = build_seed(thread, self._tail(user_id, old_session_id), old_session_id)
+        messages = self._messages(user_id, old_session_id)
+        swept = self._swept(user_id, thread, old_session_id, messages)
+        if swept is None and self._sweep is not None:
+            # The sweep wrote nothing, but it took a while: a user's edit made meanwhile seeds the day.
+            swept = self.threads._get(user_id, thread.scope)
+        seed = build_seed(swept or rotated, tail_from_messages(messages), old_session_id)
         pending = self._take_pending(user_id, old_session_id)
         self._create_day_session(user_id, rotated, thread.title, preferences, now, seed=seed, pending=pending)
         logger.info("Thread %s rotated to a new day's session", thread.scope)
         return rotated, True
 
-    def _tail(self, user_id: str, session_id: str) -> List[Dict[str, str]]:
-        """The closed session's last messages as text. Best-effort: no tail on a failed read."""
+    def _messages(self, user_id: str, session_id: str) -> List[Dict[str, Any]]:
+        """The closed session's stored messages, read once for the seed and the sweep. Best-effort."""
         reader = self._read_messages
         if reader is None:
             from apis.shared.sessions.messages import list_stored_messages
 
             reader = list_stored_messages
         try:
-            return tail_from_messages(reader(session_id, user_id))
+            return list(reader(session_id, user_id))
         except Exception:
             logger.warning("Thread rotation: could not read the closed session's messages", exc_info=True)
             return []
+
+    def _swept(
+        self, user_id: str, thread: StandingThread, closed_session_id: str, messages: List[Dict[str, Any]]
+    ) -> Optional[StandingThread]:
+        """Sweep the closed day into the notes (§7). The pointer with the new notes, or ``None``.
+
+        Written on ``notesVersion`` as it was before the sweep, so a user's edit made meanwhile
+        wins and the seed carries it. Never raises: a failed sweep keeps the notes as they were.
+        """
+        if self._sweep is None:
+            return None
+        from .repository import ThreadConflict
+        from .sweep import SweepContext, apply_sweep
+
+        try:
+            result = self._sweep(
+                SweepContext(user_id=user_id, thread=thread, closed_session_id=closed_session_id, messages=messages)
+            )
+            if result is None:
+                return None
+            notes = apply_sweep(thread.notes, result.proposed, result.user_texts)
+            if notes == thread.notes:
+                return None
+            updated = self.threads._put_notes(user_id, thread.scope, notes, thread.notes_version)
+            logger.info("Thread %s: the closed day was swept into the notes", thread.scope)
+            return updated
+        except ThreadConflict:
+            logger.info("Thread %s: the notes were edited during the sweep; the edit stands", thread.scope)
+            return self.threads._get(user_id, thread.scope)
+        except Exception:
+            logger.warning("Thread %s: the sweep's notes were not written", thread.scope, exc_info=True)
+            return None
 
     def _take_pending(self, user_id: str, session_id: str) -> List[Dict[str, Any]]:
         """Move the closed session's unanswered posts across (§6.2 step 3). Best-effort.

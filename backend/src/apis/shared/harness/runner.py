@@ -36,6 +36,7 @@ from apis.shared.scheduled_prompts.models import HEADLESS_SESSION_PREFIX
 
 if TYPE_CHECKING:
     from apis.shared.scheduled_prompts.watch_triage import TriageVerdict, WatchTriageRequest
+    from apis.shared.threads.sweep import ThreadSweepRequest
 
 
 #: The triggers whose runs are unattended: their requests carry ``run_id`` / ``run_trigger``
@@ -558,3 +559,51 @@ async def run_watch_triage(
     ms = int((time.monotonic() - started) * 1000)
     verdict = verdict_from_frame(frame) if frame is not None else escalate(TRIAGE_FAILED)
     return verdict, ms
+
+
+#: The sweep's model call is limited to 20 s in the Runtime; this covers the request around it.
+THREAD_SWEEP_MAX_DURATION_SECONDS = 45.0
+
+
+async def run_thread_sweep(
+    *,
+    user_id: str,
+    session_id: str,
+    request: "ThreadSweepRequest",
+    auth: BearerAuthStrategy,
+    invocations_base_url: Optional[str] = None,
+    max_duration_seconds: float = THREAD_SWEEP_MAX_DURATION_SECONDS,
+) -> Optional[Dict[str, Any]]:
+    """Ask the Runtime to sweep a standing thread's closed day (chief-of-staff-thread.md §7.2).
+
+    Sent as ``user_id`` on ``session_id``, the posting run's own headless session, so it lands on
+    that run's warm microVM. Returns the ``thread_sweep_result`` frame, or ``None`` when there was
+    none (an HTTP error, a timeout, a stream without it). Never raises but ``HeadlessAuthError``.
+    """
+    from apis.shared.threads.sweep import THREAD_SWEEP_EVENT
+
+    bearer = await auth.mint_bearer_for_user(user_id)
+    base_url = invocations_base_url or os.environ.get("INFERENCE_API_URL", "http://localhost:8001")
+    payload: Dict[str, Any] = {"session_id": session_id, "thread_sweep": request.model_dump(by_alias=True)}
+    frame: Optional[Dict[str, Any]] = None
+    try:
+        async with asyncio.timeout(max_duration_seconds), _build_http_client(max_duration_seconds) as client:
+            async with client.stream(
+                "POST",
+                build_invocations_url(base_url),
+                headers=apply_runtime_session_header(
+                    {"Content-Type": "application/json", "Authorization": f"Bearer {bearer}"},
+                    session_id,
+                    user_id,
+                ),
+                json=payload,
+            ) as response:
+                if response.status_code >= 400:
+                    logger.warning("Thread sweep: HTTP %s", response.status_code)
+                else:
+                    async for name, data in iter_sse_events(response.aiter_lines()):
+                        if name == THREAD_SWEEP_EVENT:
+                            frame = data
+    except (httpx.HTTPError, TimeoutError) as exc:
+        logger.warning("Thread sweep did not finish: %s", type(exc).__name__)
+    return frame

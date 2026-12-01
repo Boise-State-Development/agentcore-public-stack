@@ -48,6 +48,8 @@ SESSION_TITLE = "session_title"
 TOOL_SUMMARY = "tool_summary"
 #: ``callKind`` on a compaction summary call's cost row (compression or extraction).
 COMPACTION_SUMMARY = "compaction_summary"
+#: ``callKind`` on a standing thread's notes sweep (chief-of-staff-thread.md §7.2).
+THREAD_SWEEP = "thread_sweep"
 
 # The kind sets (``SIDE_CALL_KINDS``, ``PREFIX_UNRELATED_CALL_KINDS``) live with the
 # ledger's call kinds, which every cost-row reader already imports.

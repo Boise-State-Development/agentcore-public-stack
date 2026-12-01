@@ -123,11 +123,12 @@ CALL_KINDS = (
     "session_title",
     "tool_summary",
     "compaction_summary",
+    "thread_sweep",
     "other",
 )
 
 #: The task-model side calls ``apis.shared.costs.side_call_metering`` writes.
-SIDE_CALL_KINDS = frozenset({"session_title", "tool_summary", "compaction_summary"})
+SIDE_CALL_KINDS = frozenset({"session_title", "tool_summary", "compaction_summary", "thread_sweep"})
 
 #: Kinds whose calls share no cached prefix with the chat turn: their own request on
 #: their own model. The prompt-cache classifier neither classifies their rows nor takes
