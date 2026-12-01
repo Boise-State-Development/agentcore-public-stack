@@ -12,11 +12,17 @@ public struct Transcript: Sendable, Equatable {
     /// post reaches the model inside the user's next message, which the
     /// bubble shows without it (`UserText.withoutThreadBlocks`).
     public let threadPosts: [ThreadPost]
+    /// A standing thread's task cards (§9), named by their posts' `taskIds`.
+    public let taskCards: [TaskCard]
 
-    public init(messages: [TranscriptMessage], isArchived: Bool = false, threadPosts: [ThreadPost] = []) {
+    public init(
+        messages: [TranscriptMessage], isArchived: Bool = false, threadPosts: [ThreadPost] = [],
+        taskCards: [TaskCard] = []
+    ) {
         self.messages = messages
         self.isArchived = isArchived
         self.threadPosts = threadPosts
+        self.taskCards = taskCards
     }
 
     /// Every prompt still waiting on an answer, in transcript order.
@@ -182,7 +188,8 @@ extension Transcript {
         self.init(
             messages: Self.placing(interrupts.map(PendingPrompt.init), from: interrupts, in: messages),
             isArchived: isArchived,
-            threadPosts: pages.flatMap(\.threadPosts))
+            threadPosts: pages.flatMap(\.threadPosts),
+            taskCards: pages.flatMap(\.taskCards))
     }
 
     private static func message(

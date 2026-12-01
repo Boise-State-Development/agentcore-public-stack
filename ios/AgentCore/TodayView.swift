@@ -16,6 +16,10 @@ struct TodayView: View {
     @State private var path: [String] = []
     @State private var reviewing: InboxItem?
     @State private var showingAccount = false
+    /// The task card whose Run sheet is open.
+    @State private var approving: TaskCard?
+    /// The task card whose conversation is open.
+    @State private var openTask: TaskCard?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -35,6 +39,12 @@ struct TodayView: View {
                 .navigationDestination(for: String.self) { runSessionId in
                     TranscriptView(
                         model: inbox.transcript(for: runSessionId), title: String(localized: "How I found this"))
+                }
+                // A task's own conversation, to follow it or answer what it asks.
+                .navigationDestination(item: $openTask) { card in
+                    if let model = today.taskChat(for: card) {
+                        ChatView(model: model)
+                    }
                 }
         }
         .task {
@@ -67,6 +77,9 @@ struct TodayView: View {
                 session: session, user: user, showsDone: true,
                 notifications: AccountNotifications(model: pushModel, center: push))
         }
+        .sheet(item: $approving) { card in
+            RunTaskSheet(today: today, card: card, threadTitle: today.thread?.title)
+        }
     }
 
     @ViewBuilder
@@ -75,7 +88,13 @@ struct TodayView: View {
             ThreadConversation(
                 today: today, chat: chat, inbox: inbox,
                 review: review,
-                showRun: { path.append($0) }
+                showRun: { path.append($0) },
+                tasks: TaskCardActions(
+                    cards: { today.taskCards(for: $0) },
+                    approve: { approving = $0 },
+                    notNow: { card in Task { await today.dismiss(card) } },
+                    open: { openTask = $0 }
+                )
             )
             .id(chat.conversationId)
         } else if today.hasLoaded {
@@ -135,6 +154,7 @@ struct ThreadConversation: View {
     let inbox: InboxModel
     let review: (InboxItem) -> Void
     let showRun: (String) -> Void
+    let tasks: TaskCardActions
     @State private var highlighted: String?
 
     var body: some View {
@@ -149,7 +169,7 @@ struct ThreadConversation: View {
                                 burst: burst, inbox: inbox, highlighted: highlighted,
                                 arrived: today.arrivedPostIds,
                                 reply: { chat.quote = $0.firstLine },
-                                showRun: showRun
+                                showRun: showRun, tasks: tasks
                             )
                         }
                     }
@@ -166,6 +186,8 @@ struct ThreadConversation: View {
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
             .sensoryFeedback(.impact(flexibility: .soft), trigger: today.arrivals)
+            // A task that is starting or working is read again every few seconds while the thread is open.
+            .task(id: today.hasTasksInFlight) { await today.followTasks() }
             .onChange(of: today.focusPostId, initial: true) { _, postId in
                 guard let postId else { return }
                 today.focusPostId = nil
@@ -259,6 +281,7 @@ struct BurstView: View {
     let arrived: Set<String>
     let reply: (ThreadPost) -> Void
     let showRun: (String) -> Void
+    var tasks = TaskCardActions.none
 
     var body: some View {
         VStack(alignment: burst.isFromUser ? .trailing : .leading, spacing: 3) {
@@ -282,6 +305,9 @@ struct BurstView: View {
                         arrived.contains(post.postId)
                             ? .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity)
                             : .identity)
+                    ForEach(tasks.cards(post)) { card in
+                        TaskCardView(card: card, actions: tasks)
+                    }
                 case .message(let message):
                     MessageBubbles(message: message)
                         .id(entry.id)

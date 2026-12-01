@@ -203,6 +203,83 @@ public struct AgentCoreClient: Sendable {
         }
     }
 
+    /// `GET /sessions/{id}/handoffs/{handoffId}`: one task card with its full
+    /// instructions, which the thread's replay leaves out.
+    public func taskCard(
+        session: String, conversationId: String, handoffId: String
+    ) async throws(AgentCoreClientError) -> TaskCard {
+        let path = ["sessions", conversationId, "handoffs", handoffId]
+        let (data, _) = try await send(request(components: path, session: session))
+        return try decode(TaskCard.self, from: data, keys: .useDefaultKeys)
+    }
+
+    /// `POST /sessions/{id}/handoffs/{handoffId}/dismiss`: the card's Not now.
+    public func dismissTaskCard(
+        session: String, conversationId: String, handoffId: String
+    ) async throws(AgentCoreClientError) {
+        let path = ["sessions", conversationId, "handoffs", handoffId, "dismiss"]
+        _ = try await send(request(components: path, method: "POST", session: session))
+    }
+
+    /// `POST /sessions/{id}/handoffs/{handoffId}/run`: run a task card in the
+    /// background. No `agentId` runs it on the thread's own Agent; no `prompt`
+    /// runs the card's instructions as they are.
+    public func runTaskCard(
+        session: String, conversationId: String, handoffId: String, agentId: String?, prompt: String?
+    ) async throws(TaskRunProblem) -> TaskRunStarted {
+        let path = ["sessions", conversationId, "handoffs", handoffId, "run"]
+        var request = request(components: path, method: "POST", session: session)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: String] = [:]
+        if let agentId { body["agentId"] = agentId }
+        if let prompt { body["prompt"] = prompt }
+        do {
+            request.httpBody = try JSONEncoder().encode(body)
+        } catch {
+            throw .failed
+        }
+        let data: Data
+        let response: HTTPURLResponse
+        do {
+            (data, response) = try await sendUnchecked(request)
+        } catch {
+            throw .unreachable
+        }
+        switch response.statusCode {
+        case 200..<300:
+            guard let started = try? JSONDecoder().decode(TaskRunStarted.self, from: data) else { throw .failed }
+            return started
+        case 409: throw .alreadyHandled
+        case 422: throw .needsAgent
+        case 404: throw .unavailable
+        case 401: throw .signedOut
+        default: throw .failed
+        }
+    }
+
+    /// The Agents the user can hand work to: their own finished Agents
+    /// (`GET /agents`) and their pins (`GET /agents/pins`), own first, each once.
+    /// Empty on a server without Agents.
+    public func mentionableAgents(session: String) async throws(AgentCoreClientError) -> [MentionableAgent] {
+        var agents: [MentionableAgent] = []
+        let reads: [(path: [String], query: [URLQueryItem])] = [
+            (["agents"], [URLQueryItem(name: "include_drafts", value: "false")]),
+            (["agents", "pins"], []),
+        ]
+        for read in reads {
+            do {
+                let (data, _) = try await send(request(components: read.path, query: read.query, session: session))
+                for agent in try decode(AgentList.self, from: data, keys: .useDefaultKeys).agents
+                where !agents.contains(where: { $0.agentId == agent.agentId }) {
+                    agents.append(agent)
+                }
+            } catch .notSupported {
+                continue
+            }
+        }
+        return agents
+    }
+
     /// `POST /sessions/{id}/read`: clear the conversation's unread dot.
     public func markConversationRead(session: String, conversationId: String) async throws(AgentCoreClientError) {
         _ = try await send(request(components: ["sessions", conversationId, "read"], method: "POST", session: session))

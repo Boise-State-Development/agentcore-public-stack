@@ -4,7 +4,7 @@ import Foundation
 // `apis/shared/sessions/models.py`), reduced to what the transcript shows.
 // Everything else on the response (toolSummaries, handoffs, deliveries,
 // extractions, sourceProvenance, uiResources, …) is ignored by not being
-// declared, except a standing thread's `threadPosts`. `Transcript.init(pages:)` turns these into what the screen draws.
+// declared, except a standing thread's `threadPosts` and the task cards among its `handoffs`. `Transcript.init(pages:)` turns these into what the screen draws.
 
 /// One page of messages. The server pages oldest first: `nextToken` continues
 /// forward, and replay fields and pending interrupts ride on the first page.
@@ -16,19 +16,23 @@ struct MessagesPage: Sendable, Decodable {
     let fromArchive: Bool
     /// A standing thread's posts (chief-of-staff-thread.md §4.5), on the first page.
     let threadPosts: [ThreadPost]
+    /// The thread's task cards (§9): the `kind: "suggested"` rows of `handoffs`.
+    let taskCards: [TaskCard]
 
     init(
         messages: [WireMessage?],
         nextToken: String? = nil,
         pendingInterrupts: [WireInterrupt] = [],
         fromArchive: Bool = false,
-        threadPosts: [ThreadPost] = []
+        threadPosts: [ThreadPost] = [],
+        taskCards: [TaskCard] = []
     ) {
         self.messages = messages
         self.nextToken = nextToken
         self.pendingInterrupts = pendingInterrupts
         self.fromArchive = fromArchive
         self.threadPosts = threadPosts
+        self.taskCards = taskCards
     }
 
     init(from decoder: any Decoder) throws {
@@ -40,6 +44,7 @@ struct MessagesPage: Sendable, Decodable {
             .elements.compactMap(\.self)
         self.fromArchive = container.lenient(Bool.self, forKey: .fromArchive) ?? false
         self.threadPosts = container.lenientList(ThreadPost.self, forKey: .threadPosts).elements.compactMap(\.self)
+        self.taskCards = container.lenient(TaskCardList.self, forKey: .handoffs)?.cards ?? []
     }
 
     enum CodingKeys: String, CodingKey {
@@ -48,6 +53,7 @@ struct MessagesPage: Sendable, Decodable {
         case pendingInterrupts
         case fromArchive
         case threadPosts
+        case handoffs
     }
 }
 

@@ -592,3 +592,16 @@ ST.4 and ST.5 can run in parallel with ST.3; ST.6a and ST.6b in parallel with ea
 - **Measured** with Bedrock CountTokens on Haiku 4.5. The `report` spec grows by **91 tokens** (1,026 → 1,117), once per deployment, against §9.8's estimate of ~80. Every watch run's agent is uncached and each run is a fresh session, so no live prefix moves. The task sentence adds **94 tokens** to a posting watch run's user message, about $0.0005 a day at the dev watcher's 45 runs.
 - **CDK.** The scheduled-runs worker gets `HANDOFFS_ENABLED`, true only while standing threads and handoffs are both on. app-api already had it, and the Run route uses app-api's existing worker-invoke grant, which exists while the quiet watcher is on.
 
+
+**ST.9 (iOS) as built** (`AgentCoreKit`'s `TaskCards.swift` and `TodayModel`'s task-card half; the app's `TaskCardView.swift`), with these choices:
+
+- **Decoding.** A post's `taskIds` and the `kind: "suggested"` rows of a messages page's `handoffs` (`TaskCard`), each leniently: every other handoff kind, and a row with no `handoffId`, is skipped. `expiresAt`, `runClaimedAt` and `promptEdited` are optional, so a server without them still shows cards.
+- **State from the row only** (`TaskCard.state`): `open` is Approve / Not now, Starting once `runClaimedAt` is set, Expired past `expiresAt`; `running` Working; `needs_input` Waiting for you; `done`; `stopped` with its status line; `dismissed` with `statusLine: "Expired"` Expired, else hidden. An unknown status shows its status line.
+- **Where a card goes.** Under the post whose `taskIds` names it, in that order. A `task_result` post names the card it reports and draws none, so a card appears once.
+- **Approve** opens a sheet that reads the row (`GET …/handoffs/{id}`), because the replay leaves an unrun card's prompt out. It shows the instructions in an editable text view, the Agent it runs on, and Run. An unchanged prompt is sent as none, so the row isn't marked edited.
+- **The Agent.** The card's `agentHint` is matched against the user's own finished Agents and their pins (`GET /agents?include_drafts=false`, `GET /agents/pins`), as `matchSuggestedAgent` does on the web: the exact name, else the one name equal ignoring case. Without a match, Run sends no `agentId` and the thread's own Agent runs it; a `default` thread's 422 says to run it from the web, where an Agent can be chosen.
+- **After Run**, the card shows Starting at once, held over the replay until the row shows the claim, and Today reads each starting or working card every 10 seconds while the thread is on screen, then the thread once one finishes, for its result's post. No polling otherwise.
+- **Not now** hides the card at once and brings it back if the server refuses.
+- **Open task** opens the task's conversation (`targetSessionId`) to read and write in. A task waiting on an approval shows it there as a prompt card that, like any conversation on the phone, is answered on the web for now.
+- **No lock-screen action** for tasks, as §9.6 says.
+- **Dev check:** ST.8 was live on dev, but no watch run had offered a task by the time of the PR, so Approve → Run and Not now were checked in the package tests and previews, not against a real card.
