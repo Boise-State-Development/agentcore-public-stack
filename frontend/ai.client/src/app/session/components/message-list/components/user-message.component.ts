@@ -625,7 +625,11 @@ export class UserMessageComponent implements AfterViewInit, OnDestroy {
     if (read) return read.rest;
     const metadata = this.message().metadata;
     if (metadata && typeof metadata['displayText'] === 'string') {
-      return metadata['displayText'];
+      // A project's or an Agent's watcher run: the prompt was added to before
+      // the model read it, so the text it was sent with, kept here, is the
+      // worker's whole message, `<watch_state>` block and all.
+      const sent = metadata['displayText'];
+      return withoutWatchState(sent) ?? sent;
     }
     return this.watchedPrompt();
   });

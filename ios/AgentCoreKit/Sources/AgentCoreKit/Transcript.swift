@@ -196,7 +196,7 @@ extension Transcript {
             return nil
         }
         // A quiet watcher's run prompt: the model reads it, the person reads the answer.
-        if role == .user, wire.displayText == nil, UserText.isWatchRunPrompt(wire.content) {
+        if role == .user, UserText.isWatchRunPrompt(sent: wire.displayText, stored: wire.content) {
             return nil
         }
 
@@ -295,12 +295,24 @@ enum UserText {
     /// answer instead. The server escapes every `<` inside the block, so a
     /// closing tag in the text is the block's own; a person can't type the
     /// pair by accident.
-    static func isWatchRunPrompt(_ content: [WireBlock]) -> Bool {
+    ///
+    /// `sent` is the message's `displayText`, the text the turn was sent with.
+    /// The server stores one whenever it added to the prompt before the model
+    /// read it (an Agent's or a project's context, for one), and then it is the
+    /// worker's whole message. Without one the stored text is what was sent.
+    static func isWatchRunPrompt(sent displayText: String?, stored content: [WireBlock]) -> Bool {
+        if let displayText, !displayText.isEmpty {
+            return startsWithWatchState(displayText)
+        }
         let firstText = content.lazy.compactMap { block -> String? in
             if case .text(let text) = block { return text }
             return nil
         }.first
-        guard let text = firstText?.drop(while: \.isWhitespace) else { return false }
+        return firstText.map(startsWithWatchState) ?? false
+    }
+
+    private static func startsWithWatchState(_ text: String) -> Bool {
+        let text = text.drop(while: \.isWhitespace)
         return text.hasPrefix("<watch_state>") && text.contains("</watch_state>")
     }
 

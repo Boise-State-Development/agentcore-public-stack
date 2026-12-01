@@ -150,6 +150,20 @@ struct TranscriptTests {
         #expect(user.items == [.text(text)])
     }
 
+    @Test("a watcher's run prompt is recognised by the text it was sent with, when the server kept one")
+    func watchRunPromptInDisplayText() throws {
+        // A project's or an Agent's run: the model read added context ahead of
+        // the worker's message, and the worker's message is the displayText.
+        let sent = "<watch_state>\n{}\n</watch_state>\n\nAnything new?"
+        let body = """
+            {"messages": [
+              {"id": "m-0", "role": "user", "metadata": {"displayText": \(Self.quoted(sent))},
+               "content": [{"type": "text", "text": \(Self.quoted("<project_context>x</project_context>\n\n" + sent))}]},
+              {"id": "m-1", "role": "assistant", "content": [{"type": "text", "text": "Nothing new."}]}]}
+            """
+        #expect(try transcript(body).messages.map(\.id) == ["m-1"])
+    }
+
     @Test("what the user typed wins over a stored message that starts like a watcher's")
     func watchStateWithDisplayText() throws {
         let body = #"""
