@@ -265,6 +265,29 @@ class TestReplay:
             "title": "T", "tldr": "R", "agentHint": "A", "toolUseId": "tu"
         }
 
+    def test_the_view_carries_a_task_cards_fields(self):
+        """chief-of-staff-thread.md §9.6: what a client needs to draw a task card's state."""
+        now = datetime.now(timezone.utc).isoformat()
+        row = Handoff(
+            handoff_id="h", user_id="u", session_id="s", kind="suggested", agent_id="", created_at=now,
+            updated_at=now, title="Draft a reply", origin={"scheduleId": "sc", "runId": "r", "itemKey": "k"},
+            expires_at="2026-12-08T00:00:00Z", run_claimed_at="2026-12-01T17:00:00Z", prompt_edited=True,
+        )
+        dumped = HandoffView.from_row(row).model_dump(by_alias=True, exclude_none=True)
+        assert {k: dumped[k] for k in ("origin", "expiresAt", "runClaimedAt", "promptEdited")} == {
+            "origin": {"scheduleId": "sc", "runId": "r", "itemKey": "k"},
+            "expiresAt": "2026-12-08T00:00:00Z",
+            "runClaimedAt": "2026-12-01T17:00:00Z",
+            "promptEdited": True,
+        }
+
+    def test_a_row_that_is_not_a_task_card_carries_none_of_them(self):
+        now = datetime.now(timezone.utc).isoformat()
+        row = Handoff(handoff_id="h", user_id="u", session_id="s", kind="mention", agent_id="a", created_at=now,
+                      updated_at=now)
+        dumped = HandoffView.from_row(row).model_dump(by_alias=True, exclude_none=True)
+        assert not {"origin", "expiresAt", "runClaimedAt", "promptEdited"} & dumped.keys()
+
 
 class TestTool:
     @pytest.fixture()
