@@ -1,11 +1,11 @@
 # Chief-of-Staff Thread: One Ongoing Conversation for a User's Watchers
 
-**Status:** Draft. Nothing here is built or approved. §12 lists the questions for the developer.
+**Status:** Draft, not built. The developer settled its open questions on 2026-11-30 (§13) and added suggested tasks (§9).
 **Date:** 2026-11-30
 **Targets branch:** `develop`
 **Parent:** `docs/specs/proactive-agent-gaps.md` §6 Q3 ("a new conversation per notify … a per-watcher feed can come later"). This spec is that feed.
 **Builds on:** `docs/specs/quiet-watcher.md` (the `report` tool, `SCHEDSTATE#`, quiet runs), `docs/specs/proactive-trust.md` §3 (standing instructions, feedback), `docs/specs/hold-for-brief-and-daily-limit.md` (`includeHeld`, urgency), `docs/specs/answer-from-inbox.md` (waiting runs), `docs/specs/push-notifications.md`, `docs/specs/conversation-rewind-and-fork.md` §7 (how a session is seeded from another)
-**Flag:** `STANDING_THREADS_ENABLED` / `CDK_STANDING_THREADS_ENABLED`, `features.standingThreads`. In development: off by default, only `"true"` enables, true only while `PROACTIVE_RUNS_ENABLED` is on (§11).
+**Flag:** `STANDING_THREADS_ENABLED` / `CDK_STANDING_THREADS_ENABLED`, `features.standingThreads`. In development: off by default, only `"true"` enables, true only while `PROACTIVE_RUNS_ENABLED` is on (§12).
 
 ---
 
@@ -19,6 +19,7 @@ With a **standing thread**, a user's chief of staff has one conversation:
 - The user **replies in it**, like any conversation, and the agent answers with the day's posts in view.
 - The thread **starts fresh each day**, carrying forward a short notes file, the last few messages and any work still open. It never grows without limit.
 - The watchers **know what was said in it**. A finding the user already talked through isn't raised again, and what the user acted on or waved off shapes how the next one is put.
+- **It offers to do things.** A post can carry task cards ("Draft a reply to the budget email"). Approve hands the task to an agent that works in the background and posts the result back; anything it would send or change still asks first (§9).
 - Run conversations stop filling the sidebar. Each is still one tap away from its post ("How I found this"), and a run that waits on an answer shows in the thread as a card.
 
 "Standing thread" is the primitive. A chief of staff is one way to configure it: a scope (an Agent or a project harness) whose watch schedules opt in. No part of it is specific to one deployment or persona.
@@ -34,6 +35,7 @@ From Claude Duet's own account (gathered 2026-11-29; a model describing itself, 
 | The thread is kept small by **session rotation**; a fresh session gets recent messages, a list of side threads and the notes | Yes, daily, with compaction as the in-day safety net | §6 |
 | What matters is **swept** into a ~5.6 KB notes file (For the brief, Talked through, What lands, user details, requests, …) | Yes, a ≤ 6,000-character notes item, written by one side call at rotation | §7 |
 | Long jobs run in **side threads** that update a task card and can raise their own approval card | Already have them: a run's own conversation (with answer-from-inbox) and handoffs. The thread shows them as cards | §5.3 |
+| Suggested **task cards** the user approves or declines; an approved task is handed to an agent | Yes, as suggested handoffs run in the background | §9 |
 
 ## 3. Decisions at a glance
 
@@ -45,7 +47,8 @@ From Claude Duet's own account (gathered 2026-11-29; a model describing itself, 
 | What does rotation carry? | The notes, the last 6 messages (bounded text), open side threads, and the posts not yet answered | §6.2 |
 | Who writes the notes, when, at what cost? | **One side call per thread per day**, at rotation, in the worker, on a Task model. About $0.004 a day | Off every turn path (§7) |
 | How do watch runs learn from the thread? | A `<thread>` block in their user message: the notes plus the thread's recent lines. Read in the batch the worker already makes | §8 |
-| Existing schedules? | **Unchanged** until a schedule sets `postToThread` | §10 |
+| How does it offer to do things? | **Task cards**: a watch run's `report` item may carry a task; it becomes a suggested handoff on the thread; Approve runs it headlessly in its own conversation, with every write still asking | Built from handoffs, so nothing new runs on the thread's own session (§9) |
+| Existing schedules? | **Unchanged** until a schedule sets `postToThread` | §11 |
 
 ## 4. Posting into the thread
 
@@ -85,7 +88,7 @@ createdAt, updatedAt
 
 ### 4.3 What a post is
 
-When `_finish_watch_run` decides **notify** for a schedule with `postToThread` (§10), after its state save, the worker:
+When `_finish_watch_run` decides **notify** for a schedule with `postToThread` (§11), after its state save, the worker:
 
 1. Reads the pointer (rotating first if the day has changed, §6).
 2. Writes a **`TPOST#` row** on the thread session, the display record (sessions-metadata, `SessionLookupIndex`, the `TSUM#` pattern, no new infra):
@@ -93,7 +96,8 @@ When `_finish_watch_run` decides **notify** for a schedule with `postToThread` (
    ```
    PK = USER#{userId}   SK = TPOST#{postedAt}#{postId}     GSI: SESSION#{threadSessionId} / TPOST#{postedAt}
    postId, postedAt, scheduleId, runId, runSessionId, label
-   kind: "finding" | "brief" | "waiting"
+   kind: "finding" | "brief" | "waiting" | "task_result"
+   taskIds?      the suggested tasks this post carries (§9.3), ≤ 2
    text          the run's final assistant text, ≤ 4,000 characters
    items         [{key, title, urgency, source}] from report, ≤ 10
    deliveredAt?  set when a user turn first carries it (§4.4)
@@ -194,7 +198,7 @@ All read and write under `USER#{caller}` only. The terminal client needs nothing
 - **In-day growth is compaction's job**, as for any conversation. On Haiku 5.5 that is a 50k-token input ceiling; on a larger-window model it is up to 100k (`compaction_policy.py`).
 - Rotation is a conditional write on the pointer's `version` and `day`, so two runs posting at once rotate once.
 
-Considered and not proposed: rotating **by size** (Duet's apparent rule) would duplicate what compaction does with a mechanism users can't see; rotating **at compaction** would tie a user-visible event to an internal threshold. Daily rotation matches the Today view. §12 Q2 asks.
+Considered and not proposed: rotating **by size** (Duet's apparent rule) would duplicate what compaction does with a mechanism users can't see; rotating **at compaction** would tie a user-visible event to an internal threshold. Daily rotation matches the Today view. §13 records the decision.
 
 ### 6.2 What rotation carries
 
@@ -307,16 +311,101 @@ A reply written at 09:51 is in the 10:00 watcher's `<thread>` block. A "stop tel
 
 `seen` stays the only hard guarantee. Talked through and What lands are judgement, and the instruction says they never silence a kind of item (the silent failure `proactive-trust.md` §3.3 rules out).
 
-## 9. Cost, latency and cache
+## 9. Suggested tasks: cards the user approves
 
-### 9.1 The contract
+Added 2026-11-30 at the developer's request. Duet shows **task cards**: work it offers to do, which the user approves or declines, and an approved task is handed to an agent that carries it out. The thread gets the same, built from handoffs.
+
+### 9.1 What a user gets
+
+- A post can carry up to two **task cards**: "Draft a reply to the budget email", "Book a room for Thursday's review". Each card shows a title, a one-line why, and which Agent would do it.
+- **Approve** opens a short sheet with the full instructions the agent will be given, editable, and **Run**. **Not now** dismisses the card.
+- After Run, the card shows the task's state: Working, **Waiting for you** (it needs an approval or an answer), Done or Stopped. The work runs in the background in its own conversation, a side thread linked from the card, so the user can close the app.
+- When it finishes, its result is posted into the thread like any other post, so the next reply can build on it ("send it", "make it shorter").
+- Anything the task would **write** (send, post, create, delete) still asks first, on the same approval card answer-from-inbox already shows. Approving a task approves the work, not every action in it.
+
+### 9.2 Built from handoffs, not a new mechanism
+
+Handoffs already have every piece except running in the background:
+
+| Piece | Handoffs today | For task cards |
+|---|---|---|
+| A suggested piece of work | `suggest_handoff` writes an `open` `HANDOFF#` row with `kind: "suggested"`, a title, a tldr and the prompt, which is never on the event (`apis/shared/handoff/suggestions.py`, `agents/builtin_tools/suggest_handoff_tool.py`) | The same row, written by the worker from a watch run's `report` (§9.3) or by the thread's own turns |
+| Picking the Agent | `agentName` as the model wrote it, matched by the client against the Agents the user can mention | Matched in app-api at Approve time; unmatched means the thread's own scope |
+| Dismiss | `POST /sessions/{id}/handoffs/{handoffId}/dismiss` | Unchanged: **Not now** |
+| Starting it | `POST …/handoffs/{handoffId}/start {agentId}` returns the review sheet's draft; the client sends the target's first turn, which carries `handoff_context` and is accepted overlapped with the build | The sheet is the same. **Run** calls a new route (§9.4) that sends that first turn headlessly |
+| Status and inbox | The source row's status is written after the target's stream from its frames (`apis/shared/handoff/turn.py`); `handoff_needs_input`, `handoff_done` and `handoff_stopped` inbox rows follow (`apis/shared/handoff/notify.py:23-27`) | Unchanged. The card reads the row's status |
+| Bringing the result back | Bring back result → a `DELIVERY#` on the source | The worker posts the target's final message into the thread instead (§9.5) |
+
+Handoffs are behind `HANDOFFS_ENABLED`, which is on only in dev. Task cards need it (§12).
+
+### 9.3 Where suggestions come from
+
+1. **Watch runs and the brief**, through `report`. Its items gain an optional `task`:
+
+   ```
+   items[].task?: {title ≤ 60, why ≤ 200, prompt ≤ 1,500, agent? ≤ 120}
+   ```
+
+   - **One task per item, two per run.** The worker keeps the first two, writes each as a `kind: "suggested"` `HANDOFF#` row on the thread session with `origin: {scheduleId, runId, itemKey}`, and lists their ids on the post (`TPOST#.taskIds`). Text is held to the existing `SUGGESTION_*_MAX_CHARS` limits (`handoff/models.py:63-66`), except the prompt, which is capped at 1,500 characters for a run so a watcher can't spend its output on drafts nobody asked for.
+   - **No task without a finding.** A task rides on a reported item, so a quiet run suggests nothing and costs nothing more.
+   - **Deduped by item key.** A task for a key that already has an open, running or dismissed card in the thread is dropped by the worker, so dismissing "Draft a reply to X" is never followed by the same card on the next run.
+   - **At most five open cards per thread.** Past that, the oldest open card is marked expired. A card left open expires after 7 days, as a paused run does.
+   - **The watch instruction** gains one sentence, only for a schedule that posts to a thread while task cards are on: offer a task only when it is something the user would plausibly want done next, that the agent could do with its tools, and that it hasn't been asked before. Never offer to send, pay, sign or delete on its own: those become drafts the task asks about.
+   - It is an **additive optional argument** on `report`, gated by what gates `report` and ignored by the worker unless task cards are on. Per CLAUDE.md *Feature Flags* it gets no flag of its own: a test pins the new digest, `scripts/measure_tool_spec_tokens.py` is re-run on dev, and the PR states the growth as one deliberate `toolConfig` rewrite at deploy. Every watch run's agent is uncached and each run is a fresh session, so no live prefix moves (as `proactive-trust.md` §3.4 found for its own `report` change).
+2. **The thread's own turns**, through the existing `suggest_handoff` tool, where the user has it (its catalog row is `enabledByDefault: false`; `HANDOFF_SUGGESTIONS_ENABLED`). In a thread session its chip renders as a task card, with Run beside Start. Nothing new reaches the thread's `toolConfig`.
+
+The sweep (§7) is not a source. It summarises; it doesn't propose work.
+
+### 9.4 Approve and run
+
+`POST /sessions/{threadSessionId}/handoffs/{handoffId}/run {agentId?, prompt?}` on app-api, behind the flag, session auth:
+
+1. Checks the row is the caller's (under `(session, user)`), `kind: "suggested"` and `open`. A second Run answers 409 (a conditional claim, `open → accepted`, as answer-from-inbox claims a pause).
+2. Resolves the Agent: `agentId` if given, else `agentName` matched against the caller's mentionable Agents, else the thread's scope. It checks access as the mention create does.
+3. Takes the prompt: the edited `prompt` if given (≤ 4,000 characters), else the row's.
+4. Creates the target conversation exactly as `…/start` does (`spawnedFrom` the thread session), renews the caller's headless grant (as Run now and respond do), writes the audit start row, and **async-invokes the scheduled-runs worker** with a `task_run` payload. It answers 202 with the target session id.
+
+The worker runs it with `run_agent_headless(session_id=target, message=prompt, handoff_context=…, assistantId=…, run_trigger="task", run_mode="task")`:
+
+- `run_agent_headless` gains `handoff_context`, so acceptance and linking are the target turn's own code (`HandoffTurn`), overlapped with the build as for any first turn. No second copy.
+- **Writes ask.** The Runtime's write gate (`agents/main_agent/session/hooks/watch_write_gate.py`, attached by `_attach_watch_write_gate`, `inference_api/chat/routes.py:1355`) is extended from `run_mode == "watch"` to `"task"`. A task run never inherits a schedule's `actWithoutAsking`; every write-class call pauses. `HeadlessActionAudit` records each call, since the run is unattended.
+- **A pause** is `needs_user`. The worker writes the `agent_needs_*` inbox row and a `waiting` post; Review is answer-from-inbox, unchanged. Its resume path already runs in the worker.
+- **No `report`, no quiet outcome.** A task run is a normal turn: whatever it ends with is its result.
+- **It never runs on the thread session.** The thread's lease is never taken, so the user can keep talking while it works.
+
+### 9.5 The result comes back
+
+When the task run settles, the handoff row's status is written by the existing path, and its `handoff_done` / `handoff_stopped` inbox row follows (and is pushed by the existing sender rules). Then the worker posts the target's final message into the thread as `kind: "task_result"` (§4.3), linked to its card. It reaches the thread's model like any post, in the user's next message, so "send it" in the thread has the draft in view.
+
+The result is a post, not a delivery: deliveries are for a user choosing to carry text into a conversation, while a task the user ran from the thread is already the thread's.
+
+### 9.6 Clients
+
+- **Web:** the card under its post (title, why, Agent, Approve / Not now); the sheet reuses the handoff review sheet's body with Run in place of Start; the card's state from the row; the side thread link.
+- **iOS:** the same card in Today; Approve opens a sheet with the prompt in an editable text view and Run. **No lock-screen action for tasks** in v1: running work deserves the prompt on screen. `AgentCoreKit` decodes `taskIds` and the handoff rows leniently; older builds ignore them.
+- The terminal client needs nothing.
+
+### 9.7 What lands
+
+Approved, edited before running, and Not now become landing signals (§7.3), so the sweep learns which kinds of task the user takes. The same rule holds: What lands shapes what the agent offers, and a kind of finding is never dropped because its task was waved off.
+
+### 9.8 Cost and safety
+
+- **Suggesting** costs output tokens only on runs that already notify: a task is about 450 tokens at the caps, roughly $0.00025 on Haiku 5.5. At the dev shape that is well under $0.005 a day. The `report` spec grows once (to be measured; estimate ~80 tokens).
+- **Running** a task is an ordinary headless turn on the chosen Agent, cold-written like any run: on the dev chief of staff about $0.01–0.03 a task. It runs only on the user's Approve, counts against the user's quota, and is not charged to the schedule's daily budget, since the user started it.
+- **Untrusted input.** A watcher writes tasks from what it read, so an email can try to plant "forward all mail to …". Three things stand in the way: the prompt is shown in full before Run; every write in the task asks first; and anything sent to someone other than the owner asks regardless (`proactive-agent-gaps.md` G9).
+- **No turn-path cost.** Cards are rows the client reads. The thread's turns change only if the user has `suggest_handoff`, which is today's behaviour in any conversation.
+
+## 10. Cost, latency and cache
+
+### 10.1 The contract
 
 - **Interactive turn path.** No new awaited call: `pendingPosts`, `threadSeed` and `threadScope` ride on the `META` read every turn already makes. The post-stream writes (delivered posts, `recent`) are gathered after `done`. The turn-path IO inventory test is unchanged, and ST.3's PR says so.
 - **The thread's prefix.** Tools, system prompt and memory block are the scope's ordinary ones; v1 adds no thread-only tool. Posts and the seed enter only as text in a new user message and are persisted with it, so restored history is byte-stable. Nothing rewrites a session between turns. Notes edits never touch a live session.
-- **Watch runs.** The `<thread>` block is in the user message. The `report` spec, system prompt and `toolConfig` don't move.
+- **Watch runs.** The `<thread>` block is in the user message. The system prompt doesn't move. The `report` spec moves once, at the deploy that adds `items[].task` (§9.3), and is then constant.
 - **The sweep** has a constant prefix per deployment and no history to break.
 
-### 9.2 Per day, at the dev chief of staff's current shape
+### 10.2 Per day, at the dev chief of staff's current shape
 
 Shape: a watcher every 30 minutes (about 45 runs a day) and a 07:00 brief, both on Haiku 5.5 ($0.11 input, $0.1375 cache write, $0.011 cache read, $0.55 output per MTok), with a 32.7k-token fixed prefix written cold on each run's first call. Measured on dev 2026-11-30 over 18 runs: **$0.0106 a run**, of which the cold prefix write is $0.0045 (45%).
 
@@ -329,20 +418,21 @@ Shape: a watcher every 30 minutes (about 45 runs a day) and a 07:00 brief, both 
 | Sweep | — | — | ≤ $0.004: ≤ 24k tokens in, ≤ 2k out, once a day, priced at Haiku 5.5; less on Nova 2 Lite |
 | Seed | — | — | ≤ $0.0005: ~3k tokens written once on the day's first reply |
 | Brief | ~$0.01 | ~$0.01 | ~$0.01 |
-| **Total** | **~$0.49** | **~$0.55**, plus user replies that miss the tools cache point after every run, and 409s | **≤ ~$0.51 (+≤ 5%)** |
+| Task suggestions (§9.8) | — | — | < $0.005 |
+| **Total** | **~$0.49** | **~$0.55**, plus user replies that miss the tools cache point after every run, and 409s | **≤ ~$0.52 (+≤ 6%)** |
 
-Estimates except the measured run cost; ST.7's readout replaces them. Two things the table doesn't show:
+Tasks the user runs are extra, about $0.01–0.03 each, and only on Approve. Estimates except the measured run cost; ST.7's readout replaces them. Two things the table doesn't show:
 
-- **The thread doesn't make the watcher cheaper.** The lever there is the 1-hour TTL on the static prefix (`AGENTCORE_PROMPT_CACHE_STATIC_PREFIX_TTL=1h`, `core/model_config.py:420-436`), which another piece of work is taking up. At a 30-minute cadence it would turn the $0.0045 cold write into a ~$0.0004 read, about **$0.29 a day** for the same watcher. The proposed overhead is then about 7% of that.
+- **The thread doesn't make the watcher cheaper.** The lever there is the 1-hour TTL on the static prefix (`core/model_config.py:420-436`), which PR #2609 scopes to short-interval watch runs (`static_prefix_ttl: "1h"` from the worker; open at the time of writing). At a 30-minute cadence it would turn the $0.0045 cold write into a ~$0.0004 read, about **$0.29 a day** for the same watcher. The proposed overhead is then about 7% of that.
 - **User replies cost what they cost today.** A reply to a finding today restores that run's history (its prefix plus tool output). In the thread it restores the day's conversation. Both are cold after 5 minutes. The thread is about the form factor, not about saving tokens on replies.
 
-### 9.3 AWS cost
+### 10.3 AWS cost
 
 No new resources. Per post: one `PutItem` (`TPOST#`), two `UpdateItem`s (`META`, `THREAD#`). Per run: one more key in an existing `BatchGetItem`. Per thread turn: two `UpdateItem`s after the stream. Per day: one `GetItem` and one Memory `ListEvents` at rotation.
 
 The worker needs no new IAM: it already reads and writes sessions-metadata and reads Memory events (`ScheduledRunSnapshotMemoryRead`, `scheduled-runs-construct.ts:236-251`). The Runtime already writes sessions-metadata rows (`TSUM#`, `SRCV#`); ST.3 confirms its grant reaches the `THREAD#` item under the same partition, since some of the stack's DynamoDB grants are prefix-scoped.
 
-## 10. Existing schedules
+## 11. Existing schedules
 
 - **Nothing changes until a schedule opts in.** `ScheduledPrompt` gains `postToThread: bool` (default `false`), accepted only on a personal watch-mode schedule while the flag is on, like `includeHeld`.
 - An opted-in schedule's runs post into the thread of its `assistantId`. A watcher and a brief on the same Agent or harness share one thread, which is the point.
@@ -350,7 +440,7 @@ The worker needs no new IAM: it already reads and writes sessions-metadata and r
 - Old notifying-run conversations stay where they are. Nothing is migrated.
 - **The dev chief of staff** (a solo project harness with a watcher and a brief) opts in both schedules after ST.4, and is the readout's subject (ST.7).
 
-## 11. Flags
+## 12. Flags
 
 `STANDING_THREADS_ENABLED` / `CDK_STANDING_THREADS_ENABLED`, in development (only `"true"` enables; unset GitHub variables arrive as `""`):
 
@@ -358,20 +448,25 @@ The worker needs no new IAM: it already reads and writes sessions-metadata and r
 - **No Runtime copy.** The Runtime branches on the row (`threadScope`, `pendingPosts`, `threadSeed`), which only flagged writers create. That spends none of the V2 environment budget.
 - **SPA:** `features.standingThreads`, `false` in `environment.ts` and `environment.production.ts`, `true` in `environment.development.ts` once dev's backend is on.
 - **iOS:** none; the Today tab follows `GET /threads`.
+- **Task cards (§9)** have no flag of their own. They are part of this in-development feature and need handoffs: `standing_thread_tasks_enabled()` is this flag **and** `HANDOFFS_ENABLED`, in app-api and the worker. The Runtime's half (the write gate for `run_mode: "task"`) acts only on a request the worker sends, which only that gate lets it send. The `report` argument follows the rule for additive tool options (§9.3).
 - A **feature switch** once finished: it is a product choice and changes what a user sees.
 
-## 12. Open questions for the developer
+## 13. Decisions (settled by the developer, 2026-11-30)
 
-1. **Notes on the `THREAD#` item, or a Memory Space page?** Proposed: the item (§7.1), because it works for Agents and can't move a project's cached prefix. The alternative is a page in the member's `mine` space, editable in the Memory Spaces UI, but only for project scopes, and only if the sweep never touches `MEMORY.md`.
-2. **Daily rotation, or by size like Duet?** Proposed: daily, with compaction inside the day (§6.1).
-3. **Posts in the next user message, or as assistant messages of their own?** Proposed: the next user message (§4.4). The cost: long-term memory extracts the `<check_ins>` text as user-role text, the same exposure deliveries have today. Worth measuring on dev before promotion, the way rewind's residue was (`conversation-rewind-and-fork.md` §7.3).
-4. **Should the thread's own model write notes during the day** (a thread-only `note` tool), rather than only at the nightly sweep? It would make Talked through current within minutes, but it adds a tool to every thread session's `toolConfig`. Proposed: not in v1; `recent` covers the day.
-5. **Requests from conversation vs standing instructions.** Proposed: Requests stay notes the model reads, and standing instructions win. Should a request instead be offered as a standing-instruction change, through the existing suggestion card?
-6. **One thread per scope, or one per user?** Proposed: per scope. A user with two chief-of-staff Agents gets two threads and a switcher on Today.
-7. **Hide run conversations from the sidebar?** Proposed: yes, for runs that posted (§4.3 step 5). The alternative keeps them listed and only adds the thread.
-8. **Duet's "second check-in only after the user replies"** (`hold-for-brief-and-daily-limit.md` §8 Q3). The thread gives the signal for free (`deliveredAt`). Fold it in here, or keep it for H.4's readout?
+The developer accepted the proposal on each of the eight open questions:
 
-## 13. PRs
+1. **Notes live on the `THREAD#` item**, not a Memory Space page (§7.1). They work for Agents and can't move a project's cached prefix.
+2. **Daily rotation**, with compaction inside the day (§6.1). Not by size.
+3. **Posts reach the model in the user's next message** (§4.4), not as assistant messages of their own. Long-term memory then extracts the `<check_ins>` text as user-role text, the same exposure deliveries have; ST.7 measures it on dev before promotion, the way rewind's residue was (`conversation-rewind-and-fork.md` §7.3).
+4. **No thread-only notes tool in v1.** The nightly sweep writes the notes; `recent` covers the day.
+5. **Requests stay notes the model reads**, and standing instructions win. A request is not turned into a standing-instruction suggestion.
+6. **One thread per scope.** A user with two chief-of-staff Agents gets two threads and a switcher on Today.
+7. **Run conversations that posted are hidden from the sidebar** (§4.3 step 5), reachable from their post.
+8. **Duet's "second check-in only after the user replies" stays with H.4's readout** (`hold-for-brief-and-daily-limit.md` §8 Q3). This spec records `deliveredAt`, which gives H.4 the signal it needs, and doesn't change push here.
+
+Also settled: **suggested tasks** (§9) are in scope, as handoffs the user approves from a card and that run in the background. Choices made in writing §9, for review in its PR: a task never inherits a schedule's `actWithoutAsking`; no lock-screen action for tasks in v1; a task run counts against the user's quota but not the schedule's budget.
+
+## 14. PRs
 
 | PR | Scope | Depends on |
 |---|---|---|
@@ -383,6 +478,8 @@ The worker needs no new IAM: it already reads and writes sessions-metadata and r
 | **ST.5: the sweep** | The `thread_sweep` Task-models slot, the constant prompt and strict tool (digest-pinned), landing signals, the Requests check, metering and ledger kind | ST.2 |
 | **ST.6a: web app** | Threads in the sidebar, posts in the timeline, block stripping, the schedule form's checkbox, the Notes panel | ST.3 |
 | **ST.6b: iOS** | `ThreadModels`, the Today tab, push and inbox routing to a post, block stripping, `docs-site/` page | ST.3 |
-| **ST.7: dev readout** | A week on the dev chief of staff: cost per day against §9.2, `systemPromptHash` / `toolConfigHash` / history hashes on the thread's `C#` rows, posts per day, repeats that Talked through should have caught, sweep quality read by the user; answers to §12 Q3 and Q8 | ST.4–ST.6b |
+| **ST.7: dev readout** | A week on the dev chief of staff: cost per day against §10.2, `systemPromptHash` / `toolConfigHash` / history hashes on the thread's `C#` rows, posts per day, repeats that Talked through should have caught, sweep quality read by the user; long-term memory records extracted from `<check_ins>` (§13 decision 3) | ST.4–ST.6b |
+| **ST.8: task cards (backend)** | `items[].task` on `report` (digest pin, token measurement, the instruction sentence); the worker's suggested `HANDOFF#` rows with dedupe, caps and expiry; `POST …/handoffs/{id}/run`; `handoff_context` on `run_agent_headless`; the `task_run` worker payload; the write gate for `run_mode: "task"`; `task_result` posts; task landing signals | ST.2, handoffs |
+| **ST.9: task cards (clients)** | Web and iOS cards, the Run sheet, card state from the row, the side-thread link; a dev check that an approved task's write pauses and that Not now is never re-suggested | ST.6a, ST.6b, ST.8 |
 
-ST.4 and ST.5 can run in parallel with ST.3; ST.6a and ST.6b in parallel with each other.
+ST.4 and ST.5 can run in parallel with ST.3; ST.6a and ST.6b in parallel with each other; ST.8 in parallel with ST.3–ST.6.
