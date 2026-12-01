@@ -65,12 +65,21 @@ async def list_threads(
     user: User = Depends(require_threads_user),
     repo: ThreadRepository = Depends(get_thread_repository),
 ) -> List[ThreadSummary]:
-    """The caller's threads, most recently posted to first. Empty when they have none."""
+    """The caller's threads, most recently posted to first. Empty when they have none.
+
+    Each carries its current day session's ``unread`` dot, read in one ``BatchGetItem``; a
+    failed read lists the threads as read rather than failing the list.
+    """
     try:
         threads = await repo.list(user.user_id)
     except (ClientError, ThreadsUnavailable) as e:
         raise _unavailable(e)
-    return [ThreadSummary.from_thread(t) for t in threads]
+    unread: dict = {}
+    try:
+        unread = await repo.unread_sessions(user.user_id, [t.current_session_id for t in threads])
+    except (ClientError, ThreadsUnavailable):
+        logger.warning("Thread list: could not read the unread dots", exc_info=True)
+    return [ThreadSummary.from_thread(t, unread=unread.get(t.current_session_id, False)) for t in threads]
 
 
 @router.get("/{scope}/notes", response_model=ThreadNotesView, response_model_by_alias=True)

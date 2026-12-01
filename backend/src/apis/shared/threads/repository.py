@@ -118,6 +118,38 @@ class ThreadRepository:
         threads = await asyncio.to_thread(self._list, user_id)
         return sorted(threads, key=lambda t: t.last_post_at or t.created_at, reverse=True)
 
+    def _unread(self, user_id: str, session_ids: List[str]) -> Dict[str, bool]:
+        keys = [{"PK": f"USER#{user_id}", "SK": f"S#{sid}"} for sid in dict.fromkeys(session_ids)]
+        unread: Dict[str, bool] = {}
+        for start in range(0, len(keys), 100):
+            request: Dict[str, Any] = {
+                self.table.name: {"Keys": keys[start : start + 100], "ProjectionExpression": "SK, unread"}
+            }
+            for _ in range(3):
+                response = self.table.meta.client.batch_get_item(RequestItems=request)
+                for item in response.get("Responses", {}).get(self.table.name, []):
+                    sk = item.get("SK")
+                    sk = sk.get("S") if isinstance(sk, dict) else sk
+                    flag = item.get("unread")
+                    flag = flag.get("BOOL") if isinstance(flag, dict) else flag
+                    if isinstance(sk, str) and sk.startswith("S#"):
+                        unread[sk[2:]] = flag is True
+                request = response.get("UnprocessedKeys") or {}
+                if not request:
+                    break
+        return unread
+
+    async def unread_sessions(self, user_id: str, session_ids: List[str]) -> Dict[str, bool]:
+        """Each current day session's ``unread`` dot, in one ``BatchGetItem`` (§5.4).
+
+        Keyed under the caller's own partition, so a pointer can't read another user's row.
+        A session whose row is missing reads as read.
+        """
+        self._require()
+        if not session_ids:
+            return {}
+        return await asyncio.to_thread(self._unread, user_id, session_ids)
+
     # ── writes ──────────────────────────────────────────────────────────
 
     def _create(

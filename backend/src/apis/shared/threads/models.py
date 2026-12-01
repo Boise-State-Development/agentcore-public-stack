@@ -139,7 +139,13 @@ class StandingThread(BaseModel):
 
 
 class ThreadSummary(BaseModel):
-    """One row of ``GET /threads`` (§5.4)."""
+    """One row of ``GET /threads`` (§5.4).
+
+    ``unread`` is the current day session row's ``unread`` dot, which a post sets and opening
+    the conversation clears. ``lastLine`` is the thread's newest line (a post's title line or
+    the start of the user's message, §8.2), for a list that reads like a messages app (§5.5);
+    absent before the thread has any.
+    """
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -148,15 +154,19 @@ class ThreadSummary(BaseModel):
     current_session_id: str = Field(..., alias="currentSessionId")
     day: str
     last_post_at: Optional[str] = Field(None, alias="lastPostAt")
+    unread: bool = False
+    last_line: Optional[RecentLine] = Field(None, alias="lastLine")
 
     @classmethod
-    def from_thread(cls, thread: StandingThread) -> "ThreadSummary":
+    def from_thread(cls, thread: StandingThread, *, unread: bool = False) -> "ThreadSummary":
         return cls(
             scope=thread.scope,
             title=thread.title,
             current_session_id=thread.current_session_id,
             day=thread.day,
             last_post_at=thread.last_post_at,
+            unread=unread,
+            last_line=thread.recent[-1] if thread.recent else None,
         )
 
 

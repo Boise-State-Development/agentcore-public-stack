@@ -87,6 +87,44 @@ async def test_a_notifying_run_posts_into_the_thread(inbox, sessions_metadata_ta
     assert (payload["threadSessionId"], payload["postId"]) == (thread.current_session_id, post["postId"])
 
 
+async def test_a_post_names_its_inbox_rows_and_the_history_links_to_it(
+    inbox, sessions_metadata_table, threads_on, monkeypatch
+):
+    """ST.6a: Useful / Not useful on a post needs each item's inbox row id, and the schedule's run
+    history links a run to the post it made."""
+    from apis.shared.scheduled_prompts.runs import list_schedule_runs
+
+    monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "true")
+    schedule = await _watcher()
+    _notifying(monkeypatch)
+    await _run(schedule)
+
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    (post,) = ThreadPostStore().list_for_session(session_id=thread.current_session_id, user_id=USER_ID)
+    (row,) = _inbox()
+    assert post["items"][0]["notificationId"] == row["notificationId"]
+    assert "itemNotifications" not in post
+
+    (run,) = list_schedule_runs(USER_ID, schedule.schedule_id)
+    assert (run.thread_session_id, run.post_id) == (thread.current_session_id, post["postId"])
+    assert run.model_dump(by_alias=True)["postId"] == post["postId"]
+
+
+async def test_a_waiting_run_links_its_history_row_to_its_card(
+    inbox, sessions_metadata_table, threads_on, monkeypatch
+):
+    from apis.shared.scheduled_prompts.runs import list_schedule_runs
+
+    monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "true")
+    schedule = await _watcher()
+    _stub_paused(monkeypatch, sessions_metadata_table, APPROVAL)
+    await _run(schedule)
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    (post,) = ThreadPostStore().list_for_session(session_id=thread.current_session_id, user_id=USER_ID)
+    (run,) = list_schedule_runs(USER_ID, schedule.schedule_id)
+    assert run.status == "needs_user" and run.post_id == post["postId"]
+
+
 async def test_a_brief_posts_as_a_brief(inbox, sessions_metadata_table, threads_on, monkeypatch):
     schedule = await _watcher(include_held=True)
     _notifying(monkeypatch)

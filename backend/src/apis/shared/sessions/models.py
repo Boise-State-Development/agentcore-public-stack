@@ -907,6 +907,23 @@ class SessionMetadataResponse(BaseModel):
         description="Set on a handoff's target conversation: {sessionId, handoffId, runId?, runSteps?, settled?}, from the row already loaded. A workflow run's step carries runId, and the sidebar nests it under its source (workflow-runs spec §20.4); settled is true once the handoff is done, so the sidebar reads no finished run",
     )
 
+    thread_scope: Optional[str] = Field(
+        default=None,
+        alias="threadScope",
+        description="Set on a standing thread's day session: the thread's scope (an assistant id, or 'default'). A client shows the conversation in its messages layout (chief-of-staff-thread.md §5.5)",
+    )
+    previous_session_id: Optional[str] = Field(
+        default=None,
+        alias="previousSessionId",
+        description="Set on a standing thread's day session that rotation created: the day before's session, which scrolling back loads (§5.5)",
+    )
+
+    @field_validator("thread_scope", "previous_session_id", mode="before")
+    @classmethod
+    def _optional_text(cls, value: Any) -> Any:
+        """Lenient: anything but a non-empty string reads as absent, never a failed row."""
+        return value if isinstance(value, str) and value else None
+
     @field_validator("spawned_from", mode="before")
     @classmethod
     def _readable_spawned_from(cls, value: Any) -> Any:

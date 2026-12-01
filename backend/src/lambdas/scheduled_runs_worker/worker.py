@@ -214,6 +214,7 @@ async def _record_history(
     with_session: bool = True,
     expires_at: Optional[str] = None,
     prompt_count: int = 0,
+    thread=None,
 ) -> None:
     """Leave the run's history row: personal schedules only, and only while the flag is on.
 
@@ -246,6 +247,8 @@ async def _record_history(
         cost_usd=cost_usd,
         cost_pending=cost_pending,
         write_count=result.write_count if result is not None else 0,
+        thread_session_id=thread.thread_session_id if thread is not None else None,
+        post_id=thread.post_id if thread is not None else None,
     )
     if cost_pending:
         await asyncio.to_thread(mark_cost_pending, schedule.user_id, schedule.schedule_id)
@@ -473,8 +476,9 @@ def _notify_items(schedule: ScheduledPrompt, result: RunResult, outcome: WatchOu
 
     service = NotificationService()
     written = 0
+    ids_by_key: Dict[str, str] = {}
     for item in outcome.items:
-        if service.notify_own(
+        notification = service.notify_own(
             recipient_email=email,
             kind="agent_item",
             payload={
@@ -493,8 +497,14 @@ def _notify_items(schedule: ScheduledPrompt, result: RunResult, outcome: WatchOu
                     else {}
                 ),
             },
-        ) is not None:
+        )
+        if notification is not None:
             written += 1
+            ids_by_key[item.key] = notification.notification_id
+    if thread is not None and ids_by_key:
+        from apis.shared.threads.posting import attach_item_notifications
+
+        attach_item_notifications(schedule.user_id, thread, ids_by_key)
     return written
 
 
@@ -631,7 +641,7 @@ async def _finish_watch_run(
                 logger.warning(f"Schedule {schedule_id}: could not mark the run unread", exc_info=True)
         await record_run_result(schedule.user_id, schedule_id, status="completed", session_id=result.session_id)
         await asyncio.to_thread(_notify_items, schedule, result, outcome, thread)
-        await _record_history(schedule, "notify", result, item_count=len(outcome.items))
+        await _record_history(schedule, "notify", result, item_count=len(outcome.items), thread=thread)
         await _save_watch_state(
             schedule,
             previous,
@@ -784,14 +794,18 @@ async def _finish_needs_user_run(
         return await _record_completed(schedule, result)
 
     await record_run_result(schedule.user_id, schedule_id, status="completed", session_id=result.session_id)
-    await _record_history(schedule, "needs_user", result, expires_at=expires_at, prompt_count=len(prompts))
+    # A watch run that posts to a thread posts a "waiting" card there (chief-of-staff-thread.md
+    # §5.3), first, so the history row can link to it (§5.1).
+    posted = None
+    if watch and _posts_to_thread(schedule):
+        posted = await _post_to_thread(schedule, result, kind="waiting", text=_waiting_text(prompts))
+    await _record_history(
+        schedule, "needs_user", result, expires_at=expires_at, prompt_count=len(prompts), thread=posted
+    )
     await asyncio.to_thread(_notify_needs_user, schedule, result, prompts, expires_at)
     if watch:
-        # A watch run leaves the unread dot to the worker, and this one holds a card. A run that
-        # posts to a thread posts a "waiting" card there instead (chief-of-staff-thread.md §5.3).
-        posted = None
-        if _posts_to_thread(schedule):
-            posted = await _post_to_thread(schedule, result, kind="waiting", text=_waiting_text(prompts))
+        # A watch run leaves the unread dot to the worker, and this one holds a card; a run that
+        # posted leaves it on the thread.
         if posted is None:
             try:
                 from apis.shared.sessions.metadata import set_session_unread
