@@ -203,3 +203,63 @@ async def test_an_answered_run_posts_its_result(inbox, sessions_metadata_table, 
     posts = ThreadPostStore().list_for_session(session_id=thread.current_session_id, user_id=USER_ID)
     assert [(p["kind"], p["text"]) for p in posts][-1] == ("finding", "Sent the reply.")
     assert posts[0]["kind"] == "waiting"
+
+
+# ── ST.4: the run reads the thread (§8.1) ──────────────────────────────
+
+
+async def test_a_run_reads_the_thread_and_gets_its_block(inbox, sessions_metadata_table, threads_on, monkeypatch):
+    from apis.shared.threads import ThreadNotes
+
+    schedule = await _watcher()
+    repo = ThreadRepository()
+    repo._create(USER_ID, DEFAULT_SCOPE, session_id="s-day", day="2026-12-01", timezone="America/Boise", title="T")
+    repo._put_notes(USER_ID, DEFAULT_SCOPE, ThreadNotes(talked_through=["Mon: the budget email"]), 0)
+    calls = _stub(monkeypatch, _result(trace=[_report(outcome="nothing_new")]))
+    await _run(schedule)
+
+    prompt = calls[0]["message"] if "message" in calls[0] else calls[0]["prompt"]
+    assert "<thread>\n" in prompt and "Mon: the budget email" in prompt
+    assert prompt.index("</watch_state>") < prompt.index("<thread>") < prompt.index("Check my mail")
+
+
+async def test_a_first_run_gets_only_how_to_write(inbox, sessions_metadata_table, threads_on, monkeypatch):
+    schedule = await _watcher()
+    calls = _stub(monkeypatch, _result(trace=[_report(outcome="nothing_new")]))
+    await _run(schedule)
+    prompt = calls[0].get("message") or calls[0]["prompt"]
+    assert "<thread>\nWhen you notify, your final message is posted" in prompt
+
+
+@pytest.mark.parametrize("flag,setting", [(None, True), ("true", False)])
+async def test_no_thread_block_without_the_flag_or_the_setting(
+    inbox, sessions_metadata_table, monkeypatch, flag, setting
+):
+    if flag:
+        monkeypatch.setenv("STANDING_THREADS_ENABLED", flag)
+    else:
+        monkeypatch.delenv("STANDING_THREADS_ENABLED", raising=False)
+    schedule = await _watcher(post_to_thread=setting)
+    calls = _stub(monkeypatch, _result(trace=[_report(outcome="nothing_new")]))
+    await _run(schedule)
+    prompt = calls[0].get("message") or calls[0]["prompt"]
+    assert "<thread>" not in prompt
+
+
+def test_the_thread_comes_in_the_runs_one_batch_read(sessions_metadata_table, monkeypatch):
+    from apis.shared.scheduled_prompts import watch_feedback
+
+    calls = []
+    table = watch_feedback._service._get_table()
+    real = table.meta.client.batch_get_item
+
+    def counting(**kwargs):
+        calls.append(kwargs)
+        return real(**kwargs)
+
+    monkeypatch.setattr(table.meta.client, "batch_get_item", counting)
+    monkeypatch.setattr(watch_feedback._service, "_get_table", lambda: table)
+    ThreadRepository()._create(USER_ID, DEFAULT_SCOPE, session_id="s-day", day="2026-12-01", timezone=None, title="T")
+    state, feedback, thread = watch_feedback.get_watch_reads(USER_ID, "sched-x", thread_scope=DEFAULT_SCOPE)
+    assert len(calls) == 1 and thread is not None and thread.current_session_id == "s-day"
+    assert watch_feedback.get_watch_reads(USER_ID, "sched-x")[2] is None
