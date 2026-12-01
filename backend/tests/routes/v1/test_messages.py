@@ -26,6 +26,7 @@ from .conftest import (
     fixture_bytes,
     fixture_frames,
     make_app,
+    message_frames,
     stored_rows,
     wait_for_rows,
 )
@@ -199,6 +200,46 @@ class TestSdkContract:
         assert message.content[0].text == "Hello."
         assert message.usage.cache_creation_input_tokens == 11712
         gw.key_service.validate_key.assert_awaited_with(API_KEY)
+
+    @pytest.mark.asyncio
+    async def test_non_streamed_reply_is_folded_from_a_stream_behind_newlines(self, gw, monkeypatch):
+        """Review r4 #1: sent upstream streamed, folded back into the body a
+        non-streamed call returns, with ``\n`` while CloudFront would otherwise
+        see silence. Thinking, its signature and tool input survive the fold."""
+        monkeypatch.setattr(messages, "PING_INTERVAL_SECONDS", 0.05)
+        reply = {
+            **NON_STREAM_REPLY,
+            "content": [
+                {"type": "thinking", "thinking": "Plan.", "signature": "sig-1"},
+                {"type": "text", "text": "Listing it."},
+                {"type": "tool_use", "id": "toolu_1", "name": "list_directory", "input": {"path": "."}},
+            ],
+            "stop_reason": "tool_use",
+        }
+        gw.upstream.chunks = message_frames(reply)
+        gw.upstream.gaps = {0: 0.2}
+        resp = _post(body=BODY)
+        assert resp.status_code == 200 and resp.headers["content-type"] == "application/json"
+        assert resp.content.startswith(b"\n\n")
+        assert json.loads(resp.content) == reply
+        assert json.loads(gw.upstream.requests[0].content)["stream"] is True
+        assert stream_cap.get_stream_cap().open_for(KEY.key_id) == 0
+
+    @pytest.mark.asyncio
+    async def test_the_fold_of_the_captured_stream_matches_the_sdk_accumulator(self, gw):
+        gw.upstream.chunks = fixture_frames()
+        async with _sdk(make_app(), api_key=API_KEY) as client:
+            async with client.messages.stream(**BODY) as stream:
+                streamed = await stream.get_final_message()
+            folded = await client.messages.create(**BODY)
+        assert folded.model_dump() == streamed.model_dump()
+
+    def test_a_mid_stream_error_is_an_anthropic_error_body_under_200(self, gw):
+        error = {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
+        gw.upstream.chunks = fixture_frames()[:3] + [_sse("error", error)]
+        resp = _post(body=BODY)
+        assert resp.status_code == 200
+        assert json.loads(resp.content) == {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
 
     @pytest.mark.asyncio
     async def test_sdk_raises_its_typed_errors_for_our_refusals(self, gw):
