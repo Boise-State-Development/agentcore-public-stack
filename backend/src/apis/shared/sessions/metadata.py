@@ -1620,6 +1620,63 @@ async def ensure_session_metadata_exists(
         return False
 
 
+def create_session_row(
+    session_id: str,
+    user_id: str,
+    *,
+    title: str,
+    preferences: Optional[Dict[str, Any]] = None,
+    extra: Optional[Mapping[str, Any]] = None,
+) -> bool:
+    """Create a conversation's row before its first turn, as the worker does for a standing
+    thread's daily session (chief-of-staff-thread.md §4.2, §6.2). Blocking.
+
+    The same shape :func:`ensure_session_metadata_exists` writes, plus the caller's
+    ``preferences`` (an Agent's or project's binding, so a reply from any client runs where
+    the thread runs) and ``extra`` attributes. Conditional on the static key, so a second
+    create of the same id writes nothing. Returns whether this call created it.
+    """
+    from botocore.exceptions import ClientError
+    from datetime import datetime, timezone
+
+    sessions_metadata_table = os.environ.get("DYNAMODB_SESSIONS_METADATA_TABLE_NAME")
+    if not sessions_metadata_table:
+        raise RuntimeError("DYNAMODB_SESSIONS_METADATA_TABLE_NAME environment variable is required")
+    now = datetime.now(timezone.utc).isoformat()
+    prefs = {k: v for k, v in (preferences or {}).items() if v is not None}
+    item: Dict[str, Any] = {
+        "PK": f"USER#{user_id}",
+        "SK": _static_session_sk(session_id),
+        "GSI_PK": f"SESSION#{session_id}",
+        "GSI_SK": "META",
+        **_recency_gsi_keys(user_id, session_id, now, is_active=True),
+        **_project_gsi_keys(user_id, session_id, now, prefs.get("projectId"), is_active=True),
+        "sessionId": session_id,
+        "userId": user_id,
+        "title": title or "New Conversation",
+        "status": "active",
+        "createdAt": now,
+        "lastMessageAt": now,
+        "messageCount": 0,
+        "starred": False,
+        "tags": [],
+    }
+    if prefs:
+        item["preferences"] = prefs
+    for key, value in (extra or {}).items():
+        if value is not None and key not in item:
+            item[key] = value
+    try:
+        get_dynamodb_table(sessions_metadata_table).put_item(
+            Item=item, ConditionExpression="attribute_not_exists(PK)"
+        )
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return False
+        raise
+    return True
+
+
 async def update_session_title(
     session_id: str, user_id: str, title: str, first_prompt: Optional[str] = None
 ) -> None:

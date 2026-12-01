@@ -1,0 +1,205 @@
+"""The scheduled-runs worker posts into a standing thread (chief-of-staff-thread.md §4.3, ST.2).
+
+moto DynamoDB with the real worker, scheduled_prompts, sessions, notifications and threads
+code; only ``run_agent_headless`` is stubbed. Pinned: a notifying run with ``postToThread``
+posts what it said, moves the unread dot to the thread, hides the run from the sidebar and
+adds the thread's ids to its inbox rows (``sessionId`` stays the run's); a waiting run posts a
+waiting card; a quiet run posts nothing; and without the flag or the setting, or when posting
+fails, the run is delivered exactly as before.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from apis.shared.harness.models import ToolTraceEntry  # noqa: F401  (helpers build it)
+from apis.shared.scheduled_prompts.service import create_scheduled_prompt
+from apis.shared.threads import DEFAULT_SCOPE, ThreadRepository
+from apis.shared.threads.posting import ThreadPoster, ThreadPostStore
+from lambdas.scheduled_runs_worker import worker
+from tests.lambdas.test_scheduled_runs_needs_user import APPROVAL, _stub_paused
+from tests.lambdas.test_scheduled_runs_watch import (
+    EMAIL,
+    SESSION,
+    USER_ID,
+    _inbox,
+    _report,
+    _result,
+    _run,
+    _session_row,
+    _stub,
+    inbox,  # noqa: F401
+)
+
+pytestmark = pytest.mark.asyncio
+
+ITEMS = [{"key": "k1", "title": "Budget email needs you", "urgency": "today", "source": "mail"}]
+SAID = "The budget email needs your sign-off today."
+
+
+@pytest.fixture()
+def threads_on(monkeypatch):
+    monkeypatch.setenv("STANDING_THREADS_ENABLED", "true")
+
+
+async def _watcher(*, post_to_thread: bool = True, **kw):
+    fields = dict(
+        user_id=USER_ID,
+        label="Watcher",
+        prompt_text="Check my mail",
+        cadence="daily",
+        hour_local=9,
+        timezone_name="America/Boise",
+        owner_email=EMAIL,
+        mode="watch",
+        post_to_thread=post_to_thread,
+    )
+    fields.update(kw)
+    return await create_scheduled_prompt(**fields)
+
+
+def _notifying(monkeypatch):
+    return _stub(monkeypatch, _result(trace=[_report(outcome="notify", items=ITEMS)], final_message=SAID))
+
+
+async def test_a_notifying_run_posts_into_the_thread(inbox, sessions_metadata_table, threads_on, monkeypatch):
+    schedule = await _watcher()
+    _notifying(monkeypatch)
+    result = await _run(schedule)
+    assert result["result"] == "notify"
+
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    assert thread is not None
+    (post,) = ThreadPostStore().list_for_session(session_id=thread.current_session_id, user_id=USER_ID)
+    assert (post["kind"], post["text"], post["runSessionId"]) == ("finding", SAID, SESSION)
+    assert post["items"][0]["title"] == "Budget email needs you"
+
+    thread_row = _session_row(sessions_metadata_table, thread.current_session_id)
+    assert thread_row["unread"] is True and thread_row["pendingPosts"][0]["postId"] == post["postId"]
+    run_row = _session_row(sessions_metadata_table)
+    assert not run_row.get("unread")
+    assert run_row["threadRun"] == {"scope": DEFAULT_SCOPE, "postId": post["postId"]}
+
+    (row,) = _inbox()
+    payload = row["payload"]
+    # An older client still opens the run; a newer one opens the thread at the post.
+    assert payload["sessionId"] == SESSION
+    assert (payload["threadSessionId"], payload["postId"]) == (thread.current_session_id, post["postId"])
+
+
+async def test_a_brief_posts_as_a_brief(inbox, sessions_metadata_table, threads_on, monkeypatch):
+    schedule = await _watcher(include_held=True)
+    _notifying(monkeypatch)
+    await _run(schedule)
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    (post,) = ThreadPostStore().list_for_session(session_id=thread.current_session_id, user_id=USER_ID)
+    assert post["kind"] == "brief"
+
+
+async def test_a_quiet_run_posts_nothing(inbox, sessions_metadata_table, threads_on, monkeypatch):
+    schedule = await _watcher()
+    _stub(monkeypatch, _result(trace=[_report(outcome="nothing_new")]))
+    assert (await _run(schedule))["result"] == "quiet"
+    assert ThreadRepository()._get(USER_ID, DEFAULT_SCOPE) is None
+
+
+async def test_a_waiting_run_posts_a_waiting_card(inbox, sessions_metadata_table, threads_on, monkeypatch):
+    schedule = await _watcher()
+    _stub_paused(monkeypatch, sessions_metadata_table, APPROVAL)
+    assert (await _run(schedule))["result"] == "needs_user"
+
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    (post,) = ThreadPostStore().list_for_session(session_id=thread.current_session_id, user_id=USER_ID)
+    assert post["kind"] == "waiting" and post["text"].startswith("Waiting for you")
+    run_row = _session_row(sessions_metadata_table)
+    assert not run_row.get("unread") and run_row["threadRun"]["postId"] == post["postId"]
+    assert len(_inbox("agent_needs_approval")) == 1
+
+
+@pytest.mark.parametrize("flag,setting", [(None, True), ("true", False)])
+async def test_without_the_flag_or_the_setting_the_run_is_delivered_as_before(
+    inbox, sessions_metadata_table, monkeypatch, flag, setting
+):
+    if flag:
+        monkeypatch.setenv("STANDING_THREADS_ENABLED", flag)
+    else:
+        monkeypatch.delenv("STANDING_THREADS_ENABLED", raising=False)
+    schedule = await _watcher(post_to_thread=setting)
+    _notifying(monkeypatch)
+    assert (await _run(schedule))["result"] == "notify"
+
+    assert ThreadRepository()._get(USER_ID, DEFAULT_SCOPE) is None
+    run_row = _session_row(sessions_metadata_table)
+    assert run_row["unread"] is True and "threadRun" not in run_row
+    (row,) = _inbox()
+    assert "threadSessionId" not in row["payload"] and "postId" not in row["payload"]
+
+
+async def test_a_failed_post_falls_back_to_the_run_conversation(
+    inbox, sessions_metadata_table, threads_on, monkeypatch
+):
+    def boom(self, **kwargs):
+        raise RuntimeError("thread store down")
+
+    monkeypatch.setattr(ThreadPoster, "post", boom)
+    schedule = await _watcher()
+    _notifying(monkeypatch)
+    assert (await _run(schedule))["result"] == "notify"
+
+    run_row = _session_row(sessions_metadata_table)
+    assert run_row["unread"] is True and "threadRun" not in run_row
+    (row,) = _inbox()
+    assert "threadSessionId" not in row["payload"]
+
+
+async def test_a_run_that_said_nothing_posts_its_items(inbox, sessions_metadata_table, threads_on, monkeypatch):
+    schedule = await _watcher()
+    _stub(monkeypatch, _result(trace=[_report(outcome="notify", items=ITEMS)]))
+    await _run(schedule)
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    (post,) = ThreadPostStore().list_for_session(session_id=thread.current_session_id, user_id=USER_ID)
+    assert post["text"] == "• Budget email needs you"
+
+
+def test_the_worker_posts_only_for_a_personal_watch_schedule_with_the_setting(monkeypatch):
+    from apis.shared.scheduled_prompts.models import ScheduledPrompt
+
+    monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "true")
+    monkeypatch.setenv("STANDING_THREADS_ENABLED", "true")
+    base = dict(
+        schedule_id="s",
+        user_id=USER_ID,
+        label="L",
+        prompt_text="p",
+        cadence="daily",
+        hour_local=9,
+        timezone="UTC",
+        state="active",
+        created_at="t",
+        updated_at="t",
+        mode="watch",
+    )
+    assert worker._posts_to_thread(ScheduledPrompt(**base, post_to_thread=True))
+    assert not worker._posts_to_thread(ScheduledPrompt(**base, post_to_thread=False))
+    assert not worker._posts_to_thread(ScheduledPrompt(**base, post_to_thread=True, project_id="prj-1"))
+
+
+async def test_an_answered_run_posts_its_result(inbox, sessions_metadata_table, threads_on, monkeypatch):
+    from apis.shared.scheduled_prompts.watch_state import WatchState, save_watch_state
+    from tests.lambdas.test_scheduled_runs_inbox_resume import RESUME, _claim, _event, _resumed
+
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    schedule = await _watcher()
+    save_watch_state(USER_ID, schedule.schedule_id, WatchState(seen=["k0"]), expected_version=None)
+    _stub_paused(monkeypatch, sessions_metadata_table, APPROVAL)
+    await _run(schedule)
+    (row,) = _inbox("agent_needs_approval")
+    _claim(row)
+    _resumed(monkeypatch, sessions_metadata_table, _result("completed", run_id=RESUME, final_message="Sent the reply."))
+
+    await worker.run_inbox_resume(_event(row))
+
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    posts = ThreadPostStore().list_for_session(session_id=thread.current_session_id, user_id=USER_ID)
+    assert [(p["kind"], p["text"]) for p in posts][-1] == ("finding", "Sent the reply.")
+    assert posts[0]["kind"] == "waiting"
