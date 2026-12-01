@@ -155,13 +155,46 @@ class TestRequest:
         # The run is told when it started, in the schedule's own zone.
         assert f'"timezone": "{schedule.timezone}"' in call["prompt"] and '"now": "20' in call["prompt"]
 
+    async def test_a_watcher_inside_the_hour_asks_for_the_1h_static_prefix_ttl(
+        self, inbox, sessions_metadata_table, monkeypatch
+    ):
+        """Quiet watcher §6.2: a 30-minute watcher reads the prefix its last run wrote."""
+        from decimal import Decimal
+
+        schedule = await create_scheduled_prompt(
+            user_id=USER_ID,
+            label="Inbox watcher",
+            prompt_text="Check my GitHub notifications",
+            cadence="interval",
+            hour_local=0,
+            interval_value=30,
+            interval_unit="minutes",
+            timezone_name="America/Boise",
+            owner_email=EMAIL,
+            mode="watch",
+            max_cost_per_day=Decimal("0.50"),
+        )
+        calls = _stub(monkeypatch, _result(trace=[_report(outcome="nothing_new")]))
+        await _run(schedule)
+
+        (call,) = calls
+        assert call["run_mode"] == "watch" and call["static_prefix_ttl"] == "1h"
+
+    async def test_a_daily_watcher_keeps_the_default_ttl(self, inbox, sessions_metadata_table, monkeypatch):
+        schedule = await _schedule()
+        calls = _stub(monkeypatch, _result(trace=[_report(outcome="nothing_new")]))
+        await _run(schedule)
+
+        (call,) = calls
+        assert call["run_mode"] == "watch" and "static_prefix_ttl" not in call
+
     async def test_a_standard_schedule_is_unchanged(self, inbox, sessions_metadata_table, monkeypatch):
         schedule = await _schedule(mode="standard")
         calls = _stub(monkeypatch, _result(final_message="Here is your day"))
         result = await _run(schedule)
 
         (call,) = calls
-        assert not {"run_mode", "incognito", "mark_unread"} & set(call)
+        assert not {"run_mode", "incognito", "mark_unread", "static_prefix_ttl"} & set(call)
         assert call["prompt"] == "Check my GitHub notifications"
         assert result["result"] == "completed"
         assert _session_row(sessions_metadata_table)["status"] == "active"

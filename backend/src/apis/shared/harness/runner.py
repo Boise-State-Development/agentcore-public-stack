@@ -211,6 +211,7 @@ async def run_agent_headless(
     client_tools: Optional[List[Dict[str, Any]]] = None,
     interrupt_responses: Optional[List[Dict[str, Any]]] = None,
     run_mode: Optional[str] = None,
+    static_prefix_ttl: Optional[str] = None,
     incognito: Optional[bool] = None,
     schedule_id: Optional[str] = None,
     act_without_asking: Optional[List[str]] = None,
@@ -250,6 +251,9 @@ async def run_agent_headless(
     ``report``, docs/specs/quiet-watcher.md §3.3), and ``incognito=True`` makes
     the new conversation read long-term memory without adding to it. Both are
     sent only when given, so every other caller's payload is unchanged.
+    ``static_prefix_ttl="1h"`` asks a watch run's agent to cache its tools and
+    system prompt for an hour (quiet-watcher spec §6.2); the Runtime ignores it
+    on any other run, and it too is sent only when given.
     ``mark_unread=False`` leaves the unread dot to the caller: the
     scheduled-runs worker sets it only on a watch run that notifies.
 
@@ -335,6 +339,8 @@ async def run_agent_headless(
         payload["interrupt_responses"] = interrupt_responses
     if run_mode is not None:
         payload["run_mode"] = run_mode
+    if static_prefix_ttl is not None:
+        payload["static_prefix_ttl"] = static_prefix_ttl
     if incognito is not None:
         payload["incognito"] = incognito
     if trigger in UNATTENDED_TRIGGERS:

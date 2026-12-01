@@ -83,6 +83,7 @@ class BaseAgent(ABC):
         memory_extraction: bool = True,
         knowledge_context: Optional[str] = None,
         client_surface: Optional[str] = None,
+        static_prefix_ttl: Optional[str] = None,
     ):
         """
         Initialize base agent with shared infrastructure.
@@ -117,6 +118,9 @@ class BaseAgent(ABC):
                 full-context mode (``apis.shared.assistants.kb_full_context``).
                 Sent at the end of the system prompt, inside the system cache
                 segment. Not snapshotted: see ``get_agent``.
+            static_prefix_ttl: ``"1h"`` gives this agent's tools and system
+                cachePoints the 1h TTL (a quiet watcher's run, quiet-watcher
+                spec §6.2). Not snapshotted: a resume sends the default bytes.
         """
         # Basic state
         self.session_id = session_id
@@ -145,6 +149,7 @@ class BaseAgent(ABC):
             mantle_api_mode=mantle_api_mode,
             mantle_region=mantle_region,
             text_only=text_only_model,
+            static_prefix_ttl=static_prefix_ttl,
         )
 
         # Frozen snapshot of agent-construction params, used when the turn

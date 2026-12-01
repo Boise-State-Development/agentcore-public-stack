@@ -1270,6 +1270,20 @@ def _is_watch_run(input_data: InvocationRequest) -> bool:
     return is_headless_session(input_data.session_id) and proactive_runs_enabled()
 
 
+def _watch_static_prefix_ttl(input_data: InvocationRequest) -> Optional[str]:
+    """The 1h static-prefix TTL a watch run asked for, or ``None`` (quiet-watcher spec §6.2).
+
+    The scheduled-runs worker asks for it only when the schedule's next run lands
+    inside the hour (``watch_static_prefix_ttl``), so that run reads the tools and
+    system prompt this one writes. Honoured only on a watch run (:func:`_is_watch_run`):
+    an interactive request never carries the field, and one that did would still send
+    exactly today's bytes. A resume rebuilds without it. No IO.
+    """
+    if getattr(input_data, "static_prefix_ttl", None) != "1h":
+        return None
+    return "1h" if _is_watch_run(input_data) else None
+
+
 def _attach_watch_probe_recorder(
     agent: Any,
     input_data: InvocationRequest,
@@ -7556,6 +7570,7 @@ async def _run_invocation(
                     text_only_model=turn_model.text_only,
                     knowledge_context=knowledge_context,
                     memory_mode=turn_memory_mode,
+                    static_prefix_ttl=_watch_static_prefix_ttl(input_data),
                 )
                 if client_tools:
                     # The paused-turn snapshot is written from this dict; a

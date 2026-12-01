@@ -539,3 +539,52 @@ class TestDelete:
 
         due = await list_due_schedules(now="2999-01-01T00:00:00Z")
         assert schedule.schedule_id not in [s.schedule_id for s in due]
+
+
+class TestWatchStaticPrefixTtl:
+    """Quiet watcher §6.2: the 1h TTL only where the next run lands inside the hour."""
+
+    @staticmethod
+    def _schedule(**fields):
+        from apis.shared.scheduled_prompts.models import ScheduledPrompt
+
+        base = dict(
+            schedule_id="sched-1",
+            user_id=USER_ID,
+            label="x",
+            prompt_text="x",
+            cadence="daily",
+            hour_local=9,
+            timezone="America/Boise",
+            created_at="2000-01-01T00:00:00Z",
+            updated_at="2000-01-01T00:00:00Z",
+            mode="watch",
+        )
+        base.update(fields)
+        return ScheduledPrompt.model_validate(base)
+
+    @pytest.mark.parametrize(
+        ("value", "unit", "expected"),
+        [
+            (15, "minutes", "1h"),
+            (30, "minutes", "1h"),
+            (50, "minutes", "1h"),
+            # 55 can fire up to 60 minutes later on the dispatcher's tick: no gain.
+            (55, "minutes", None),
+            (60, "minutes", None),
+            (1, "hours", None),
+            (4, "hours", None),
+        ],
+    )
+    async def test_interval(self, value, unit, expected):
+        from apis.shared.scheduled_prompts.service import watch_static_prefix_ttl
+
+        schedule = self._schedule(cadence="interval", interval_value=value, interval_unit=unit)
+        assert watch_static_prefix_ttl(schedule) == expected
+
+    @pytest.mark.parametrize("cadence", ["daily", "weekday", "weekly"])
+    async def test_calendar_cadences_keep_the_default(self, cadence):
+        from apis.shared.scheduled_prompts.service import watch_static_prefix_ttl
+
+        extra = {"weekday": 0} if cadence == "weekly" else {}
+        assert watch_static_prefix_ttl(self._schedule(cadence=cadence, **extra)) is None

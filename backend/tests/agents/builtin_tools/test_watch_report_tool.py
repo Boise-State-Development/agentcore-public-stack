@@ -219,3 +219,29 @@ async def test_the_coordinator_persists_run_mode():
         with patch("apis.shared.sessions.metadata.set_paused_turn", new=AsyncMock()) as write:
             await StreamCoordinator()._persist_paused_turn_snapshot(agent, HEADLESS, "user-1", wrapper)
         assert write.await_args.args[2].run_mode == expected
+
+
+def test_a_watch_run_asks_for_the_1h_static_prefix_ttl_only_where_report_is_built(on, monkeypatch):
+    """Quiet-watcher §6.2: the field changes a request's bytes only on a watch run."""
+    ask = dict(static_prefix_ttl="1h")
+    assert routes._watch_static_prefix_ttl(InvocationRequest(session_id=HEADLESS, run_mode="watch", **ask)) == "1h"
+    # Not asked for: today's bytes.
+    assert routes._watch_static_prefix_ttl(InvocationRequest(session_id=HEADLESS, run_mode="watch")) is None
+    # Asked for on anything that is not a watch run: ignored.
+    assert routes._watch_static_prefix_ttl(InvocationRequest(session_id=HEADLESS, **ask)) is None
+    assert routes._watch_static_prefix_ttl(InvocationRequest(session_id="sess-1", run_mode="watch", **ask)) is None
+    monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "false")
+    assert routes._watch_static_prefix_ttl(InvocationRequest(session_id=HEADLESS, run_mode="watch", **ask)) is None
+
+
+def test_static_prefix_ttl_accepts_only_1h():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        InvocationRequest(session_id=HEADLESS, run_mode="watch", static_prefix_ttl="2h")
+
+
+def test_the_main_agent_build_carries_the_watch_ttl():
+    import inspect
+
+    assert "static_prefix_ttl=_watch_static_prefix_ttl(input_data)," in inspect.getsource(routes)

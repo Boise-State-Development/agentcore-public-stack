@@ -118,7 +118,7 @@ The counts are the whole run, every model call summed. The harness sums the per-
 
 - **The interactive turn path is unchanged.** `run_mode` is absent on every non-headless request, `report` is never built there, and nothing new is awaited before the first token. The `test_turn_path_io_inventory` stays as is.
 - **A quiet run costs one small-model turn plus its tool calls.** The dev readout states the measured tokens and dollars per quiet run, and the per-day figure for a 15-minute watcher, before the flag goes on anywhere else.
-- **Prefix stability across a watcher's runs.** The system prompt and `toolConfig` are constant; the `<watch_state>` block lives in the user message. The dev readout checks `systemPromptHash` and `toolConfigHash` on consecutive runs' `C#` rows. A 15-minute interval is past the default 5-minute cache TTL, so cross-run cache reads aren't expected and aren't the goal.
+- **Prefix stability across a watcher's runs.** The system prompt and `toolConfig` are constant; the `<watch_state>` block lives in the user message. The dev readout checks `systemPromptHash` and `toolConfigHash` on consecutive runs' `C#` rows. A 15-minute interval is past the default 5-minute cache TTL, so a watcher whose next run lands inside the hour asks for a 1h TTL on its tools and system cachePoints and reads that prefix across runs (§6.2).
 
 ## 5. PRs
 
@@ -194,3 +194,42 @@ So Bedrock honours a 1-hour point on Haiku 5.5, and one return within the hour a
 **What 1-hour would mean for a watcher.** A read refreshes a cached entry, so on a 15-minute cadence only the first run of a stretch writes the prefix. Every later run would cost about run 2's $0.00044, roughly **$0.04 a day**. That is an estimate from these figures. The real path wasn't run with 1-hour TTL, because the setting is one Runtime-wide variable, which changes every turn's economics, not only a watcher's (`compaction-model-relative-thresholds.md` §3.6).
 
 **Cost of this check:** six watcher calls, $0.0028 in all, plus four probe calls, $0.0044 by the probe's own pricing. About **$0.007** on Haiku 5.5.
+
+### 6.2 A 1-hour static prefix for short-interval watchers (2026-11-30)
+
+**The problem, measured.** The dev "Chief of Staff: watcher" runs every 30 minutes on Haiku 5.5. Its 18 runs from 2026-11-30 18:50 to 2026-12-01 04:10 UTC cost **$0.183**, or **$0.0102 a run**. Every run's first call was a `first_write` of about 32k tokens. On 17 of the 18 runs, `systemPromptHash` and `toolConfigHash` were identical. Those first-call cache writes came to **$0.0765, 42% of the watcher's spend**. Runs land 30–35 minutes apart (the dispatcher fires on the first 5-minute tick after the interval), so the 5-minute entry has always expired. The watcher runs at about $0.43–0.51 a day against its $0.50 budget.
+
+**The probe, every curated Claude model.** `scripts/probe_static_prefix_ttl.py --gap-seconds 420`, dev-ai us-west-2, 2026-11-30, catalog base rates. The marker now sits in the first tool, so the two arms share no cache entry.
+
+| Model | 5m second call: read · write | 1h second call: read · write | Pair 5m → 1h |
+|---|---|---|---|
+| Haiku 5.5 | 0 · 8,998 | 8,916 · 82 | $0.00248 → $0.00210 |
+| Haiku 4.5 | 0 · 6,263 | 5,936 · 327 | $0.01723 → $0.01516 |
+| Sonnet 5.5 | 0 · 8,998 | 8,916 · 82 | $0.04951 → $0.04095 |
+| Sonnet 4.6 | 0 · 6,264 | 5,937 · 327 | $0.05170 → $0.04548 |
+| Opus 5.5 | 0 · 8,998 | 8,916 · 82 | $0.09901 → $0.08190 |
+| Opus 4.7 | 0 · 9,388 | 8,946 · 442 | $0.12915 → $0.11312 |
+
+`global.anthropic.claude-sonnet-5` was not run, because dev's SCP denies every `global.*` profile. Every model reachable here honours `ttl: "1h"`. The earlier note that Claude on Bedrock had no 1-hour option was wrong. The 1,484-token read that §6.1 couldn't explain came from the two arms sharing the tools segment. So a cachePoint without a ttl reads an entry a 1h point wrote: the TTL is not part of the lookup. The probes cost about $0.65 in all.
+
+**The cost model.** Writing the prefix costs 1.25× base with the 5-minute TTL and 2× base with the 1-hour TTL. A read costs 0.1× base (0.05× on Opus 5.5 and Sonnet 5.5) and refreshes the entry's TTL. The prefix here is P = 32.7k tokens on Haiku 5.5 at $0.11/MTok: a 5-minute write costs $0.00450, a 1-hour write $0.00719, and a read $0.00036.
+
+| Cadence | Today (5m) | With 1h | Verdict |
+|---|---|---|---|
+| Every 30 min (~47 runs a day) | 47 writes = $0.211 a day | 1 write + 46 reads ≈ $0.024 a day | **−$0.19 a day**, about 40% of this watcher's spend |
+| Daily brief at 7 AM | 1 write = $0.0045 | 1 write = $0.0072 | +$0.0027 a day: keep 5m |
+| Every 4 hours | 6 writes = $0.027 | 6 writes = $0.043 | +$0.016 a day: keep 5m |
+
+In general, the 1h TTL adds 0.75× base to every static write and saves 1.15× base on every return between 5 and 60 minutes later. It pays once those returns outnumber the writes about 0.65 to 1. A watcher whose runs land inside the hour writes once a stretch, so it pays from its second run. A watcher whose runs land more than an hour apart never reads the entry, so it only pays the premium.
+
+**What shipped.** The worker sends `static_prefix_ttl: "1h"` for a watch schedule whose `interval` is 50 minutes or less (`watch_static_prefix_ttl`). At 50 minutes, the 5-minute tick still lands the next run within 55 minutes. The Runtime honours the field only on a watch run (`_watch_static_prefix_ttl`). `ModelConfig.static_prefix_ttl` then gives that agent the same shape as the deployment-wide experiment arm, `AGENTCORE_PROMPT_CACHE_STATIC_PREFIX_TTL` (`compaction-model-relative-thresholds.md` §3.6): tools (1h), then system (1h), then messages (5m). The request bytes are pinned by the `haiku55-watch-1h-static-prefix` golden case, and every existing golden case is byte-identical.
+
+Every other agent sends exactly the bytes it did before: interactive turns, standard schedules, daily and hourly watchers, and resumes.
+
+- **Agent cache.** A watch run's agent is never cached, because `report` is not key-described. The TTL is still folded into the caching element of the key when it is set, so this holds by construction.
+- **Resumes.** A resume rebuilds without the TTL. Since the TTL is not part of the lookup, the resume still reads a live 1h entry.
+- **Cost rows.** These bill honestly through the existing path. `long_ttl_static_prefix()` reads the agent's own TTL, so a static write is priced at 2× base and the row carries `staticPrefixTtl: "1h"`.
+
+No flag of its own. The change sits wholly inside watch runs, which `PROACTIVE_RUNS_ENABLED` already gates, and it is meant to be invisible. It adds nothing before the first token: the routes helper is a field compare plus `_is_watch_run`, with no IO. It adds nothing to the Runtime's environment.
+
+**Dev readout after deploy.** Run the same 18-run window shape over the watcher's next day of `C#` rows. Expect one `first_write` of ~32k per stretch, then first calls that read ~32k and write only the user message, at about $0.006 a run.
