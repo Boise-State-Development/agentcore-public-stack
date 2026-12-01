@@ -5,7 +5,10 @@ docs/specs/api-key-coding-tool-gateway.md §5.4 and §7. Bedrock is a mocked
 (``tests/fixtures/bedrock_anthropic_messages_tool_stream.sse``).
 """
 
+import hashlib
 import json
+import logging
+import re
 
 import anthropic
 import httpx
@@ -572,3 +575,77 @@ class TestCookieNeverAuthenticates:
         assert resp.status_code == 403
         assert gw.upstream.requests == []
         assert stored_rows(gw) == []
+
+
+# ---------------------------------------------------------------------------
+# What Claude Code 2.1.112 sends that Bedrock refuses (live check r6)
+# ---------------------------------------------------------------------------
+
+DEVICE_ID = "0f" * 32
+#: The ``metadata.user_id`` form Claude Code 2.1.112 sends, captured locally.
+CLAUDE_CODE_USER_ID = json.dumps(
+    {"device_id": DEVICE_ID, "account_uuid": "", "session_id": "6f1c2a1e-1111-4a2b-9c3d-0123456789ab"}
+)
+CLAUDE_CODE_BETAS = (
+    "claude-code-20250219,interleaved-thinking-2025-05-14,context-management-2025-06-27,"
+    "prompt-caching-scope-2026-01-05,effort-2025-11-24"
+)
+METADATA_REJECTED = (
+    b'{"type":"error","error":{"type":"invalid_request_error","message":"Request metadata contains '
+    b'a value that violates the regular expression: user said SECRET-PROMPT-TEXT"}}'
+)
+
+
+class TestClaudeCodeCompat:
+    def test_a_json_user_id_is_replaced_by_its_hash_and_the_device_id_never_goes_upstream(self, gw):
+        gw.upstream.chunks = [fixture_bytes()]
+        body = {**BODY, "stream": True, "metadata": {"user_id": CLAUDE_CODE_USER_ID}}
+        resp = _post(body)
+        assert resp.status_code == 200
+        sent = json.loads(gw.upstream.requests[0].content)
+        assert sent["metadata"] == {"user_id": hashlib.sha256(CLAUDE_CODE_USER_ID.encode()).hexdigest()}
+        assert re.fullmatch(r"[A-Za-z0-9_-]{1,256}", sent["metadata"]["user_id"])
+        assert DEVICE_ID.encode() not in gw.upstream.requests[0].content
+        # Nothing else in the body changes.
+        assert {k: v for k, v in sent.items() if k != "metadata"} == {**BODY, "stream": True}
+
+    @pytest.mark.parametrize("user_id", ["0f" * 32, "user_abc_account__session_6f1c2a1e-1111-4a2b"])
+    def test_a_user_id_bedrock_accepts_goes_through_untouched(self, gw, user_id):
+        gw.upstream.chunks = [fixture_bytes()]
+        body = {**BODY, "stream": True, "metadata": {"user_id": user_id}}
+        assert _post(body).status_code == 200
+        assert json.loads(gw.upstream.requests[0].content) == body
+
+    def test_a_too_long_user_id_is_hashed(self, gw):
+        assert messages.safe_metadata({"metadata": {"user_id": "a" * 257}}) == {
+            "user_id": hashlib.sha256(b"a" * 257).hexdigest()
+        }
+        assert messages.safe_metadata({"metadata": {"user_id": "a" * 256}}) is None
+        assert messages.safe_metadata({}) is None
+
+    def test_a_beta_bedrock_refuses_is_dropped_and_the_rest_forwarded(self, gw):
+        gw.upstream.chunks = [fixture_bytes()]
+        resp = _post(headers={"x-api-key": API_KEY, "anthropic-beta": CLAUDE_CODE_BETAS})
+        assert resp.status_code == 200
+        assert gw.upstream.requests[0].headers["anthropic-beta"] == (
+            "claude-code-20250219,interleaved-thinking-2025-05-14,context-management-2025-06-27,effort-2025-11-24"
+        )
+
+    def test_a_header_of_only_refused_betas_is_not_sent(self, gw):
+        gw.upstream.chunks = [fixture_bytes()]
+        assert _post(headers={"x-api-key": API_KEY, "anthropic-beta": "prompt-caching-scope-2026-01-05"}).status_code == 200
+        assert "anthropic-beta" not in gw.upstream.requests[0].headers
+
+    @pytest.mark.parametrize(
+        "body, reason", [(METADATA_REJECTED, "metadata"), (BETA_REJECTED, "beta_header"), (b"not json", "other")]
+    )
+    def test_a_refusal_logs_bedrocks_error_type_and_a_tag_never_the_message(self, gw, caplog, body, reason):
+        gw.upstream.status = 400
+        gw.upstream.body = body
+        with caplog.at_level(logging.WARNING, logger=messages.logger.name):
+            resp = _post()
+        assert resp.status_code == 400
+        line = next(r.getMessage() for r in caplog.records if "upstream refused" in r.getMessage())
+        expected_type = "unknown" if body == b"not json" else "invalid_request_error"
+        assert f"type={expected_type} reason={reason}" in line
+        assert "SECRET-PROMPT-TEXT" not in caplog.text and "regular expression" not in caplog.text

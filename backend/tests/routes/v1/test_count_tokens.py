@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient
 from apis.app_api.chat import bedrock_offload
 from apis.app_api.v1 import count_tokens as route
 
-from .conftest import API_KEY, SONNET, TIER, catalog_row, make_app
+from .conftest import API_KEY, KEY, SONNET, TIER, catalog_row, make_app
 
 PATH = "/v1/messages/count_tokens"
 BODY = {"model": "claude-sonnet-4-6", "messages": [{"role": "user", "content": "Hello"}]}
@@ -316,3 +316,64 @@ def test_missing_model_is_400_before_the_key_is_checked(gw, bedrock):
     resp = _post({"messages": BODY["messages"]})
     assert resp.status_code == 400
     gw.key_service.validate_key.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# The auth-path cache (review r4 #6, live check r6 step 4)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_burst_looks_the_key_up_once_and_spends_the_rate_limit_per_call(gw, bedrock):
+    from apis.app_api.chat import api_key_guard
+
+    repo = api_key_guard.get_user_repository()
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=make_app()), base_url="http://test") as http:
+        responses = await asyncio.gather(*(http.post(PATH, json=BODY, headers={"x-api-key": API_KEY}) for _ in range(20)))
+    assert [r.status_code for r in responses] == [200] * 20
+    # One key lookup (and so one lastUsedAt write) and one user read for the
+    # whole burst, shared by the counts that arrived before it finished.
+    assert gw.key_service.validate_key.await_count == 1
+    assert repo.get_user.await_count == 1
+    # The rate limit is still one per count.
+    assert gw.limiter.check_rate_limit.await_count == 20
+
+
+def test_a_cached_key_is_checked_again_once_the_ttl_passes(gw, bedrock, monkeypatch):
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(route.time, "monotonic", lambda: clock["now"])
+    assert _post().status_code == 200
+    clock["now"] += route.AUTH_CACHE_SECONDS - 0.1
+    assert _post().status_code == 200
+    assert gw.key_service.validate_key.await_count == 1
+
+    # Revoked meanwhile: refused as soon as the entry expires.
+    gw.key_service.validate_key.return_value = None
+    clock["now"] += 0.2
+    resp = _post()
+    assert resp.status_code == 401
+    assert gw.key_service.validate_key.await_count == 2
+
+
+def test_a_refusal_is_never_cached(gw, bedrock):
+    gw.key_service.validate_key.return_value = None
+    assert _post().status_code == 401
+    gw.key_service.validate_key.return_value = KEY
+    assert _post().status_code == 200
+    assert gw.key_service.validate_key.await_count == 2
+
+
+def test_the_cache_is_keyed_by_a_hash_of_the_key_never_the_key(gw, bedrock):
+    assert _post().status_code == 200
+    assert _post(headers={"x-api-key": "sk-platform-other-key"}).status_code == 200
+    assert gw.key_service.validate_key.await_count == 2
+    assert API_KEY not in route._owners
+    assert all(len(digest) == 64 for digest in route._owners)
+
+
+def test_a_rate_limited_count_is_429_even_with_the_key_cached(gw, bedrock):
+    assert _post().status_code == 200
+    gw.limiter.check_rate_limit.return_value = False
+    resp = _post()
+    assert resp.status_code == 429
+    bedrock.count_tokens.assert_called_once()

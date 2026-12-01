@@ -42,6 +42,12 @@ describe('coding tool snippets', () => {
     );
   });
 
+  it('turns off Claude Code experimental betas, which Bedrock refuses', () => {
+    // Live check r6: without it Claude Code 2.1.112 sends an anthropic-beta
+    // value Bedrock answers 400 to, and does not retry.
+    expect(byId('claude-code').code).toMatch(/^export CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1$/m);
+  });
+
   it('offers the Opus and Sonnet pins commented out, so they change nothing by default', () => {
     const code = byId('claude-code').code;
     expect(code).toMatch(/^# export ANTHROPIC_DEFAULT_OPUS_MODEL=/m);

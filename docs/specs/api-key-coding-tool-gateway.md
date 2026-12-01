@@ -127,7 +127,9 @@ Claude Code's own
 says what a gateway must do. The rules that shape this design:
 
 - Forward `anthropic-version` and `anthropic-beta` **verbatim**; do not
-  allow-list beta values, since the set changes every release.
+  allow-list beta values, since the set changes every release. (Live check
+  r6 found one value Bedrock refuses that Claude Code 2.1.112 does not
+  recover from; §5.4 step 4 drops it.)
 - Forward the `system` array and `cache_control` markers unchanged; never
   flatten block content to strings.
 - **Forward upstream error bodies unmodified.** Claude Code's automatic
@@ -259,18 +261,36 @@ diverged twice in this repo when it existed in more than one place.
    `claude-haiku-4-5-20251001` and `claude-haiku-4-5`, the ids Claude Code
    sends. When two rows answer to one alias the call is refused with a 400
    naming both ids; one is never picked silently. Rewrite `model` to the
-   catalog id. That is the only
-   change to the body. The rewrite is required: Bedrock answers 400 "The
+   catalog id. That and `metadata.user_id` (below) are the only changes to
+   the body. The rewrite is required: Bedrock answers 400 "The
    provided model identifier is invalid." to `claude-sonnet-4-6`, and 400
    "on-demand throughput isn't supported" to a bare `anthropic.` id (F6). Do
    not trust the `model` Bedrock echoes back either; it is `claude-sonnet-4-6`
    for Sonnet 4.6 but `anthropic.claude-haiku-4-5-20251001-v1:0` for Haiku 4.5.
    Price from the catalog id the guard resolved.
+
+   **`metadata.user_id`.** Bedrock accepts only `[A-Za-z0-9_-]{1,256}` there
+   and answers anything else with 400 "Request metadata contains a value that
+   violates the regular expression". Claude Code 2.1.112 sends a JSON string
+   (`{"device_id": ..., "account_uuid": "", "session_id": ...}`), so every
+   call failed (live check r6, bug 1). A value outside that pattern is
+   replaced by its SHA-256 hex (`safe_metadata` in `messages.py`): one
+   session's calls still share a value, and the device id never goes
+   upstream. A value Bedrock accepts is left alone. count_tokens and
+   `/v1/chat/completions` already drop `metadata`.
 3. Run the guard. A model whose provider is not Bedrock Claude gets a 400 in
    Anthropic's error format. v1 serves Claude only on this route.
 4. Send the request to `bedrock-runtime.{region}/anthropic/v1/messages` with
    async `httpx`, using the minted token, the client's `anthropic-version` and
-   `anthropic-beta` headers verbatim, and nothing else from the client.
+   `anthropic-beta` headers, and nothing else from the client. `anthropic-beta`
+   goes through as sent except for the values in `BEDROCK_REFUSED_BETAS`
+   (`upstream_anthropic.py`), which are dropped; a header left empty is not
+   sent. The list is a deny-list on purpose: today it holds only
+   `prompt-caching-scope-2026-01-05`, which Bedrock answers 400 to and Claude
+   Code 2.1.112 sends and does not retry without (live check r6, bug 2). Add a
+   value only once Bedrock has been seen refusing it. The SPA snippet also
+   sets `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` (§5.10), so a value Bedrock
+   starts refusing later does not break Claude Code before the list catches up.
 5. **Streaming:** relay each SSE frame the moment it arrives. While relaying,
    read `message_start.message.usage` and each `message_delta.usage` to build
    the cost. If no frame has arrived for 15 seconds, send our own
@@ -283,6 +303,11 @@ diverged twice in this repo when it existed in more than one place.
    (IAM, an SCP, a bad minted token), not the user's key, and its body names
    our account and role: it becomes a 502 `api_error` with fixed text, and the
    real body goes to the log. No body containing `arn:aws:` is ever relayed.
+   Every refusal logs `type=<Bedrock's error type> reason=<tag>`
+   (`UpstreamError.log_reason`), where the tag comes from a fixed table of
+   Bedrock wordings (`beta_header`, `metadata`, `prompt_too_long`,
+   `unknown_field`, else `other`). The message text is never logged, since it
+   can quote the request. `/v1/chat/completions` logs the same.
 7. **Cost:** record when the upstream stream closes, however it closes, so a
    client disconnect still records what Bedrock already billed. A disconnect
    after `message_start` still costs the input and cache tokens, and on a
@@ -329,6 +354,20 @@ so newer models may count up to ~1.35x low) instead of a 404, because Claude
 Code 2.1.x answers a failed count with a billed Haiku call. Only non-Claude
 models get 404. Counts run on their own pool (8 threads, 4 per key, waiting up
 to 10 s) and their own rate bucket `v1-count` (600/min).
+
+**Auth-path cache (review r4 #6).** One `/context` sends dozens of counts in a
+second or two. Each used to run the key lookup, the key's `lastUsedAt` write
+and the owner read on the default thread pool every other route shares; in
+dev a 60- or 120-count burst slowed the next api-converse call by 1.1-1.6 s
+(live check r6, step 4). count_tokens now keeps the validated key and its
+hydrated owner for `AUTH_CACHE_SECONDS` = **5 s**, keyed by the SHA-256 of the
+raw key (never the key itself, at most 1024 entries). Counts that arrive
+together with nothing cached share one lookup. A refusal is never cached. A
+hit skips the `lastUsedAt` write. The `v1-count` rate limit is still spent on
+every call, and the tier and model checks still run on every call. The cost
+of the cache: a revoked or expired key, or a deleted user, can still count
+for up to 5 s. Counts are free and run no model, and every other route checks
+the key on each call.
 
 The spike (finding F7) ruled out both forwarding paths this section
 first assumed. `bedrock-runtime`'s `/anthropic/v1/messages/count_tokens`
@@ -527,6 +566,7 @@ export ANTHROPIC_AUTH_TOKEN="<your key>"
 export ANTHROPIC_MODEL="us.anthropic.claude-sonnet-4-6"
 export ANTHROPIC_DEFAULT_HAIKU_MODEL="us.anthropic.claude-haiku-4-5-20251001-v1:0"
 export CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1
+export CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1
 ```
 
 ```python

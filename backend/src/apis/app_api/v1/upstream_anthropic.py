@@ -89,11 +89,31 @@ def upstream_headers(
     }
     if anthropic_version:
         headers["anthropic-version"] = anthropic_version
-    if anthropic_beta:
-        # Verbatim: the beta set changes every Claude Code release, and Claude
-        # Code recovers from a rejected value by matching Bedrock's wording.
-        headers["anthropic-beta"] = anthropic_beta
+    beta = bedrock_beta_header(anthropic_beta)
+    if beta:
+        headers["anthropic-beta"] = beta
     return headers
+
+
+#: ``anthropic-beta`` values Bedrock answers 400 to ("Unexpected value(s) ...
+#: for the anthropic-beta header"), so the whole call fails. Claude Code
+#: 2.1.112 sends the first and does not retry without it (live check r6).
+#: A deny-list, not an allow-list: the beta set changes every Claude Code
+#: release, and any other value goes through. Add a value only once Bedrock
+#: has been seen refusing it.
+BEDROCK_REFUSED_BETAS = frozenset({"prompt-caching-scope-2026-01-05"})
+
+
+def bedrock_beta_header(anthropic_beta: Optional[str]) -> Optional[str]:
+    """The client's ``anthropic-beta`` minus ``BEDROCK_REFUSED_BETAS``, or None if nothing is left.
+
+    Every other value is forwarded as sent. A value Bedrock refuses that is
+    not on the list still fails the call with Bedrock's own 400.
+    """
+    if not anthropic_beta:
+        return None
+    kept = [v.strip() for v in anthropic_beta.split(",") if v.strip() and v.strip() not in BEDROCK_REFUSED_BETAS]
+    return ",".join(kept) or None
 
 
 # ---------------------------------------------------------------------------
@@ -108,6 +128,35 @@ class UpstreamError:
     status_code: int
     body: bytes
     headers: Dict[str, str]
+
+    def log_reason(self) -> str:
+        """``type=<Bedrock's error type> reason=<a fixed tag>``, safe to log.
+
+        Never the message text: it can quote the request. The tag comes from
+        a fixed table of Bedrock wordings, so the two refusals Claude Code hit
+        in live check r6 (both ``invalid_request_error``) read differently.
+        """
+        error_type, message = "unknown", ""
+        try:
+            error = json.loads(self.body).get("error")
+            if isinstance(error, dict):
+                if isinstance(error.get("type"), str):
+                    error_type = error["type"][:64]
+                if isinstance(error.get("message"), str):
+                    message = error["message"]
+        except (ValueError, AttributeError):
+            pass
+        reason = next((tag for wording, tag in _REFUSAL_REASONS if wording in message), "other")
+        return f"type={error_type} reason={reason}"
+
+
+#: Bedrock wording -> the tag ``UpstreamError.log_reason`` logs in its place.
+_REFUSAL_REASONS = (
+    ("anthropic-beta", "beta_header"),
+    ("metadata", "metadata"),
+    ("prompt is too long", "prompt_too_long"),
+    ("Extra inputs are not permitted", "unknown_field"),
+)
 
 
 def _our_fault_body() -> bytes:
