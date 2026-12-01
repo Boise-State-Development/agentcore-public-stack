@@ -1,6 +1,6 @@
 # Push Notifications — Slice 3 of the Proactive Agent Gaps
 
-**Status:** P.1 (registry and sender, #2538), P.2 (iOS opt-in and tap, #2543), P.3 (notification preferences, #2555) and P.4 (Approve and Decline from the notification, #2552) are merged and dev-validated, and the app has an off switch (§5.1). P.5 (Web Push) and P.6 (optional) are next. The developer chose direct APNs over SNS (and approved the `h2` package for it), and APNs before Web Push (2026-11-28). §9 lists what is still open.
+**Status:** P.1 (registry and sender, #2538), P.2 (iOS opt-in and tap, #2543), P.3 (notification preferences, #2555) and P.4 (Approve and Decline from the notification, #2552) are merged and dev-validated, and the app has an off switch (§5.1). P.6 (the finding's title on the lock screen, §5.5) is in review. P.5 (Web Push) is next. The developer chose direct APNs over SNS (and approved the `h2` package for it), and APNs before Web Push (2026-11-28). §9 lists what is still open.
 **Date:** 2026-11-28
 **Targets branch:** `develop`
 **Parent:** `docs/specs/proactive-agent-gaps.md` (slice 3: G6, reaching the user)
@@ -29,7 +29,7 @@ Users without the app get the same notifications in the browser (Web Push, §6) 
 | How does the server reach APNs? | **Directly**, over HTTP/2 with token-based auth (an ES256 JWT signed with the deployment's `.p8` key). `httpx` already ships the HTTP/2 client; it needs the `h2` package, added with an exact pin (approved 2026-11-28) | SNS mobile push needs no new package, but CloudFormation has no resource for an SNS platform application. That means a setup script, plus an SNS endpoint per device token created at registration and kept in step with it. Direct APNs is one Lambda, one secret and nothing to sync per device. `pyjwt` and `cryptography` are already pinned |
 | What sends? | **One Lambda on the projects table's stream**, filtered to inserted `INBOX#` rows | The rows are written from four places: the scheduled-runs worker, the Runtime (handoffs), app-api (projects, quota requests) and the memory maintenance runner. A sender behind each write would be four call sites and latency on each. The stream makes every inbox write a push candidate with no change to any writer, and nothing on the turn path. Lambda doesn't bill for records its filter drops |
 | Where does a phone's token live? | **On its device pointer** (`DEVICES#{userId}` / `DEVICE#{deviceId}` in the bff-sessions table, native-app-auth D9), as `apnsToken` and `apnsEnvironment` | G6 asked that revoking a device's session also drop its push token. On the pointer, that needs no extra code: a revoke deletes the pointer, and the sender sends only to a pointer whose session row still exists (§3.4). A logout leaves the pointer, but the session row is gone, so it is skipped and dropped |
-| What does a push carry? | **Ids, the kind, and text built from display fields only**: the schedule's label (the user's own name for it) and a fixed phrase per kind. Never a model-written title, a tool's arguments or conversation text | G6's content rule: nothing a run read or wrote transits Apple's push service. `agent_item`'s `title` is written by the model from what it found, so it stays off the lock screen by default. An on-device rewrite (§5.5) can show it without sending it through Apple |
+| What does a push carry? | **Ids, the kind, and text built from display fields only**: the schedule's label (the user's own name for it) and a fixed phrase per kind. Never a model-written title, a tool's arguments or conversation text | G6's content rule: nothing a run read or wrote transits Apple's push service. `agent_item`'s `title` is written by the model from what it found, so it stays out of the payload. The app's service extension (§5.5) fetches it on the phone and shows it without sending it through Apple |
 | APNs sandbox or production? | **Per token, reported by the app.** A Debug build registers `sandbox`, a Release build `production`, and the sender picks the host per token | One `.p8` key works for both hosts. A deployment-wide setting would break the other kind of build: a developer's Xcode build beside a TestFlight install on the same dev stack |
 | When is the permission prompt shown? | **Only when the user asks**: "Turn on notifications" in the Inbox tab, shown once the server says push is offered. Never at launch | iOS asks once. A prompt with no context gets refused, and that refusal is hard to undo |
 | Web Push in the same PRs? | **No; APNs first**, with Web Push as later PRs of this slice (§6) | The iOS app is the active track, and the SPA's first service worker deserves its own note, which the gaps spec already asks for |
@@ -145,9 +145,44 @@ This slice is the first reader of `NOTIFY_PREFS`. Proactive-trust §6.2 decided 
 
 `AgentCoreKit` gains `PushRegistration` (the three routes), `PushRoute` (a payload decoded into "open review for id" or "open conversation"), and the action call. All of it is tested without UIKit. The app target holds only the `UIApplicationDelegateAdaptor` and the `UNUserNotificationCenterDelegate` glue.
 
-### 5.5 Later: richer text on the device
+### 5.5 The finding's title, fetched on the phone (P.6)
 
-A **Notification Service Extension** can rewrite the alert on the phone before it is shown (`mutable-content: 1` is set from the start for this). It would read the row over the authenticated API with a Keychain access group the app shares (`$(AppIdentifierPrefix)`, so no id in the tree), and show the schedule's `agent_item` title. The text reaches the lock screen without passing through Apple. It's a second target and a shared Keychain group, so it waits until the rest is proven (§8, P.6).
+`agent_item`'s alert says "Found something new" because its `title` is written by a model and §2 keeps it out of the payload. A **Notification Service Extension** (`NotificationService`, a second target in `ios/`) reads the row over the signed-in API before the alert is shown and puts the title on the lock screen, so the text reaches the phone without passing through Apple. The payload doesn't change: `mutable-content: 1` has been set since P.1 for this, and a phone without the extension (or an older app) shows today's text. §9 Q3 is settled: there is no option to send the title in the payload.
+
+**Which pushes.** Only `kind == "agent_item"` with a `notificationId`. Every other kind is delivered untouched, with no request: the needs-user rows already say what they need, their actions are answered from the review (§5.3), and their detail (a tool's arguments) is longer than an alert can show usefully. A later kind is added here, not by reflex.
+
+**How it authenticates.** With the session the app holds: the sealed value is read from the Keychain and presented as `Authorization: BFF <sealed>`, exactly as the app does. That needs a **Keychain access group** the app and the extension share:
+
+- Both targets' entitlements list `$(AppIdentifierPrefix)$(AGENTCORE_KEYCHAIN_GROUP)`. `AGENTCORE_KEYCHAIN_GROUP` is set in `Config/Base.xcconfig` to the app's bundle id plus `.shared`, so the tree carries no team or bundle id, and a deployment can set its own in `Local.xcconfig`. The extension's bundle id is the app's plus `.NotificationService`, derived in its xcconfig.
+- Each target's Info.plist carries the resolved group (`AgentCoreKeychainGroup`) and the app's bundle id (`AgentCoreAppBundleIdentifier`), because neither the team prefix nor the app's id is readable at run time otherwise.
+- **The session item moves into the shared group without signing anyone out.** An installed app keeps its item in its default group (its application identifier). `KeychainSessionStore` reads the shared group first; when the item is only in the old place, it copies it into the shared group and deletes the old copy only after the copy succeeded. A copy that fails (a build without the entitlement, an unsigned simulator build) leaves the old item and returns it, so the move is retried on the next read and never costs the session. Every save writes to the shared group, falling back to the default group when the entitlement is missing (`errSecMissingEntitlement`), and sign-out and Change server delete the item from every group. The app reads its session on launch and on each foreground, so the move happens the first time the updated app opens; until then the extension finds nothing and the alert keeps today's text.
+- **Which server.** The item's account is the server's address, as it is today. Signing out and Change server delete the item, so the shared group holds the signed-in server's session; if it ever holds more than one, the extension takes the most recently written. The address is checked by `ServerConfiguration` as the app checks it.
+- The item stays `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, not synced. A phone not yet unlocked since it restarted can't read it, and the alert keeps today's text.
+- **The extension only reads.** It never writes, moves or deletes a Keychain item, and a `401` does nothing but keep the original text; the app notices the signed-out session itself the next time it opens (`SessionModel.revalidate`).
+
+**What it reads.** `GET /notifications/{id}`, a new app-api route: the caller's own row, owner-scoped by the caller's inbox like every other `/notifications/{id}` route (another user's id is a 404), behind `get_current_user_from_session`, in the list's row shape (`NotificationResponse`, with `actorName` and `countsTowardBadge`). It is one `GetItem` and **marks nothing read**, so a notification on the lock screen leaves the row unread in the bell and the Inbox tab. Not behind a flag, as the list isn't. The list was the alternative, but the row may not be on its first page, and a second page doubles the time spent inside the extension's budget.
+
+**What it shows.**
+
+| | Text |
+|---|---|
+| Title | The schedule's label, as the push already sends it (`LABEL_MAX_CHARS`), else "Scheduled run" |
+| Body | The finding's `title`, whitespace collapsed, cut to 180 characters with "…" |
+
+The rewrite keeps the original's `thread-id`, badge, sound, category and interruption level; only the title and body change. It applies when the row decodes as an `agent_item` with a non-empty `title`. A row that is already **read** is rewritten too: iOS shows the notification whatever the extension does (dropping it needs Apple's filtering entitlement), so the useful text wins. Anything else keeps the original text:
+
+| Case | Shown |
+|---|---|
+| No session in the shared group, or a phone not unlocked since restart | Original |
+| `401` (signed out elsewhere), `404` (row gone, another user's, or a server without the route) | Original |
+| Offline, a `5xx`, a body that doesn't decode, a row of another kind, an empty title | Original |
+| No answer within the budget | Original |
+
+**Time budget.** iOS gives a service extension about 30 seconds. The read is one request with a **10-second** timeout, and the whole rewrite is raced against a **20-second** deadline; past it the original content is delivered. `serviceExtensionTimeWillExpire` delivers the original content too, and a content handler is called exactly once, whichever comes first. The extension does nothing else: no inbox refresh, no badge change, no marking read.
+
+**Where the code lives.** `AgentCoreKit` holds the logic, tested without UIKit: `NotificationRewrite` (which pushes are rewritten, and the text from a row), `NotificationEnricher` (the session lookup, the read, the timeout and every fallback), the client's `inboxItem(session:notificationId:)` and the shared-group `KeychainSessionStore`. The extension target holds only the `UNNotificationServiceExtension` subclass and its plumbing. It links the package and nothing else, so it adds no dependency.
+
+**Setup for a deployment.** Nothing new on the server. The app's own build settings gain the shared group (defaulted, overridable in `Local.xcconfig`). Automatic signing registers the extension's App ID (`<bundle id>.NotificationService`) the first time it builds; a team that signs manually registers it, with a provisioning profile, in the portal. The docs-site **Push notifications** page lists both.
 
 ## 6. Web Push (later PRs of this slice)
 
@@ -180,7 +215,7 @@ The APNs variables are a second switch beside the flag. Flag on with empty APNs 
 | **P.3: notification preferences** (built with proactive-trust 4.5, its §6.3) | `NOTIFY_PREFS` and its routes; the Settings form; the sender honouring them | A `today` row inside quiet hours isn't pushed, and a `now` row is unless `nowBreaksThrough` is off |
 | **P.4: Approve and Decline** | The `AGENT_APPROVAL` category and background action | On dev: approve from the lock screen, the row settles and the run finishes. A second action on the same notification gets "Already answered" |
 | **P.5: Web Push** | §6, with the service worker note | A closed tab gets the notification; a click opens the row |
-| **P.6 (optional): service extension** | §5.5 | Only once P.2–P.4 are in use |
+| **P.6: service extension** | §5.5: `GET /notifications/{id}`, the shared Keychain group and its move, the `NotificationService` target | Package tests for the text, every fallback and the timeout, and the Keychain move's order; route tests (owner-scoped, read state untouched). On dev with a signed simulator build: a `now` `agent_item` row shows its title on the lock screen, and with the read failing (signed out) the alert says "Found something new" |
 
 **Dev check after P.2 (and again after P.4):** sign the simulator in, turn notifications on, force a needs-approval scheduled run (`force-many.sh`), and watch it arrive locked. Then sign the device out from Settings → Signed-in apps and terminals, force another run, and confirm nothing arrives and the pointer is gone.
 
@@ -188,4 +223,4 @@ The APNs variables are a second switch beside the flag. Flag on with empty APNs 
 
 1. **Morning catch-up.** Quiet hours drop a `today` push instead of deferring it (§3.4 step 2). Is the badge enough, or should the end of quiet hours send one summary ("3 items while you were away")? That needs a scheduled tick per user, so it isn't proposed now.
 2. **Project schedules.** G6 inherits the gaps spec's open question 4. Today a project schedule notifies by the same rule as completed runs (`notify_members`); this sender pushes whatever lands in an inbox, so it follows that rule without deciding it.
-3. **Showing the finding's title.** §5.5 shows it without sending it through Apple. Should a deployment also be able to opt in to sending it in the payload, for devices without the extension? Proposed no: the extension makes the opt-in unnecessary.
+3. **Showing the finding's title.** Settled (2026-11-30): no opt-in to send it in the payload. §5.5's extension shows it without sending it through Apple, and a phone without the extension keeps today's text.
