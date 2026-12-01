@@ -10,9 +10,13 @@ async, no worker slot, one usage parser and one error path.
    rate-limit token or quota read.
 2. Map an Anthropic model id (``claude-sonnet-4-6``) to its catalog id, then
    run the shared API-key guard. Only Bedrock Claude models are served.
-3. Call Bedrock. A stream is relayed as ``chat.completion.chunk`` frames, with
-   a ``: ping`` SSE comment after 15 s of upstream silence (CloudFront and
-   the ALB cut an idle connection at 60 s), ending in ``data: [DONE]``.
+3. Call Bedrock, always streamed. A stream is relayed as
+   ``chat.completion.chunk`` frames, with a ``: ping`` SSE comment after 15 s
+   of upstream silence (CloudFront and the ALB cut an idle connection at
+   60 s), ending in ``data: [DONE]``. A non-streamed request gets a 200
+   ``application/json`` body that sends ``\n`` every 15 s while the frames
+   are folded, then the ``chat.completion`` (``folded_json_body``). A 504
+   there would be retried twice by the ``openai`` SDK, billing each try.
 4. Price the call from Bedrock's usage and write a ``C#`` row (``apiSurface:
    "v1-chat-completions"``), even when the client disconnects mid-stream.
 
@@ -45,18 +49,20 @@ from .openai_translate import (
     drop_unsupported_sampling,
     include_usage,
     openai_error_body,
+    openai_error_object,
     to_anthropic_request,
     to_openai_completion,
 )
 from .upstream_anthropic import (
+    JSON_STREAM_HEADERS,
     PING,
     FrameStream,
     GatewayFailure,
     UpstreamError,
     UsageTracker,
     call_messages,
+    folded_json_body,
     parse_frame,
-    run_detached,
 )
 
 logger = logging.getLogger(__name__)
@@ -203,8 +209,7 @@ async def _run(
 
     try:
         result = await call_messages(
-            json.dumps(anthropic_body, ensure_ascii=False).encode("utf-8"),
-            streaming=streaming,
+            json.dumps({**anthropic_body, "stream": True}, ensure_ascii=False).encode("utf-8"),
             anthropic_version=ANTHROPIC_VERSION,
             anthropic_beta=None,
             ping_interval=PING_INTERVAL_SECONDS,
@@ -224,22 +229,17 @@ async def _run(
             headers=result.headers or None,
         )
 
-    if result.stream is None:
-        usage = UsageTracker()
-        message: Dict[str, Any] = {}
-        try:
-            parsed = json.loads(result.body or b"")
-            if isinstance(parsed, dict):
-                message = parsed
-                usage.observe(parsed.get("usage"), final=True)
-        except ValueError:
-            logger.warning("v1/chat/completions upstream body was not JSON; no cost recorded")
-        await run_detached(on_close(usage))
-        if not message:
-            return _openai_error(502, "upstream_error", "The model service returned an unreadable response.")
-        return JSONResponse(to_openai_completion(message, model=call.model_id, usage=usage.converse_usage()))
-
     stream = result.stream
+    if not streaming:
+        body_iterator = folded_json_body(
+            stream,
+            keepalive_interval=PING_INTERVAL_SECONDS,
+            render=lambda message: _json_bytes(to_openai_completion(message, model=call.model_id, usage=stream.usage.converse_usage())),
+            render_error=lambda error: _json_bytes(openai_error_object(error)),
+        )
+        stream_cap.bind(body_iterator, release_place)
+        return StreamingResponse(body_iterator, media_type="application/json", headers=JSON_STREAM_HEADERS)
+
     translator = ChunkTranslator(model=call.model_id, include_usage=include_usage(body), usage=stream.usage.converse_usage)
     body_iterator = relay(stream, translator)
     stream_cap.bind(body_iterator, release_place)
@@ -248,3 +248,7 @@ async def _run(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+def _json_bytes(value: Dict[str, Any]) -> bytes:
+    return json.dumps(value, ensure_ascii=False).encode("utf-8")

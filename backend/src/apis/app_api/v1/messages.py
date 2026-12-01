@@ -9,8 +9,10 @@ pass-through (``upstream_anthropic``), not a translator:
    (``us.anthropic.claude-sonnet-4-6``). That rewrite is the only body change.
 3. Run the shared API-key guard (key, rate limit, owner, quota, retirement,
    RBAC, routing). Only Bedrock Claude models are served here.
-4. Call Bedrock and relay its frames, with our own ``ping`` after 15 s of
-   upstream silence.
+4. Call Bedrock, always streamed, and relay its frames, with our own
+   ``ping`` after 15 s of upstream silence. A non-streamed request is folded
+   back into one message body behind ``\n`` keepalives
+   (``folded_json_body``), so CloudFront's 60 s timeout cannot cut it.
 5. Price the call from its usage and write a ``C#`` row (``apiSurface:
    "v1-messages"``), even when the client disconnects mid-stream.
 
@@ -35,13 +37,14 @@ from . import stream_cap
 from .common import api_key_from_headers, v1_rate_limit
 from .errors import anthropic_error, refusal, render_refusal_anthropic
 from .upstream_anthropic import (
+    JSON_STREAM_HEADERS,
     PING,
     FrameStream,
     GatewayFailure,
     UpstreamError,
     UsageTracker,
     call_messages,
-    run_detached,
+    folded_json_body,
 )
 
 logger = logging.getLogger(__name__)
@@ -192,6 +195,10 @@ async def _record_cost(
 # ---------------------------------------------------------------------------
 
 
+def _json_bytes(value: Dict[str, Any]) -> bytes:
+    return json.dumps(value, ensure_ascii=False).encode("utf-8")
+
+
 async def relay(stream: FrameStream):
     """The response body: upstream frames unchanged, plus our pings."""
     try:
@@ -276,8 +283,10 @@ async def _run(
     release_place: Callable[[], None],
 ):
     payload = raw_body
-    if call.model_id != model:
-        payload = json.dumps({**body, "model": call.model_id}, ensure_ascii=False).encode("utf-8")
+    if call.model_id != model or not streaming:
+        # A non-streamed request is sent streamed (``folded_json_body``).
+        rewritten = {**body, "model": call.model_id, "stream": True}
+        payload = json.dumps(rewritten, ensure_ascii=False).encode("utf-8")
     logger.info(
         "v1/messages request (key=%s, model=%s, stream=%s)", call.key.key_id, call.model_id, streaming
     )
@@ -292,7 +301,6 @@ async def _run(
     try:
         result = await call_messages(
             payload,
-            streaming=streaming,
             anthropic_version=anthropic_version,
             anthropic_beta=anthropic_beta,
             ping_interval=PING_INTERVAL_SECONDS,
@@ -313,15 +321,15 @@ async def _run(
             headers=result.headers or None,
         )
 
-    if result.stream is None:
-        usage = UsageTracker()
-        try:
-            parsed = json.loads(result.body or b"")
-            usage.observe(parsed.get("usage") if isinstance(parsed, dict) else None, final=True)
-        except ValueError:
-            logger.warning("v1/messages upstream body was not JSON; no cost recorded")
-        await run_detached(on_close(usage))
-        return Response(content=result.body, status_code=result.status_code, media_type="application/json")
+    if not streaming:
+        folded = folded_json_body(
+            result.stream,
+            keepalive_interval=PING_INTERVAL_SECONDS,
+            render=_json_bytes,
+            render_error=lambda error: _json_bytes({"type": "error", "error": error}),
+        )
+        stream_cap.bind(folded, release_place)
+        return StreamingResponse(folded, media_type="application/json", headers=JSON_STREAM_HEADERS)
 
     body_iterator = relay(result.stream)
     # A response Starlette never iterates never runs the generator's finally;

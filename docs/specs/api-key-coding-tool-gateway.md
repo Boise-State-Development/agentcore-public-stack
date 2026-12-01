@@ -322,8 +322,15 @@ diverged twice in this repo when it existed in more than one place.
 
 ### 5.5 `POST /v1/messages/count_tokens`
 
-The guard runs (key, rate limit, RBAC), but the call is not counted against
-quota. The spike (finding F7) ruled out both forwarding paths this section
+count_tokens obeys D1: a user with no quota tier gets 403. It checks the tier
+only, never spend, and writes no cost row. A Claude model that CountTokens does
+not support is counted with `anthropic.claude-sonnet-4-6` (a proxy tokenizer,
+so newer models may count up to ~1.35x low) instead of a 404, because Claude
+Code 2.1.x answers a failed count with a billed Haiku call. Only non-Claude
+models get 404. Counts run on their own pool (8 threads, 4 per key, waiting up
+to 10 s) and their own rate bucket `v1-count` (600/min).
+
+The spike (finding F7) ruled out both forwarding paths this section
 first assumed. `bedrock-runtime`'s `/anthropic/v1/messages/count_tokens`
 answers **200** with an `UnknownOperationException` body, so a naive forward
 would look like success. Mantle's `count_tokens` works only for models on the
@@ -333,8 +340,7 @@ Mantle roster, which in us-west-2 has one Claude model. What works is the SigV4
 It is already granted (`bedrock:CountTokens` in sid `BedrockInvokeModel`) and
 proven under the task role. It counts the InvokeModel body, so it reads about
 17 tokens above Messages `input_tokens` on a short prompt; that is fine for an
-estimate. This route is optional: without it, Claude Code estimates from
-character counts. It ships in its own PR.
+estimate.
 
 ### 5.6 `GET /v1/models`
 
@@ -394,7 +400,7 @@ are read, and everything else is dropped without an error.
 
 | OpenAI request | Anthropic request |
 | --- | --- |
-| `system` / `developer` messages | `system` text blocks, in order, wherever they appear (see the caching caveat below) |
+| `system` / `developer` messages | The leading ones: `system` text blocks, in order. One after the first other message: user text `[system] …` in place (see the caching note below) |
 | `content` string or parts (`text`, `image_url` with a `data:` URI) | content blocks (`text`, `image` base64; JPEG, PNG, GIF, WebP). Empty strings are skipped, since Anthropic refuses empty text blocks. Remote image URLs are refused with 400, so the gateway never fetches URLs. Audio and file parts: 400. |
 | assistant `tool_calls[]` | `tool_use` blocks (`id`, `name`, `input` = parsed `arguments`; `""` reads as `{}`). The `content: ""` or `null` that usually comes with them adds no block. |
 | `role: "tool"` messages | `tool_result` blocks. Consecutive turns of one role merge, so the tool results and a user message right after them form one user turn, results first. |
@@ -421,12 +427,17 @@ after. Live in dev: after a round trip of 12 parallel tool results, a turn read
 150k tokens of the same prefix on every tool round trip, so this decides
 whether the route is affordable. A cache read costs about a tenth of input.
 
-Caveat: a `system` or `developer` message that arrives mid-conversation is
-hoisted into the system prompt, so the cached prefix changes the turn one
-appears. Folding late ones into user text would keep the prefix stable; do
-that if a client turns out to send them often.
+Late system messages: only the `system` / `developer` messages before the
+first other message form the system prompt. One that arrives later (some agent
+frameworks add a status note each turn) is folded into user text as
+`[system] …` where it stands. Hoisting it would change the system block, and
+with it every cache entry from breakpoint 2 on, on each turn that adds one. A
+note that lands in a user turn with tool results goes after them, since
+Anthropic wants `tool_result` blocks first.
 
 **Response:** a `chat.completion` object, or a `chat.completion.chunk` stream.
+Upstream, every call streams (§5.8 "Non-streaming duration"); a non-streamed
+request is folded back into one `chat.completion`.
 The stream sends `delta.role` first, then `delta.content`, then
 `delta.tool_calls`. A tool call's `index` is its own ordinal (0, 1, …), not
 Anthropic's content-block index (in "text, tool, tool" the tools are blocks 1
@@ -453,7 +464,10 @@ over the translated body.
 Bedrock's errors arrive Anthropic-shaped and are converted: status and
 `retry-after` unchanged, Bedrock's wording kept in `message`. The §5.4 step 6
 rule applies first, so a Bedrock 401/403 or any body naming an ARN is the
-fixed-text 502. A mid-stream error (Bedrock's own `event: error`, or the
+fixed-text 502. A 400 whose message starts `prompt is too long` gets
+`"code": "context_length_exceeded"` and `"param": "messages"`, wording kept:
+OpenAI-format clients (LiteLLM, LangChain) compact or truncate on that code.
+A mid-stream error (Bedrock's own `event: error`, or the
 stream breaking) becomes `data: {"error": {...}}`, which the OpenAI SDKs
 raise, with no `[DONE]` after it. An upstream that ends without
 `message_stop` gets the same error frame, never a clean `[DONE]`.
@@ -477,7 +491,7 @@ OpenAI model name we refuse. Test it live before listing Cursor anywhere.
 | Quota with no tier | 403 on every API-key route since PR-1 (was fail-open on api-converse) | **Decided and done (D1).** No tier means 403 "no quota assigned", in the route's own error format. `/v1` is born closed, and adds `x-should-retry: false` so the SDKs do not retry it. |
 | Quota error | fail-open | unchanged |
 | Overshoot | quota checked before the call | unchanged: one request at most. The `max_tokens` cap bounds it. |
-| Non-streaming duration | CloudFront and ALB cut at 60 s | Document "use `stream: true`". Coding tools always stream. Long non-streamed notebook calls 504; raising CloudFront's origin read timeout (a quota increase, up to 180 s) is a follow-up if notebooks hit it. |
+| Non-streaming duration | CloudFront and ALB cut at 60 s | **Built (review r4 #1).** A 504 there would be worse than slow: the `openai` SDK retries every status ≥ 500 twice, and Bedrock bills each try. So `/v1/messages` and `/v1/chat/completions` always call Bedrock streamed. A status Bedrock refuses with is still returned as that status, since it arrives before any byte. Otherwise the route commits a 200 `application/json` body that sends `\n` every 15 s while the frames are folded, then the JSON (leading whitespace is valid JSON). It carries `Content-Encoding: identity` so the gzip middleware passes it through unbuffered. Shortcut: an error after the first byte can only be a JSON error body under that 200. Still, use `stream=True` for long answers. Coding tools always stream. |
 | Request size | 5 MB proven (F8) | Coding agents send multi-MB bodies. A 5 MB JSON body crossed CloudFront → ALB → app-api in dev and got app-api's own 401. Sent straight to Bedrock `/anthropic`, a 5 MB body was read and refused only on token count (400 "prompt is too long"), so the HTTP layer takes it. |
 | Keys per user | one; minting revokes the old key (`service.py:38`); 90-day expiry (`service.py:13`) | **Decided (D6): stays at one key per user.** The same key works in every tool. The setup tab (§5.10) says so, and warns that making a new key signs out every tool using the old one. |
 
