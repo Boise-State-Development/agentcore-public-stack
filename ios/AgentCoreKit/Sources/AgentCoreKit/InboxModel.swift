@@ -59,6 +59,9 @@ public final class InboxModel {
     public private(set) var isLoadingMore = false
     public private(set) var loadMoreFailed = false
     public var canLoadMore: Bool { nextCursor != nil }
+    /// A thread post's Useful / Not useful as the user just set it here, so the
+    /// tapback shows even when the post's rows aren't on the loaded pages.
+    private(set) var postFeedback: [String: InboxItem.Feedback?] = [:]
 
     public let api: SignedInAPI
     private var nextCursor: String?
@@ -154,9 +157,108 @@ public final class InboxModel {
 
 extension InboxItem {
     func markedRead() -> InboxItem {
+        with(isRead: true, feedback: feedback)
+    }
+
+    func with(feedback: Feedback?) -> InboxItem {
+        with(isRead: isRead, feedback: feedback)
+    }
+
+    private func with(isRead: Bool, feedback: Feedback?) -> InboxItem {
         InboxItem(
-            id: id, kind: kind, createdAt: createdAt, isRead: true, projectName: projectName,
-            actorName: actorName, conversationId: conversationId)
+            id: id, kind: kind, createdAt: createdAt, isRead: isRead, projectName: projectName,
+            actorName: actorName, conversationId: conversationId, thread: thread, feedback: feedback)
+    }
+}
+
+// MARK: - Standing threads
+
+extension SignedInAPI {
+    func feedback(_ id: String, _ value: InboxItem.Feedback?) async throws(AgentCoreClientError) {
+        try await call { client, sealed throws(AgentCoreClientError) in
+            try await client.feedback(session: sealed, notificationId: id, value: value)
+        }
+    }
+
+    func inboxItem(_ id: String) async throws(AgentCoreClientError) -> InboxItem {
+        try await call { client, sealed throws(AgentCoreClientError) in
+            try await client.inboxItem(session: sealed, notificationId: id)
+        }
+    }
+}
+
+extension InboxModel {
+    /// The loaded rows a thread post wrote: one `agent_item` per item it reported.
+    public func rows(forPost postId: String) -> [InboxItem] {
+        items.filter { $0.thread?.postId == postId }
+    }
+
+    /// The inbox rows a post's feedback goes to: the ids the post names, and
+    /// any loaded rows that name the post.
+    public func feedbackRowIds(for post: ThreadPost) -> [String] {
+        var ids = post.items.compactMap(\.notificationId)
+        for row in rows(forPost: post.postId) where !ids.contains(row.id) {
+            ids.append(row.id)
+        }
+        return ids
+    }
+
+    /// The post's Useful / Not useful: what the user last chose here, else the
+    /// mark its loaded rows share, else `nil`.
+    public func feedback(forPost postId: String) -> InboxItem.Feedback? {
+        if let chosen = postFeedback[postId] { return chosen }
+        let marks = Set(rows(forPost: postId).map(\.feedback))
+        return marks.count == 1 ? marks.first ?? nil : nil
+    }
+
+    /// Mark a post Useful or Not useful: every row it wrote, since the user judged
+    /// the post, not one of its items. `nil` clears the mark. Shown at once; a
+    /// loaded row the server refuses goes back to what it had.
+    public func setFeedback(_ value: InboxItem.Feedback?, for post: ThreadPost) async {
+        let ids = feedbackRowIds(for: post)
+        guard !ids.isEmpty else { return }
+        let previous = postFeedback[post.postId]
+        postFeedback[post.postId] = .some(value)
+        let loaded = items.filter { ids.contains($0.id) }
+        for row in loaded {
+            replace(row.with(feedback: value))
+        }
+        var failed = false
+        for id in ids {
+            do {
+                try await api.feedback(id, value)
+            } catch {
+                logger.error("Couldn't save feedback: \(String(describing: error), privacy: .public)")
+                failed = true
+                if let row = loaded.first(where: { $0.id == id }) { replace(row) }
+            }
+        }
+        if failed { postFeedback[post.postId] = previous }
+    }
+
+    /// Mark a post's unread rows read: the user has seen it in the thread (§5.5, Read state).
+    public func markRead(post postId: String) async {
+        for row in rows(forPost: postId) where !row.isRead {
+            await markRead(row)
+        }
+    }
+
+    /// A waiting run the user can still answer, by its own conversation: a
+    /// thread's side thread (§5.3).
+    public func openWait(forRun runSessionId: String, now: Date = .now) -> InboxItem? {
+        items.first { $0.conversationId == runSessionId && $0.needsUser?.isOpen(now: now) == true }
+    }
+
+    /// A row read fresh from the server, whether or not it's on the loaded
+    /// pages; the loaded copy when the server can't be read.
+    public func fetch(id: String) async -> InboxItem? {
+        if let fresh = try? await api.inboxItem(id) { return fresh }
+        return items.first { $0.id == id }
+    }
+
+    private func replace(_ item: InboxItem) {
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items[index] = item
     }
 }
 

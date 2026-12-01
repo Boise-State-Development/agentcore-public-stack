@@ -38,6 +38,25 @@ enum PreviewData {
         list().newChat()
     }
 
+    /// A standing thread with a brief, a finding, a reply and a waiting run.
+    @MainActor
+    static func today() -> TodayModel {
+        let client = AgentCoreClient(
+            server: server,
+            transport: PreviewTransport(sessions: sessions, messages: threadMessages)
+        )
+        return TodayModel(api: SignedInAPI(client: client, sealed: "preview") {})
+    }
+
+    static let threadPost = ThreadPost(
+        postId: "post-1", postedAt: .now.addingTimeInterval(-3_600), runSessionId: "headless-3",
+        label: "Grant watch", kind: .finding,
+        text: "Two new calls for proposals match your interests. The first closes on March 3.",
+        items: [
+            ThreadPost.Item(key: "k1", title: "Early-career research award"),
+            ThreadPost.Item(key: "k2", title: "Teaching innovation grant"),
+        ])
+
     @MainActor
     static func inbox() -> InboxModel {
         let client = AgentCoreClient(
@@ -183,6 +202,33 @@ enum PreviewData {
         ]}
         """
 
+    fileprivate static let threads = """
+        [{"scope": "default", "title": "Chief of staff", "currentSessionId": "t-today", "day": "2026-12-01",
+          "lastPostAt": "\(iso(-1_800))", "unread": true},
+         {"scope": "ast-2", "title": "Research office", "currentSessionId": "t-other", "day": "2026-12-01"}]
+        """
+
+    private static let threadMessages = """
+        {"messages": [
+          {"id": "m-0", "role": "user", "createdAt": "\(iso(-2_400))",
+           "content": [{"type": "text", "text": "<check_ins>\\n[]\\n</check_ins>\\n\\n> Two new calls for proposals\\n\\nWhich one fits my schedule?"}]},
+          {"id": "m-1", "role": "assistant", "createdAt": "\(iso(-2_380))",
+           "content": [{"type": "text", "text": "The **teaching grant**: it closes in April, after your deadline."}]}
+        ],
+         "threadPosts": [
+          {"postId": "post-0", "postedAt": "\(iso(-7_200))", "label": "Morning brief", "kind": "brief",
+           "runSessionId": "headless-1",
+           "text": "Good morning.\\n\\nThree meetings today.",
+           "parts": ["Good morning. Three meetings today, the first at 9.", "Your proposal draft is due Friday."]},
+          {"postId": "post-1", "postedAt": "\(iso(-3_000))", "label": "Grant watch", "kind": "finding",
+           "runSessionId": "headless-3",
+           "text": "Two new calls for proposals match your interests.",
+           "items": [{"key": "k1", "title": "Early-career award"}, {"key": "k2", "title": "Teaching grant"}]},
+          {"postId": "post-2", "postedAt": "\(iso(-900))", "label": "Morning grant check", "kind": "waiting",
+           "runSessionId": "headless-1", "text": "Waiting for you: Allow send_email to run?"}
+         ]}
+        """
+
     fileprivate static let notifications = """
         {"notifications": [
           {"notificationId": "1795800000000-aaaaaaaaaaaa", "kind": "agent_needs_input", "createdAt": "\(iso(-900))",
@@ -218,7 +264,9 @@ private struct PreviewTransport: HTTPTransport {
         let url = request.url ?? URL(filePath: "/")
         let path = url.path()
         let body =
-            if path.hasSuffix("/messages") {
+            if path.hasSuffix("/threads") {
+                PreviewData.threads
+            } else if path.hasSuffix("/messages") {
                 messages
             } else if path.hasSuffix("/prompts") {
                 PreviewData.prompts

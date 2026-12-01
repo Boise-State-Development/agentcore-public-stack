@@ -1,8 +1,9 @@
 import AgentCoreKit
 import SwiftUI
 
-/// The signed-in app: Conversations and the Inbox as tabs, each with the
-/// account sheet (and Sign out) one tap away.
+/// The signed-in app: Today (when the user has a standing thread),
+/// Conversations and the Inbox as tabs, each with the account sheet (and Sign
+/// out) one tap away.
 struct SignedInView: View {
     let session: SessionModel
     let user: SessionUser
@@ -10,6 +11,7 @@ struct SignedInView: View {
     @State private var list: ConversationListModel?
     @State private var inbox: InboxModel?
     @State private var pushModel: PushModel?
+    @State private var today: TodayModel?
 
     init(session: SessionModel, user: SessionUser, push: PushCenter) {
         self.session = session
@@ -18,11 +20,14 @@ struct SignedInView: View {
         self._list = State(initialValue: session.makeConversationList())
         self._inbox = State(initialValue: session.makeInbox())
         self._pushModel = State(initialValue: session.makePush(environment: PushCenter.environment))
+        self._today = State(initialValue: session.makeToday())
     }
 
     var body: some View {
-        if let list, let inbox, let pushModel {
-            SignedInTabs(list: list, inbox: inbox, pushModel: pushModel, push: push, session: session, user: user)
+        if let list, let inbox, let pushModel, let today {
+            SignedInTabs(
+                list: list, inbox: inbox, pushModel: pushModel, today: today, push: push, session: session,
+                user: user)
         } else {
             // Signed in with no stored session can't last: the next check signs out.
             AccountView(session: session, user: user)
@@ -32,6 +37,7 @@ struct SignedInView: View {
 
 struct SignedInTabs: View {
     enum Section: Hashable {
+        case today
         case conversations
         case inbox
     }
@@ -39,6 +45,7 @@ struct SignedInTabs: View {
     let list: ConversationListModel
     let inbox: InboxModel
     let pushModel: PushModel
+    let today: TodayModel
     let push: PushCenter
     let session: SessionModel
     let user: SessionUser
@@ -46,11 +53,21 @@ struct SignedInTabs: View {
 
     var body: some View {
         TabView(selection: $selection) {
+            // Shown only while the server lists a thread: no build flag, nothing per deployment.
+            if !today.threads.isEmpty {
+                Tab("Today", systemImage: "message", value: Section.today) {
+                    TodayView(
+                        today: today, inbox: inbox, pushModel: pushModel, push: push, session: session, user: user)
+                }
+                .badge(today.unreadCount)
+            }
             Tab("Conversations", systemImage: "bubble.left.and.bubble.right", value: Section.conversations) {
                 ConversationsView(list: list, pushModel: pushModel, push: push, session: session, user: user)
             }
             Tab("Inbox", systemImage: "tray", value: Section.inbox) {
-                InboxView(inbox: inbox, pushModel: pushModel, push: push, session: session, user: user)
+                InboxView(
+                    inbox: inbox, pushModel: pushModel, push: push, session: session, user: user,
+                    openThread: openThread)
             }
             .badge(inbox.unreadCount)
         }
@@ -59,6 +76,13 @@ struct SignedInTabs: View {
             if !inbox.hasLoaded {
                 await inbox.refresh()
             }
+        }
+        // Whether there is a Today tab at all.
+        .task {
+            await today.refreshThreads()
+        }
+        .onChange(of: today.threads.isEmpty) { _, empty in
+            if empty, selection == .today { selection = .conversations }
         }
         // Push: what the server offers, and what the user already decided.
         .task {
@@ -81,13 +105,41 @@ struct SignedInTabs: View {
             push.setBadge(count)
         }
         .onChange(of: push.arrivals) {
-            Task { await inbox.refresh() }
-        }
-        .onChange(of: push.pendingRoute, initial: true) { _, route in
-            if route != nil {
-                selection = .inbox
+            Task {
+                await inbox.refresh()
+                if !push.todayOnScreen { await today.refreshThreads() }
             }
         }
+        .onChange(of: push.pendingRoute, initial: true) { _, route in
+            guard let route else { return }
+            push.pendingRoute = nil
+            Task { await follow(route) }
+        }
+    }
+
+    /// A tapped notification: a finding posted to a thread opens Today at its
+    /// post; anything else goes to the Inbox, as before. The push carries ids
+    /// only, so the row is read to learn where it was posted.
+    private func follow(_ route: PushRoute) async {
+        if case .conversation = route, !today.hasLoaded {
+            await today.refreshThreads()
+        }
+        if case .conversation = route, let item = await inbox.fetch(id: route.notificationId),
+            item.thread != nil, openThread(item)
+        {
+            Task { await inbox.markRead(item) }
+            return
+        }
+        selection = .inbox
+        push.inboxRoute = route
+    }
+
+    /// Show a finding's post in Today. `false` when the user has no thread to show it in.
+    private func openThread(_ item: InboxItem) -> Bool {
+        guard let link = item.thread, !today.threads.isEmpty else { return false }
+        selection = .today
+        Task { await today.show(postId: link.postId, inSession: link.sessionId) }
+        return true
     }
 
     private struct Registration: Equatable {
@@ -300,8 +352,8 @@ struct NotificationsSection: View {
 
 #Preview("Signed in") {
     SignedInTabs(
-        list: PreviewData.list(), inbox: PreviewData.inbox(), pushModel: PreviewData.pushModel(), push: PushCenter(),
-        session: PreviewData.session(), user: PreviewData.user)
+        list: PreviewData.list(), inbox: PreviewData.inbox(), pushModel: PreviewData.pushModel(),
+        today: PreviewData.today(), push: PushCenter(), session: PreviewData.session(), user: PreviewData.user)
 }
 
 #Preview("Account") {

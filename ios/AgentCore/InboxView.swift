@@ -8,6 +8,8 @@ struct InboxView: View {
     let push: PushCenter
     let session: SessionModel
     let user: SessionUser
+    /// Opens a finding's post in the Today tab; `false` when there is no thread to open.
+    var openThread: (InboxItem) -> Bool = { _ in false }
     @State private var path: [String] = []
     @State private var reviewing: InboxItem?
     @State private var showingAccount = false
@@ -61,9 +63,9 @@ struct InboxView: View {
         .onAppear { push.inboxOnScreen = true }
         .onDisappear { push.inboxOnScreen = false }
         // A tapped notification lands here (the tabs switch to the Inbox first).
-        .onChange(of: push.pendingRoute, initial: true) { _, route in
+        .onChange(of: push.inboxRoute, initial: true) { _, route in
             guard let route else { return }
-            push.pendingRoute = nil
+            push.inboxRoute = nil
             Task { await follow(route) }
         }
         .sheet(item: $reviewing, onDismiss: { Task { await inbox.refresh() } }) { item in
@@ -93,9 +95,13 @@ struct InboxView: View {
         }
     }
 
-    /// Answer a waiting run here when the inbox can; otherwise open what the row is about.
+    /// Answer a waiting run here when the inbox can, show a finding in its thread,
+    /// otherwise open what the row is about.
     private func open(_ item: InboxItem) {
         Task { await inbox.markRead(item) }
+        if item.thread != nil, openThread(item) {
+            return
+        }
         if let needsUser = item.needsUser, needsUser.canAnswerHere() {
             reviewing = item
         } else if let conversationId = item.conversationId {

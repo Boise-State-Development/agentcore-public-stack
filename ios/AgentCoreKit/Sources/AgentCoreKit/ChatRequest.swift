@@ -128,16 +128,28 @@ struct UserSkillsPage: Decodable {
     }
 }
 
+private func nonEmpty(_ value: String?) -> String? {
+    value.flatMap { $0.isEmpty ? nil : $0 }
+}
+
 /// The choices `GET /sessions/{id}/metadata` keeps for a conversation (`SessionPreferences`).
 public struct ConversationSettings: Sendable, Equatable, Decodable {
     public let lastModel: String?
     public let assistantId: String?
     public let selectedPromptId: String?
+    /// Set on a standing thread's day session (chief-of-staff-thread.md §5.5, §6.2).
+    public let thread: ThreadSessionLink
 
-    public init(lastModel: String? = nil, assistantId: String? = nil, selectedPromptId: String? = nil) {
+    public init(
+        lastModel: String? = nil,
+        assistantId: String? = nil,
+        selectedPromptId: String? = nil,
+        thread: ThreadSessionLink = ThreadSessionLink()
+    ) {
         self.lastModel = lastModel
         self.assistantId = assistantId
         self.selectedPromptId = selectedPromptId
+        self.thread = thread
     }
 
     public init(from decoder: any Decoder) throws {
@@ -146,24 +158,50 @@ public struct ConversationSettings: Sendable, Equatable, Decodable {
         lastModel = preferences?.lastModel
         assistantId = preferences?.assistantId
         selectedPromptId = preferences?.selectedPromptId
+        // Read where the server puts them, and in the preferences or the day's seed
+        // as a fallback: each is optional, and absent on an ordinary conversation.
+        let seed = container.lenient(ThreadFields.self, forKey: .threadSeed)
+        thread = ThreadSessionLink(
+            threadScope: nonEmpty(container.lenient(String.self, forKey: .threadScope))
+                ?? preferences?.thread.threadScope,
+            previousSessionId: nonEmpty(container.lenient(String.self, forKey: .previousSessionId))
+                ?? preferences?.thread.previousSessionId ?? seed?.previousSessionId
+        )
     }
 
-    enum CodingKeys: String, CodingKey { case preferences }
+    enum CodingKeys: String, CodingKey { case preferences, threadScope, previousSessionId, threadSeed }
 
     private struct Preferences: Decodable {
         let lastModel: String?
         let assistantId: String?
         let selectedPromptId: String?
+        let thread: ThreadSessionLink
 
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
-            lastModel = container.lenient(String.self, forKey: .lastModel).flatMap { $0.isEmpty ? nil : $0 }
-            assistantId = container.lenient(String.self, forKey: .assistantId).flatMap { $0.isEmpty ? nil : $0 }
-            selectedPromptId =
-                container.lenient(String.self, forKey: .selectedPromptId).flatMap { $0.isEmpty ? nil : $0 }
+            lastModel = nonEmpty(container.lenient(String.self, forKey: .lastModel))
+            assistantId = nonEmpty(container.lenient(String.self, forKey: .assistantId))
+            selectedPromptId = nonEmpty(container.lenient(String.self, forKey: .selectedPromptId))
+            thread = ThreadSessionLink(
+                threadScope: nonEmpty(container.lenient(String.self, forKey: .threadScope)),
+                previousSessionId: nonEmpty(container.lenient(String.self, forKey: .previousSessionId))
+            )
         }
 
-        enum CodingKeys: String, CodingKey { case lastModel, assistantId, selectedPromptId }
+        enum CodingKeys: String, CodingKey {
+            case lastModel, assistantId, selectedPromptId, threadScope, previousSessionId
+        }
+    }
+
+    private struct ThreadFields: Decodable {
+        let previousSessionId: String?
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            previousSessionId = nonEmpty(container.lenient(String.self, forKey: .previousSessionId))
+        }
+
+        enum CodingKeys: String, CodingKey { case previousSessionId }
     }
 }
 

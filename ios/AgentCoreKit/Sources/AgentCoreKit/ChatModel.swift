@@ -56,6 +56,9 @@ public final class ChatModel {
 
     /// What the user is typing.
     public var draft = ""
+    /// A post the user is replying to: its first line goes ahead of the
+    /// message as a one-line quote (`ThreadReply`).
+    public var quote: String?
 
     /// A new conversation was created by its first message.
     public var onConversationStarted: (@MainActor (String) -> Void)?
@@ -66,6 +69,8 @@ public final class ChatModel {
     /// Bumped by each send and Stop, so a turn that was replaced can't write.
     private var generation = 0
     private let reloadDelay: Duration
+    /// What the last send took from the composer, to put back if it didn't go.
+    private var unsent: (draft: String, quote: String?)?
 
     public init(
         conversationId: String?,
@@ -130,13 +135,16 @@ public final class ChatModel {
         }
     }
 
-    /// Send the draft and stream the answer.
+    /// Send the draft, after the quote when there is one, and stream the answer.
     public func send() {
-        let message = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard phase == .idle, !message.isEmpty else { return }
+        let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard phase == .idle, !typed.isEmpty else { return }
+        let message = ThreadReply.compose(quote: quote, message: typed)
         generation += 1
         let current = generation
+        unsent = (typed, quote)
         draft = ""
+        quote = nil
         pendingMessage = message
         live = nil
         turnStartedAt = .now
@@ -160,7 +168,7 @@ public final class ChatModel {
         // A new conversation stopped before the server answered: nothing to show
         // or interrupt yet, so the message goes back to the composer.
         guard let conversationId else {
-            if draft.isEmpty, let pendingMessage { draft = pendingMessage }
+            restoreComposer()
             pendingMessage = nil
             live = nil
             return
@@ -224,6 +232,7 @@ public final class ChatModel {
             onConversationStarted?(conversationId)
         }
         phase = .streaming
+        unsent = nil
         var turn = LiveTurn()
         live = turn
 
@@ -264,14 +273,24 @@ public final class ChatModel {
         pendingMessage = nil
         live = nil
         phase = .idle
-        if draft.isEmpty {
-            draft = message
-        }
+        restoreComposer(fallback: message)
         switch error {
         case .unreachable: sendProblem = .unreachable
         case .serverError(status: 409): sendProblem = .busy
         case .serverError(status: 403), .rejected, .serverError(status: 422): sendProblem = .refused
         default: sendProblem = .serverError
+        }
+    }
+
+    /// Put what the last send took back in the composer, unless the user has
+    /// started typing again.
+    private func restoreComposer(fallback: String? = nil) {
+        guard draft.isEmpty else { return }
+        if let unsent {
+            draft = unsent.draft
+            quote = quote ?? unsent.quote
+        } else if let text = fallback ?? pendingMessage {
+            draft = text
         }
     }
 
