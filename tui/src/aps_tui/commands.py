@@ -165,6 +165,7 @@ COMMANDS = CommandRegistry(
         SlashCommand("clear", "Clear the screen; the conversation continues"),
         SlashCommand("theme", "Switch the colour theme, or list the themes", usage="[name]"),
         SlashCommand("status", "Show where you are signed in, which model is set, and the log file"),
+        SlashCommand("update", "Check for a newer aps-tui, and install it and restart if there is one", keywords=("upgrade", "version")),
         SlashCommand("screenshot", "Save an SVG snapshot of the screen"),
         SlashCommand("help", "List the commands", aliases=("?",)),
         SlashCommand("quit", "Leave", aliases=("exit", "q")),
