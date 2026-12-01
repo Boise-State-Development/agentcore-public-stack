@@ -1271,6 +1271,23 @@ def _is_watch_run(input_data: InvocationRequest) -> bool:
     return is_headless_session(input_data.session_id) and proactive_runs_enabled()
 
 
+def _is_task_run(input_data: InvocationRequest) -> bool:
+    """A standing thread's task card run (chief-of-staff-thread.md §9.4).
+
+    The request carries ``run_mode: "task"`` on a headless session while the Runtime's
+    ``PROACTIVE_RUNS_ENABLED`` and ``HANDOFFS_ENABLED`` are on. Only the scheduled-runs worker
+    sends it. Its agent gets the write gate with nothing exempt and is never cached, so the gate
+    dies with the run. No IO.
+    """
+    if getattr(input_data, "run_mode", None) != "task":
+        return False
+
+    from apis.shared.feature_flags import handoffs_enabled, proactive_runs_enabled
+    from apis.shared.scheduled_prompts.models import is_headless_session
+
+    return is_headless_session(input_data.session_id) and proactive_runs_enabled() and handoffs_enabled()
+
+
 def _watch_static_prefix_ttl(input_data: InvocationRequest) -> Optional[str]:
     """The 1h static-prefix TTL a watch run asked for, or ``None`` (quiet-watcher spec §6.2).
 
@@ -1369,14 +1386,18 @@ def _unattended_run(
 
 
 def _attach_watch_write_gate(agent: Any, run_request: InvocationRequest, act_without_asking: Iterable[str]) -> bool:
-    """Register the watch-run write gate (proactive-trust §7.5) on a watch run's agent. Returns whether it did.
+    """Register the watch-run write gate (proactive-trust §7.5) on a watch or task run's agent. Returns whether it did.
+
+    A task card run (:func:`_is_task_run`, chief-of-staff-thread.md §9.4) gets it with nothing
+    exempt, and its agent is never cached either.
 
     Only where ``report`` is built (:func:`_is_watch_run`, ``PROACTIVE_RUNS_ENABLED``),
     on the first leg and on a resume alike (``run_request`` is the resume's request in
     the paused turn's shape), so a later write in the resumed run is gated too. A watch
     run's agent is never cached, so the hook dies with the run. No I/O.
     """
-    if not _is_watch_run(run_request):
+    task = _is_task_run(run_request)
+    if not task and not _is_watch_run(run_request):
         return False
     strands_agent = getattr(agent, "agent", None)
     facts = getattr(agent, "tool_facts", None)
@@ -1384,7 +1405,8 @@ def _attach_watch_write_gate(agent: Any, run_request: InvocationRequest, act_wit
         return False
     from agents.main_agent.session.hooks.watch_write_gate import WatchWriteGate
 
-    WatchWriteGate(facts, act_without_asking).register(strands_agent)
+    # A task the user approved never inherits a schedule's exemptions: every write asks (§9.4).
+    WatchWriteGate(facts, () if task else act_without_asking).register(strands_agent)
     return True
 
 
@@ -5073,10 +5095,14 @@ def _record_client_tools_on(agent, input_data: InvocationRequest) -> None:
 
 
 def _record_run_mode_on(agent, input_data: InvocationRequest) -> None:
-    """Mark a watch run's agent so a pause snapshots ``run_mode`` (answer-from-inbox §3.7)."""
+    """Mark a watch or task run's agent so a pause snapshots ``run_mode`` (answer-from-inbox §3.7)."""
     snapshot = getattr(agent, "_construction_snapshot", None)
-    if isinstance(snapshot, dict) and _is_watch_run(input_data):
+    if not isinstance(snapshot, dict):
+        return
+    if _is_watch_run(input_data):
         snapshot["run_mode"] = "watch"
+    elif _is_task_run(input_data):
+        snapshot["run_mode"] = "task"
 
 
 def _record_project_on(agent, turn_project_id: Optional[str]) -> None:
@@ -7609,6 +7635,8 @@ async def _run_invocation(
                     knowledge_context=knowledge_context,
                     memory_mode=turn_memory_mode,
                     static_prefix_ttl=_watch_static_prefix_ttl(input_data),
+                    # A task run's agent carries its write gate, so it must die with the run.
+                    cache_write=not _is_task_run(input_data),
                 )
                 if client_tools:
                     # The paused-turn snapshot is written from this dict; a

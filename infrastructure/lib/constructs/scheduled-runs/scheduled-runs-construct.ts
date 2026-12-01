@@ -186,6 +186,9 @@ export class ScheduledRunsConstruct extends Construct {
       environment: {
         ...sharedEnvironment,
         SCHEDULED_RUNS_MAX_FAILURES: '3',
+        // Task cards in a standing thread (docs/specs/chief-of-staff-thread.md §9) are built
+        // from handoffs, so the worker writes and runs them only while both are on.
+        HANDOFFS_ENABLED: standingThreadsOn(config) && config.handoffs.enabled ? 'true' : 'false',
         // Delivery (3.2b): what a share of the run reads and writes.
         AGENTCORE_MEMORY_ID: agentCoreMemoryId,
         SHARED_CONVERSATIONS_TABLE_NAME: sharedConversationsTable.tableName,

@@ -136,6 +136,9 @@ class ThreadPost:
     kind: PostKind
     text: str
     items: List[Dict[str, str]] = field(default_factory=list)
+    #: The task cards this post carries (§9.3): ``HANDOFF#`` ids on the same session, or, on a
+    #: ``task_result`` post, the card whose run it reports.
+    task_ids: List[str] = field(default_factory=list)
     post_id: str = field(default_factory=lambda: f"post-{uuid.uuid4().hex[:16]}")
     posted_at: str = field(default_factory=lambda: _iso(_now()))
 
@@ -178,6 +181,8 @@ class ThreadPost:
         }
         if self.parts:
             item["parts"] = self.parts
+        if self.task_ids:
+            item["taskIds"] = list(self.task_ids)
         return item
 
     def pending_entry(self) -> Dict[str, Any]:
@@ -353,6 +358,7 @@ class ThreadPostStore:
                                 "text",
                                 "parts",
                                 "items",
+                                "taskIds",
                                 "deliveredAt",
                             )
                             if k in item

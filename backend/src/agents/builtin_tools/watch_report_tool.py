@@ -50,6 +50,12 @@ MAX_SUMMARY_CHARS = 300
 MAX_SOURCE_CHARS = 64
 MAX_INSTRUCTIONS_CHARS = 2000
 MAX_REASON_CHARS = 200
+#: A task card an item may offer (chief-of-staff-thread.md §9.3). Explained in the user message
+#: only for a run that posts to a thread with task cards on, and kept by the worker only then.
+MAX_TASK_TITLE_CHARS = 60
+MAX_TASK_WHY_CHARS = 200
+MAX_TASK_PROMPT_CHARS = 1500
+MAX_TASK_AGENT_CHARS = 120
 
 _DESCRIPTION = (
     "You are on an unattended watcher run: nobody is reading this conversation. When you have "
@@ -81,6 +87,16 @@ _INPUT_SCHEMA: Dict[str, Any] = {
                             "type": "string",
                             "maxLength": MAX_SOURCE_CHARS,
                             "description": "Where it came from, e.g. github:org/repo",
+                        },
+                        "task": {
+                            "type": "object",
+                            "properties": {
+                                "title": {"type": "string", "maxLength": MAX_TASK_TITLE_CHARS},
+                                "why": {"type": "string", "maxLength": MAX_TASK_WHY_CHARS},
+                                "prompt": {"type": "string", "maxLength": MAX_TASK_PROMPT_CHARS},
+                                "agent": {"type": "string", "maxLength": MAX_TASK_AGENT_CHARS},
+                            },
+                            "required": ["title", "prompt"],
                         },
                     },
                     "required": ["key", "title"],

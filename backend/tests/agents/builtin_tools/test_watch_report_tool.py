@@ -33,7 +33,7 @@ def test_the_spec_is_pinned():
     spec = make_watch_report_tool().tool_spec
     digest = hashlib.sha256(json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     assert spec["name"] == "report"
-    assert digest == "8977a9a23519abcc928feb398d5cd2d7809c80f7bdb3cb39948888a5abd36f5a"
+    assert digest == "b6182b6320f93fc2ab542d147a8e923d7708ab98907b209557a2c532dc4ed12d"
 
 
 def test_every_instance_has_the_same_spec():
@@ -71,10 +71,25 @@ def test_not_while_the_runtime_flag_is_off(monkeypatch, value):
     assert _names(session_id=HEADLESS, run_mode="watch") == []
 
 
-def test_run_mode_accepts_only_watch():
+def test_run_mode_accepts_only_watch_and_task():
     assert InvocationRequest(session_id="s").run_mode is None
+    assert InvocationRequest(session_id="s", run_mode="task").run_mode == "task"
     with pytest.raises(ValueError):
         InvocationRequest(session_id="s", run_mode="standard")
+
+
+def test_not_on_a_task_run(on, monkeypatch):
+    # A task card's run is a normal turn: whatever it ends with is its result (chief-of-staff-thread §9.4).
+    monkeypatch.setenv("HANDOFFS_ENABLED", "true")
+    assert _names(session_id=HEADLESS, run_mode="task") == []
+
+
+def test_an_item_may_offer_a_task():
+    item = make_watch_report_tool().tool_spec["inputSchema"]["json"]["properties"]["items"]["items"]
+    task = item["properties"]["task"]
+    assert task["required"] == ["title", "prompt"]
+    assert task["properties"]["prompt"]["maxLength"] == 1500
+    assert item["required"] == ["key", "title"]
 
 
 def test_the_tool_is_in_no_catalog_set():

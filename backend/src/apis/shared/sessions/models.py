@@ -247,12 +247,14 @@ class PausedTurnSnapshot(BaseModel):
                     "keeps media blocks in history away from it. None on snapshots "
                     "written before the field existed (treated as False).",
     )
-    run_mode: Optional[Literal["watch"]] = Field(
+    run_mode: Optional[Literal["watch", "task"]] = Field(
         default=None,
         alias="runMode",
         description="'watch' when a quiet watcher's headless run paused (answer-from-inbox §3.7): "
                     "the resume rebuilds `report`, so its toolConfig is the paused turn's and the "
-                    "resumed run can still save its cursors. None for every other turn.",
+                    "resumed run can still save its cursors. 'task' when a thread's task card run "
+                    "paused (chief-of-staff-thread.md §9.4), so the resume keeps its write gate. "
+                    "None for every other turn.",
     )
     run_id: Optional[str] = Field(
         default=None,

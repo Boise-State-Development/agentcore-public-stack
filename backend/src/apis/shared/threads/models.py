@@ -15,7 +15,7 @@ recent lines (§8.1), and nothing in it is ever rendered into a system prompt.
 from __future__ import annotations
 
 import re
-from typing import List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -42,6 +42,8 @@ RECENT_TEXT_MAX_CHARS = 300
 #: Open side threads the pointer lists (§5.3).
 SIDE_THREADS_MAX = 10
 SIDE_THREAD_TITLE_MAX_CHARS = 120
+#: Task cards the pointer remembers, for the dedupe and the open cap (§9.3).
+TASK_CARDS_KEPT = 30
 TITLE_MAX_CHARS = 120
 
 
@@ -133,6 +135,10 @@ class StandingThread(BaseModel):
     recent: List[RecentLine] = Field(default_factory=list, max_length=RECENT_MAX)
     side_threads: List[SideThread] = Field(default_factory=list, alias="sideThreads", max_length=SIDE_THREADS_MAX)
     last_post_at: Optional[str] = Field(None, alias="lastPostAt")
+    #: The task cards written into this thread (§9.3), newest last: ``{handoffId, sessionId,
+    #: itemKey, createdAt}``. Kept so a card is never offered twice for one item, and so the
+    #: open ones can be capped, without a query of every day session.
+    task_cards: List[Dict[str, str]] = Field(default_factory=list, alias="taskCards", max_length=TASK_CARDS_KEPT)
     version: int = 1
     created_at: str = Field(..., alias="createdAt")
     updated_at: str = Field(..., alias="updatedAt")

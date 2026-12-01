@@ -369,10 +369,14 @@ def _thread_scope_of(schedule: ScheduledPrompt) -> str:
 
 
 def render_thread_block(thread, *, brief: bool, timezone_name: Optional[str]) -> str:
-    """The run's ``<thread>`` text (chief-of-staff-thread.md §8.1); see ``threads.run_block``."""
+    """The run's ``<thread>`` text (chief-of-staff-thread.md §8.1); see ``threads.run_block``.
+
+    It invites task cards (§9.3) only while they are on.
+    """
+    from apis.shared.feature_flags import standing_thread_tasks_enabled
     from apis.shared.threads.run_block import render_thread_block as render
 
-    return render(thread, brief=brief, timezone_name=timezone_name)
+    return render(thread, brief=brief, timezone_name=timezone_name, tasks=standing_thread_tasks_enabled())
 
 
 def _thread_title(schedule: ScheduledPrompt, binding: Dict[str, Any]) -> str:
@@ -394,7 +398,14 @@ def _thread_title(schedule: ScheduledPrompt, binding: Dict[str, Any]) -> str:
     return schedule.label
 
 
-def _thread_sweeper(schedule: ScheduledPrompt, run_session_id: str, loop: asyncio.AbstractEventLoop):
+def _thread_sweeper(
+    schedule: Optional[ScheduledPrompt],
+    run_session_id: str,
+    loop: asyncio.AbstractEventLoop,
+    *,
+    user_id: Optional[str] = None,
+    owner_email: Optional[str] = None,
+):
     """The sweeper a rotation calls (chief-of-staff-thread.md §7.2), on the run's own session.
 
     The poster runs in a worker thread, so the Runtime call is scheduled back onto this
@@ -406,7 +417,7 @@ def _thread_sweeper(schedule: ScheduledPrompt, run_session_id: str, loop: asynci
     def invoke(request):
         future = asyncio.run_coroutine_threadsafe(
             run_thread_sweep(
-                user_id=schedule.user_id,
+                user_id=user_id or schedule.user_id,
                 session_id=run_session_id,
                 request=request,
                 auth=CognitoRefreshBearerAuth(),
@@ -415,7 +426,7 @@ def _thread_sweeper(schedule: ScheduledPrompt, run_session_id: str, loop: asynci
         )
         return future.result(timeout=THREAD_SWEEP_MAX_DURATION_SECONDS + 5)
 
-    return ThreadSweeper(owner_email=schedule.owner_email, invoke=invoke)
+    return ThreadSweeper(owner_email=owner_email or (schedule.owner_email if schedule else None), invoke=invoke)
 
 
 async def _post_to_thread(
@@ -425,8 +436,12 @@ async def _post_to_thread(
     kind: str,
     text: str,
     items: Optional[List[Dict[str, str]]] = None,
+    offers: Optional[list] = None,
 ):
     """Post what the run said into the owner's thread (chief-of-staff-thread.md §4.3).
+
+    ``offers`` are the run's task cards (§9.3, :func:`_task_offers`): their ids go on the post,
+    and the cards are written on the session the post landed in.
 
     Returns the :class:`PostResult`, or ``None`` when posting failed: the caller then
     delivers the run as a conversation of its own, as before, so a finding is never lost.
@@ -449,6 +464,7 @@ async def _post_to_thread(
             kind=kind,  # type: ignore[arg-type]
             text=text,
             items=items or [],
+            task_ids=[offer.handoff_id for offer in offers or []],
         )
         # A rotation sweeps the closed day on the run's session, so a run without one can't.
         sweeper = _thread_sweeper(schedule, result.session_id, asyncio.get_running_loop()) if result.session_id else None
@@ -466,12 +482,53 @@ async def _post_to_thread(
         return None
     if result.session_id:
         await asyncio.to_thread(mark_thread_run, schedule.user_id, result.session_id, posted.scope, posted.post_id)
+    if offers:
+        await asyncio.to_thread(_write_task_cards, schedule, result, posted, offers)
     logger.info(
         f"Schedule {schedule.schedule_id}: run {result.run_id} posted {kind} {posted.post_id} to its thread"
         + (" (new thread)" if posted.created else "")
         + (" (rotated)" if posted.rotated else "")
     )
     return posted
+
+
+def _task_offers(schedule: ScheduledPrompt, outcome: WatchOutcome) -> list:
+    """The task cards a notifying run may write (chief-of-staff-thread.md §9.3). Never raises.
+
+    Only while task cards are on, at most two, none for an item that already had a card in this
+    thread (the pointer remembers them). Read before the post, so the post can list their ids.
+    """
+    from apis.shared.feature_flags import standing_thread_tasks_enabled
+
+    if not standing_thread_tasks_enabled() or not any(item.task for item in outcome.items):
+        return []
+    try:
+        from apis.shared.threads import ThreadRepository
+        from apis.shared.threads.tasks import choose_offers
+
+        thread = ThreadRepository()._get(schedule.user_id, _thread_scope_of(schedule))
+        return choose_offers(outcome.items, thread.task_cards if thread is not None else [])
+    except Exception:
+        logger.warning(f"Schedule {schedule.schedule_id}: could not choose its task cards", exc_info=True)
+        return []
+
+
+def _write_task_cards(schedule: ScheduledPrompt, result: RunResult, posted, offers: list) -> None:
+    """Write a post's task cards on the thread session it landed in (§9.3). Never raises."""
+    from apis.shared.threads.tasks import TaskCardWriter
+
+    try:
+        written = TaskCardWriter().write(
+            user_id=schedule.user_id,
+            scope=posted.scope,
+            thread_session_id=posted.thread_session_id,
+            schedule_id=schedule.schedule_id,
+            run_id=result.run_id,
+            offers=offers,
+        )
+        logger.info(f"Schedule {schedule.schedule_id}: run {result.run_id} offered {len(written)} task card(s)")
+    except Exception:
+        logger.warning(f"Schedule {schedule.schedule_id}: its task cards were not written", exc_info=True)
 
 
 def _post_text(result: RunResult, outcome: WatchOutcome) -> str:
@@ -657,6 +714,7 @@ async def _finish_watch_run(
                 kind="brief" if schedule.include_held else "finding",
                 text=_post_text(result, outcome),
                 items=_post_items(outcome),
+                offers=await asyncio.to_thread(_task_offers, schedule, outcome),
             )
         if thread is None:
             # The thread carries the unread dot when the run posted to it.
@@ -1247,8 +1305,124 @@ async def run_inbox_resume(payload: Dict[str, Any]) -> Dict[str, Any]:
     return summary
 
 
+_TASK_WAITING = "Waiting for you: open the task to approve its next step."
+_TASK_STOPPED = "The task couldn't finish. Open it to see where it stopped."
+
+
+def _task_post_text(result: RunResult) -> Tuple[str, str]:
+    """A task run's post (chief-of-staff-thread.md §9.5): its kind and text."""
+    said = (result.final_message or "").strip()
+    if result.status == "needs_user":
+        return "waiting", (f"{said}\n\n{_TASK_WAITING}" if said else _TASK_WAITING)
+    if result.status == "completed":
+        return "task_result", said or "Done."
+    return "task_result", _TASK_STOPPED
+
+
+async def _post_task_result(payload: Dict[str, Any], result: RunResult) -> None:
+    """Post a task's outcome into the thread it came from (§9.5). Never raises.
+
+    The thread is the one the card's session belongs to (``threadScope`` on its row), bound as
+    that session is, so a reply runs where the thread runs.
+    """
+    from apis.shared.threads import ThreadRepository
+    from apis.shared.threads.posting import ThreadPost, ThreadPoster
+
+    user_id = payload["userId"]
+    kind, text = _task_post_text(result)
+    try:
+        row = await _load_meta_row(payload["threadSessionId"], user_id) or {}
+        scope = row.get("threadScope")
+        if not scope:
+            logger.warning(f"Task {payload['runId']}: its card's session is not a thread's; nothing posted")
+            return
+        prefs = row.get("preferences") or {}
+        binding = {k: prefs.get(k) for k in _THREAD_BINDING_KEYS if prefs.get(k)}
+        thread = await asyncio.to_thread(ThreadRepository()._get, user_id, scope)
+        post = ThreadPost(
+            schedule_id="",
+            run_id=result.run_id,
+            run_session_id=payload["targetSessionId"],
+            label=str(payload.get("title") or "Task"),
+            kind=kind,  # type: ignore[arg-type]
+            text=text,
+            task_ids=[payload["handoffId"]],
+        )
+        sweeper = _thread_sweeper(
+            None,
+            payload["targetSessionId"],
+            asyncio.get_running_loop(),
+            user_id=user_id,
+            owner_email=payload.get("email"),
+        )
+        posted = await asyncio.to_thread(
+            ThreadPoster(sweep=sweeper).post,
+            user_id=user_id,
+            scope=scope,
+            timezone_name=thread.timezone if thread is not None else None,
+            title=(thread.title if thread is not None else "") or str(payload.get("title") or ""),
+            preferences=binding,
+            post=post,
+        )
+        logger.info(f"Task {payload['runId']}: posted {kind} {posted.post_id} to its thread")
+    except Exception:
+        logger.warning(f"Task {payload['runId']}: could not post its outcome to the thread", exc_info=True)
+
+
+async def run_task(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Run a task card the user approved (chief-of-staff-thread.md §9.4), then post its outcome.
+
+    The target conversation's first turn, headless, with ``handoff_context`` (so the Runtime
+    accepts and links the handoff exactly as for a client's first turn) and ``run_mode: "task"``
+    (every write asks first, nothing exempt). Guarded by ``taskStartedAt`` on the card, so a
+    retried event never runs it twice. app-api wrote the start audit row before its 202.
+    """
+    from apis.shared.feature_flags import standing_thread_tasks_enabled
+    from apis.shared.handoff.store import HandoffStore
+
+    user_id = payload["userId"]
+    run_id = payload["runId"]
+    handoff_id = payload["handoffId"]
+    if not standing_thread_tasks_enabled():
+        logger.info(f"Task {run_id}: task cards are off; dropping the run")
+        return {"runId": run_id, "result": "dropped"}
+    if not await asyncio.to_thread(HandoffStore().mark_task_started, user_id, handoff_id, run_id):
+        logger.info(f"Task {run_id}: already started, or no longer claimed; dropping the event")
+        return {"runId": run_id, "result": "dropped"}
+    try:
+        result = await run_agent_headless(
+            user_id=user_id,
+            prompt=payload["prompt"],
+            auth=CognitoRefreshBearerAuth(),
+            session_id=payload["targetSessionId"],
+            run_id=run_id,
+            title=payload.get("title") or None,
+            rag_assistant_id=payload.get("agentId") or None,
+            run_mode="task",
+            trigger="task",
+            mark_unread=False,
+            audit_started=True,
+            handoff_context={"handoffId": handoff_id, "text": payload.get("contextText") or ""},
+        )
+    except HeadlessAuthError:
+        logger.warning(f"Task {run_id}: the owner's headless grant could not be used")
+        try:
+            await asyncio.to_thread(
+                _audit().end_if_started, user_id=user_id, run_id=run_id, status="error", error="reauth_required"
+            )
+        except Exception:
+            logger.warning(f"Task {run_id}: could not end its audit row", exc_info=True)
+        return {"runId": run_id, "result": "reauth_required"}
+    await _post_task_result(payload, result)
+    return {"runId": run_id, "result": result.status, "sessionId": payload["targetSessionId"]}
+
+
 def lambda_handler(event, context):
-    """Async-invoke entry point (InvocationType=Event from the dispatcher, or app-api's respond)."""
+    """Async-invoke entry point (InvocationType=Event from the dispatcher, or app-api's respond or task Run)."""
+    from apis.shared.threads.tasks import TASK_RUN_KIND
+
     if isinstance(event, dict) and event.get("kind") == INBOX_RESUME_KIND:
         return asyncio.run(run_inbox_resume(event))
+    if isinstance(event, dict) and event.get("kind") == TASK_RUN_KIND:
+        return asyncio.run(run_task(event))
     return asyncio.run(run_schedule(event))

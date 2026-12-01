@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
 #: The triggers whose runs are unattended: their requests carry ``run_id`` / ``run_trigger``
 #: for the Runtime's action audit (docs/specs/proactive-trust.md §7.2).
-UNATTENDED_TRIGGERS = frozenset({"schedule", "run_now", "inbox_respond"})
+UNATTENDED_TRIGGERS = frozenset({"schedule", "run_now", "inbox_respond", "task"})
 logger = logging.getLogger(__name__)
 
 # Connect, write and pool timeouts for the Runtime request, as on the app-api
@@ -224,8 +224,13 @@ async def run_agent_headless(
     governance: Optional[GovernanceFloor] = None,
     on_event: Optional[OnEvent] = None,
     audit_started: bool = False,
+    handoff_context: Optional[Dict[str, Any]] = None,
 ) -> RunResult:
     """Run one agent turn as ``user_id`` with no live session.
+
+    ``handoff_context`` makes the turn a handoff target's first turn (a standing thread's task
+    card, chief-of-staff-thread.md §9.4): the Runtime accepts and links it exactly as for a
+    client's first turn.
 
     The run-config parameters (``model_id``, ``rag_assistant_id``,
     ``enabled_tools``, ``agent_type``, ``inference_params``,
@@ -351,6 +356,8 @@ async def run_agent_headless(
             payload["run_schedule_id"] = schedule_id
     if act_without_asking:
         payload["act_without_asking"] = list(act_without_asking)
+    if handoff_context is not None:
+        payload["handoff_context"] = handoff_context
 
     acc = InvocationStreamAccumulator()
     sent_at = time.monotonic()

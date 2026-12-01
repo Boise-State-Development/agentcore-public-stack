@@ -352,6 +352,29 @@ def landing_signals(
     return out[-SWEEP_SIGNALS_MAX:]
 
 
+def card_signals(cards: Sequence[Any], timezone_name: Optional[str]) -> List[LandingSignal]:
+    """What the user did with the day's task cards (§9.7): approved, edited, or Not now."""
+    from .tasks import card_landing_signal
+
+    zone = _zone(timezone_name)
+    out: List[LandingSignal] = []
+    for row in cards:
+        if not getattr(row, "origin", None):
+            continue
+        signal = card_landing_signal(row)
+        if signal is None:
+            continue
+        out.append(
+            LandingSignal(
+                date=_local_date(getattr(row, "created_at", None), zone),
+                label="Task card",
+                title=str(getattr(row, "title", "") or "")[:300],
+                signal=f"task {signal}",
+            )
+        )
+    return out
+
+
 def should_sweep(conversation: Sequence[SweepLine], signals: Sequence[LandingSignal]) -> bool:
     """Sweep a day the user wrote in, or one whose posts left a signal (§6.2)."""
     return any(line.who == "user" for line in conversation) or bool(signals)
@@ -458,11 +481,20 @@ class ThreadSweeper:
         invoke: Callable[[ThreadSweepRequest], Optional[Mapping[str, Any]]],
         list_posts: Optional[Callable[[str, str], List[Dict[str, Any]]]] = None,
         list_inbox: Optional[Callable[[str], List[Any]]] = None,
+        list_cards: Optional[Callable[[str, str], List[Any]]] = None,
     ):
         self.owner_email = owner_email
         self._invoke = invoke
         self._list_posts = list_posts
         self._list_inbox = list_inbox
+        self._list_cards = list_cards
+
+    def _cards(self, session_id: str, user_id: str) -> List[Any]:
+        if self._list_cards is not None:
+            return self._list_cards(session_id, user_id)
+        from apis.shared.handoff.store import HandoffStore
+
+        return [row for row in HandoffStore().list_for_session(user_id, session_id) if row.kind == "suggested"]
 
     def _posts(self, session_id: str, user_id: str) -> List[Dict[str, Any]]:
         if self._list_posts is not None:
@@ -486,6 +518,9 @@ class ThreadSweeper:
             conversation = conversation_from_messages(ctx.messages)
             posts = self._posts(ctx.closed_session_id, ctx.user_id)
             signals = landing_signals(posts, self._inbox() if posts else [], ctx.thread.timezone)
+            signals = (signals + card_signals(self._cards(ctx.closed_session_id, ctx.user_id), ctx.thread.timezone))[
+                -SWEEP_SIGNALS_MAX:
+            ]
             if not should_sweep(conversation, signals):
                 logger.info("Thread %s: nothing to sweep from the closed day", ctx.thread.scope)
                 return None
@@ -519,6 +554,7 @@ __all__ = [
     "ThreadSweepRequest",
     "ThreadSweeper",
     "apply_sweep",
+    "card_signals",
     "conversation_from_messages",
     "day_label",
     "landing_signals",
