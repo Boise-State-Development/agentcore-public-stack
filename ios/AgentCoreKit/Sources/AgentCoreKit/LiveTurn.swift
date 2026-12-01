@@ -77,6 +77,15 @@ public struct LiveTurn: Sendable, Equatable {
         }
     }
 
+    /// The name of the latest tool call still running, for the loading line.
+    /// `""` when the stream hasn't named it yet.
+    public var runningTool: String? {
+        for item in items.reversed() {
+            if case .tool(let name, .running) = item { return name }
+        }
+        return nil
+    }
+
     /// The failure, unless the server also streamed it as text, which it does
     /// for `stream_error` (its message is persisted as the assistant's answer).
     public var failureNotInText: String? {

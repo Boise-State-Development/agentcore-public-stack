@@ -55,11 +55,11 @@ struct TranscriptContent: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 }
-                if transcript.messages.isEmpty {
+                if transcript.shownMessages.isEmpty {
                     Text("No messages yet.")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(transcript.messages) { message in
+                ForEach(transcript.shownMessages) { message in
                     MessageView(message: message)
                 }
             }
@@ -112,59 +112,15 @@ struct ItemView: View {
         switch item {
         case .text(let text):
             MarkdownView(text: text)
-        case .tool(let name, let outcome):
-            ToolRow(name: name, outcome: outcome)
+        case .tool:
+            // A message is shown without its tool calls (`TranscriptMessage.shown`).
+            EmptyView()
         case .attachment(let kind, let name):
             AttachmentChip(kind: kind, name: name)
         case .notShown:
             Label("Not shown in this app", systemImage: "eye.slash")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-        }
-    }
-}
-
-/// One line per tool call: which tool, and how it ended. Never its payloads.
-struct ToolRow: View {
-    let name: String
-    let outcome: ToolOutcome
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "wrench.and.screwdriver")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            Text(name.isEmpty ? String(localized: "A tool") : name)
-                .font(.callout.monospaced())
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 8)
-            outcomeLabel
-                .font(.footnote)
-        }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 10)
-        .background(.fill.quaternary, in: .rect(cornerRadius: 8))
-        .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder
-    private var outcomeLabel: some View {
-        switch outcome {
-        case .running:
-            HStack(spacing: 4) {
-                ProgressView().controlSize(.mini)
-                Text("Running")
-            }
-            .foregroundStyle(.secondary)
-        case .succeeded:
-            Label("Done", systemImage: "checkmark.circle").foregroundStyle(.green)
-        case .failed:
-            Label("Failed", systemImage: "xmark.octagon").foregroundStyle(.red)
-        case .waiting:
-            Label("Waiting", systemImage: "hourglass").foregroundStyle(.orange)
-        case .noResult:
-            Label("Didn't finish", systemImage: "minus.circle").foregroundStyle(.secondary)
         }
     }
 }

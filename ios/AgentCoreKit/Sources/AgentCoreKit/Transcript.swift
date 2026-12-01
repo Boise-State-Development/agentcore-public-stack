@@ -122,6 +122,32 @@ public struct PendingPrompt: Sendable, Equatable, Identifiable {
     }
 }
 
+// MARK: - Showing
+
+extension TranscriptMessage {
+    /// This message as a conversation shows it: its text, attachments and the
+    /// prompts it raised, without its tool calls. A tool call is the agent's
+    /// working, not its answer, and on a phone a row per call buries the answer
+    /// (a watcher's run makes a dozen). While a call runs, the loading line
+    /// names it instead (`LiveTurn.runningTool`). `nil` when nothing is left,
+    /// so a message that only called tools takes no space.
+    public var shown: TranscriptMessage? {
+        let items = items.filter {
+            if case .tool = $0 { return false }
+            return true
+        }
+        guard !items.isEmpty || !prompts.isEmpty else { return nil }
+        return TranscriptMessage(id: id, role: role, createdAt: createdAt, items: items, prompts: prompts)
+    }
+}
+
+extension Transcript {
+    /// The messages as a conversation shows them (`TranscriptMessage.shown`).
+    public var shownMessages: [TranscriptMessage] {
+        messages.compactMap(\.shown)
+    }
+}
+
 // MARK: - Building
 
 extension Transcript {
@@ -169,6 +195,10 @@ extension Transcript {
         if role == .user && wire.continuation {
             return nil
         }
+        // A quiet watcher's run prompt: the model reads it, the person reads the answer.
+        if role == .user, wire.displayText == nil, UserText.isWatchRunPrompt(wire.content) {
+            return nil
+        }
 
         let carriesToolResults = wire.content.contains {
             if case .toolResult = $0 { return true }
@@ -176,7 +206,6 @@ extension Transcript {
         }
         var items: [TranscriptItem] = []
         var usedDisplayText = false
-        var isFirstText = true
 
         for block in wire.content {
             switch block {
@@ -188,12 +217,10 @@ extension Transcript {
                         guard !usedDisplayText else { continue }
                         usedDisplayText = true
                         text = display
-                    } else {
-                        if isFirstText { text = UserText.withoutWatchState(text) }
-                        if carriesToolResults { text = UserText.withoutSteeringTags(text) }
+                    } else if carriesToolResults {
+                        text = UserText.withoutSteeringTags(text)
                     }
                 }
-                isFirstText = false
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
                     items.append(.text(trimmed))
@@ -261,28 +288,20 @@ extension Transcript {
 
 /// What the server adds to a stored user message that the user didn't type.
 enum UserText {
-    /// A quiet watcher's run puts its state ahead of the schedule's prompt
-    /// (`build_watch_prompt`), then its standing instructions and a morning
-    /// brief's held items when it has them, in that order; the web app strips
-    /// them the same way (`watch-state.ts`). The server escapes every `<`
-    /// inside them, so each block ends at its own closing tag.
-    static func withoutWatchState(_ text: String) -> String {
-        guard var rest = block("watch_state", leading: Substring(text)) else {
-            return text
-        }
-        for tag in ["standing_instructions", "held_items"] {
-            if let after = block(tag, leading: rest) { rest = after }
-        }
-        return String(rest)
-    }
-
-    /// What follows a leading `<tag>…</tag>` block, or `nil` when `text` doesn't start with one.
-    private static func block(_ tag: String, leading text: Substring) -> Substring? {
-        let trimmed = text.drop(while: \.isWhitespace)
-        guard trimmed.hasPrefix("<\(tag)>"), let end = trimmed.range(of: "</\(tag)>") else {
+    /// A quiet watcher's run starts its user message with a `<watch_state>`
+    /// block (`build_watch_prompt`), then its standing instructions, a morning
+    /// brief's held items, and the schedule's prompt. The worker writes that
+    /// message and nobody typed it, so the conversation opens on the run's
+    /// answer instead. The server escapes every `<` inside the block, so a
+    /// closing tag in the text is the block's own; a person can't type the
+    /// pair by accident.
+    static func isWatchRunPrompt(_ content: [WireBlock]) -> Bool {
+        let firstText = content.lazy.compactMap { block -> String? in
+            if case .text(let text) = block { return text }
             return nil
-        }
-        return trimmed[end.upperBound...]
+        }.first
+        guard let text = firstText?.drop(while: \.isWhitespace) else { return false }
+        return text.hasPrefix("<watch_state>") && text.contains("</watch_state>")
     }
 
     /// A message typed mid-turn rides on the tool results, wrapped for the

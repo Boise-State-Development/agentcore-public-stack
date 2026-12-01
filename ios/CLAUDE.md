@@ -52,7 +52,7 @@ ios/
 │   ├── SignedInView.swift      The signed-in tabs, the conversations split view, and the account sheet (notifications on/off, Sign out).
 │   ├── ConversationListView.swift  Conversations, newest first, paged; pull to refresh.
 │   ├── ChatView.swift          One conversation to write in: the transcript, the streaming answer, the composer with Send and Stop.
-│   ├── TranscriptView.swift    The transcript's pieces (markdown, tool rows, attachment chips, prompt cards), and the read-only view the Inbox opens.
+│   ├── TranscriptView.swift    The transcript's pieces (markdown, attachment chips, prompt cards; no tool calls), and the read-only view the Inbox opens.
 │   ├── MarkdownView.swift      Message markdown laid out: paragraphs, lists, quotes, code, tables.
 │   ├── InboxView.swift         The inbox: every row kind, the unread badge, Mark all read.
 │   ├── InboxReviewView.swift   Answer a waiting run: approvals, questions, forms; then how the run ended.

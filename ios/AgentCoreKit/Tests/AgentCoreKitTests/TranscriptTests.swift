@@ -117,24 +117,79 @@ struct TranscriptTests {
         #expect(transcript.messages.map(\.id) == ["pending-prompts"])
     }
 
-    @Test("a quiet watcher's state block is stripped from the prompt it heads")
-    func watchState() throws {
-        let body = #"""
-            {"messages": [{"id": "m-0", "role": "user", "content": [{"type": "text",
-              "text": "<watch_state>\n{\"seen\": []}\n</watch_state>\n\nAny new grants?"}]}]}
-            """#
-        let user = try message("m-0", in: transcript(body))
-        #expect(user.items == [.text("Any new grants?")])
+    @Test(
+        "a quiet watcher's run prompt isn't shown, with or without its followers",
+        arguments: [
+            #"<watch_state>\n{\"seen\": []}\n</watch_state>\n\nAny new grants?"#,
+            #"<watch_state>\n{}\n</watch_state>\n\n<standing_instructions>\nNever newsletters\n</standing_instructions>\n\n<held_items>\n[{\"title\": \"PR 12\"}]\n</held_items>\n\nBrief me on my day."#,
+            "  \n<watch_state>{}</watch_state>Any new grants?",
+        ])
+    func watchRunPrompt(text: String) throws {
+        let body = """
+            {"messages": [
+              {"id": "m-0", "role": "user", "content": [{"type": "text", "text": \(Self.quoted(text))}]},
+              {"id": "m-1", "role": "assistant", "content": [{"type": "text", "text": "Two new grants."}]},
+              {"id": "m-2", "role": "user", "content": [{"type": "text", "text": "Tell me about the first."}]}]}
+            """
+        let transcript = try transcript(body)
+        // The answer opens the conversation, and a reply after it shows as typed.
+        #expect(transcript.messages.map(\.id) == ["m-1", "m-2"])
     }
 
-    @Test("a watcher's standing instructions and held items go with its state block")
-    func watchStateFollowers() throws {
+    @Test(
+        "a message that only looks like a watcher's is shown",
+        arguments: [
+            "What does <watch_state> mean?",
+            "<watch_state> without its closing tag",
+        ])
+    func notWatchRunPrompt(text: String) throws {
+        let body = """
+            {"messages": [{"id": "m-0", "role": "user", "content": [{"type": "text", "text": \(Self.quoted(text))}]}]}
+            """
+        let user = try message("m-0", in: transcript(body))
+        #expect(user.items == [.text(text)])
+    }
+
+    @Test("what the user typed wins over a stored message that starts like a watcher's")
+    func watchStateWithDisplayText() throws {
         let body = #"""
-            {"messages": [{"id": "m-0", "role": "user", "content": [{"type": "text",
-              "text": "<watch_state>\n{}\n</watch_state>\n\n<standing_instructions>\nNever newsletters\n</standing_instructions>\n\n<held_items>\n[{\"title\": \"PR 12\"}]\n</held_items>\n\nBrief me on my day."}]}]}
+            {"messages": [{"id": "m-0", "role": "user", "metadata": {"displayText": "Typed"},
+              "content": [{"type": "text", "text": "<watch_state>{}</watch_state>Typed"}]}]}
             """#
         let user = try message("m-0", in: transcript(body))
-        #expect(user.items == [.text("Brief me on my day.")])
+        #expect(user.items == [.text("Typed")])
+    }
+
+    @Test("a conversation shows no tool calls, and drops a message that only called tools")
+    func shownWithoutTools() throws {
+        let body = """
+            {"messages": [
+              {"id": "m-0", "role": "user", "content": [{"type": "text", "text": "Anything new?"}]},
+              {"id": "m-1", "role": "assistant", "content": [
+                {"type": "toolUse", "toolUse": {"toolUseId": "t-1", "name": "read_calendar"}}]},
+              {"id": "m-2", "role": "user", "content": [
+                {"type": "toolResult", "toolResult": {"toolUseId": "t-1", "status": "success",
+                  "content": [{"text": "a raw result"}]}}]},
+              {"id": "m-3", "role": "assistant", "content": [
+                {"type": "text", "text": "Checking mail too."},
+                {"type": "toolUse", "toolUse": {"toolUseId": "t-2", "name": "search_mail"}}]},
+              {"id": "m-4", "role": "user", "content": [
+                {"type": "toolResult", "toolResult": {"toolUseId": "t-2", "status": "error"}}]},
+              {"id": "m-5", "role": "assistant", "content": [{"type": "text", "text": "Nothing new."}]}]}
+            """
+        let transcript = try transcript(body)
+        // The record keeps the calls; what shows is the answer.
+        #expect(transcript.messages.map(\.id) == ["m-0", "m-1", "m-3", "m-5"])
+        #expect(transcript.shownMessages.map(\.id) == ["m-0", "m-3", "m-5"])
+        #expect(transcript.shownMessages[1].items == [.text("Checking mail too.")])
+    }
+
+    @Test("a message with only a waiting prompt still shows, for its card")
+    func shownPromptOnly() {
+        let prompt = PendingPrompt(id: "i-1", kind: .toolApproval(toolName: "send_email", message: nil))
+        let message = TranscriptMessage(
+            id: "m-0", role: .assistant, items: [.tool(name: "send_email", outcome: .waiting)], prompts: [prompt])
+        #expect(message.shown == TranscriptMessage(id: "m-0", role: .assistant, items: [], prompts: [prompt]))
     }
 
     @Test("a message typed mid-turn shows without the tags the model reads")
