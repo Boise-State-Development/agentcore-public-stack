@@ -1,6 +1,6 @@
 # Chief-of-Staff Thread: One Ongoing Conversation for a User's Watchers
 
-**Status:** ST.1 (data, flag and routes) and ST.2 (posting and rotation) built; the thread's model reads posts from ST.3. The developer settled its open questions on 2026-11-30 (§13) and added suggested tasks (§9).
+**Status:** ST.1 (data, flag and routes), ST.2 (posting and rotation) and ST.3 (the thread's turns) built; next are ST.4 (runs read the thread) and ST.5 (the sweep). The developer settled its open questions on 2026-11-30 (§13) and added suggested tasks (§9).
 **Date:** 2026-11-30
 **Targets branch:** `develop`
 **Parent:** `docs/specs/proactive-agent-gaps.md` §6 Q3 ("a new conversation per notify … a per-watcher feed can come later"). This spec is that feed.
@@ -123,7 +123,7 @@ A **quiet** run posts nothing and is soft-deleted, as today.
 At the user's next turn in the thread session:
 
 - The Runtime already reads the session's `META` row once at the head of every turn (`load_session_meta`, `inference_api/chat/routes.py:6483`), and every preamble read is answered from it (`_prepare_session_state`). `pendingPosts` rides on that read. **No new awaited I/O before the first token**, so `tests/apis/inference_api/test_turn_path_io_inventory.py` is unchanged.
-- `apply_turn_prompt_extras` (`routes.py:5988`), the phase that already prepends delivery and folder blocks, prepends a `<check_ins>` block to the user's message:
+- The turn's message assembly in `_run_invocation`, where delivery and handoff blocks are already joined to the user's message (`join_delivery_blocks`, `build_handoff_message`), prepends a `<check_ins>` block to the user's message:
 
   ```
   <check_ins>
@@ -504,7 +504,7 @@ Also settled: **suggested tasks** (§9) are in scope, as handoffs the user appro
 | **ST.0** | This spec | — |
 | **ST.1: data and flag** | Flag plumbing (app-api, scheduled-runs Lambdas, CDK, `platform.yml`, SPA flag); the `THREAD#` store; `postToThread` on schedules; `threadRun` and the sidebar skip; `GET /threads`, notes routes, `DELETE /threads/{scope}` | — |
 | **ST.2: posting and rotation (worker)** | `TPOST#` rows, `pendingPosts`, the unread move, the inbox payload fields, `recent`; daily rotation with `threadSeed` (no sweep yet; notes carried as they are); `threadPosts` on `GET /messages` | ST.1 |
-| **ST.3: the thread's turns (Runtime)** | `<thread_context>` and `<check_ins>` in `apply_turn_prompt_extras`; the constant messaging-voice paragraph for a thread session (§5.5, CountTokens in the PR); post-stream `deliveredAt` and `recent`; the compaction fallback keeps check-ins; byte-stability tests and the unchanged turn-path IO inventory | ST.2 |
+| **ST.3: the thread's turns (Runtime)** | `<thread_context>` and `<check_ins>` in the turn's message assembly; the constant messaging-voice paragraph for a thread session (§5.5, CountTokens in the PR); post-stream `deliveredAt` and `recent`; the compaction fallback keeps check-ins; byte-stability tests and the unchanged turn-path IO inventory | ST.2 |
 | **ST.4: runs read the thread** | The `<thread>` block, its key in the worker's batch read; the "write it like a text" sentence for a run that posts (§5.5); CountTokens figures in the PR | ST.2 |
 | **ST.5: the sweep** | The `thread_sweep` Task-models slot, the constant prompt and strict tool (digest-pinned), landing signals, the Requests check, metering and ledger kind | ST.2 |
 | **ST.6a: web app** | Threads in the sidebar with the last line and time, the messages layout (§5.5), posts in the timeline, block stripping, the schedule form's checkbox, the Notes panel | ST.3 |
@@ -522,5 +522,14 @@ Also settled: **suggested tasks** (§9) are in scope, as handoffs the user appro
 - **A waiting card's text** is one "Waiting for you: …" line per prompt, from the inbox's own display lines.
 - **A run answered from the inbox** posts its final message when it completes.
 - **A failed post** (any exception) leaves the run delivered as before: the run's own unread dot and its inbox rows without the thread's ids.
+
+**ST.3 as built** (`apis/shared/threads/turn.py`), with these choices:
+
+- **Where the blocks go.** `ThreadTurn` is built beside `DeliveryTurn` from the `META` row the turn already read, and `prepend` runs where the message is assembled, right after the handoff block, so the interruption and member notes still sit on top. A brief and a prepare build only, so they get none. The blocks are persisted with the message and hidden from the bubble by the existing `displayText` split.
+- **The seed** renders only while the row's `messageCount` is 0, so it lands in the day's first user message once. Posts render as `{at, label, text}`, `at` in UTC as stored. `<` is escaped inside both blocks.
+- **The voice block is a client surface.** `SURFACE_GUIDANCE["thread"]` (`system_prompt_builder.py`), selected by `thread_surface(row, requested)` right after the row is read. Every later phase (the agent build and its cache key, a pause's snapshot, a brief's prompt, a prepare) then sees the same surface. A client that sends `thread` for any other session gets the default. One gap: the MCP App dispatch path (`_agent_for_app_dispatch`) has no row, so an App call in a thread uses the client's surface and its own agent-cache slot. That is a cache miss, not a wrong answer.
+- **After the stream**, and only if the model began answering (a `message_start` chunk, so the user's message was persisted): the rendered posts leave `pendingPosts` under `pendingPostsRev`, so a post that landed during the turn stays; their `TPOST#` rows get `deliveredAt`; and the user's first 300 characters join `recent`. This happens in a background task, after `done`.
+- **The compaction fallback** keeps each check-in as an "Assistant (check-in)" line and takes the user's line from after the thread blocks. A watch run's message summarises as before.
+- **Measured:** the turn-path IO inventory and the inference-api, session and core suites pass unchanged (2,662 tests). The voice block is 519 characters and **134 tokens**, measured with Bedrock CountTokens on Haiku 4.5 and Sonnet 4.6 (both gave 134; Haiku 5.5 refuses CountTokens on dev). That is above §5.5's estimate of under 100. It is written to the cache once per day session.
 
 ST.4 and ST.5 can run in parallel with ST.3; ST.6a and ST.6b in parallel with each other; ST.8 in parallel with ST.3–ST.6.

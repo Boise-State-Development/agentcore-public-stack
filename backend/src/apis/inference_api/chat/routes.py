@@ -34,6 +34,7 @@ from apis.shared.errors import (
 from apis.inference_api.runtime_health import ping_payload
 from apis.shared.handoff.context import build_handoff_message
 from apis.shared.handoff.delivery_turn import DeliveryTurn, join_delivery_blocks
+from apis.shared.threads.turn import ThreadTurn, thread_surface
 from apis.shared.handoff.turn import HANDOFF_VERSION_MISMATCH_MESSAGE, HandoffTurn
 from apis.shared.handoff.version_pin import turn_pinned_version
 from apis.shared.feature_flags import (
@@ -6501,6 +6502,10 @@ async def _run_invocation(
             _sanitize_log(input_data.session_id),
         )
         raise HTTPException(status_code=404, detail="Session not found")
+    # A standing thread's day session runs on the `thread` surface (chief-of-staff-thread.md
+    # §5.5), chosen from the row just read, so every phase below (the agent build, its cache
+    # key, a pause's snapshot, a brief's prompt, a prepare) sees the same one. No I/O.
+    input_data.client_surface = thread_surface(session_meta.row, input_data.client_surface)
     # First of the preamble's five sub-stages (docs/specs/turn-latency-preamble.md).
     # The coarse `preamble` number survives as `groups.preamble` in the emitted
     # line, so the four-turn baseline in the agent-state-feedback spec stays
@@ -7215,6 +7220,21 @@ async def _run_invocation(
         is_preview=is_preview_session(input_data.session_id),
     )
 
+    # A standing thread's posts and seed (chief-of-staff-thread.md §4.4, §6.2): rendered from the
+    # row this turn already read, so no I/O before the first token. A brief and a prepare build
+    # only, and carry no user message.
+    thread_turn = (
+        None
+        if builds_only
+        else ThreadTurn.for_turn(
+            session_meta.row,
+            user_id=user_id,
+            session_id=input_data.session_id,
+            is_resume=is_resume,
+            is_continuation=is_continuation,
+        )
+    )
+
     # Read-only prefetches for the files a handoff or delivery carries (§4.9): started now, so
     # they overlap the lease and the attachments phase, and classify for the document_read gate.
     # A send without files starts nothing.
@@ -7800,6 +7820,10 @@ async def _run_invocation(
                 handoff_block = await handoff_turn.context_block()
                 if handoff_block:
                     final_message = build_handoff_message(handoff_block, final_message)
+            # A standing thread's seed and posts (chief-of-staff-thread.md §4.4): before the rest,
+            # persisted with the message, hidden from the bubble by the displayText split.
+            if thread_turn is not None:
+                final_message = thread_turn.prepend(final_message)
             if attachment_guidance:
                 final_message = f"{final_message}\n\n{attachment_guidance}"
             # Project files the model cannot see yet (`kb_readiness`). Persisted with
@@ -8054,6 +8078,9 @@ async def _run_invocation(
 
             heartbeat_task = None
             disconnected = False
+            # Whether the model began answering, so the user's message (and the thread posts in
+            # it) was persisted; only then are the posts settled as delivered.
+            thread_started = False
             if handoff_turn is not None:
                 # Beside the build, so the acceptance round trips cost the first token nothing.
                 handoff_turn.start()
@@ -8209,6 +8236,8 @@ async def _run_invocation(
                 async for chunk in stream_with_quota_warning():
                     if handoff_turn is not None:
                         handoff_turn.observe(chunk)
+                    if thread_turn is not None and not thread_started and "message_start" in chunk:
+                        thread_started = True
                     yield chunk
             except (asyncio.CancelledError, GeneratorExit):
                 disconnected = True
@@ -8219,6 +8248,9 @@ async def _run_invocation(
                     # After the stream, never before a token: what this turn ended as, onto the
                     # source conversation's handoff row (§4.3).
                     handoff_turn.schedule_status_write(disconnected=disconnected)
+                if thread_turn is not None and thread_started:
+                    # After the stream, never before a token (chief-of-staff-thread.md §8.2).
+                    thread_turn.schedule_settle(input_data.message)
 
         # Everything after the agent build: citation assembly, the title task,
         # the lease acquire and the generator wiring. The `turn_prelude` line

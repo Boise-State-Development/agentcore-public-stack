@@ -44,6 +44,7 @@ from apis.shared.models.task_models import TaskModelSlot, resolve_task_model
 from apis.shared.observability.build_stages import mark_stage
 from apis.shared.sessions.fork import ForkOrigin, ancestor_session_ids
 from apis.shared.sessions.rewind import RewindState
+from apis.shared.threads.turn import split_thread_blocks
 
 from bedrock_agentcore.memory.integrations.strands.session_manager import AgentCoreMemorySessionManager
 from bedrock_agentcore.memory.integrations.strands.config import AgentCoreMemoryConfig
@@ -1642,7 +1643,15 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
                 if role == "user":
                     for block in content:
                         if isinstance(block, dict) and "text" in block:
-                            text = block["text"]
+                            # A standing thread's posts ride in the user message as
+                            # <check_ins>; they are the agent's own words, so they are
+                            # kept as such, and the user's line is what follows the
+                            # thread blocks (chief-of-staff-thread.md §4.4).
+                            posts, text = split_thread_blocks(block["text"])
+                            for post in posts:
+                                post_line = post.split("\n")[0][:150]
+                                if post_line:
+                                    key_points.append(f"- Assistant (check-in): {post_line}")
                             first_line = text.split("\n")[0][:150]
                             if first_line and not first_line.startswith("<"):
                                 key_points.append(f"- User: {first_line}")

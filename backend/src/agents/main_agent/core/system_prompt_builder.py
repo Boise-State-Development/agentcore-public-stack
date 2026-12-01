@@ -257,6 +257,17 @@ column total:
 > Alternatively, you can open the file in Excel and use `=SUM(NET_AMOUNT)`
 > on the column."""
 
+#: A standing thread's day session (docs/specs/chief-of-staff-thread.md §5.5). Chosen by the
+#: server from the session row, never by a client, so it is fixed for the session's life and
+#: never moves its cached prefix. Short on purpose: it is in every thread turn's prompt.
+THREAD_SURFACE_GUIDANCE = """INTERFACE — ONGOING THREAD:
+This conversation is the user's ongoing thread with you, read mostly on a phone like a text
+conversation. Your earlier check-ins reach you in a <check_ins> block before their message.
+- Reply like a text: the point first, a few short sentences, no headings and no preamble.
+- Ask at most one question at a time.
+- Offer to do the next step rather than describing how the user could do it.
+- Longer work (a draft, a table, a document) is fine when asked for; keep the message around it short."""
+
 #: Used when a request omits the surface, or names one this build does not know.
 #: Web, because it is the overwhelming majority of traffic and because an older
 #: client that predates the field is by definition the browser.
@@ -267,6 +278,7 @@ DEFAULT_CLIENT_SURFACE = "web"
 SURFACE_GUIDANCE: dict[str, str] = {
     "web": "",
     "terminal": TERMINAL_SURFACE_GUIDANCE,
+    "thread": THREAD_SURFACE_GUIDANCE,
 }
 
 
