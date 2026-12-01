@@ -6,7 +6,9 @@ pass-through (``upstream_anthropic``), not a translator:
 
 1. Read ``model`` and ``stream`` from the body; leave the rest alone.
 2. Map an Anthropic model id (``claude-sonnet-4-6``) to its catalog id
-   (``us.anthropic.claude-sonnet-4-6``). That rewrite is the only body change.
+   (``us.anthropic.claude-sonnet-4-6``), and replace a ``metadata.user_id``
+   Bedrock would refuse (``safe_metadata``). Those are the only body changes.
+   ``upstream_headers`` drops ``anthropic-beta`` values Bedrock refuses.
 3. Run the shared API-key guard (key, rate limit, owner, quota, retirement,
    RBAC, routing). Only Bedrock Claude models are served here.
 4. Call Bedrock, always streamed, and relay its frames, with our own
@@ -20,6 +22,7 @@ No prompt content is logged.
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -115,6 +118,29 @@ async def resolve_catalog_model_id(requested: str) -> str:
             "Send one of those ids.",
         )
     return matches[0] if matches else requested
+
+
+#: What Bedrock accepts in ``metadata.user_id``. Anything else is a 400
+#: ("Request metadata contains a value that violates the regular expression").
+_SAFE_USER_ID = re.compile(r"[A-Za-z0-9_-]{1,256}")
+
+
+def safe_metadata(body: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """``body['metadata']`` with a ``user_id`` Bedrock accepts, or None when it needs no change.
+
+    Claude Code 2.1.112 sends ``user_id`` as a JSON string
+    (``{"device_id": ..., "account_uuid": "", "session_id": ...}``), which
+    Bedrock refuses (live check r6). Such a value is replaced by its SHA-256,
+    so one session's calls still share a value and the device id never goes
+    upstream. A value Bedrock accepts is left alone.
+    """
+    metadata = body.get("metadata")
+    if not isinstance(metadata, dict):
+        return None
+    user_id = metadata.get("user_id")
+    if not isinstance(user_id, str) or _SAFE_USER_ID.fullmatch(user_id):
+        return None
+    return {**metadata, "user_id": hashlib.sha256(user_id.encode("utf-8")).hexdigest()}
 
 
 def _is_bedrock_claude(call: ApiKeyCall) -> bool:
@@ -283,9 +309,12 @@ async def _run(
     release_place: Callable[[], None],
 ):
     payload = raw_body
-    if call.model_id != model or not streaming:
+    metadata = safe_metadata(body)
+    if call.model_id != model or not streaming or metadata is not None:
         # A non-streamed request is sent streamed (``folded_json_body``).
         rewritten = {**body, "model": call.model_id, "stream": True}
+        if metadata is not None:
+            rewritten["metadata"] = metadata
         payload = json.dumps(rewritten, ensure_ascii=False).encode("utf-8")
     logger.info(
         "v1/messages request (key=%s, model=%s, stream=%s)", call.key.key_id, call.model_id, streaming
@@ -313,7 +342,12 @@ async def _run(
 
     if isinstance(result, UpstreamError):
         release_place()
-        logger.warning("v1/messages upstream refused (status=%s, model=%s)", result.status_code, call.model_id)
+        logger.warning(
+            "v1/messages upstream refused (status=%s, model=%s, %s)",
+            result.status_code,
+            call.model_id,
+            result.log_reason(),
+        )
         return Response(
             content=result.body,
             status_code=result.status_code,

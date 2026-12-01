@@ -480,3 +480,63 @@ class TestNoUpstreamMessageCheckpoints:
             and any(isinstance(b, dict) and "prompt_cache_breakpoint" in b for b in item["content"])
         ]
         assert "user" in marked_roles
+
+
+class TestGpt62DeveloperMessagePlacement:
+    """GPT-6.2 caches its system prompt only as a ``developer`` message.
+
+    As ``instructions`` it is billed as plain input on every call while the
+    history behind it caches (measured 2026-12-01: 2,754 uncached tokens a turn
+    on the deployed path, ~48% of a warm turn). Moved, with no cache options,
+    the whole prefix caches implicitly, as on GPT-6.1 Sol.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _default_env(self, monkeypatch):
+        monkeypatch.delenv(EXPLICIT_CACHE_ENABLED_ENV, raising=False)
+
+    @pytest.mark.parametrize(
+        "model_id", ["us.openai.gpt-6.2-sol", "global.openai.gpt-6.2-sol", "us.openai.gpt-6.2-astra"]
+    )
+    def test_the_system_prompt_leads_input_as_a_plain_developer_message(self, model_id):
+        request = _format(build_bedrock_responses_model(model_id, region="us-west-2"))
+
+        assert "instructions" not in request
+        first = request["input"][0]
+        assert first == {
+            "type": "message",
+            "role": "developer",
+            "content": [{"type": "input_text", "text": SYSTEM}],
+        }, "no breakpoint: implicit caching covers the system prompt and the history"
+        assert "prompt_cache_options" not in (request.get("extra_body") or {})
+        assert "prompt_cache_key" not in request
+
+    def test_the_conversation_follows_unchanged(self):
+        moved = _format(build_bedrock_responses_model("us.openai.gpt-6.2-sol", region="us-west-2"))
+        stock = _format(build_bedrock_responses_model("us.openai.gpt-6.1-sol", region="us-west-2"))
+
+        assert moved["input"][1:] == stock["input"]
+        assert moved["tools"] == stock["tools"]
+
+    @pytest.mark.parametrize("model_id", ["us.openai.gpt-6.1-sol", "us.openai.gpt-6-sol", "us.openai.gpt-6.21-sol"])
+    def test_every_other_model_keeps_instructions(self, model_id):
+        request = _format(build_bedrock_responses_model(model_id, region="us-west-2"))
+
+        assert request["instructions"] == SYSTEM
+
+    def test_explicit_mode_still_wins_when_opted_in(self, monkeypatch):
+        monkeypatch.setenv(EXPLICIT_CACHE_ENABLED_ENV, "true")
+
+        request = _format(build_bedrock_responses_model("us.openai.gpt-6.2-sol", region="us-west-2"))
+
+        assert request["input"][0]["content"][0]["prompt_cache_breakpoint"] == {"mode": "explicit"}
+
+    def test_no_system_prompt_is_untouched(self):
+        request = _format(build_bedrock_responses_model("us.openai.gpt-6.2-sol", region="us-west-2"), system_prompt=None)
+
+        assert all(item.get("role") != "developer" for item in request["input"])
+
+    def test_the_request_is_byte_stable_between_calls(self):
+        model = build_bedrock_responses_model("us.openai.gpt-6.2-sol", region="us-west-2")
+
+        assert _format(model) == _format(model)

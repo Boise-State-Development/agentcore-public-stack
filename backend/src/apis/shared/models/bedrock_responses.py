@@ -42,6 +42,7 @@ own treats as disjoint. See :mod:`apis.shared.models.usage_normalization`.
 
 import logging
 import os
+import re
 from typing import Any, Dict, Optional
 
 # The OpenAI Responses API's native param names are a property of the *API*,
@@ -66,6 +67,8 @@ __all__ = [
     "EXPLICIT_CACHE_OPTIONS",
     "EXPLICIT_CACHE_TTL",
     "apply_explicit_prompt_cache",
+    "move_system_prompt_to_developer_message",
+    "sends_system_prompt_as_developer_message",
     "build_bedrock_responses_model",
     "build_prompt_cache_key",
     "explicit_prompt_cache_enabled",
@@ -271,6 +274,63 @@ EXPLICIT_CACHE_OPTIONS: Dict[str, str] = {"mode": "explicit", "ttl": EXPLICIT_CA
 _CACHE_BREAKPOINT = {"mode": "explicit"}
 
 
+# ── GPT-6.2: the system prompt caches only as a developer message ──
+#
+# Strands sends the system prompt as the top-level ``instructions`` string. The
+# GPT-6.2 family never caches ``instructions``: it bills them as plain input on
+# every call, while the conversation behind them does cache. Measured on dev
+# 2026-12-01 (us-west-2, ``us.openai.gpt-6.2-sol``, unique 8k system prompt
+# per arm, ~1.5k of history added a turn, 4 turns; turn 4 shown):
+#
+#                                         input   read   write   turn 4 $
+#   stock (``instructions``)              5,813  4,556   1,521    0.0175
+#   developer message, implicit               2 10,368   1,521    0.0053
+#   explicit (developer + breakpoint)     6,079  5,811       0    0.0140
+#
+# Moved into a leading ``developer`` message with no cache options, the whole
+# prefix caches the way it does on GPT-6.1 Sol; explicit mode caches the system
+# prompt but leaves the growing history uncached. On the deployed turn path the
+# uncached part was 2,754 tokens a turn, ~48% of a warm turn's cost. Strands
+# 1.67 does the same move upstream (harness-sdk #6396, ``system_prompt_placement``
+# "message" for GPT-6.2); once we run it, ``instructions`` is already gone and
+# this is a no-op.
+#
+# Matched as a family after any inference-profile prefix: ``gpt-6.2-sol`` and
+# ``gpt-6.2-astra`` (upstream's model info marks both), not ``gpt-6.21``.
+DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES = ("openai.gpt-6.2",)
+
+
+_DEVELOPER_MESSAGE_PATTERNS = tuple(
+    re.compile(r"(?:^|\.)" + re.escape(family) + r"(?:-|$)") for family in DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES
+)
+
+
+def sends_system_prompt_as_developer_message(model_id: Optional[str]) -> bool:
+    """Whether ``model_id`` gets its system prompt as a leading ``developer`` message."""
+    mid = (model_id or "").strip().lower()
+    return any(pattern.search(mid) for pattern in _DEVELOPER_MESSAGE_PATTERNS)
+
+
+def move_system_prompt_to_developer_message(request: Dict[str, Any]) -> Dict[str, Any]:
+    """Re-express ``instructions`` as a leading ``developer`` message, nothing more.
+
+    No breakpoint and no cache options: the model's implicit caching then covers
+    the system prompt and the history behind it. Mutates ``request`` in place and
+    returns it; a request with no ``instructions`` is returned untouched.
+    """
+    instructions = request.get("instructions")
+    if not instructions:
+        return request
+    developer_message = {
+        "type": "message",
+        "role": "developer",
+        "content": [{"type": "input_text", "text": instructions}],
+    }
+    request.pop("instructions", None)
+    request["input"] = [developer_message, *(request.get("input") or [])]
+    return request
+
+
 def build_prompt_cache_key(
     system_prompt: Optional[str],
     tool_specs: Optional[Any],
@@ -419,11 +479,13 @@ def _bedrock_responses_model_cls() -> type:
             so both forms have to work.
             """
             request = super()._format_request(messages, tool_specs, system_prompt, *args, **kwargs)
-            if not explicit_prompt_cache_enabled(self._bedrock_model_id):
-                return request
-            return apply_explicit_prompt_cache(
-                request, system_prompt=system_prompt, tool_specs=tool_specs
-            )
+            if explicit_prompt_cache_enabled(self._bedrock_model_id):
+                return apply_explicit_prompt_cache(
+                    request, system_prompt=system_prompt, tool_specs=tool_specs
+                )
+            if sends_system_prompt_as_developer_message(self._bedrock_model_id):
+                return move_system_prompt_to_developer_message(request)
+            return request
 
     _model_cls = usage_normalized(BedrockRuntimeResponsesModel)
     return _model_cls

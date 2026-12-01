@@ -6,11 +6,12 @@ agent and deferred tool. A failed count is not free: Claude Code 2.1.x then
 makes a billed one-token ``/v1/messages`` call to read the count from usage
 (plan review r3 #1). So this route answers a number whenever it can.
 
-1. Key, the ``v1-count`` rate limit and owner (``authenticate_api_key``), the
-   owner's quota tier (D1: a user with no tier is refused on every API-key
-   route), then model access (``check_model_access``: retirement and RBAC).
-   Only the tier is checked, not spend, and no cost row is written: counting
-   is free on Bedrock.
+1. Key and owner (``lookup_api_key_owner``, cached for
+   ``AUTH_CACHE_SECONDS``: see ``_key_owner``), the ``v1-count`` rate limit
+   on every call, the owner's quota tier (D1: a user with no tier is refused
+   on every API-key route), then model access (``check_model_access``:
+   retirement and RBAC). Only the tier is checked, not spend, and no cost row
+   is written: counting is free on Bedrock.
 2. Map the model as ``/v1/messages`` does, then strip the inference-profile
    prefix: ``CountTokens`` takes only the base id
    (``anthropic.claude-sonnet-4-6``) and refuses the profile id (spike F7).
@@ -31,9 +32,11 @@ No prompt content is logged.
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Callable, Dict, Optional, Set, Tuple
@@ -45,11 +48,13 @@ from fastapi.responses import JSONResponse
 from apis.app_api.chat.api_key_guard import (
     ApiKeyCallRefused,
     RateLimitPolicy,
-    authenticate_api_key,
     check_model_access,
+    check_rate_limit,
+    lookup_api_key_owner,
 )
 from apis.app_api.chat.bedrock_offload import RETRY_AFTER_SECONDS
 from apis.shared import quota as shared_quota
+from apis.shared.auth.api_keys.models import ValidatedApiKey
 from apis.shared.auth.models import User
 
 from .common import api_key_from_headers
@@ -205,6 +210,69 @@ def reset_for_tests() -> None:
     with _lock:
         _client = None
     _unsupported.clear()
+    _owners.clear()
+    _owner_lookups.clear()
+
+
+# ---------------------------------------------------------------------------
+# The key and its owner, reused across one /context burst (review r4 #6)
+# ---------------------------------------------------------------------------
+
+#: How long a validated key and its owner are reused by counts. One
+#: ``/context`` sends dozens of counts within a second or two; without this,
+#: each ran three blocking DynamoDB calls (key lookup, ``lastUsedAt`` write,
+#: user read) on the default thread pool every other route shares, which
+#: slowed other calls by 1.1-1.6 s in dev (live check r6 step 4).
+#: shortcut: a revoked or expired key, or a removed user, can still count for
+#: up to this long. Counts are free and run no model; every other route
+#: checks the key on each call. Lower it if that ever matters.
+AUTH_CACHE_SECONDS = 5.0
+#: Entries kept; a full map drops its expired entries, then everything.
+_OWNER_CACHE_MAX = 1024
+
+#: sha256(raw key) -> (expires at, monotonic; key; owner). Never the raw key.
+_owners: Dict[str, Tuple[float, ValidatedApiKey, User]] = {}
+#: sha256(raw key) -> the lookup in flight, shared by a burst's first counts.
+#: An entry lives only while its lookup runs, so it never outlives its loop.
+_owner_lookups: Dict[str, "asyncio.Future[Tuple[ValidatedApiKey, User]]"] = {}
+
+
+async def _lookup_and_keep(digest: str, raw_key: str) -> Tuple[ValidatedApiKey, User]:
+    key, user = await lookup_api_key_owner(raw_key)
+    if len(_owners) >= _OWNER_CACHE_MAX:
+        now = time.monotonic()
+        for stale in [d for d, entry in _owners.items() if entry[0] <= now]:
+            del _owners[stale]
+        if len(_owners) >= _OWNER_CACHE_MAX:
+            _owners.clear()
+    _owners[digest] = (time.monotonic() + AUTH_CACHE_SECONDS, key, user)
+    return key, user
+
+
+async def _key_owner(raw_key: str) -> Tuple[ValidatedApiKey, User]:
+    """The key and its owner, from the cache or one shared lookup.
+
+    Counts that arrive together while nothing is cached wait on the same
+    lookup instead of each running their own. A refusal (bad key, no
+    profile) is never cached. A hit skips the ``lastUsedAt`` write too.
+    """
+    digest = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+    entry = _owners.get(digest)
+    if entry is not None and entry[0] > time.monotonic():
+        return entry[1], entry[2]
+    lookup = _owner_lookups.get(digest)
+    if lookup is None:
+        lookup = asyncio.ensure_future(_lookup_and_keep(digest, raw_key))
+        _owner_lookups[digest] = lookup
+
+        def _forget(done: "asyncio.Future[Tuple[ValidatedApiKey, User]]") -> None:
+            _owner_lookups.pop(digest, None)
+            if not done.cancelled():
+                done.exception()  # retrieved, so a refusal nobody awaited is not logged as lost
+
+        lookup.add_done_callback(_forget)
+    # Shielded: one client leaving must not cancel the lookup the others wait on.
+    return await asyncio.shield(lookup)
 
 
 class _Gate:
@@ -354,7 +422,8 @@ async def count_tokens(
         return anthropic_error(400, "invalid_request", "model: Field required")
 
     try:
-        key, user = await authenticate_api_key(raw_key, rate_limit=COUNT_RATE_LIMIT)
+        key, user = await _key_owner(raw_key)
+        await check_rate_limit(key, COUNT_RATE_LIMIT)
         await _require_quota_tier(user)
         catalog_id = await resolve_catalog_model_id(model.strip())
         model_id, record = await check_model_access(user, catalog_id)

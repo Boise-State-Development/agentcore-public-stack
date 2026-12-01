@@ -58,6 +58,7 @@ from ..turn import (
     InterruptEvent,
     TurnController,
 )
+from .. import __version__, update
 from ..usage import Usage
 from ..widgets import AssistantMessage, Composer, EmptyState, Notice, StatusBar, ToolCall, UserMessage, short_model
 from ..widgets.prompts import (
@@ -231,6 +232,8 @@ class ChatScreen(Screen[None]):
         self._set_composer_chrome()
         await self.transcript.mount(EmptyState(agent=self._agent_mode, local_tools=self._agent_mode and self._config.local_tools))
         self.status.set_state("Ready")
+        if self._config.update_check:
+            self._startup_update_check()
 
     def _set_composer_chrome(self, *, busy: bool = False) -> None:
         """Model in the top edge of the composer, the key hint in the bottom edge."""
@@ -805,6 +808,8 @@ class ChatScreen(Screen[None]):
                 self._theme_command(argument)
             case "status":
                 await self._show_status()
+            case "update":
+                self._update_command()
             case "screenshot":
                 self.app.set_timer(0.1, self.app.deliver_screenshot)
             case "help":
@@ -1143,6 +1148,64 @@ class ChatScreen(Screen[None]):
             f"Log        {active_log_path() or 'not configured'}",
         ]
         await self.transcript.mount(Notice("\n".join(lines)))
+        self.transcript.scroll_end(animate=False)
+
+    # -- updates -------------------------------------------------------------
+
+    def _update_repo(self) -> tuple[update.Installation, str | None]:
+        installation = update.detect_installation()
+        return installation, update.resolve_repo(self._config.update_repo, installation)
+
+    @work(exclusive=True, group="update-check")
+    async def _startup_update_check(self) -> None:
+        """Say once, quietly, when a newer release exists. Silent on any failure."""
+        _installation, repo = self._update_repo()
+        if repo is None:
+            return
+        result = await update.check(repo)
+        newer = result.newer_than(__version__)
+        if newer is None:
+            return
+        await self.transcript.mount(
+            Notice(f"aps-tui {newer.version} is available; you have {__version__}.", hint="/update installs it and restarts.")
+        )
+        self.transcript.scroll_end(animate=False)
+
+    @work(exclusive=True, group="update")
+    async def _update_command(self) -> None:
+        """`/update`: check now, then install and restart, or say what to run."""
+        if self._turn.busy:
+            self.notify("Wait for the current turn to finish first.", severity="warning", timeout=5)
+            return
+        installation, repo = self._update_repo()
+        if repo is None:
+            await self._update_notice(
+                "Can't tell where this copy of aps-tui was installed from, so there is nowhere to look for updates.",
+                hint='Install it with `uv tool install <wheel URL from a release>`, or set `update_repo = "owner/repo"` in the config file.',
+            )
+            return
+        self.notify("Checking for updates…", timeout=3)
+        result = await update.check(repo, force=True)
+        if result.latest is None:
+            self.notify(f"Could not check for updates: {result.error}.", severity="error", timeout=8)
+            return
+        newer = result.newer_than(__version__)
+        if newer is None:
+            self.notify(f"aps-tui {__version__} is the latest release.", timeout=5)
+            return
+        command = update.install_command(newer, installation.uv)
+        if not installation.can_self_update:
+            why = "uv is not on PATH" if installation.receipt else "this copy was not installed with `uv tool install`"
+            await self._update_notice(
+                f"aps-tui {newer.version} is available; you have {__version__}. It can't be installed from here because {why}.",
+                hint="Run:  " + " ".join(command),
+            )
+            return
+        logger.info("update: installing %s from %s", newer.version, newer.wheel_url)
+        self.app.exit(update.UpdateRequest(release=newer, command=tuple(command)))
+
+    async def _update_notice(self, message: str, *, hint: str) -> None:
+        await self.transcript.mount(Notice(message, hint=hint))
         self.transcript.scroll_end(animate=False)
 
     async def _show_help(self) -> None:
