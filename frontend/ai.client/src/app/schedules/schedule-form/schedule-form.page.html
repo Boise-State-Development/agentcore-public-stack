@@ -212,6 +212,28 @@
                   </p>
                 </div>
               </div>
+
+              @if (features.standingThreads) {
+                <!-- A standing thread (chief-of-staff-thread.md §5.1, §11). -->
+                <div class="mt-4 flex gap-3">
+                  <input
+                    id="schedule-post-to-thread"
+                    type="checkbox"
+                    formControlName="postToThread"
+                    aria-describedby="schedule-post-to-thread-help"
+                    class="mt-1 size-4 shrink-0 rounded accent-primary-accessible dark:accent-primary-500"
+                  />
+                  <div>
+                    <label for="schedule-post-to-thread" class="text-sm/6 font-medium text-gray-900 dark:text-white">
+                      Post to my thread
+                    </label>
+                    <p id="schedule-post-to-thread-help" class="text-xs/5 text-gray-500 dark:text-gray-400">
+                      What it finds arrives as a message in one ongoing conversation with this agent, where you can reply,
+                      instead of a new conversation each time.
+                    </p>
+                  </div>
+                </div>
+              }
             }
           </section>
         }

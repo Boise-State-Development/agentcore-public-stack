@@ -82,6 +82,7 @@ describe('ScheduleFormPage — budget and standing instructions', () => {
 
   async function mount(opts: {
     proactiveRuns: boolean;
+    standingThreads?: boolean;
     scheduleId?: string | null;
     loaded?: ScheduledPrompt;
     runs?: ScheduleRun[];
@@ -100,7 +101,10 @@ describe('ScheduleFormPage — budget and standing instructions', () => {
       { provide: AgentService, useValue: { agents$: signal([]), loadAgents: vi.fn().mockResolvedValue(undefined) } },
       { provide: ToolService, useValue: { tools: signal([]), initialized: signal(true), loadTools: vi.fn() } },
       { provide: ToastService, useValue: toast },
-      { provide: FEATURES, useValue: { proactiveRuns: opts.proactiveRuns, projects: true } },
+      {
+        provide: FEATURES,
+        useValue: { proactiveRuns: opts.proactiveRuns, projects: true, standingThreads: opts.standingThreads ?? false },
+      },
       { provide: ProjectApiService, useValue: { get: vi.fn(), schedule: vi.fn() } },
       { provide: ScheduleApiService, useValue: { runs: vi.fn().mockReturnValue(of({ runs: opts.runs ?? [] })) } },
       {
@@ -366,6 +370,113 @@ describe('ScheduleFormPage — budget and standing instructions', () => {
       await component.onSubmit();
       expect(scheduleService.updateSchedule.mock.calls[1][1].includeHeld).toBe(false);
     });
+  });
+});
+
+describe('ScheduleFormPage — post to my thread (chief-of-staff-thread.md §11)', () => {
+  let fixture: ComponentFixture<ScheduleFormPage>;
+  let component: ScheduleFormPage;
+  let el: HTMLElement;
+  let scheduleService: {
+    getSchedule: ReturnType<typeof vi.fn>;
+    createSchedule: ReturnType<typeof vi.fn>;
+    updateSchedule: ReturnType<typeof vi.fn>;
+  };
+
+  async function mount(opts: { standingThreads: boolean; scheduleId?: string | null; loaded?: ScheduledPrompt }): Promise<void> {
+    TestBed.resetTestingModule();
+    scheduleService = {
+      getSchedule: vi.fn().mockResolvedValue(opts.loaded ?? stubSchedule()),
+      createSchedule: vi.fn().mockResolvedValue(stubSchedule()),
+      updateSchedule: vi.fn().mockResolvedValue(stubSchedule()),
+    };
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([{ path: 'schedules', children: [] }]),
+        { provide: ScheduleService, useValue: scheduleService },
+        { provide: RunNowService, useValue: { run: vi.fn(), running: signal(false) } },
+        { provide: AgentService, useValue: { agents$: signal([]), loadAgents: vi.fn().mockResolvedValue(undefined) } },
+        { provide: ToolService, useValue: { tools: signal([]), initialized: signal(true), loadTools: vi.fn() } },
+        { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn(), info: vi.fn() } },
+        { provide: FEATURES, useValue: { proactiveRuns: true, projects: true, standingThreads: opts.standingThreads } },
+        { provide: ProjectApiService, useValue: { get: vi.fn(), schedule: vi.fn() } },
+        { provide: ScheduleApiService, useValue: { runs: vi.fn().mockReturnValue(of({ runs: [] })) } },
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            snapshot: {
+              paramMap: { get: (key: string) => (key === 'scheduleId' ? (opts.scheduleId ?? null) : null) },
+              queryParamMap: { get: () => null },
+            },
+          },
+        },
+        {
+          provide: ModelService,
+          useValue: {
+            availableModels: signal(MODELS),
+            modelsLoading: signal(false),
+            modelNameFor: (id: string) => MODELS.find((m) => m.modelId === id)?.modelName ?? null,
+          },
+        },
+      ] as never[],
+    });
+    fixture = TestBed.createComponent(ScheduleFormPage);
+    component = fixture.componentInstance;
+    el = fixture.nativeElement;
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
+
+  function fillBasics(): void {
+    component.form.patchValue({ label: 'Inbox watch', promptText: 'Check my notifications', timezone: 'UTC' });
+  }
+
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('is offered for a watcher only, as a labelled checkbox, under the flag', async () => {
+    await mount({ standingThreads: true });
+    expect(el.querySelector('#schedule-post-to-thread')).toBeNull();
+    component.form.controls.mode.setValue('watch');
+    fixture.detectChanges();
+    const box = el.querySelector('#schedule-post-to-thread') as HTMLInputElement;
+    expect(box.type).toBe('checkbox');
+    expect(box.getAttribute('aria-describedby')).toBe('schedule-post-to-thread-help');
+    expect(el.querySelector('label[for="schedule-post-to-thread"]')!.textContent).toContain('Post to my thread');
+  });
+
+  it('is never offered or sent while the flag is off', async () => {
+    await mount({ standingThreads: false });
+    component.form.controls.mode.setValue('watch');
+    fixture.detectChanges();
+    expect(el.querySelector('#schedule-post-to-thread')).toBeNull();
+    fillBasics();
+    component.form.controls.postToThread.setValue(true);
+    await component.onSubmit();
+    expect(Object.keys(scheduleService.createSchedule.mock.calls[0][0])).not.toContain('postToThread');
+  });
+
+  it('is sent on a watcher’s create only when ticked, and never on a standard one', async () => {
+    await mount({ standingThreads: true });
+    fillBasics();
+    component.form.controls.postToThread.setValue(true);
+    await component.onSubmit();
+    expect(Object.keys(scheduleService.createSchedule.mock.calls[0][0])).not.toContain('postToThread');
+
+    component.form.controls.mode.setValue('watch');
+    await component.onSubmit();
+    expect(scheduleService.createSchedule.mock.calls[1][0].postToThread).toBe(true);
+  });
+
+  it('loads into the edit form, and an edit sends it only when it changed', async () => {
+    await mount({ standingThreads: true, scheduleId: 'sched-1', loaded: stubSchedule({ postToThread: true }) });
+    expect(component.form.controls.postToThread.value).toBe(true);
+    await component.onSubmit();
+    expect(Object.keys(scheduleService.updateSchedule.mock.calls[0][1])).not.toContain('postToThread');
+
+    component.form.controls.postToThread.setValue(false);
+    await component.onSubmit();
+    expect(scheduleService.updateSchedule.mock.calls[1][1].postToThread).toBe(false);
   });
 });
 

@@ -739,7 +739,9 @@
     @if (incognitoOffered()) {
       <app-incognito-toggle class="shrink-0" />
     }
-    <app-model-dropdown size="compact" [menuOpens]="compact() ? 'up' : 'down'" class="shrink-0" />
-    <ng-content select="[composerMeta]" />
+    @if (!plain()) {
+      <app-model-dropdown size="compact" [menuOpens]="compact() ? 'up' : 'down'" class="shrink-0" />
+      <ng-content select="[composerMeta]" />
+    }
   </div>
 </div>

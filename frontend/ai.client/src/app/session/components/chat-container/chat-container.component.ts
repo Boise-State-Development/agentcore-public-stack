@@ -12,6 +12,8 @@ import {
 import { NgTemplateOutlet } from '@angular/common';
 import { FolderAttachmentData, Message } from '../../services/models/message.model';
 import { MessageListComponent } from '../message-list/message-list.component';
+import { ThreadHeaderComponent } from '../../../threads/components/thread-header.component';
+import { ThreadView } from '../../../threads/thread.models';
 import { ChatInputComponent, ComposerProject } from '../chat-input/chat-input.component';
 import { AnimatedTextComponent } from '../../../components/animated-text';
 import { ParagraphSkeletonComponent } from '../../../components/paragraph-skeleton';
@@ -80,6 +82,7 @@ export interface ChatContainerConfig {
   imports: [
     NgTemplateOutlet,
     MessageListComponent,
+    ThreadHeaderComponent,
     ChatInputComponent,
     AnimatedTextComponent,
     ParagraphSkeletonComponent,
@@ -199,6 +202,12 @@ export class ChatContainerComponent {
    * `sessionId`.
    */
   draftKey = input<string | null>(null);
+  /**
+   * Set when this conversation is a standing thread's day session (chief-of-staff-thread.md
+   * §5.5): its messages layout, its name and Notes in the top bar, and a plain composer. Null
+   * keeps every other conversation as it was.
+   */
+  threadView = input<ThreadView | null>(null);
 
   assistant = input<Assistant | null>(null);
 
@@ -382,7 +391,10 @@ export class ChatContainerComponent {
   protected readonly runSheetOpen = computed(() => !!this.workflowRunState.reviewFor(this.sessionId()));
 
   protected readonly showsThread = computed(
-    () => this.hasMessages() || this.workflowRunState.runsFor(this.sessionId()).some(showsInThread),
+    () =>
+      this.hasMessages() ||
+      this.threadView() !== null ||
+      this.workflowRunState.runsFor(this.sessionId()).some(showsInThread),
   );
   /**
    * #111: whether the active agent permits source-document download from citations.
@@ -401,6 +413,8 @@ export class ChatContainerComponent {
     () =>
       !this.showSkeleton() &&
       !this.hasMessages() &&
+      // A standing thread's day with only posts so far is a conversation, with its top bar.
+      this.threadView() === null &&
       this.resolvedConfig().showEmptyState
   );
   /**

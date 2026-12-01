@@ -258,6 +258,8 @@ export class ScheduleFormPage implements OnInit {
     }),
     // A morning brief (hold-for-brief-and-daily-limit §3.3), on the same terms; watch mode only.
     includeHeld: new FormControl<boolean>(false, { nonNullable: true }),
+    /** A standing thread (chief-of-staff-thread.md §11): offered under `features.standingThreads`. */
+    postToThread: new FormControl<boolean>(false, { nonNullable: true }),
   });
 
   readonly maxStandingInstructions = MAX_STANDING_INSTRUCTIONS;
@@ -265,6 +267,7 @@ export class ScheduleFormPage implements OnInit {
   private loadedBudget: number | null = null;
   private loadedInstructions = '';
   private loadedIncludeHeld = false;
+  private loadedPostToThread = false;
   /** Mirrors of the budget and instructions controls, for the template's computeds. */
   readonly budgetValue = signal<number | null>(null);
   readonly instructionsLength = signal(0);
@@ -459,10 +462,12 @@ export class ScheduleFormPage implements OnInit {
       this.loadedBudget = schedule.maxCostPerDay ?? null;
       this.loadedInstructions = schedule.standingInstructions ?? '';
       this.loadedIncludeHeld = schedule.includeHeld ?? false;
+      this.loadedPostToThread = schedule.postToThread ?? false;
       this.form.patchValue({
         maxCostPerDay: this.loadedBudget,
         standingInstructions: this.loadedInstructions,
         includeHeld: this.loadedIncludeHeld,
+        postToThread: this.loadedPostToThread,
       });
       this.budgetValue.set(this.loadedBudget);
       this.instructionsLength.set(this.loadedInstructions.length);
@@ -709,6 +714,7 @@ export class ScheduleFormPage implements OnInit {
           const instructions = value.standingInstructions.trim();
           if (value.mode === 'watch' && instructions) request.standingInstructions = instructions;
           if (value.mode === 'watch' && value.includeHeld) request.includeHeld = true;
+          if (this.features.standingThreads && value.mode === 'watch' && value.postToThread) request.postToThread = true;
         }
         await this.scheduleService.createSchedule(request);
         this.toast.success('Schedule created', `"${request.label}" will run on the cadence you set.`);
@@ -815,6 +821,9 @@ export class ScheduleFormPage implements OnInit {
         if (instructions !== this.loadedInstructions.trim()) request.standingInstructions = instructions || null;
         // Sent only when it changed. Leaving watch mode clears it on the server.
         if (value.includeHeld !== this.loadedIncludeHeld) request.includeHeld = value.includeHeld;
+        if (this.features.standingThreads && value.postToThread !== this.loadedPostToThread) {
+          request.postToThread = value.postToThread;
+        }
       }
     }
     return request;

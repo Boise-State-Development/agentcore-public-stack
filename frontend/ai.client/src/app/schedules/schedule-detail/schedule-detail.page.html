@@ -234,6 +234,17 @@
                       <p class="text-xs/5 text-gray-500 tabular-nums dark:text-gray-400">{{ row.tokens }}</p>
                     }
                   </div>
+                  @if (row.run.threadSessionId && row.run.postId) {
+                    <!-- The run posted to a standing thread (chief-of-staff-thread.md §5.1): its post. -->
+                    <a
+                      [routerLink]="['/s', row.run.threadSessionId]"
+                      [queryParams]="current.assistantId ? { assistantId: current.assistantId } : null"
+                      [fragment]="'post-' + row.run.postId"
+                      class="shrink-0 rounded-2xl px-3 py-1.5 text-sm/6 font-medium text-primary-accessible hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-accessible-dark dark:hover:bg-gray-700"
+                    >
+                      Open post<span class="sr-only"> from {{ row.when }}</span>
+                    </a>
+                  }
                   @if (row.run.sessionId) {
                     <a
                       [routerLink]="['/s', row.run.sessionId]"

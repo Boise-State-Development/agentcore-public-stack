@@ -111,7 +111,7 @@ import {
 import { SkillCommandMenuComponent } from './skill-command-menu.component';
 import { SteeringService } from '../../services/chat/steering.service';
 import { ChatStateService } from '../../services/chat/chat-state.service';
-import { ComposerDraftService } from '../../services/session/composer-draft.service';
+import { ComposerDraftService, withQuote } from '../../services/session/composer-draft.service';
 import { SessionPrewarmService } from '../../services/session/session-prewarm.service';
 import {
   ComposerDraftStorageService,
@@ -527,6 +527,13 @@ export class ChatInputComponent {
    * while the account's memory mode is "on".
    */
   readonly offerIncognito = input<boolean>(false);
+
+  /**
+   * A standing thread's composer (chief-of-staff-thread.md §5.5): no model picker and nothing
+   * projected beside it. The thread sends its scope's own choices on every turn, so the cached
+   * prefix stays the one the scope set.
+   */
+  readonly plain = input<boolean>(false);
   private readonly incognitoChat = inject(IncognitoChatService);
   protected readonly incognitoOffered = computed(
     () => this.offerIncognito() && !this.compact() && this.incognitoChat.available(),
@@ -1632,13 +1639,15 @@ export class ChatInputComponent {
       if (!draft || draft.sessionId !== sessionId) return;
       const taken = untracked(() => this.composerDraft.consume(sessionId));
       if (!taken) return;
-      this.userInput.set(taken.text);
+      // A reply's quote goes ahead of what the user has typed, replacing an earlier quote.
+      const text = taken.quote ? withQuote(taken.text, untracked(this.userInput)) : taken.text;
+      this.userInput.set(text);
       const textarea = this.messageInput()?.nativeElement;
       if (textarea) {
-        textarea.value = taken.text;
+        textarea.value = text;
         this.autoResize(textarea);
         textarea.focus();
-        textarea.setSelectionRange(taken.text.length, taken.text.length);
+        textarea.setSelectionRange(text.length, text.length);
       }
     });
 
