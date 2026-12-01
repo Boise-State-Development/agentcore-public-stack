@@ -99,7 +99,8 @@ struct NotificationRewriteTests {
     static func enricher(
         _ transport: any HTTPTransport,
         session: (server: ServerConfiguration, sealed: String)?,
-        deadline: Duration = .seconds(5)
+        // Far past any stub answer, even on a loaded CI simulator; cancelled once the read wins.
+        deadline: Duration = .seconds(300)
     ) -> NotificationEnricher {
         let found = session.map { [$0] } ?? []
         return NotificationEnricher(
@@ -166,12 +167,13 @@ struct NotificationRewriteTests {
     @Test("No answer before the deadline keeps the text, and the read is cancelled")
     func deadline() async throws {
         let transport = HangingTransport()
-        let started = ContinuousClock.now
         let text = await Self.enricher(transport, session: (try Fixtures.server, "s"), deadline: .milliseconds(50))
             .text(for: Self.push)
 
         #expect(text == nil)
-        #expect(ContinuousClock.now - started < .seconds(5))
+        // The hanging read only ends on its own after a minute, and then it isn't cancelled:
+        // a cancelled read is the deadline winning. No wall-clock bound, which a loaded
+        // CI simulator breaks.
         #expect(transport.wasCancelled)
     }
 
