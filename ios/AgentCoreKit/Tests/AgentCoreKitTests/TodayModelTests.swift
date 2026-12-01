@@ -205,18 +205,39 @@ struct TodayModelTests {
         await inbox.refresh()
         #expect(inbox.rows(forPost: "post-1").count == 2)
 
-        await inbox.setFeedback(.useful, forPost: "post-1")
+        let post = ThreadPost(postId: "post-1", postedAt: nil, text: "Two finds")
+        await inbox.setFeedback(.useful, for: post)
         #expect(inbox.feedback(forPost: "post-1") == .useful)
         let sent = stub.requests.filter { $0.path.hasSuffix("/feedback") }
         #expect(sent.map(\.path) == ["/api/notifications/n-1/feedback", "/api/notifications/n-2/feedback"])
         #expect(sent.first?.httpBody.map { String(decoding: $0, as: UTF8.self) } == #"{"value":"useful"}"#)
 
-        await inbox.setFeedback(nil, forPost: "post-1")
+        await inbox.setFeedback(nil, for: post)
         #expect(inbox.feedback(forPost: "post-1") == nil)
         #expect(
             stub.requests.last?.httpBody.map { String(decoding: $0, as: UTF8.self) } == #"{"value":null}"#)
 
         await inbox.markRead(post: "post-1")
         #expect(inbox.unreadCount == 1)
+    }
+
+    @Test("a post's items name their inbox rows, so feedback works when the rows aren't loaded")
+    func feedbackFromItems() async throws {
+        let stub = StubTransport { _ in (200, "{}") }
+        let inbox = InboxModel(
+            api: SignedInAPI(client: AgentCoreClient(server: try Fixtures.server, transport: stub), sealed: "s") {})
+        let post = ThreadPost(
+            postId: "post-7", postedAt: nil, text: "Finds",
+            items: [
+                ThreadPost.Item(title: "A", notificationId: "n-7"),
+                ThreadPost.Item(title: "B"),
+            ])
+        #expect(inbox.feedbackRowIds(for: post) == ["n-7"])
+        await inbox.setFeedback(.notUseful, for: post)
+        #expect(inbox.feedback(forPost: "post-7") == .notUseful)
+        #expect(stub.requests.map(\.path) == ["/api/notifications/n-7/feedback"])
+
+        let none = ThreadPost(postId: "post-8", postedAt: nil, text: "Old post")
+        #expect(inbox.feedbackRowIds(for: none).isEmpty)
     }
 }

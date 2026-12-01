@@ -39,7 +39,10 @@ struct ThreadModelsTests {
         let finding = posts[1]
         #expect(finding.kind == .finding)
         // The item without a title is dropped; the rest stay.
-        #expect(finding.items == [ThreadPost.Item(key: "k1", title: "Early-career award", urgency: "soon")])
+        #expect(
+            finding.items == [
+                ThreadPost.Item(key: "k1", title: "Early-career award", urgency: "soon", notificationId: "n-1")
+            ])
         #expect(finding.bubbles == ["Two new calls for proposals match your interests."])
         #expect(finding.deliveredAt == nil)
 
@@ -176,7 +179,8 @@ enum ThreadFixtures {
           {"postId": "post-1", "postedAt": "2026-12-01T15:00:00+00:00", "label": "Grant watch", "kind": "finding",
            "runSessionId": "headless-3",
            "text": "Two new calls for proposals match your interests.",
-           "items": [{"key": "k1", "title": "Early-career award", "urgency": "soon"}, {"key": "k2"}]},
+           "items": [{"key": "k1", "title": "Early-career award", "urgency": "soon", "notificationId": "n-1"},
+                     {"key": "k2"}]},
           {"postId": "post-2", "postedAt": "2026-12-01T15:30:00+00:00", "kind": "waiting", "runSessionId": "headless-9",
            "text": "Waiting for you: Allow send_email to run?"},
           {"postId": "post-3", "postedAt": "2026-12-01T15:40:00+00:00", "kind": "a_new_kind", "text": "",

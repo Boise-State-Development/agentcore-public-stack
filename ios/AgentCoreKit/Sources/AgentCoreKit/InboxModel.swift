@@ -59,6 +59,9 @@ public final class InboxModel {
     public private(set) var isLoadingMore = false
     public private(set) var loadMoreFailed = false
     public var canLoadMore: Bool { nextCursor != nil }
+    /// A thread post's Useful / Not useful as the user just set it here, so the
+    /// tapback shows even when the post's rows aren't on the loaded pages.
+    private(set) var postFeedback: [String: InboxItem.Feedback?] = [:]
 
     public let api: SignedInAPI
     private var nextCursor: String?
@@ -190,28 +193,47 @@ extension InboxModel {
         items.filter { $0.thread?.postId == postId }
     }
 
-    /// The post's Useful / Not useful: the mark its rows share, else `nil`.
+    /// The inbox rows a post's feedback goes to: the ids the post names, and
+    /// any loaded rows that name the post.
+    public func feedbackRowIds(for post: ThreadPost) -> [String] {
+        var ids = post.items.compactMap(\.notificationId)
+        for row in rows(forPost: post.postId) where !ids.contains(row.id) {
+            ids.append(row.id)
+        }
+        return ids
+    }
+
+    /// The post's Useful / Not useful: what the user last chose here, else the
+    /// mark its loaded rows share, else `nil`.
     public func feedback(forPost postId: String) -> InboxItem.Feedback? {
+        if let chosen = postFeedback[postId] { return chosen }
         let marks = Set(rows(forPost: postId).map(\.feedback))
         return marks.count == 1 ? marks.first ?? nil : nil
     }
 
     /// Mark a post Useful or Not useful: every row it wrote, since the user judged
     /// the post, not one of its items. `nil` clears the mark. Shown at once; a
-    /// row the server refuses goes back to what it had.
-    public func setFeedback(_ value: InboxItem.Feedback?, forPost postId: String) async {
-        let rows = rows(forPost: postId)
-        for row in rows {
+    /// loaded row the server refuses goes back to what it had.
+    public func setFeedback(_ value: InboxItem.Feedback?, for post: ThreadPost) async {
+        let ids = feedbackRowIds(for: post)
+        guard !ids.isEmpty else { return }
+        let previous = postFeedback[post.postId]
+        postFeedback[post.postId] = .some(value)
+        let loaded = items.filter { ids.contains($0.id) }
+        for row in loaded {
             replace(row.with(feedback: value))
         }
-        for row in rows {
+        var failed = false
+        for id in ids {
             do {
-                try await api.feedback(row.id, value)
+                try await api.feedback(id, value)
             } catch {
                 logger.error("Couldn't save feedback: \(String(describing: error), privacy: .public)")
-                replace(row)
+                failed = true
+                if let row = loaded.first(where: { $0.id == id }) { replace(row) }
             }
         }
+        if failed { postFeedback[post.postId] = previous }
     }
 
     /// Mark a post's unread rows read: the user has seen it in the thread (§5.5, Read state).

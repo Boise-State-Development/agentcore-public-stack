@@ -303,7 +303,7 @@ struct PostView: View {
     @State private var swipe: CGFloat = 0
 
     private var feedback: InboxItem.Feedback? { inbox.feedback(forPost: post.postId) }
-    private var canGiveFeedback: Bool { !inbox.rows(forPost: post.postId).isEmpty }
+    private var canGiveFeedback: Bool { !inbox.feedbackRowIds(for: post).isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -356,12 +356,12 @@ struct PostView: View {
         .contextMenu {
             if canGiveFeedback {
                 Button {
-                    Task { await inbox.setFeedback(feedback == .useful ? nil : .useful, forPost: post.postId) }
+                    Task { await inbox.setFeedback(feedback == .useful ? nil : .useful, for: post) }
                 } label: {
                     Label("Useful", systemImage: feedback == .useful ? "hand.thumbsup.fill" : "hand.thumbsup")
                 }
                 Button {
-                    Task { await inbox.setFeedback(feedback == .notUseful ? nil : .notUseful, forPost: post.postId) }
+                    Task { await inbox.setFeedback(feedback == .notUseful ? nil : .notUseful, for: post) }
                 } label: {
                     Label(
                         "Not useful", systemImage: feedback == .notUseful ? "hand.thumbsdown.fill" : "hand.thumbsdown")

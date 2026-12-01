@@ -92,18 +92,25 @@ public struct ThreadPost: Sendable, Equatable, Identifiable, Decodable {
         }
     }
 
-    /// One thing the run reported: `{key, title, urgency, source}`.
+    /// One thing the run reported: `{key, title, urgency, source, notificationId}`.
     public struct Item: Sendable, Equatable, Decodable {
         public let key: String?
         public let title: String
         public let urgency: String?
         public let source: String?
+        /// The `agent_item` inbox row the item wrote, for its feedback. Absent on
+        /// posts from before the server sent it, or when the inbox write failed.
+        public let notificationId: String?
 
-        public init(key: String? = nil, title: String, urgency: String? = nil, source: String? = nil) {
+        public init(
+            key: String? = nil, title: String, urgency: String? = nil, source: String? = nil,
+            notificationId: String? = nil
+        ) {
             self.key = key
             self.title = title
             self.urgency = urgency
             self.source = source
+            self.notificationId = notificationId
         }
 
         public init(from decoder: any Decoder) throws {
@@ -112,6 +119,8 @@ public struct ThreadPost: Sendable, Equatable, Identifiable, Decodable {
             self.key = container.lenient(String.self, forKey: .key)
             self.urgency = container.lenient(String.self, forKey: .urgency)
             self.source = container.lenient(String.self, forKey: .source)
+            self.notificationId = container.lenient(String.self, forKey: .notificationId)
+                .flatMap { $0.isEmpty ? nil : $0 }
         }
 
         enum CodingKeys: String, CodingKey {
@@ -119,6 +128,7 @@ public struct ThreadPost: Sendable, Equatable, Identifiable, Decodable {
             case title
             case urgency
             case source
+            case notificationId
         }
     }
 
