@@ -12,6 +12,8 @@ import type { Message } from '../../services/models/message.model';
 import { ThreadPostsStateService } from '../../../threads/thread-posts-state.service';
 import { ComposerDraftService } from '../../services/session/composer-draft.service';
 import type { ThreadView } from '../../../threads/thread.models';
+import { HandoffStateService } from '../../services/handoff/handoff-state.service';
+import type { HandoffView } from '../../services/handoff/handoff.models';
 
 /**
  * A standing thread's day session in the message list (chief-of-staff-thread.md §4.5, §5.5): its
@@ -143,6 +145,41 @@ describe('MessageListComponent — standing thread', () => {
     const reply = el.querySelector('#post-p-late button') as HTMLButtonElement;
     reply.click();
     expect(drafts.pending()).toMatchObject({ sessionId: SESSION, text: '> The room booking moved.', quote: true });
+  });
+
+  it("draws a post's task card under it, never in the chip strip at the end", () => {
+    const card: HandoffView = {
+      handoffId: 'task-1',
+      sessionId: SESSION,
+      kind: 'suggested',
+      status: 'open',
+      agentId: '',
+      agentName: '',
+      request: '',
+      sourceMessageIndex: -1,
+      excerptTokens: 0,
+      createdAt: '2026-12-01T18:00:00Z',
+      updatedAt: '2026-12-01T18:00:00Z',
+      expiresAt: '2999-01-01T00:00:00Z',
+      title: 'Ask Facilities to hold the old room',
+    };
+    TestBed.inject(ThreadPostsStateService).hydrate(SESSION, [
+      POSTS[0],
+      { ...POSTS[1], taskIds: ['task-1', 'not-loaded'] },
+      // A task result names its card too; the card isn't drawn twice.
+      { postId: 'p-result', postedAt: '2026-12-01T19:00:00Z', label: 'Task', kind: 'task_result', text: 'Asked them.', items: [], taskIds: ['task-1'] },
+    ]);
+    TestBed.inject(HandoffStateService).upsertRow(card);
+
+    const el = render([], THREAD);
+    const cards = [...el.querySelectorAll('app-task-card')];
+    expect(cards).toHaveLength(1);
+    expect(cards[0].querySelector('section')?.id).toBe('task-task-1');
+    // It follows the post that offered it.
+    expect(cards[0].previousElementSibling?.tagName.toLowerCase()).toBe('app-thread-post');
+    expect(cards[0].previousElementSibling?.querySelector('article')?.id).toBe('post-p-late');
+    expect(el.querySelector('app-handoff-suggestion-chip')).toBeNull();
+    expect(el.querySelector('app-handoff-row')).toBeNull();
   });
 
   it('renders none of it outside a thread', () => {
