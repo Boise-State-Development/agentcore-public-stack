@@ -156,11 +156,16 @@ struct ThreadConversation: View {
     let showRun: (String) -> Void
     let tasks: TaskCardActions
     @State private var highlighted: String?
+    /// The thread opened at its newest message once its day had loaded.
+    @State private var openedAtBottom = false
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 6) {
+                // Eager, not lazy: a LazyVStack kept a stale height estimate for rows of
+                // very different heights and stopped scrolling partway down the day (dev
+                // check, ST.9). A day is tens of rows, and earlier days load on demand.
+                VStack(alignment: .leading, spacing: 6) {
                     EarlierDays(today: today)
                     ForEach(today.sections()) { section in
                         DaySeparator(name: section.name)
@@ -184,10 +189,30 @@ struct ThreadConversation: View {
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            // Scrolling near the top loads the day before. A day loaded above keeps the
+            // view where it was, since size changes anchor to the bottom.
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top < Self.loadEarlierDistance
+            } action: { _, nearTop in
+                if nearTop, today.chat?.transcript != nil {
+                    Task { await today.loadEarlier() }
+                }
+            }
             .scrollDismissesKeyboard(.interactively)
             .sensoryFeedback(.impact(flexibility: .soft), trigger: today.arrivals)
             // A task that is starting or working is read again every few seconds while the thread is open.
             .task(id: today.hasTasksInFlight) { await today.followTasks() }
+            // The day loads after the view appears, so the bottom anchor alone opens it
+            // at the top. A jump to a post (a push or an inbox tap) wins.
+            .onChange(of: chat.transcript == nil, initial: true) { _, loading in
+                guard !loading, !openedAtBottom else { return }
+                openedAtBottom = true
+                Task {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    guard today.focusPostId == nil, highlighted == nil else { return }
+                    proxy.scrollTo(Self.bottom, anchor: .bottom)
+                }
+            }
             .onChange(of: today.focusPostId, initial: true) { _, postId in
                 guard let postId else { return }
                 today.focusPostId = nil
@@ -214,6 +239,8 @@ struct ThreadConversation: View {
     }
 
     private static let bottom = "thread-bottom"
+    /// How close to the top the user scrolls before the day before is read.
+    private static let loadEarlierDistance: CGFloat = 400
 
     private func scroll(to postId: String, with proxy: ScrollViewProxy) {
         let target = "p-\(postId)"
@@ -228,7 +255,7 @@ struct ThreadConversation: View {
     }
 }
 
-/// Scrolling up past the first day loads the one before it.
+/// The day before, loading or failed to load; the scroll position starts the load.
 struct EarlierDays: View {
     let today: TodayModel
 
@@ -239,12 +266,10 @@ struct EarlierDays: View {
             }
             .font(.footnote)
             .frame(maxWidth: .infinity)
-        } else if today.canLoadEarlier {
+        } else if today.isLoadingEarlier {
             ProgressView()
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
-                .task { await today.loadEarlier() }
-                .opacity(today.chat?.transcript == nil ? 0 : 1)
         }
     }
 }
@@ -407,7 +432,12 @@ struct PostView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: Text("Reply"), reply)
-        .task { await inbox.markRead(post: post.postId) }
+        // Read once the user has seen it, not when the thread opens.
+        .onScrollVisibilityChange(threshold: 0.5) { visible in
+            if visible {
+                Task { await inbox.markRead(post: post.postId) }
+            }
+        }
     }
 
     private static let replyDistance: CGFloat = 60
