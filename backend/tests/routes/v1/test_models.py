@@ -43,6 +43,17 @@ def test_drops_retired_disabled_and_speech_rows(gw):
     assert [m["id"] for m in _get().json()["data"]] == ["us.anthropic.claude-opus-4-1-20250805-v1:0"]
 
 
+def test_lists_only_models_a_v1_route_serves(gw):
+    gw.role_service.resolve_user_permissions = AsyncMock(return_value=SimpleNamespace(models=["*"]))
+    gw.catalog = [
+        catalog_row(SONNET),
+        catalog_row("us.amazon.nova-pro-v1:0"),  # Bedrock, not Claude
+        catalog_row("openai.gpt-oss-120b", provider="mantle"),
+        catalog_row("us.openai.gpt-5.6-sol", provider="bedrock-responses"),
+    ]
+    assert [m["id"] for m in _get().json()["data"]] == [SONNET]
+
+
 def test_no_trailing_slash_redirect(gw):
     resp = _get("/v1/models?limit=1000")
     assert resp.status_code == 200

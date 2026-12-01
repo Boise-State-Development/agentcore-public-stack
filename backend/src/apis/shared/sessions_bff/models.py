@@ -18,6 +18,10 @@ DEVICE_KIND_TERMINAL = "terminal"
 
 DEVICES_PK_PREFIX = "DEVICES#"
 DEVICE_SK_PREFIX = "DEVICE#"
+#: The push sender's count of one local day's limited pushes, beside the user's
+#: device pointers (hold-for-brief-and-daily-limit.md §4.3). Never a device:
+#: ``list_device_pointers`` reads only ``DEVICE#`` keys.
+PUSH_DAY_SK_PREFIX = "PUSHDAY#"
 
 #: The two APNs hosts a device token belongs to: a Debug build registers with the
 #: sandbox, a Release (TestFlight, App Store) build with production.

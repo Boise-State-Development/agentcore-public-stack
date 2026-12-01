@@ -54,11 +54,28 @@ function quietHoursValid(group: AbstractControl): ValidationErrors | null {
   return null;
 }
 
+/** The range the backend accepts for `dailyPushLimit` (hold-for-brief-and-daily-limit.md §4.1). */
+export const DAILY_PUSH_LIMIT_MIN = 1;
+export const DAILY_PUSH_LIMIT_MAX = 50;
+const DEFAULT_DAILY_PUSH_LIMIT = 5;
+
+/** A daily limit, when on, is a whole number from 1 to 50. */
+function dailyLimitValid(group: AbstractControl): ValidationErrors | null {
+  const value = group.value as { enabled: boolean; count: number | null };
+  if (!value.enabled) return null;
+  const count = value.count;
+  if (count === null || !Number.isInteger(count) || count < DAILY_PUSH_LIMIT_MIN || count > DAILY_PUSH_LIMIT_MAX) {
+    return { range: true };
+  }
+  return null;
+}
+
 /**
  * Settings → Notifications (proactive-trust §6, push-notifications P.3).
  *
  * The inbox badge card shows whenever the page does (while proactive runs or push is on). The
- * phone card (push per urgency, quiet hours, "urgent breaks through", timezone) shows only while
+ * phone card (push per urgency, a daily limit on findings, quiet hours, "urgent breaks through",
+ * timezone) shows only while
  * `features.pushNotifications` is on, since quiet hours only hold back pushes: nothing here is a
  * setting that visibly does nothing.
  */
@@ -143,11 +160,56 @@ function quietHoursValid(group: AbstractControl): ValidationErrors | null {
                 </div>
               </fieldset>
 
+              <fieldset class="mt-6 border-t border-gray-200 pt-6 dark:border-white/10" formGroupName="limit">
+                <legend class="sr-only">Daily limit</legend>
+                <label class="flex items-start gap-3 text-sm/6 font-medium text-gray-900 dark:text-white">
+                  <input
+                    type="checkbox"
+                    id="limit-enabled"
+                    formControlName="enabled"
+                    aria-describedby="limit-help"
+                    class="mt-1 size-4 shrink-0 rounded accent-primary-accessible dark:accent-primary-500"
+                  />
+                  <span>
+                    Daily limit
+                    <span id="limit-help" class="block font-normal text-gray-600 dark:text-gray-400">
+                      Past the limit, findings wait in the inbox and on the badge, and aren't sent later. Urgent items and runs
+                      waiting for your answer always come through and don't count.
+                    </span>
+                  </span>
+                </label>
+
+                @if (limitEnabled()) {
+                  <div class="mt-4 pl-7">
+                    <label for="daily-limit" class="flex flex-wrap items-center gap-2 text-sm/6 text-gray-900 dark:text-white">
+                      <span>Notify me about at most</span>
+                      <input
+                        id="daily-limit"
+                        type="number"
+                        inputmode="numeric"
+                        [min]="limitMin"
+                        [max]="limitMax"
+                        step="1"
+                        formControlName="count"
+                        [attr.aria-invalid]="limitError() ? 'true' : null"
+                        [attr.aria-describedby]="limitError() ? 'limit-error' : null"
+                        class="block w-20 rounded-2xl border border-gray-300 bg-white px-3 py-2 text-sm/6 text-gray-900 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                      />
+                      <span>findings a day</span>
+                    </label>
+                    @if (limitError(); as error) {
+                      <p id="limit-error" class="mt-2 text-sm/6 text-state-danger-700 dark:text-state-danger-300">{{ error }}</p>
+                    }
+                  </div>
+                }
+              </fieldset>
+
               <fieldset class="mt-6 border-t border-gray-200 pt-6 dark:border-white/10" formGroupName="quiet">
                 <legend class="sr-only">Quiet hours</legend>
                 <label class="flex items-start gap-3 text-sm/6 font-medium text-gray-900 dark:text-white">
                   <input
                     type="checkbox"
+                    id="quiet-enabled"
                     formControlName="enabled"
                     aria-describedby="quiet-help"
                     class="mt-1 size-4 shrink-0 rounded accent-primary-accessible dark:accent-primary-500"
@@ -274,6 +336,8 @@ export class NotificationSettingsPage implements OnInit {
   protected readonly pushRows = PUSH_ROWS;
   protected readonly days = QUIET_DAYS;
   protected readonly dayNames = DAY_NAMES;
+  protected readonly limitMin = DAILY_PUSH_LIMIT_MIN;
+  protected readonly limitMax = DAILY_PUSH_LIMIT_MAX;
 
   protected readonly loadState = signal<'loading' | 'ready' | 'error'>('loading');
   protected readonly loadError = signal('');
@@ -282,10 +346,13 @@ export class NotificationSettingsPage implements OnInit {
   protected readonly savedMessage = signal('');
   private readonly version = signal(0);
   private readonly quietState = signal<{ enabled: boolean; error: string }>({ enabled: false, error: '' });
+  private readonly limitState = signal<{ enabled: boolean; error: string }>({ enabled: false, error: '' });
   private readonly timezone = signal('UTC');
 
   protected readonly quietEnabled = computed(() => this.quietState().enabled);
   protected readonly quietError = computed(() => this.quietState().error);
+  protected readonly limitEnabled = computed(() => this.limitState().enabled);
+  protected readonly limitError = computed(() => this.limitState().error);
   protected readonly timezones = computed(() => timezoneOptions(this.timezone()));
 
   readonly form = new FormGroup({
@@ -295,6 +362,13 @@ export class NotificationSettingsPage implements OnInit {
       today: new FormControl(true, { nonNullable: true }),
       fyi: new FormControl(false, { nonNullable: true }),
     }),
+    limit: new FormGroup(
+      {
+        enabled: new FormControl(false, { nonNullable: true }),
+        count: new FormControl<number | null>(DEFAULT_DAILY_PUSH_LIMIT),
+      },
+      { validators: dailyLimitValid },
+    ),
     quiet: new FormGroup(
       {
         enabled: new FormControl(false, { nonNullable: true }),
@@ -311,6 +385,7 @@ export class NotificationSettingsPage implements OnInit {
   constructor() {
     const quiet = this.form.controls.quiet;
     quiet.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.syncQuietState());
+    this.form.controls.limit.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.syncLimitState());
   }
 
   ngOnInit(): void {
@@ -334,6 +409,7 @@ export class NotificationSettingsPage implements OnInit {
     if (this.saving()) return;
     this.form.markAllAsTouched();
     this.syncQuietState(true);
+    this.syncLimitState(true);
     if (this.form.invalid) return;
     this.saving.set(true);
     this.saveError.set(null);
@@ -355,6 +431,7 @@ export class NotificationSettingsPage implements OnInit {
   private apply(prefs: NotificationPreferences): void {
     const timezone = prefs.version === 0 ? browserTimezone() : prefs.timezone;
     const days = prefs.quietHours?.days;
+    const limit = prefs.dailyPushLimit ?? null;
     this.version.set(prefs.version);
     this.timezone.set(timezone);
     this.form.setValue({
@@ -364,6 +441,7 @@ export class NotificationSettingsPage implements OnInit {
         today: prefs.channels.today.includes('push'),
         fyi: prefs.channels.fyi.includes('push'),
       },
+      limit: { enabled: limit !== null, count: limit ?? DEFAULT_DAILY_PUSH_LIMIT },
       quiet: {
         enabled: prefs.quietHours !== null,
         start: prefs.quietHours?.start ?? '21:00',
@@ -375,6 +453,7 @@ export class NotificationSettingsPage implements OnInit {
     });
     this.form.markAsPristine();
     this.syncQuietState();
+    this.syncLimitState();
   }
 
   private toUpdate(): NotificationPreferencesUpdate {
@@ -391,6 +470,7 @@ export class NotificationSettingsPage implements OnInit {
         ? { start: value.quiet.start, end: value.quiet.end, days: picked.length === QUIET_DAYS.length ? null : picked }
         : null,
       nowBreaksThrough: value.quiet.nowBreaksThrough,
+      dailyPushLimit: value.limit.enabled ? value.limit.count : null,
       channels: {
         now: channels('now', true),
         today: channels('today', true),
@@ -398,6 +478,14 @@ export class NotificationSettingsPage implements OnInit {
       },
       version: this.version(),
     };
+  }
+
+  /** Mirror the daily-limit group into signals, as the quiet-hours one is. */
+  private syncLimitState(showErrors = false): void {
+    const limit = this.form.controls.limit;
+    const shown = showErrors || limit.touched;
+    const error = shown && limit.errors?.['range'] ? `Enter a whole number from ${DAILY_PUSH_LIMIT_MIN} to ${DAILY_PUSH_LIMIT_MAX}.` : '';
+    this.limitState.set({ enabled: limit.controls.enabled.value, error });
   }
 
   /** Mirror the quiet-hours group into signals, so the OnPush template reacts without reading the form. */

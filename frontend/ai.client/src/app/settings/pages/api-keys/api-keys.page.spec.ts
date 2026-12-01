@@ -55,7 +55,11 @@ describe('ApiKeysPage "Use with coding tools" tab', () => {
 
     expect(el.querySelector('app-coding-tools-setup')).not.toBeNull();
     expect(el.textContent).not.toContain('Usage Examples');
-    expect(el.querySelector('[data-testid="gateway-base-url"]')!.textContent!.trim()).toBe(
+    // Two bases by wire format, so an Anthropic-format tool never gets /v1/v1.
+    expect(
+      el.querySelector('[data-testid="gateway-base-url-anthropic"]')!.textContent!.trim(),
+    ).toBe('https://ai.example.edu/api');
+    expect(el.querySelector('[data-testid="gateway-base-url-openai"]')!.textContent!.trim()).toBe(
       'https://ai.example.edu/api/v1',
     );
     // Claude Code is the first tool; its base URL is the page's base.
@@ -68,17 +72,61 @@ describe('ApiKeysPage "Use with coding tools" tab', () => {
     expect(el.textContent).toContain('Haiku 5.5');
   });
 
-  it('marks the OpenAI SDK coming soon', () => {
+  it('shows the OpenAI SDK as a live tool, with no "Soon" badge', () => {
     const { fixture, el } = build(true);
     el.querySelector<HTMLButtonElement>('#api-keys-view-coding-tools')!.click();
     fixture.detectChanges();
-    expect(el.querySelector('[data-testid="coming-soon"]')).toBeNull();
 
-    el.querySelector<HTMLButtonElement>('#coding-tool-tab-openai-python')!.click();
+    const tab = el.querySelector<HTMLButtonElement>('#coding-tool-tab-openai-python')!;
+    expect(tab.textContent!.trim()).toBe('OpenAI SDK');
+    tab.click();
     fixture.detectChanges();
-    expect(el.querySelector('[data-testid="coming-soon"]')).not.toBeNull();
-    expect(el.querySelector('[data-testid="coding-tool-snippet"]')!.textContent).toContain(
-      'base_url="https://ai.example.edu/api/v1"',
-    );
+    const code = el.querySelector('[data-testid="coding-tool-snippet"]')!.textContent!;
+    expect(code).toContain('from openai import OpenAI');
+    expect(code).toContain('base_url="https://ai.example.edu/api/v1"');
+  });
+
+  it('links each example tab to its panel only while that panel is shown', () => {
+    const { fixture, el } = build(true);
+    const apiTab = el.querySelector('#api-keys-view-api')!;
+    const codingTab = el.querySelector<HTMLButtonElement>('#api-keys-view-coding-tools')!;
+    expect(apiTab.getAttribute('aria-controls')).toBe('api-keys-panel-api');
+    expect(codingTab.getAttribute('aria-controls')).toBeNull();
+    const apiPanel = el.querySelector('#api-keys-panel-api')!;
+    expect(apiPanel.getAttribute('role')).toBe('tabpanel');
+    expect(apiPanel.getAttribute('aria-labelledby')).toBe('api-keys-view-api');
+
+    codingTab.click();
+    fixture.detectChanges();
+    expect(codingTab.getAttribute('aria-controls')).toBe('api-keys-panel-coding-tools');
+    const codingPanel = el.querySelector('#api-keys-panel-coding-tools')!;
+    expect(codingPanel.getAttribute('role')).toBe('tabpanel');
+    expect(codingPanel.getAttribute('aria-labelledby')).toBe('api-keys-view-coding-tools');
+  });
+
+  it('does not call the API examples a tab panel when there is no tablist', () => {
+    const { el } = build(false);
+    expect(el.querySelector('#api-keys-panel-api')!.getAttribute('role')).toBeNull();
+  });
+
+  it('announces a copy to screen readers through one polite live region', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const { fixture, el } = build(true);
+    el.querySelector<HTMLButtonElement>('#api-keys-view-coding-tools')!.click();
+    fixture.detectChanges();
+
+    const live = el.querySelectorAll('app-coding-tools-setup [aria-live]');
+    expect(live.length).toBe(1);
+    expect(live[0].getAttribute('aria-live')).toBe('polite');
+    expect(live[0].textContent!.trim()).toBe('');
+
+    el.querySelector<HTMLButtonElement>(
+      '[aria-label="Copy Anthropic-format tools base URL"]',
+    )!.click();
+    await Promise.resolve();
+    fixture.detectChanges();
+    expect(writeText).toHaveBeenCalledWith('https://ai.example.edu/api');
+    expect(live[0].textContent!.trim()).toBe('Copied');
   });
 });

@@ -10,6 +10,10 @@ Called by the push-sender Lambda for each inserted ``INBOX#`` row:
    back is not pushed later; the badge carries it (§3.4 step 2, §9 Q1);
 4. their device pointers with an APNs token, kept only where the session row
    is still live, so a signed-out, revoked or expired phone gets nothing;
+4a. for a user with a ``dailyPushLimit``, a non-``now`` finding then takes one
+   of the day's slots, by one conditional count on ``PUSHDAY#`` in their local
+   day (hold-for-brief-and-daily-limit.md §4.3). Past the limit it's held like a
+   quiet-hours row; a count that can't be written pushes anyway;
 5. the badge, the inbox's unread count by the bell's own rule;
 6. one APNs request per device, concurrently; a dead token is removed from its
    pointer, on condition it's still that token.
@@ -27,7 +31,14 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Optional, Protocol
 
 from apis.shared.notification_prefs.models import NotificationPrefs
-from apis.shared.notification_prefs.rules import badge_filter, in_quiet_hours, push_held_because
+from apis.shared.notification_prefs.rules import (
+    HELD_DAILY_LIMIT,
+    badge_filter,
+    in_quiet_hours,
+    limited_daily,
+    push_day,
+    push_held_because,
+)
 from apis.shared.notifications.models import Notification
 from apis.shared.sessions_bff.models import DEVICE_KIND_NATIVE, DevicePointer
 
@@ -48,6 +59,8 @@ class _Sessions(Protocol):
     async def live_session_ids(self, session_ids: list[str]) -> set[str]: ...
 
     async def clear_device_push(self, user_id: str, device_id: str, *, only_token: Optional[str] = None) -> bool: ...
+
+    async def take_push_slot(self, user_id: str, day: str, *, limit: int, ttl: int) -> bool: ...
 
 
 class _Inbox(Protocol):
@@ -107,13 +120,22 @@ class PushSender:
             logger.warning("Notification preferences unreadable; holding all but now rows", exc_info=True)
             return _UNREADABLE_PREFS
 
+    async def _take_slot(self, user_id: str, prefs: NotificationPrefs, at: datetime) -> bool:
+        """One of today's limited pushes, or False once they're used. A failed count pushes anyway."""
+        day, ttl = push_day(prefs, at)
+        try:
+            return await self._sessions.take_push_slot(user_id, day, limit=prefs.daily_push_limit or 0, ttl=ttl)
+        except Exception:
+            logger.warning("Daily push count unwritable; pushing without it", exc_info=True)
+            return True
+
     @staticmethod
     def _skip(notification: Notification, urgency: str, reason: str, **counts: int) -> SendSummary:
         """Every row that isn't sent says why, in one line of ids, enums and counts.
 
-        ``reason`` is ``no_user``, ``quiet_hours``, ``channel``, ``no_device`` (no
-        native pointer with a token) or ``no_live_device`` (pointers with tokens, but
-        no live session behind any of them).
+        ``reason`` is ``no_user``, ``quiet_hours``, ``channel``, ``daily_limit``
+        (with ``limit=N``), ``no_device`` (no native pointer with a token) or
+        ``no_live_device`` (pointers with tokens, but no live session behind any of them).
         """
         extra = "".join(f" {name}={value}" for name, value in counts.items())
         logger.info(
@@ -139,7 +161,6 @@ class PushSender:
         held = push_held_because(prefs, urgency, at)
         if held:
             return self._skip(notification, urgency, held)
-
         pointers = [
             p
             for p in await self._sessions.list_device_pointers(user_id)
@@ -151,6 +172,9 @@ class PushSender:
         targets = [p for p in pointers if p.session_id in live]
         if not targets:
             return self._skip(notification, urgency, "no_live_device", devices=len(pointers))
+        # Counted only once there is a phone to buzz, so a signed-out phone uses no slot.
+        if limited_daily(prefs, notification.kind, urgency) and not await self._take_slot(user_id, prefs, at):
+            return self._skip(notification, urgency, HELD_DAILY_LIMIT, limit=prefs.daily_push_limit or 0)
 
         badge = await asyncio.to_thread(
             self._inbox.unread_count, notification.recipient_email, counts=badge_filter(prefs, urgency_for)

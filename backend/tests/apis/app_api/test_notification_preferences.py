@@ -95,6 +95,7 @@ def test_the_defaults_when_nothing_is_stored(world):
         "quietHours": None,
         "nowBreaksThrough": True,
         "channels": {"now": ["bell", "push"], "today": ["bell", "push"], "fyi": ["bell"]},
+        "dailyPushLimit": None,
         "version": 0,
         "updatedAt": None,
     }
@@ -113,6 +114,22 @@ def test_a_save_round_trips_on_its_own_item(world):
 
     items = boto3.resource("dynamodb", region_name=REGION).Table(SETTINGS_TABLE).scan()["Items"]
     assert [(i["PK"], i["SK"]) for i in items] == [("USER#u-1", SK)]
+
+
+def test_a_daily_push_limit_is_stored_only_while_set(world):
+    repo, _ = world
+    client = _client(repo)
+    table = boto3.resource("dynamodb", region_name=REGION).Table(SETTINGS_TABLE)
+
+    assert _put(client, {**QUIET, "dailyPushLimit": 3}, 0).json()["dailyPushLimit"] == 3
+    assert client.get("/users/me/notification-preferences").json()["dailyPushLimit"] == 3
+    assert table.get_item(Key={"PK": "USER#u-1", "SK": SK})["Item"]["dailyPushLimit"] == 3
+
+    # Clearing it (null or left out) means no limit, and leaves no attribute behind.
+    assert _put(client, {**QUIET, "dailyPushLimit": None}, 1).json()["dailyPushLimit"] is None
+    assert "dailyPushLimit" not in table.get_item(Key={"PK": "USER#u-1", "SK": SK})["Item"]
+    assert _put(client, {**QUIET, "dailyPushLimit": 50}, 2).status_code == 200
+    assert _put(client, QUIET, 3).json()["dailyPushLimit"] is None
 
 
 def test_a_stale_version_is_refused(world):
@@ -137,6 +154,9 @@ def test_another_users_preferences_are_their_own(world):
         {**QUIET, "timezone": "Not/AZone"},
         {**QUIET, "quietHours": {"start": "25:00", "end": "07:00"}},
         {**QUIET, "channels": {"now": ["push"], "today": [], "fyi": []}},
+        {**QUIET, "dailyPushLimit": 0},
+        {**QUIET, "dailyPushLimit": 51},
+        {**QUIET, "dailyPushLimit": "5"},
     ],
 )
 def test_invalid_preferences_are_422(world, body):

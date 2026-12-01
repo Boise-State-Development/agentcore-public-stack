@@ -13,6 +13,8 @@ from apis.shared.notification_prefs.rules import (
     badge_filter,
     counts_on_badge,
     in_quiet_hours,
+    limited_daily,
+    push_day,
     push_held_because,
 )
 from apis.shared.push.rules import urgency_for
@@ -131,6 +133,38 @@ def test_fyi_off_the_bell_stops_raising_the_badge():
     assert counts("agent_needs_approval", {}) is True
 
 
+# ─── daily push limit (hold-for-brief-and-daily-limit.md §4) ──────────
+
+
+@pytest.mark.parametrize(
+    "kind, urgency, limited",
+    [
+        ("agent_item", "today", True),
+        ("agent_item", "fyi", True),
+        ("agent_item", "now", False),
+        ("agent_needs_approval", "now", False),
+        ("agent_needs_input", "now", False),
+        ("schedule_paused", "today", False),
+        ("connection_expiring", "today", False),
+        ("handoff_needs_input", "today", False),
+        ("handoff_done", "fyi", False),
+    ],
+)
+def test_only_a_finding_that_isnt_now_uses_a_daily_push(kind: str, urgency: str, limited: bool):
+    assert limited_daily(_prefs(dailyPushLimit=2), kind, urgency) is limited
+    assert limited_daily(_prefs(), kind, urgency) is False  # no limit: nothing counts, nothing is written
+
+
+def test_the_push_day_is_the_users_local_day():
+    denver = _prefs(timezone="America/Denver")
+    # 03:30 UTC on Dec 1 is 20:30 on Nov 30 in Denver (UTC-7).
+    day, ttl = push_day(denver, _utc(2026, 12, 1, 3, 30))
+    assert day == "2026-11-30"
+    # Kept two days past the end of that local day: Dec 3 00:00 Denver is Dec 3 07:00 UTC.
+    assert ttl == int(_utc(2026, 12, 3, 7, 0).timestamp())
+    assert push_day(_prefs(), _utc(2026, 12, 1, 3, 30))[0] == "2026-12-01"
+
+
 # ─── validation ─────────────────────────────────────────────────────
 
 
@@ -151,12 +185,25 @@ def _update(**fields: Any) -> Dict[str, Any]:
         {"quietHours": {"start": "21:00", "end": "07:00", "days": [True]}},
         {"channels": {"now": ["push"], "today": [], "fyi": []}},
         {"channels": {"now": ["bell", "email"], "today": [], "fyi": []}},
+        {"dailyPushLimit": 0},
+        {"dailyPushLimit": -1},
+        {"dailyPushLimit": 51},
+        {"dailyPushLimit": True},
+        {"dailyPushLimit": "5"},
+        {"dailyPushLimit": 2.5},
         {"surprise": True},
     ],
 )
 def test_invalid_preferences_are_refused(fields: Dict[str, Any]):
     with pytest.raises(ValidationError):
         NotificationPrefsUpdate.model_validate(_update(**fields))
+
+
+def test_a_daily_push_limit_is_one_to_fifty_or_none():
+    assert NotificationPrefsUpdate.model_validate(_update()).daily_push_limit is None
+    assert NotificationPrefsUpdate.model_validate(_update(dailyPushLimit=None)).daily_push_limit is None
+    assert NotificationPrefsUpdate.model_validate(_update(dailyPushLimit=1)).daily_push_limit == 1
+    assert NotificationPrefsUpdate.model_validate(_update(dailyPushLimit=50)).daily_push_limit == 50
 
 
 def test_a_save_must_name_the_version_it_read():

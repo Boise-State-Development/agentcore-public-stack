@@ -56,6 +56,7 @@ PUBLIC_ROUTE_PATTERNS: set[str] = {
     "/v1/messages",
     "/v1/messages/count_tokens",
     "/v1/models",
+    "/v1/chat/completions",
     "/system/status",
     "/system/first-boot",
     "/openapi.json",

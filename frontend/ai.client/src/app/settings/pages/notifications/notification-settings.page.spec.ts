@@ -91,7 +91,7 @@ describe('NotificationSettingsPage', () => {
     expect(el<HTMLInputElement>(root, 'input[aria-describedby="push-now-help"]').checked).toBe(true);
     expect(el<HTMLInputElement>(root, 'input[aria-describedby="push-today-help"]').checked).toBe(false);
     expect(el<HTMLInputElement>(root, 'input[aria-describedby="push-fyi-help"]').checked).toBe(false);
-    expect(checkbox(root, 'enabled').checked).toBe(true);
+    expect(el<HTMLInputElement>(root, '#quiet-enabled').checked).toBe(true);
     expect(el<HTMLInputElement>(root, '#quiet-start').value).toBe('22:00');
     expect(el<HTMLInputElement>(root, '#quiet-end').value).toBe('06:30');
     expect(el<HTMLSelectElement>(root, '#quiet-timezone').value).toBe('America/Denver');
@@ -114,6 +114,7 @@ describe('NotificationSettingsPage', () => {
       timezone: 'America/Denver',
       quietHours: { start: '22:00', end: '06:30', days: [0, 1, 2, 3, 4, 5] },
       nowBreaksThrough: false,
+      dailyPushLimit: null,
       channels: { now: ['bell', 'push'], today: ['bell'], fyi: ['bell'] },
       version: 3,
     });
@@ -131,7 +132,7 @@ describe('NotificationSettingsPage', () => {
     first.flush({ ...STORED, version: 4, quietHours: { start: '21:00', end: '07:00', days: null } });
     await settle(fixture);
 
-    checkbox(root, 'enabled').click();
+    el<HTMLInputElement>(root, '#quiet-enabled').click();
     fixture.detectChanges();
     expect(root.querySelector('#quiet-start')).toBeNull();
     el<HTMLButtonElement>(root, 'button[type="submit"]').click();
@@ -179,6 +180,56 @@ describe('NotificationSettingsPage', () => {
     el<HTMLButtonElement>(alert, 'button').click();
     http.expectOne(r => r.method === 'GET').flush({ ...STORED, version: 4 });
     await settle(fixture);
+  });
+
+  it('turns on a daily limit on findings and sends it', async () => {
+    const fixture = await loaded(STORED);
+    const root = fixture.nativeElement as HTMLElement;
+    const toggle = el<HTMLInputElement>(root, '#limit-enabled');
+    expect(toggle.checked).toBe(false);
+    expect(root.querySelector('#daily-limit')).toBeNull();
+
+    toggle.click();
+    fixture.detectChanges();
+    const count = el<HTMLInputElement>(root, '#daily-limit');
+    expect(count.closest('label')?.textContent).toContain('Notify me about at most');
+    count.value = '2';
+    count.dispatchEvent(new Event('input'));
+    el<HTMLButtonElement>(root, 'button[type="submit"]').click();
+
+    const req = http.expectOne(r => r.method === 'PUT');
+    expect(req.request.body.dailyPushLimit).toBe(2);
+    req.flush({ ...STORED, version: 4, dailyPushLimit: 2 });
+    await settle(fixture);
+  });
+
+  it('shows a stored limit and clears it to no limit', async () => {
+    const fixture = await loaded({ ...STORED, dailyPushLimit: 3 });
+    const root = fixture.nativeElement as HTMLElement;
+    expect(el<HTMLInputElement>(root, '#limit-enabled').checked).toBe(true);
+    expect(el<HTMLInputElement>(root, '#daily-limit').value).toBe('3');
+
+    el<HTMLInputElement>(root, '#limit-enabled').click();
+    fixture.detectChanges();
+    el<HTMLButtonElement>(root, 'button[type="submit"]').click();
+    const req = http.expectOne(r => r.method === 'PUT');
+    expect(req.request.body.dailyPushLimit).toBeNull();
+    req.flush({ ...STORED, version: 4, dailyPushLimit: null });
+    await settle(fixture);
+  });
+
+  it('refuses a daily limit outside 1 to 50, before any request', async () => {
+    const fixture = await loaded({ ...STORED, dailyPushLimit: 3 });
+    const root = fixture.nativeElement as HTMLElement;
+    const count = el<HTMLInputElement>(root, '#daily-limit');
+    count.value = '51';
+    count.dispatchEvent(new Event('input'));
+    el<HTMLButtonElement>(root, 'button[type="submit"]').click();
+    fixture.detectChanges();
+    http.expectNone(r => r.method === 'PUT');
+    expect(el(root, '#limit-error').textContent).toContain('from 1 to 50');
+    expect(count.getAttribute('aria-invalid')).toBe('true');
+    expect(count.getAttribute('aria-describedby')).toBe('limit-error');
   });
 
   it('shows only the badge card while push is off, and keeps the phone settings it read', async () => {
