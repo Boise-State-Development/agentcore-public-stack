@@ -175,6 +175,7 @@ from apis.shared.scheduled_prompts.watch_state import (
 from apis.shared.scheduled_prompts.service import (
     get_scheduled_prompt,
     record_run_result,
+    watch_static_prefix_ttl,
 )
 
 logger = logging.getLogger(__name__)
@@ -793,6 +794,11 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
     if watch:
         # The worker decides the unread dot; the run never feeds long-term memory.
         run_config.update(run_mode="watch", incognito=True, mark_unread=False)
+        # A watcher that runs again inside the hour keeps its tools and system
+        # prompt cached between runs (quiet-watcher spec §6.2).
+        static_ttl = watch_static_prefix_ttl(schedule)
+        if static_ttl:
+            run_config["static_prefix_ttl"] = static_ttl
 
     try:
         if watch:

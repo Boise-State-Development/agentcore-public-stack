@@ -367,7 +367,7 @@ The original design sketch, kept for the record:
   `to_bedrock_config` (a valid `BedrockConfig` key in 1.55), so Strands'
   own `estimate_utilization` and our policy agree on the window, and the
   eventual v2 engine swap inherits it.
-- **Per-section cache TTL** (PR-5) — BUILT, **default off**. `AGENTCORE_PROMPT_CACHE_STATIC_PREFIX_TTL=1h`
+- **Per-section cache TTL** (PR-5) — BUILT, **default off** deployment-wide; since 2026-11-30 also applied per agent to quiet watchers whose next run lands inside the hour (`ModelConfig.static_prefix_ttl`, `quiet-watcher.md` §6.2, with the six-model probe). `AGENTCORE_PROMPT_CACHE_STATIC_PREFIX_TTL=1h`
   makes `ModelConfig.to_bedrock_config` emit
   `CacheConfig(system_prompt_ttl="1h", tools_ttl="1h")`; upstream rewrites
   the hand-placed TTL-less system point and gives the tools point its own,

@@ -47,6 +47,13 @@ MIN_INTERVAL_MINUTES = 15
 RUNAWAY_SLACK_RUNS = 4
 
 
+#: The longest ``interval`` cadence whose watch runs ask for the 1h static-prefix
+#: cache TTL (``watch_static_prefix_ttl``). A run fires on the first 5-minute
+#: dispatcher tick after its interval, so a 50-minute watcher's runs land 50–55
+#: minutes apart, still inside the hour with room for the worker's own latency.
+WATCH_LONG_TTL_MAX_INTERVAL_MINUTES = 50
+
+
 class _Unset:
     """Singleton sentinel meaning "argument not provided".
 
@@ -153,6 +160,26 @@ def interval_to_minutes(value: Optional[int], unit: Optional[IntervalUnit]) -> O
     if value is None or unit is None:
         return None
     return value * 60 if unit == "hours" else value
+
+
+def watch_static_prefix_ttl(schedule: ScheduledPrompt) -> Optional[str]:
+    """``"1h"`` when a watch schedule's next run lands inside the hour, else ``None``.
+
+    Bedrock's default cache entry lives 5 minutes, so a watcher running every 30
+    minutes re-writes its whole tools + system prefix on every run, at 1.25x the
+    model's base input rate. A 1h entry costs 2x to write and is refreshed by
+    every read, so on a cadence under the hour only a stretch's first run writes
+    it and every later one reads it at 0.1x. On a daily, weekly or hourly-or-
+    longer cadence the entry is gone before the next run, so the 1h write would
+    only add 0.75x base to every run: those keep the default
+    (``docs/specs/quiet-watcher.md`` §6.2). Derived from the cadence the worker
+    already holds, so nothing is stored. The caller decides whether the run is a
+    watch run.
+    """
+    minutes = interval_to_minutes(schedule.interval_value, schedule.interval_unit)
+    if schedule.cadence != "interval" or not minutes or minutes <= 0:
+        return None
+    return "1h" if minutes <= WATCH_LONG_TTL_MAX_INTERVAL_MINUTES else None
 
 
 def runaway_ceiling(schedule: ScheduledPrompt) -> int:

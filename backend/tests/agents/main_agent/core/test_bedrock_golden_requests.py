@@ -32,12 +32,16 @@ FIXTURE = Path(__file__).resolve().parents[3] / "fixtures" / "bedrock_golden_req
 
 _SIGNATURE = "EqQBCkgIARABGAIiQL" + "A" * 40
 
-# (name, model id, inference params, thinking history, static-prefix TTL env, MCP Apps host)
+# (name, model id, inference params, thinking history, static-prefix TTL env or "agent:<ttl>", MCP Apps host)
 CASES = [
     ("haiku45", "us.anthropic.claude-haiku-4-5-20251001-v1:0", {"max_tokens": 8192}, False, "", "true"),
     ("haiku45-global", "global.anthropic.claude-haiku-4-5-20251001-v1:0", {"max_tokens": 8192}, False, "", "true"),
     ("sonnet46-no-max-tokens", "us.anthropic.claude-sonnet-4-6", {}, False, "", "true"),
     ("sonnet46-1h-static-prefix", "us.anthropic.claude-sonnet-4-6", {"max_tokens": 8192}, False, "1h", "true"),
+    # A quiet watcher's own 1h TTL (quiet-watcher spec §6.2), with the
+    # deployment-wide variable unset: ModelConfig.static_prefix_ttl.
+    ("haiku55-watch-1h-static-prefix", "us.anthropic.claude-haiku-5-5", {"max_tokens": 8192}, False, "agent:1h", "true"),
+    ("haiku55", "us.anthropic.claude-haiku-5-5", {"max_tokens": 8192}, False, "", "true"),
     ("sonnet46-mcp-apps-off", "us.anthropic.claude-sonnet-4-6", {"max_tokens": 8192}, False, "", "false"),
     # The curated row's params: no `thinking` declared, so the summarized
     # adaptive dict, the drop_block binding and its beta all come from
@@ -156,9 +160,12 @@ def _encode(value):
 def _formatted(monkeypatch, model_id, params, thinking, ttl, mcp_apps) -> dict:
     from agents.main_agent.core.bedrock_count_tokens import CountTokensBedrockModel
 
-    monkeypatch.setenv("AGENTCORE_PROMPT_CACHE_STATIC_PREFIX_TTL", ttl)
+    # "agent:1h" is one agent's own TTL (ModelConfig.static_prefix_ttl) with the
+    # deployment-wide variable unset; anything else is that variable's value.
+    agent_ttl = ttl.removeprefix("agent:") if ttl.startswith("agent:") else None
+    monkeypatch.setenv("AGENTCORE_PROMPT_CACHE_STATIC_PREFIX_TTL", "" if agent_ttl else ttl)
     monkeypatch.setenv("AGENTCORE_MCP_APPS_HOST_ENABLED", mcp_apps)
-    config = ModelConfig(model_id=model_id, caching_enabled=True, inference_params=params)
+    config = ModelConfig(model_id=model_id, caching_enabled=True, inference_params=params, static_prefix_ttl=agent_ttl)
     model = CountTokensBedrockModel(native_projection=False, **config.to_bedrock_config())
     request = model.format_request(
         _conversation(thinking),

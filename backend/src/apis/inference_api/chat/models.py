@@ -209,6 +209,12 @@ class InvocationRequest(BaseModel):
     # Runtime's PROACTIVE_RUNS_ENABLED is on). Absent on every interactive
     # request, so a web or terminal turn is byte-for-byte unchanged.
     run_mode: Optional[Literal["watch"]] = None
+    # A quiet watcher whose next run lands inside the hour asks for a 1h TTL on
+    # its tools + system cachePoints, so that run reads the prefix the last one
+    # wrote instead of re-writing it (docs/specs/quiet-watcher.md §6.2). Sent
+    # only by the scheduled-runs worker, honoured only on a watch run
+    # (`_is_watch_run`), so no interactive turn's bytes can change.
+    static_prefix_ttl: Optional[Literal["1h"]] = None
     # The action audit (docs/specs/proactive-trust.md §7.2): the unattended run this
     # request belongs to, sent only by the harness (`run_agent_headless`) for a scheduled
     # run, a Run now or an inbox resume. With both, the Runtime's `HeadlessActionAudit`

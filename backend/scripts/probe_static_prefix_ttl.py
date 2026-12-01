@@ -38,6 +38,9 @@ Same day, gap 60s (both arms warm):
     5m  second read 6251 write 0 ; 1h second read 6251 write 0
     pair $0.009289 (5m) vs $0.014446 (1h): 1h MORE EXPENSIVE by $0.005157
     = the 0.75x-base premium on the first write, nothing to recover inside 5m
+2026-11-30, gap 420s, arms no longer sharing the tools segment: the 1h arm
+read the whole static prefix on Haiku 5.5, Haiku 4.5, Sonnet 5.5, Sonnet 4.6,
+Opus 5.5 and Opus 4.7 (docs/specs/quiet-watcher.md §6.2 has the table).
 """
 
 from __future__ import annotations
@@ -62,10 +65,21 @@ _TOOL_SPECS: List[Dict[str, Any]] = [
     for i in range(6)
 ]
 
-RATES = {  # $/MTok base input, Global CRIS; adjust for the model under test
-    "us.anthropic.claude-haiku-4-5-20251001-v1:0": 1.10,
+RATES = {  # $/MTok base input from curated-models.ts; adjust for the model under test
+    "us.anthropic.claude-opus-5-5": 4.40,
+    "us.anthropic.claude-opus-4-7": 5.50,
+    "us.anthropic.claude-sonnet-5-5": 2.20,
     "global.anthropic.claude-sonnet-5": 2.00,
     "us.anthropic.claude-sonnet-4-6": 3.30,
+    "us.anthropic.claude-haiku-5-5": 0.11,
+    "us.anthropic.claude-haiku-4-5-20251001-v1:0": 1.10,
+}
+
+# Cache read as a multiple of base input. 0.1x unless the catalog row says
+# otherwise (Opus 5.5 and Sonnet 5.5 read at 0.05x).
+READ_MULTIPLIERS = {
+    "us.anthropic.claude-opus-5-5": 0.05,
+    "us.anthropic.claude-sonnet-5-5": 0.05,
 }
 
 
@@ -73,10 +87,19 @@ def _request(model_id: str, ttl: str | None, marker: str) -> Dict[str, Any]:
     point: Dict[str, Any] = {"type": "default"}
     if ttl:
         point["ttl"] = ttl
+    # The marker goes in the FIRST tool, which is the head of the prefix, so the
+    # two arms share no cache entry at all. With it only in the system text, the
+    # 5m arm's second call read the tools segment the 1h arm had written (1,484
+    # tokens on Haiku 5.5, 2026-11-26) — which also shows a cachePoint without a
+    # ttl reads an entry a 1h point wrote: the TTL is not part of the lookup.
+    tools = [dict(t) for t in _TOOL_SPECS]
+    first = dict(tools[0]["toolSpec"])
+    first["description"] = f"Probe arm {marker}. " + first["description"]
+    tools[0] = {"toolSpec": first}
     return {
         "modelId": model_id,
         "system": [{"text": _SYSTEM_TEXT + f"\nProbe arm: {marker}."}, {"cachePoint": dict(point)}],
-        "toolConfig": {"tools": _TOOL_SPECS + [{"cachePoint": dict(point)}]},
+        "toolConfig": {"tools": tools + [{"cachePoint": dict(point)}]},
         "messages": [{"role": "user", "content": [{"text": "Reply with the single word OK."}, {"cachePoint": {"type": "default"}}]}],
         "inferenceConfig": {"maxTokens": 5},
     }
@@ -92,8 +115,8 @@ def _call(client: Any, req: Dict[str, Any]) -> Dict[str, int]:
     }
 
 
-def _price(usage: Dict[str, int], base: float, write_mult: float) -> float:
-    return (usage["input"] * base + usage["read"] * base * 0.1 + usage["write"] * base * write_mult) / 1e6
+def _price(usage: Dict[str, int], base: float, write_mult: float, read_mult: float = 0.1) -> float:
+    return (usage["input"] * base + usage["read"] * base * read_mult + usage["write"] * base * write_mult) / 1e6
 
 
 def main() -> int:
@@ -102,7 +125,9 @@ def main() -> int:
     ap.add_argument("--region", default="us-west-2")
     ap.add_argument("--gap-seconds", type=int, default=420)
     ap.add_argument("--base-rate", type=float, default=None, help="$/MTok base input; defaults from a small table")
+    ap.add_argument("--read-multiplier", type=float, default=None, help="cache read as a multiple of base; default 0.1")
     args = ap.parse_args()
+    read_mult = args.read_multiplier or READ_MULTIPLIERS.get(args.model_id, 0.1)
 
     base = args.base_rate or RATES.get(args.model_id)
     if base is None:
@@ -150,7 +175,7 @@ def main() -> int:
         cost = 0.0
         for which in ("first", "second"):
             u = r[which]
-            c = _price(u, base, mult)
+            c = _price(u, base, mult, read_mult)
             cost += c
             print(f"{name:<4} {which:<7} {u['input']:>7} {u['read']:>8} {u['write']:>8} {c:>10.6f}")
         total[name] = cost

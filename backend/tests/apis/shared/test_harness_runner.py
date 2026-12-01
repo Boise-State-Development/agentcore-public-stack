@@ -582,6 +582,25 @@ async def test_a_watch_run_sends_run_mode_and_incognito_and_leaves_unread_to_the
 
 
 @pytest.mark.asyncio
+async def test_static_prefix_ttl_is_sent_only_when_given(monkeypatch, delivery_spy):
+    payloads = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payloads.append(json.loads(request.content))
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=_REPORT_STREAM)
+
+    _mock_http(monkeypatch, handler)
+    for ttl in ("1h", None):
+        await run_agent_headless(
+            user_id="user-1", prompt="check", auth=StaticBearerAuth("t"), invocations_base_url="http://localhost:8001",
+            governance=GovernanceFloor(audit=RecordingAudit()),
+            trigger="schedule", run_mode="watch", static_prefix_ttl=ttl,
+        )
+    assert payloads[0]["static_prefix_ttl"] == "1h"
+    assert "static_prefix_ttl" not in payloads[1]
+
+
+@pytest.mark.asyncio
 async def test_run_mode_and_incognito_are_absent_unless_given(monkeypatch, delivery_spy):
     seen = {}
 
