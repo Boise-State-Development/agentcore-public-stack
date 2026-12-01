@@ -233,3 +233,10 @@ Every other agent sends exactly the bytes it did before: interactive turns, stan
 No flag of its own. The change sits wholly inside watch runs, which `PROACTIVE_RUNS_ENABLED` already gates, and it is meant to be invisible. It adds nothing before the first token: the routes helper is a field compare plus `_is_watch_run`, with no IO. It adds nothing to the Runtime's environment.
 
 **Dev readout after deploy.** Run the same 18-run window shape over the watcher's next day of `C#` rows. Expect one `first_write` of ~32k per stretch, then first calls that read ~32k and write only the user message, at about $0.006 a run.
+
+**How `cacheStatus` reads it.** The classifier (`classify_cache_status`, `_derive_cache_observability`) needs no change for this, though `cache_ttl_seconds_for` still answers 300 seconds for Bedrock:
+
+- **Run boundaries.** Every watch run is its own headless session, and the classifier only looks for a predecessor in the same session. A run's first call has none, so it is `hit` when it reads the 1h entry and `first_write` when the entry has lapsed.
+- **Inside a run.** Calls are seconds apart, so the 5-minute window is the right one.
+- **Reads.** A read is `hit` whatever the gap. The TTL only decides `miss_ttl_expired` against `miss_avoidable` for a write.
+- **The one gap.** A call more than 5 minutes after its predecessor in the same session that re-writes a 1h static prefix would read `miss_ttl_expired` rather than `miss_avoidable`. That under-reports and never invents waste, the trade-off #753 chose, and it applies equally to the deployment-wide arm. Classifying it exactly would mean splitting a call's write into its static and message segments, which no row records.
