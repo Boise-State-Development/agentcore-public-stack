@@ -192,6 +192,26 @@
                   {{ instructionsLength() }} of {{ maxStandingInstructions }} characters
                 </p>
               </div>
+
+              <!-- A morning brief (hold-for-brief-and-daily-limit §3.3). -->
+              <div class="mt-6 flex gap-3">
+                <input
+                  id="schedule-include-held"
+                  type="checkbox"
+                  formControlName="includeHeld"
+                  aria-describedby="schedule-include-held-help"
+                  class="mt-1 size-4 shrink-0 rounded accent-primary-accessible dark:accent-primary-500"
+                />
+                <div>
+                  <label for="schedule-include-held" class="text-sm/6 font-medium text-gray-900 dark:text-white">
+                    Include what I haven’t opened since the last run
+                  </label>
+                  <p id="schedule-include-held-help" class="text-xs/5 text-gray-500 dark:text-gray-400">
+                    For a morning brief. Each run also reads the findings your other watchers raised that you haven’t opened,
+                    and once it sends you something, those are marked read.
+                  </p>
+                </div>
+              </div>
             }
           </section>
         }

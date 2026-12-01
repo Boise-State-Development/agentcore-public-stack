@@ -115,3 +115,7 @@ class Notification(BaseModel):
     # ``POST /notifications/{id}/feedback``. Absent until they give one.
     feedback: Optional[Literal["useful", "not_useful"]] = None
     feedback_at: Optional[str] = Field(None, alias="feedbackAt")
+    # The run of a morning brief that listed this ``agent_item`` row and marked it read
+    # (hold-for-brief-and-daily-limit.md §3.4). Set only on a row still unread when the brief
+    # notified, so it tells a row the brief closed from one the user opened.
+    covered_by: Optional[str] = Field(None, alias="coveredBy")

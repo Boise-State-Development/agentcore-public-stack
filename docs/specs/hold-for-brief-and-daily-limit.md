@@ -1,6 +1,6 @@
 # Hold for the Brief, and a Daily Limit on Interruptions
 
-**Status:** Draft / proposal. Nothing here is built or approved.
+**Status:** H.0 to H.3 built; H.4 (the readout) not started.
 **Date:** 2026-11-29
 **Targets branch:** `develop`
 **Parent:** `docs/specs/proactive-agent-gaps.md` (G4 urgency, G6 push, G7 quiet hours)
@@ -50,7 +50,7 @@ The last case means a brief can repeat something the user saw on the lock screen
 
 > Give each item an urgency: `now` interrupts the user at once, so use it only when waiting an hour would cost them something; `today` notifies them today; `fyi` sends no notification and waits for their next brief.
 
-**Built (H.1)** with two changes to the wording, so the sentence is true before §3.3 exists and whatever the user's settings: `today` "notifies them outside their quiet hours", and `fyi` "sends no notification and waits in their inbox". H.2 adds "and their next brief" for a user who has one. Measured with CountTokens: 49 tokens a run on Haiku 4.5 and Sonnet 4.6 (the estimate in §6 was 45).
+**Built (H.1)** with two changes to the wording, so the sentence is true before §3.3 exists and whatever the user's settings: `today` "notifies them outside their quiet hours", and `fyi` "sends no notification and waits in their inbox". The plan was for H.2 to add "and their next brief" for a user who has one. **H.2 did not**: a watcher's run can't know whether its owner has a brief without reading their schedules on every run, and saying so to a user without one would be false. The inbox is where every `fyi` item waits either way. Revisit in H.4 if the readout shows watchers avoiding `fyi`. Measured with CountTokens: 49 tokens a run on Haiku 4.5 and Sonnet 4.6 (the estimate in §6 was 45).
 
 - It goes in the **user message**, not the `report` spec. The spec stays byte-identical, so its digest pin and every watcher's `toolConfig` are unchanged.
 - Every watcher's user message changes once. That message is new on every run, so no cached prefix moves.
@@ -83,6 +83,15 @@ Rules:
 - **The block is not in the system prompt or `toolConfig`**, so nothing in a cached prefix moves.
 - A schedule with `includeHeld` is skipped by triage (reason `held_items`): what it reads is the inbox, which no probe replays.
 
+**Built (H.2)**, with these choices:
+
+- **"Since the last run" is since the last run that notified.** The watcher state's `lastRunAt` moves on a quiet run too, which would drop what a quiet brief was given, against §3.4. So a run that notifies stores `heldThrough` (when it read the inbox) on `SCHEDSTATE#`, in the same conditional write as its state, and the next run lists unread items created after it. A quiet or failed run leaves it as it was. A first run, or one after Start over, looks back 24 hours. Nothing looks back more than 7 days, which is also as old as a waiting run's row can be (a pause expires within seven days).
+- **One `Query`** over the last 7 days of the owner's inbox, newest first, filtered to unread `agent_item`, `agent_needs_approval` and `agent_needs_input` rows (the last two unexpired). The newest 20 `agent_item` rows after `heldThrough` that this schedule didn't write are listed, oldest first. Overflow past 20 is never marked read.
+- **The block** says "the user", since it speaks to the model: "2 runs are waiting for the user's answer." Each item's `at` is in the schedule's zone, as `<watch_state>`'s `now` is, and `source` is left out when the row has none. The block also tells the model not to report the held items as items of its own, since each is already in the inbox. Otherwise a brief would write a second row for each.
+- **Measured with CountTokens** (Haiku 4.5 and Sonnet 4.6, identical): one held item adds 132 tokens; the cap, 20 items with 120-character titles and the waiting line, adds 1,724. That is about twice the 800 estimated in §6. It costs only a brief, once a day, and only what the inbox holds. Nothing reaches the system prompt, `toolConfig` or the `report` spec, whose digest is unchanged.
+- **A run that can't read the inbox** goes ahead with no block and marks nothing.
+- **The run's user bubble.** The SPA (`watch-state.ts`) and the iOS app (`UserText.withoutWatchState`) strip `<watch_state>` and the `<standing_instructions>` and `<held_items>` blocks after it, so the person opening a brief sees its prompt, not the data. Before H.2 they stripped only `<watch_state>`, so standing instructions showed in the bubble.
+
 ### 3.4 After the brief
 
 When a run with `includeHeld` ends in `notify`, the worker marks the rows it listed as read (`mark_read` by id, best-effort, after the state save). The rows stay in the inbox as read rows for their normal 90 days.
@@ -90,6 +99,8 @@ When a run with `includeHeld` ends in `notify`, the worker marks the rows it lis
 - A quiet or failed run marks nothing, so the next run lists them again.
 - The brief's own row is the one unread item left, which is what the badge should show.
 - If the brief's model left an item out, the row is still marked read. §8 Q2.
+
+**Built (H.2).** §8 Q2's open part is answered **yes**: the same write sets `coveredBy` (the brief's run id) beside `readAt`, conditional on the row still being unread. A row the user opened in the meantime keeps its own `readAt` and gets no `coveredBy`, so the attribute names exactly the rows a brief closed. It costs nothing more, since it is the same `UpdateItem`. It also gives H.4's readout something to count, since once a row is read nothing else could tell the brief from the user. `Notification.coveredBy` is returned by `GET /notifications`. The SPA doesn't render "Included in a brief" yet (§7). A resumed brief (answer-from-inbox) marks nothing, because the resume doesn't carry the list. Its items are listed again by the next run.
 
 ### 3.5 Where it runs
 
@@ -176,8 +187,8 @@ No new flag. Each piece extends something a deployment already chose, and defaul
 
 ## 8. Open questions
 
-1. **Should a brief list only items that did not push?** Proposed: no, list every unread one (§3.1). Tightening it means the sender recording what it sent, which it cannot do today (it has no write on the inbox table).
-2. **Marking held rows read after a brief.** Proposed: yes (§3.4). The alternative leaves the badge counting items the brief already covered. Should the row also record which brief covered it?
+1. **Should a brief list only items that did not push?** **Decided: no** (H.2), list every unread one (§3.1). Tightening it means the sender recording what it sent, which it cannot do today (it has no write on the inbox table).
+2. **Marking held rows read after a brief.** **Decided: yes** (H.2, §3.4). The alternative leaves the badge counting items the brief already covered. The row also records which brief covered it, as `coveredBy`.
 3. **Duet's "only after the user responds" rule** (§4.4). Decide after the readout.
 4. **A default for `dailyPushLimit`.** Proposed: none while in development. When push is promoted, consider a default of 5 for new users.
 5. **Project schedules.** `includeHeld` is personal-only here, as watch mode is. A project brief for every member is a separate question (`proactive-agent-gaps.md` §6 Q4).

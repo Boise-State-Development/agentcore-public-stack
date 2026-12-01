@@ -153,6 +153,13 @@ class ScheduledPrompt(BaseModel):
     standing_instructions: Optional[str] = Field(
         None, alias="standingInstructions", description="What the watcher should and shouldn't tell the user about"
     )
+    # A morning brief (docs/specs/hold-for-brief-and-daily-limit.md §3.3): a watch run that
+    # also reads the owner's unread findings from other runs, in a ``<held_items>`` block of its
+    # user message, and marks them read once it notifies. Watch mode only, personal only,
+    # settable only while PROACTIVE_RUNS_ENABLED is on. Stored only while true.
+    include_held: bool = Field(
+        False, alias="includeHeld", description="Include what the user hasn't opened since the last run"
+    )
     #: Run rows whose cost never arrived (``costPending``), for the next run to fill in
     #: from their sessions' ``C#`` rows. Only a run after a failure pays that read.
     cost_pending_runs: int = Field(0, alias="costPendingRuns")

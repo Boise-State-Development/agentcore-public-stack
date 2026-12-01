@@ -249,6 +249,7 @@ async def create_scheduled_prompt(
     max_cost_per_day: Optional[Decimal] = None,
     act_without_asking: Optional[List[str]] = None,
     standing_instructions: Optional[str] = None,
+    include_held: bool = False,
 ) -> ScheduledPrompt:
     """Create an active scheduled prompt, due at the next occurrence of its cadence.
 
@@ -300,6 +301,7 @@ async def create_scheduled_prompt(
         max_cost_per_day=max_cost_per_day,
         act_without_asking=act_without_asking or None,
         standing_instructions=standing_instructions or None,
+        include_held=include_held,
         created_at=now,
         updated_at=now,
     )
@@ -308,6 +310,9 @@ async def create_scheduled_prompt(
     if schedule.mode == "standard":
         # A standard schedule's record is exactly what it was before watchers.
         item.pop("mode", None)
+    if not schedule.include_held:
+        # Stored only while true, so every other schedule's record is as it was.
+        item.pop("includeHeld", None)
     # Kept by the worker as runs happen; a schedule starts with none of them.
     for counter in ("spendToday", "budgetDaysAtLimit", "costPendingRuns"):
         item.pop(counter, None)
@@ -607,6 +612,7 @@ async def update_scheduled_prompt(
     max_cost_per_day: Union[Decimal, None, _Unset] = UNSET,
     act_without_asking: Union[List[str], None, _Unset] = UNSET,
     standing_instructions: Union[str, None, _Unset] = UNSET,
+    include_held: Optional[bool] = None,
 ) -> Optional[ScheduledPrompt]:
     """Edit a schedule's fields in place.
 
@@ -630,6 +636,9 @@ async def update_scheduled_prompt(
     §4.2). A recomputed ``next_run_at`` never lands before a budget hold ends,
     except that a budget raised above today's spend (or cleared) releases the
     hold and recomputes ``next_run_at`` from now, so the schedule runs again today.
+
+    ``include_held``: ``None`` leaves it, ``True`` sets it, ``False`` removes the attribute,
+    so a schedule without it reads as it did before (hold-for-brief-and-daily-limit.md §3.3).
     """
     from .budget import active_hold, respect_hold, spend_for_today, to_usd, utc_now
 
@@ -722,6 +731,11 @@ async def update_scheduled_prompt(
         set_parts.append("#mode = :mode")
         names["#mode"] = "mode"
         values[":mode"] = mode
+    if include_held is True:
+        set_parts.append("includeHeld = :includeHeld")
+        values[":includeHeld"] = True
+    elif include_held is False:
+        remove_parts.append("includeHeld")
     for attr, value in (
         ("assistantId", assistant_id),
         ("enabledTools", enabled_tools),

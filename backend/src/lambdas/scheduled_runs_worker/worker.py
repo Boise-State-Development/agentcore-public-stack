@@ -73,6 +73,12 @@ that suggests new instructions keeps that suggestion on ``SCHEDFEEDBACK#``, if n
 kept in the last seven days, and writes one ``agent_suggestion`` bell row of ids only. A
 full run's probe is stored with the hash of its prompt and instructions, so an edit since
 makes the next run skip triage (``instructions_changed``).
+A watcher with ``includeHeld`` (a morning brief, docs/specs/hold-for-brief-and-daily-limit.md
+§3.3) also reads the owner's unread ``agent_item`` rows from other runs, created since its last
+notifying run (``heldThrough``, 24 hours on a first run), at most 20, and the count of runs
+waiting on an answer: one inbox ``Query``, put in a ``<held_items>`` block of the user message.
+A run that notifies saves ``heldThrough`` with its state and then marks those rows read
+(``coveredBy`` the run); a quiet or failed one marks nothing. Triage skips it (``held_items``).
 A standard schedule, or any schedule while the flag is off, runs as before.
 
 While the flag is on, every personal run's cost (``RunResult.cost_usd``) is
@@ -127,6 +133,7 @@ from apis.shared.scheduled_prompts.conversation_resume import WATCH_RESUME_REPOR
 from apis.shared.scheduled_prompts.models import HEADLESS_SESSION_PREFIX, ScheduledPrompt
 from apis.shared.scheduled_prompts.budget import count_run_cost, mark_cost_pending, reconcile_pending_costs
 from apis.shared.scheduled_prompts.grant_warning import maybe_warn_grant_expiry
+from apis.shared.scheduled_prompts.held_items import HeldItems, held_since, mark_held_read, read_held_items
 from apis.shared.scheduled_prompts.pausing import pause_schedule
 from apis.shared.scheduled_prompts.needs_user import (
     INBOX_RESUME_KIND,
@@ -312,6 +319,7 @@ async def _save_watch_state(
     outcome: WatchOutcome,
     finished_at: str,
     triage: Optional[FullRunTriage] = None,
+    held_through: Optional[str] = None,
 ) -> None:
     """Save the watcher's next state, conditional on the version the run read. Never raises."""
     try:
@@ -322,6 +330,7 @@ async def _save_watch_state(
             next_watch_state(previous, outcome, finished_at),
             expected_version=previous.version if previous is not None else None,
             triage=triage,
+            held_through=held_through,
         )
         if not saved:
             logger.warning(f"Schedule {schedule.schedule_id}: watcher state moved on during the run; not saved")
@@ -459,11 +468,16 @@ async def _finish_watch_run(
     previous: Optional[WatchState],
     *,
     suggestion_offered: bool = False,
+    held: Optional[HeldItems] = None,
 ) -> Dict[str, Any]:
     """A completed watch run: quiet or notify (spec §3.3), then save the state.
 
     ``suggestion_offered``: the run's prompt showed the feedback counts, so it may suggest
     new instructions (proactive-trust §3.3).
+
+    ``held``: what a schedule with ``includeHeld`` was given (hold-for-brief-and-daily-limit.md
+    §3.4). A run that notifies records ``heldThrough`` with its state and then marks those rows
+    read; a quiet one does neither, so the next run lists them again.
     """
     triage = _full_run_triage(schedule, result)
     outcome = decide_watch_outcome(
@@ -488,7 +502,22 @@ async def _finish_watch_run(
         await record_run_result(schedule.user_id, schedule_id, status="completed", session_id=result.session_id)
         await asyncio.to_thread(_notify_items, schedule, result, outcome)
         await _record_history(schedule, "notify", result, item_count=len(outcome.items))
-        await _save_watch_state(schedule, previous, outcome, result.finished_at, triage)
+        await _save_watch_state(
+            schedule,
+            previous,
+            outcome,
+            result.finished_at,
+            triage,
+            held_through=held.read_at if held is not None else None,
+        )
+        if held is not None and held.notification_ids:
+            marked = await asyncio.to_thread(
+                mark_held_read, schedule.owner_email or "", held.notification_ids, run_id=result.run_id
+            )
+            logger.info(
+                f"Schedule {schedule_id}: watch run {result.run_id} covered {marked} of "
+                f"{len(held.notification_ids)} held item(s)"
+            )
         logger.info(f"Schedule {schedule_id}: watch run {result.run_id} notified {len(outcome.items)} item(s)")
         if (_RUN_TRIAGE.get() or {}).get("verdict") == "quiet":
             # The shadow's one failure (triage §6.5): read each by hand; no content is logged.
@@ -658,6 +687,28 @@ async def _finish_needs_user_run(
     }
 
 
+async def _read_held(schedule: ScheduledPrompt, state: Optional[WatchState]) -> Optional[HeldItems]:
+    """The owner's held items for a schedule with ``includeHeld`` (hold-for-brief-and-daily-limit.md
+    §3.3), or ``None`` when they can't be read: the run then goes ahead with no block, and marks
+    nothing. One inbox ``Query``, before the model is called; ids and counts only are logged.
+    """
+    email = schedule.owner_email
+    if not email:
+        logger.info(f"Schedule {schedule.schedule_id}: no owner email on record, so no held items")
+        return None
+    now = datetime.now(timezone.utc)
+    since = held_since(state.held_through if state is not None else None, now)
+    try:
+        held = await asyncio.to_thread(read_held_items, email, schedule.schedule_id, since=since, now=now)
+    except Exception:
+        logger.warning(f"Schedule {schedule.schedule_id}: could not read held items", exc_info=True)
+        return None
+    logger.info(
+        f"Schedule {schedule.schedule_id}: {len(held.items)} held item(s), {held.waiting} run(s) waiting"
+    )
+    return held
+
+
 async def _shadow_triage(
     schedule: ScheduledPrompt, state: Optional[WatchState], session_id: str
 ) -> Optional[Dict[str, Any]]:
@@ -673,6 +724,8 @@ async def _shadow_triage(
         state,
         datetime.now(timezone.utc),
         instructions_hash=instructions_hash(schedule.prompt_text, schedule.standing_instructions),
+        # A brief reads the inbox, which no probe replays (hold-for-brief-and-daily-limit.md §3.3).
+        include_held=schedule.include_held,
     )
     if skipped is not None:
         logger.info(f"Schedule {schedule.schedule_id}: no triage ({skipped})")
@@ -734,6 +787,8 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
     feedback: Optional[WatchFeedback] = None
     #: The feedback counts the prompt shows; a run may suggest new instructions only when it shows some.
     shown_feedback: list = []
+    #: What a schedule with ``includeHeld`` was given from the inbox; ``None`` for any other run.
+    inbox_held: Optional[HeldItems] = None
     prompt = schedule.prompt_text
     if watch:
         # The worker decides the unread dot; the run never feeds long-term memory.
@@ -752,6 +807,8 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
             # Shown only while the watcher may suggest, so the counts never just suppress (§3.3).
             if may_suggest(feedback, datetime.now(timezone.utc)):
                 shown_feedback = feedback_summary(feedback)
+            if schedule.include_held:
+                inbox_held = await _read_held(schedule, watch_state)
             prompt = build_watch_prompt(
                 schedule.prompt_text,
                 watch_state,
@@ -760,6 +817,7 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
                 # A brief has to know what "today" is; the model has no clock of its own.
                 now=datetime.now(timezone.utc),
                 timezone_name=schedule.timezone,
+                held=inbox_held,
             )
             # The triage and the full run share one session, so they land on one microVM (§4.1).
             run_config["session_id"] = f"{HEADLESS_SESSION_PREFIX}{uuid.uuid4().hex[:16]}"
@@ -825,7 +883,9 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
         )
 
     if result.status == "completed" and watch:
-        return await _finish_watch_run(schedule, result, watch_state, suggestion_offered=bool(shown_feedback))
+        return await _finish_watch_run(
+            schedule, result, watch_state, suggestion_offered=bool(shown_feedback), held=inbox_held
+        )
 
     if result.status == "completed":
         return await _record_completed(schedule, result)
