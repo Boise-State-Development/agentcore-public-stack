@@ -57,6 +57,11 @@ export interface ThreadPost {
   parts?: string[];
   items: ThreadPostItem[];
   deliveredAt?: string;
+  /**
+   * Task cards this post offers (§9.3): ids of `kind: "suggested"` handoff rows on the same
+   * session. A `task_result` post names the card it reports.
+   */
+  taskIds?: string[];
 }
 
 /** The thread's notes (§7.1): five sections of dated lines. */
@@ -147,6 +152,7 @@ export function normalizeThreadPosts(value: unknown): ThreadPost[] {
       });
     }
     const parts = lines(row['parts']).filter(p => p.trim());
+    const taskIds = lines(row['taskIds']).filter(Boolean);
     posts.push({
       postId,
       postedAt,
@@ -159,6 +165,7 @@ export function normalizeThreadPosts(value: unknown): ThreadPost[] {
       ...(text(row['runId']) ? { runId: text(row['runId']) } : {}),
       ...(text(row['runSessionId']) ? { runSessionId: text(row['runSessionId']) } : {}),
       ...(text(row['deliveredAt']) ? { deliveredAt: text(row['deliveredAt']) } : {}),
+      ...(taskIds.length ? { taskIds } : {}),
     });
   }
   return posts.sort((a, b) => Date.parse(a.postedAt) - Date.parse(b.postedAt));

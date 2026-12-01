@@ -389,6 +389,10 @@
                  only while it has something to show. -->
             <app-send-back-sheet [sessionId]="sid" />
             <app-delivery-cards [sessionId]="sid" />
+            <!-- A standing thread's task card's Run sheet (chief-of-staff-thread.md §9.4). -->
+            @if (threadView()) {
+              <app-task-run-sheet [sessionId]="sid" />
+            }
           }
           <app-chat-input
             [showAnnouncements]="showAnnouncements()"

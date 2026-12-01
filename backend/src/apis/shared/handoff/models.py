@@ -381,6 +381,16 @@ class HandoffView(BaseModel):
     output_text: Optional[str] = Field(None, alias="outputText", description="A done prompt step's answer")
     output_tokens: Optional[int] = Field(None, alias="outputTokens")
     field_sets: Optional[List[str]] = Field(None, alias="fieldSets", description="A checklist step's field sets")
+    # A standing thread's task card (chief-of-staff-thread.md §9.6): what a client needs to draw
+    # its state. Absent on every other row.
+    origin: Optional[Dict[str, str]] = Field(
+        None, description="{scheduleId, runId, itemKey}: the watch run and item a task card came from"
+    )
+    expires_at: Optional[str] = Field(None, alias="expiresAt", description="An open task card reads as expired after this")
+    run_claimed_at: Optional[str] = Field(
+        None, alias="runClaimedAt", description="Run was pressed; the card is starting until its target turn accepts it"
+    )
+    prompt_edited: Optional[bool] = Field(None, alias="promptEdited", description="The prompt was edited before Run")
 
     @classmethod
     def from_row(cls, row: Handoff) -> "HandoffView":
@@ -411,6 +421,10 @@ class HandoffView(BaseModel):
             output_text=row.output_text,
             output_tokens=row.output_tokens,
             field_sets=row.field_sets,
+            origin=row.origin,
+            expires_at=row.expires_at,
+            run_claimed_at=row.run_claimed_at,
+            prompt_edited=row.prompt_edited,
         )
 
 

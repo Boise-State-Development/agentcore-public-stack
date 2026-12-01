@@ -66,6 +66,7 @@ import { ToolInsightService } from '../../services/chat/tool-insight.service';
 import { StreamParserService } from '../../services/chat/stream-parser.service';
 import { ComposerDraftService } from '../../services/session/composer-draft.service';
 import { ThreadPostComponent } from '../../../threads/components/thread-post.component';
+import { TaskCardComponent } from '../../../threads/components/task-card.component';
 import { ThreadPostsStateService } from '../../../threads/thread-posts-state.service';
 import { ThreadPost, ThreadView } from '../../../threads/thread.models';
 import { TimelineMark, burstLabels, dayLabel, placePosts, quoteLine } from '../../../threads/thread-timeline';
@@ -171,6 +172,7 @@ function segmentTurn(messages: readonly Message[]): TurnSegment[] {
     WorkflowRunRowComponent,
     HandoffSuggestionChipComponent,
     ThreadPostComponent,
+    TaskCardComponent,
     RouterLink,
   ],
   templateUrl: './message-list.component.html',
@@ -320,6 +322,43 @@ export class MessageListComponent {
     const at = [first, firstMessage].filter((v): v is string => !!v).sort()[0];
     return at ? dayLabel(at, this.nowMs()) : 'Today';
   });
+
+  /**
+   * Task cards (chief-of-staff-thread.md §9.6): the handoff rows a post lists in `taskIds`, drawn
+   * under that post and nowhere else. A card shows under the first post that lists it, so a
+   * `task_result` post naming its card doesn't draw it twice.
+   */
+  private readonly taskCardIds = computed<ReadonlySet<string>>(
+    () => new Set(this.threadPosts().flatMap(post => post.taskIds ?? [])),
+  );
+
+  private readonly taskCardsByPost = computed<ReadonlyMap<string, HandoffView[]>>(() => {
+    const ids = this.taskCardIds();
+    const map = new Map<string, HandoffView[]>();
+    if (ids.size === 0) return map;
+    const rows = new Map(
+      this.handoffState
+        .rowsFor(this.sessionId())
+        .filter(row => ids.has(row.handoffId))
+        .map(row => [row.handoffId, row]),
+    );
+    const placed = new Set<string>();
+    for (const post of this.threadPosts()) {
+      const cards: HandoffView[] = [];
+      for (const id of post.taskIds ?? []) {
+        const row = rows.get(id);
+        if (!row || placed.has(id)) continue;
+        placed.add(id);
+        cards.push(row);
+      }
+      if (cards.length) map.set(post.postId, cards);
+    }
+    return map;
+  });
+
+  protected taskCardsFor(postId: string): readonly HandoffView[] {
+    return this.taskCardsByPost().get(postId) ?? [];
+  }
 
   protected postsAfter(turnKey: string): readonly ThreadPost[] {
     return this.placedPosts().after.get(turnKey) ?? [];
@@ -957,7 +996,9 @@ export class MessageListComponent {
     return this.handoffState
       .rowsFor(this.sessionId())
       // A prompt step (§21.3) has no conversation to open: it only ever draws in its run's row.
-      .filter((row) => !isSuggestionChip(row) && !isModelStep(row) && !inRuns.has(row.handoffId));
+      .filter((row) => !isSuggestionChip(row) && !isModelStep(row) && !inRuns.has(row.handoffId))
+      // A standing thread's task card draws under its post, run or not (§9.6).
+      .filter((row) => !this.taskCardIds().has(row.handoffId));
   });
 
   // Workflow runs (workflow-runs spec §20.2): one row per approved run, anchored like a handoff row
@@ -1021,7 +1062,7 @@ export class MessageListComponent {
   private readonly suggestionChips = computed<readonly HandoffView[]>(() =>
     this.handoffState
       .rowsFor(this.sessionId())
-      .filter((row) => isSuggestionChip(row) && row.status === 'open'),
+      .filter((row) => isSuggestionChip(row) && row.status === 'open' && !this.taskCardIds().has(row.handoffId)),
   );
 
   private readonly suggestionChipsByMessageId = computed<ReadonlyMap<string, HandoffView[]>>(() => {

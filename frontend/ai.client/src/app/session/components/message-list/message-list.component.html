@@ -408,6 +408,11 @@
       <p class="text-center text-xs/5 text-gray-600 dark:text-gray-400">{{ label }}</p>
     }
     <app-thread-post [post]="post" (replyTo)="replyToPost($event)" />
+    @if (thread(); as current) {
+      @for (card of taskCardsFor(post.postId); track card.handoffId) {
+        <app-task-card [card]="card" [thread]="current" />
+      }
+    }
   </ng-template>
 
   @if (messagesLayout() && messages().length === 0 && threadPosts().length === 0) {
