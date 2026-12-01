@@ -49,6 +49,8 @@ public final class ChatModel {
     public private(set) var pendingMessage: String?
     /// The answer as it streams, until the transcript has it.
     public private(set) var live: LiveTurn?
+    /// When the message being answered was sent, for the loading line's timer.
+    public private(set) var turnStartedAt: Date?
     /// The user pressed Stop on the answer shown.
     public private(set) var wasStopped = false
 
@@ -98,15 +100,19 @@ public final class ChatModel {
     }
 
     /// What the screen shows: the stored messages, then the message being
-    /// answered and its answer so far.
+    /// answered and its answer so far, each as a conversation shows it
+    /// (`TranscriptMessage.shown`: no tool calls).
     public var messages: [TranscriptMessage] {
-        var messages = transcript?.messages ?? []
+        var messages = transcript?.shownMessages ?? []
         if let pendingMessage {
             messages.append(TranscriptMessage(id: "pending-user", role: .user, items: [.text(pendingMessage)]))
         }
-        if let live, !live.isEmpty {
-            messages.append(
-                TranscriptMessage(id: "live-answer", role: .assistant, items: live.items, prompts: live.prompts))
+        if let live, !live.isEmpty,
+            let answer = TranscriptMessage(
+                id: "live-answer", role: .assistant, items: live.items, prompts: live.prompts
+            ).shown
+        {
+            messages.append(answer)
         }
         return messages
     }
@@ -133,6 +139,7 @@ public final class ChatModel {
         draft = ""
         pendingMessage = message
         live = nil
+        turnStartedAt = .now
         wasStopped = false
         sendProblem = nil
         phase = .sending

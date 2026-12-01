@@ -30,6 +30,19 @@ struct LiveTurnTests {
         #expect(turn.unknownEvents.isEmpty)
     }
 
+    @Test("the loading line names the call still running, and nothing once it ends")
+    func runningTool() {
+        var turn = LiveTurn()
+        turn.apply(.toolStarted(id: "t-1", name: "read_calendar"))
+        #expect(turn.runningTool == "read_calendar")
+        turn.apply(.toolStarted(id: "t-2", name: "search_mail"))
+        #expect(turn.runningTool == "search_mail")
+        turn.apply(.toolFinished(id: "t-2", failed: false))
+        #expect(turn.runningTool == "read_calendar")
+        turn.apply(.toolFinished(id: "t-1", failed: true))
+        #expect(turn.runningTool == nil)
+    }
+
     @Test("a pause marks its tool waiting and carries the card")
     func paused() {
         let turn = Self.fold(ChatFixtures.pausedTurn)

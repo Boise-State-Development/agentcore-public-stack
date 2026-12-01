@@ -16,7 +16,8 @@ struct ChatModelTests {
     private static func server(
         stream: (Int, String) = (200, ChatFixtures.toolTurn),
         metadata: (Int, String) = (200, ChatFixtures.metadata),
-        transcriptGrows: Bool = true
+        transcriptGrows: Bool = true,
+        transcripts: (before: String, after: String) = (ChatFixtures.transcriptBefore, ChatFixtures.transcriptAfter)
     ) -> StubTransport {
         let streamed = Mutex(false)
         return StubTransport { request in
@@ -30,7 +31,7 @@ struct ChatModelTests {
             case ("POST", let path) where path.hasSuffix("/interrupt"): return (204, "")
             case ("GET", let path) where path.hasSuffix("/messages"):
                 let grown = transcriptGrows && streamed.withLock { $0 }
-                return (200, grown ? ChatFixtures.transcriptAfter : ChatFixtures.transcriptBefore)
+                return (200, grown ? transcripts.after : transcripts.before)
             default: return (404, "{}")
             }
         }
@@ -90,6 +91,23 @@ struct ChatModelTests {
         #expect(body["enabled_tools"] as? [String] == ["web_search", "read_calendar"])
         #expect(body["enabled_skills"] as? [String] == ["deck-maker"])
         #expect(body["selected_prompt_id"] as? String == "concise")
+    }
+
+    @Test("a watcher's run opens on its answer, and a reply continues that conversation")
+    func watchRunReply() async throws {
+        let stub = Self.server(transcripts: (ChatFixtures.watchRunBefore, ChatFixtures.watchRunAfter))
+        let model = try Self.chat(stub, conversationId: "headless-run-1")
+        await model.load()
+        // No run prompt, no tool calls: only what the watcher reported.
+        #expect(model.messages.map(\.id) == ["m-2"])
+        #expect(model.transcript?.messages.map(\.id) == ["m-1", "m-2"])
+
+        model.draft = "Is Tuesday free?"
+        model.send()
+        #expect(model.turnStartedAt != nil)
+        await Self.settle { !model.isAnswering && model.live == nil }
+        #expect(model.messages.map(\.id) == ["m-2", "m-3", "m-4"])
+        #expect(try Self.streamBody(stub)["session_id"] as? String == "headless-run-1")
     }
 
     @Test("an Agent's conversation names its Agent")

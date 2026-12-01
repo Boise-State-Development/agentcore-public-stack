@@ -113,18 +113,15 @@ struct ChatTranscript: View {
     }
 }
 
-/// What the turn is doing, under the answer: thinking, stopped, failed, or cut off.
+/// What the turn is doing, under the answer: thinking or running a tool, stopped, failed, or cut off.
 struct TurnStatus: View {
     let model: ChatModel
 
     var body: some View {
-        if model.isAnswering, model.live?.items.isEmpty ?? true {
-            HStack(spacing: 8) {
-                ProgressView()
-                Text("Thinking…")
-                    .foregroundStyle(.secondary)
-            }
-            .font(.callout)
+        if model.isAnswering {
+            // For the whole turn, as the web app's loader is: under the answer
+            // as it streams, and naming a tool while one runs.
+            LoadingLine(runningTool: model.live?.runningTool, startedAt: model.turnStartedAt)
         }
         if let failure = model.live?.failureNotInText {
             Label(failure, systemImage: "exclamationmark.triangle")

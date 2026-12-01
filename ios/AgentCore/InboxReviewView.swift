@@ -41,7 +41,9 @@ struct InboxReviewView: View {
             } description: {
                 Text("The run is continuing. You can close this; the inbox shows how it ends.")
             } actions: {
-                ProgressView()
+                PulseOrb()
+                    .padding(.top, 8)
+                    .accessibilityLabel("Waiting for the run")
             }
         case .ended(let outcome):
             outcomeView(outcome)

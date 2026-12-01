@@ -87,4 +87,11 @@ enum ChatFixtures {
         #"{"messages": [{"id": "m-0", "role": "user", "content": [{"type": "text", "text": "Earlier"}]}, {"id": "m-1", "role": "assistant", "content": [{"type": "text", "text": "Earlier answer"}]}]}"#
     static let transcriptAfter =
         #"{"messages": [{"id": "m-0", "role": "user", "content": [{"type": "text", "text": "Earlier"}]}, {"id": "m-1", "role": "assistant", "content": [{"type": "text", "text": "Earlier answer"}]}, {"id": "m-2", "role": "user", "content": [{"type": "text", "text": "Is Tuesday free?"}]}, {"id": "m-3", "role": "assistant", "content": [{"type": "text", "text": "Tuesday is free."}]}]}"#
+
+    /// A quiet watcher's run: the worker's prompt, one tool call, the report.
+    static let watchRunBefore =
+        #"{"messages": [{"id": "m-0", "role": "user", "content": [{"type": "text", "text": "<watch_state>\n{\"seen\": []}\n</watch_state>\n\nAnything new?"}]}, {"id": "m-1", "role": "assistant", "content": [{"type": "toolUse", "toolUse": {"toolUseId": "t-1", "name": "read_calendar"}}]}, {"id": "m-1r", "role": "user", "content": [{"type": "toolResult", "toolResult": {"toolUseId": "t-1", "status": "success", "content": [{"text": "raw"}]}}]}, {"id": "m-2", "role": "assistant", "content": [{"type": "text", "text": "One new meeting on Tuesday."}]}]}"#
+
+    static let watchRunAfter =
+        #"{"messages": [{"id": "m-0", "role": "user", "content": [{"type": "text", "text": "<watch_state>\n{\"seen\": []}\n</watch_state>\n\nAnything new?"}]}, {"id": "m-1", "role": "assistant", "content": [{"type": "toolUse", "toolUse": {"toolUseId": "t-1", "name": "read_calendar"}}]}, {"id": "m-1r", "role": "user", "content": [{"type": "toolResult", "toolResult": {"toolUseId": "t-1", "status": "success", "content": [{"text": "raw"}]}}]}, {"id": "m-2", "role": "assistant", "content": [{"type": "text", "text": "One new meeting on Tuesday."}]}, {"id": "m-3", "role": "user", "content": [{"type": "text", "text": "Is Tuesday free?"}]}, {"id": "m-4", "role": "assistant", "content": [{"type": "text", "text": "Tuesday is free."}]}]}"#
 }
