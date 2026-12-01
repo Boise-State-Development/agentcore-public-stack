@@ -121,6 +121,13 @@ async def lifespan(app: FastAPI):
 
     revocation_task = asyncio.create_task(run_revocation_watcher())
 
+    # A role or grant change leaves every task's RBAC caches within one poll,
+    # not one role-cache TTL (apis/shared/rbac/role_changes.py). Background
+    # only: one GetItem per poll, nothing per request.
+    from apis.shared.rbac.role_changes import run_role_change_watcher
+
+    role_change_task = asyncio.create_task(run_role_change_watcher())
+
     yield  # Application is running
 
     # Shutdown
@@ -128,9 +135,12 @@ async def lifespan(app: FastAPI):
     reconcile_task.cancel()
     lag_task.cancel()
     revocation_task.cancel()
+    role_change_task.cancel()
     # return_exceptions swallows the tasks' CancelledError, so shutdown waits
     # for the loops to finish without re-raising it.
-    await asyncio.gather(reconcile_task, lag_task, revocation_task, return_exceptions=True)
+    await asyncio.gather(
+        reconcile_task, lag_task, revocation_task, role_change_task, return_exceptions=True
+    )
     # TODO: Cleanup agent pool, MCP clients, etc.
 
 # Create FastAPI app with lifespan

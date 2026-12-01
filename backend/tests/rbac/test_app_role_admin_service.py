@@ -189,6 +189,8 @@ async def test_delete_non_system_role_success(
     assert mock_app_role_cache.invalidate_jwt_mapping.call_count == 2
     mock_app_role_cache.invalidate_jwt_mapping.assert_any_call("JWTEditor")
     mock_app_role_cache.invalidate_jwt_mapping.assert_any_call("JWTViewer")
+    # Every other app-api task hears about it through the shared counter.
+    mock_app_role_repo.publish_role_change.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------
@@ -260,6 +262,7 @@ async def test_update_jwt_role_mappings_invalidates_cache(
     # The cache invalidation should fire for the role and its new JWT mappings
     mock_app_role_cache.invalidate_role.assert_called_with("editor")
     mock_app_role_cache.invalidate_jwt_mapping.assert_called_with("NewMapping")
+    mock_app_role_repo.publish_role_change.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------
