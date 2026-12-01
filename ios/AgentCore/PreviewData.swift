@@ -57,6 +57,22 @@ enum PreviewData {
             ThreadPost.Item(key: "k2", title: "Teaching innovation grant"),
         ])
 
+    /// A card in each state the Today tab draws.
+    static let taskCards = [
+        TaskCard(
+            handoffId: "h-1", sessionId: "t-today", title: "Draft a reply to the budget email",
+            tldr: "The office asked for numbers by Friday.", agentHint: "Writing helper"),
+        TaskCard(
+            handoffId: "h-2", sessionId: "t-today", title: "Book a room for Thursday's review", status: "running",
+            targetSessionId: "c-9"),
+        TaskCard(
+            handoffId: "h-3", sessionId: "t-today", title: "Send the agenda", status: "needs_input",
+            targetSessionId: "c-8"),
+        TaskCard(
+            handoffId: "h-4", sessionId: "t-today", title: "Summarise the proposal", status: "done",
+            targetSessionId: "c-7"),
+    ]
+
     @MainActor
     static func inbox() -> InboxModel {
         let client = AgentCoreClient(
@@ -221,11 +237,16 @@ enum PreviewData {
            "text": "Good morning.\\n\\nThree meetings today.",
            "parts": ["Good morning. Three meetings today, the first at 9.", "Your proposal draft is due Friday."]},
           {"postId": "post-1", "postedAt": "\(iso(-3_000))", "label": "Grant watch", "kind": "finding",
-           "runSessionId": "headless-3",
+           "runSessionId": "headless-3", "taskIds": ["h-1"],
            "text": "Two new calls for proposals match your interests.",
            "items": [{"key": "k1", "title": "Early-career award"}, {"key": "k2", "title": "Teaching grant"}]},
           {"postId": "post-2", "postedAt": "\(iso(-900))", "label": "Morning grant check", "kind": "waiting",
            "runSessionId": "headless-1", "text": "Waiting for you: Allow send_email to run?"}
+         ],
+         "handoffs": [
+          {"handoffId": "h-1", "sessionId": "t-today", "kind": "suggested", "status": "open",
+           "title": "Draft a note to the program officer", "tldr": "The early-career call closes March 3.",
+           "agentHint": "Writing helper", "request": ""}
          ]}
         """
 

@@ -53,6 +53,7 @@ ios/
 │   ├── ConversationListView.swift  Conversations, newest first, paged; pull to refresh.
 │   ├── ChatView.swift          One conversation to write in: the transcript, the streaming answer, the composer with Send and Stop.
 │   ├── TodayView.swift         The Today tab: a standing thread as bubbles across days, posts with tapbacks and swipe to reply, waiting runs as cards.
+│   ├── TaskCardView.swift      A thread's task cards under their posts (Approve / Not now, then the task's state) and the Run sheet.
 │   ├── TranscriptView.swift    The transcript's pieces (markdown, attachment chips, prompt cards; no tool calls), and the read-only view the Inbox opens.
 │   ├── MarkdownView.swift      Message markdown laid out: paragraphs, lists, quotes, code, tables.
 │   ├── InboxView.swift         The inbox: every row kind, the unread badge, Mark all read.

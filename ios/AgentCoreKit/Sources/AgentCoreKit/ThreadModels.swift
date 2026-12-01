@@ -147,6 +147,8 @@ public struct ThreadPost: Sendable, Equatable, Identifiable, Decodable {
     public let items: [Item]
     /// When the user's next message carried it to the model.
     public let deliveredAt: Date?
+    /// The task cards this post offers (§9.3), or, on a `task_result`, the card it reports.
+    public let taskIds: [String]
 
     public var id: String { postId }
 
@@ -161,7 +163,8 @@ public struct ThreadPost: Sendable, Equatable, Identifiable, Decodable {
         text: String,
         parts: [String] = [],
         items: [Item] = [],
-        deliveredAt: Date? = nil
+        deliveredAt: Date? = nil,
+        taskIds: [String] = []
     ) {
         self.postId = postId
         self.postedAt = postedAt
@@ -174,6 +177,7 @@ public struct ThreadPost: Sendable, Equatable, Identifiable, Decodable {
         self.parts = parts
         self.items = items
         self.deliveredAt = deliveredAt
+        self.taskIds = taskIds
     }
 
     public init(from decoder: any Decoder) throws {
@@ -190,6 +194,8 @@ public struct ThreadPost: Sendable, Equatable, Identifiable, Decodable {
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         self.items = container.lenientList(Item.self, forKey: .items).elements.compactMap(\.self)
         self.deliveredAt = ServerTimestamp.parse(container.lenient(String.self, forKey: .deliveredAt))
+        self.taskIds = container.lenientList(String.self, forKey: .taskIds).elements.compactMap(\.self)
+            .filter { !$0.isEmpty }
     }
 
     enum CodingKeys: String, CodingKey {
@@ -204,6 +210,7 @@ public struct ThreadPost: Sendable, Equatable, Identifiable, Decodable {
         case parts
         case items
         case deliveredAt
+        case taskIds
     }
 
     /// The bubbles the post is shown as: a brief's parts, sent together, else its text.

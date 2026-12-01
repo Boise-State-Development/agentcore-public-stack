@@ -16,6 +16,10 @@ struct TodayView: View {
     @State private var path: [String] = []
     @State private var reviewing: InboxItem?
     @State private var showingAccount = false
+    /// The task card whose Run sheet is open.
+    @State private var approving: TaskCard?
+    /// The task card whose conversation is open.
+    @State private var openTask: TaskCard?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -35,6 +39,12 @@ struct TodayView: View {
                 .navigationDestination(for: String.self) { runSessionId in
                     TranscriptView(
                         model: inbox.transcript(for: runSessionId), title: String(localized: "How I found this"))
+                }
+                // A task's own conversation, to follow it or answer what it asks.
+                .navigationDestination(item: $openTask) { card in
+                    if let model = today.taskChat(for: card) {
+                        ChatView(model: model)
+                    }
                 }
         }
         .task {
@@ -67,6 +77,9 @@ struct TodayView: View {
                 session: session, user: user, showsDone: true,
                 notifications: AccountNotifications(model: pushModel, center: push))
         }
+        .sheet(item: $approving) { card in
+            RunTaskSheet(today: today, card: card, threadTitle: today.thread?.title)
+        }
     }
 
     @ViewBuilder
@@ -75,7 +88,13 @@ struct TodayView: View {
             ThreadConversation(
                 today: today, chat: chat, inbox: inbox,
                 review: review,
-                showRun: { path.append($0) }
+                showRun: { path.append($0) },
+                tasks: TaskCardActions(
+                    cards: { today.taskCards(for: $0) },
+                    approve: { approving = $0 },
+                    notNow: { card in Task { await today.dismiss(card) } },
+                    open: { openTask = $0 }
+                )
             )
             .id(chat.conversationId)
         } else if today.hasLoaded {
@@ -135,12 +154,18 @@ struct ThreadConversation: View {
     let inbox: InboxModel
     let review: (InboxItem) -> Void
     let showRun: (String) -> Void
+    let tasks: TaskCardActions
     @State private var highlighted: String?
+    /// The thread opened at its newest message once its day had loaded.
+    @State private var openedAtBottom = false
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 6) {
+                // Eager, not lazy: a LazyVStack kept a stale height estimate for rows of
+                // very different heights and stopped scrolling partway down the day (dev
+                // check, ST.9). A day is tens of rows, and earlier days load on demand.
+                VStack(alignment: .leading, spacing: 6) {
                     EarlierDays(today: today)
                     ForEach(today.sections()) { section in
                         DaySeparator(name: section.name)
@@ -149,7 +174,7 @@ struct ThreadConversation: View {
                                 burst: burst, inbox: inbox, highlighted: highlighted,
                                 arrived: today.arrivedPostIds,
                                 reply: { chat.quote = $0.firstLine },
-                                showRun: showRun
+                                showRun: showRun, tasks: tasks
                             )
                         }
                     }
@@ -164,8 +189,30 @@ struct ThreadConversation: View {
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            // Scrolling near the top loads the day before. A day loaded above keeps the
+            // view where it was, since size changes anchor to the bottom.
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top < Self.loadEarlierDistance
+            } action: { _, nearTop in
+                if nearTop, today.chat?.transcript != nil {
+                    Task { await today.loadEarlier() }
+                }
+            }
             .scrollDismissesKeyboard(.interactively)
             .sensoryFeedback(.impact(flexibility: .soft), trigger: today.arrivals)
+            // A task that is starting or working is read again every few seconds while the thread is open.
+            .task(id: today.hasTasksInFlight) { await today.followTasks() }
+            // The day loads after the view appears, so the bottom anchor alone opens it
+            // at the top. A jump to a post (a push or an inbox tap) wins.
+            .onChange(of: chat.transcript == nil, initial: true) { _, loading in
+                guard !loading, !openedAtBottom else { return }
+                openedAtBottom = true
+                Task {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    guard today.focusPostId == nil, highlighted == nil else { return }
+                    proxy.scrollTo(Self.bottom, anchor: .bottom)
+                }
+            }
             .onChange(of: today.focusPostId, initial: true) { _, postId in
                 guard let postId else { return }
                 today.focusPostId = nil
@@ -192,6 +239,8 @@ struct ThreadConversation: View {
     }
 
     private static let bottom = "thread-bottom"
+    /// How close to the top the user scrolls before the day before is read.
+    private static let loadEarlierDistance: CGFloat = 400
 
     private func scroll(to postId: String, with proxy: ScrollViewProxy) {
         let target = "p-\(postId)"
@@ -206,7 +255,7 @@ struct ThreadConversation: View {
     }
 }
 
-/// Scrolling up past the first day loads the one before it.
+/// The day before, loading or failed to load; the scroll position starts the load.
 struct EarlierDays: View {
     let today: TodayModel
 
@@ -217,12 +266,10 @@ struct EarlierDays: View {
             }
             .font(.footnote)
             .frame(maxWidth: .infinity)
-        } else if today.canLoadEarlier {
+        } else if today.isLoadingEarlier {
             ProgressView()
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
-                .task { await today.loadEarlier() }
-                .opacity(today.chat?.transcript == nil ? 0 : 1)
         }
     }
 }
@@ -259,6 +306,7 @@ struct BurstView: View {
     let arrived: Set<String>
     let reply: (ThreadPost) -> Void
     let showRun: (String) -> Void
+    var tasks = TaskCardActions.none
 
     var body: some View {
         VStack(alignment: burst.isFromUser ? .trailing : .leading, spacing: 3) {
@@ -282,6 +330,9 @@ struct BurstView: View {
                         arrived.contains(post.postId)
                             ? .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity)
                             : .identity)
+                    ForEach(tasks.cards(post)) { card in
+                        TaskCardView(card: card, actions: tasks)
+                    }
                 case .message(let message):
                     MessageBubbles(message: message)
                         .id(entry.id)
@@ -381,7 +432,12 @@ struct PostView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: Text("Reply"), reply)
-        .task { await inbox.markRead(post: post.postId) }
+        // Read once the user has seen it, not when the thread opens.
+        .onScrollVisibilityChange(threshold: 0.5) { visible in
+            if visible {
+                Task { await inbox.markRead(post: post.postId) }
+            }
+        }
     }
 
     private static let replyDistance: CGFloat = 60

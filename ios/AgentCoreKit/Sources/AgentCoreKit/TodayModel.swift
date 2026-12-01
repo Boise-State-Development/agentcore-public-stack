@@ -24,6 +24,13 @@ extension SignedInAPI {
     }
 }
 
+/// A task card as the app last knew it, over the thread's replay.
+struct TaskOverride: Sendable, Equatable {
+    let card: TaskCard
+    /// Set by the user's own Not now or Run, before the server's replay shows it.
+    let optimistic: Bool
+}
+
 /// An earlier day of a thread: its own session, read-only.
 public struct ThreadDay: Sendable, Equatable, Identifiable {
     public let sessionId: String
@@ -71,6 +78,11 @@ public final class TodayModel {
 
     public let api: SignedInAPI
     private var previousByDay: [String: String?] = [:]
+    /// Task cards as the user just changed them or as last read one by one,
+    /// over the thread's replay until the next full read (`TaskOverride`).
+    private var taskOverrides: [String: TaskOverride] = [:]
+    /// Mentionable Agents, read once for the first Run sheet.
+    private var agents: [MentionableAgent]?
 
     public init(api: SignedInAPI) {
         self.api = api
@@ -152,6 +164,7 @@ public final class TodayModel {
         } else if !chat.isAnswering {
             await chat.refresh()
         }
+        settleTaskOverrides()
         let new = Set(posts.map(\.postId)).subtracting(before)
         if !before.isEmpty, !new.isEmpty {
             arrivedPostIds.formUnion(new)
@@ -235,6 +248,105 @@ public final class TodayModel {
     /// The run behind a post, read-only: "How I found this".
     public func runTranscript(for post: ThreadPost) -> TranscriptModel? {
         post.runSessionId.map { TranscriptModel(conversationId: $0, source: api) }
+    }
+
+    // MARK: - Task cards
+
+    /// Every task card loaded, as the user last saw it change.
+    public var taskCards: [TaskCard] {
+        let replayed = earlierDays.flatMap(\.transcript.taskCards) + (chat?.transcript?.taskCards ?? [])
+        return replayed.map { taskOverrides[$0.handoffId]?.card ?? $0 }
+    }
+
+    /// The cards a post offers, in its order, without the ones the user waved off.
+    /// A `task_result` post names the card it reports, which is shown on its offer.
+    public func taskCards(for post: ThreadPost, now: Date = .now) -> [TaskCard] {
+        guard post.kind != .taskResult else { return [] }
+        let cards = taskCards
+        return post.taskIds.compactMap { id in cards.first { $0.handoffId == id } }
+            .filter { $0.state(now: now) != .dismissed }
+    }
+
+    /// A task is starting or working, so its card is worth reading again soon.
+    public var hasTasksInFlight: Bool {
+        taskCards.contains { $0.state().isInFlight }
+    }
+
+    /// Not now: the card goes at once, and comes back if the server refuses.
+    /// - Returns: Whether the server took it.
+    @discardableResult
+    public func dismiss(_ card: TaskCard) async -> Bool {
+        let previous = taskOverrides[card.handoffId]
+        taskOverrides[card.handoffId] = TaskOverride(card: card.with(status: "dismissed"), optimistic: true)
+        do {
+            try await api.dismissTaskCard(card.handoffId, in: card.sessionId)
+            return true
+        } catch {
+            logger.info("Couldn't dismiss a task card: \(String(describing: error), privacy: .public)")
+            taskOverrides[card.handoffId] = previous
+            return false
+        }
+    }
+
+    /// The Run sheet for a card: its full instructions (the replay leaves them
+    /// out) and the Agent its hint names, if one matches.
+    public func draft(for card: TaskCard) async throws(AgentCoreClientError) -> TaskRunDraft {
+        let full = try await api.taskCard(card.handoffId, in: card.sessionId)
+        if agents == nil {
+            agents = (try? await api.mentionableAgents()) ?? []
+        }
+        let agent = MentionableAgent.match(hint: full.agentHint, in: agents ?? [])
+        return TaskRunDraft(card: full, prompt: full.request, agent: agent)
+    }
+
+    /// Run: the card shows Starting at once and follows the server from there.
+    public func run(_ draft: TaskRunDraft, prompt edited: String) async throws(TaskRunProblem) {
+        let started = try await api.runTaskCard(
+            draft.card.handoffId, in: draft.card.sessionId, agentId: draft.agent?.agentId,
+            prompt: draft.promptToSend(edited))
+        taskOverrides[draft.card.handoffId] = TaskOverride(
+            card: draft.card.with(status: "open", runClaimedAt: .now, targetSessionId: started.targetSessionId),
+            optimistic: true)
+    }
+
+    /// Read again each card whose task is still moving; once one has finished,
+    /// read the thread too, for the result's post.
+    public func refreshTasksInFlight() async {
+        var finished = false
+        for card in taskCards where card.state().isInFlight {
+            guard let fresh = try? await api.taskCard(card.handoffId, in: card.sessionId) else { continue }
+            // A row that still shows `open` hasn't caught up with this Run yet.
+            if fresh.status == "open" && fresh.runClaimedAt == nil { continue }
+            taskOverrides[card.handoffId] = TaskOverride(card: fresh, optimistic: false)
+            finished = finished || !fresh.state().isInFlight
+        }
+        if finished {
+            await refresh()
+        }
+    }
+
+    /// Follow moving tasks while the caller lives: every `interval`, until none is moving.
+    public func followTasks(every interval: Duration = .seconds(10)) async {
+        while hasTasksInFlight, !Task.isCancelled {
+            try? await Task.sleep(for: interval)
+            guard !Task.isCancelled else { return }
+            await refreshTasksInFlight()
+        }
+    }
+
+    /// The task's own conversation, to read and write in.
+    public func taskChat(for card: TaskCard) -> ChatModel? {
+        card.targetSessionId.map { ChatModel(conversationId: $0, title: card.title, source: api) }
+    }
+
+    /// After a full read, keep only what the replay hasn't caught up with: an
+    /// optimistic change while the row still reads as offered.
+    private func settleTaskOverrides() {
+        let replayed = earlierDays.flatMap(\.transcript.taskCards) + (chat?.transcript?.taskCards ?? [])
+        taskOverrides = taskOverrides.filter { id, override in
+            guard override.optimistic, let row = replayed.first(where: { $0.handoffId == id }) else { return false }
+            return row.state() == .offered
+        }
     }
 
     // MARK: - Private
