@@ -16,6 +16,7 @@ from apis.shared.handoff.delivery_turn import DELIVERY_FIELD_MAX_ITEMS, Delivery
 from apis.shared.handoff.prompt_steps import WorkflowPromptRequest
 from apis.shared.handoff.turn import HandoffContextRequest
 from apis.shared.scheduled_prompts.watch_triage import WatchTriageRequest
+from apis.shared.threads.sweep import ThreadSweepRequest
 from apis.shared.sessions.session_lease import STEER_QUEUE_MAX_CHARS
 
 # Hard upper bound on a request's ``system_prompt``. The Agent Designer preview sends an
@@ -296,6 +297,13 @@ class InvocationRequest(BaseModel):
     # through the turn's phases, replays the calls and streams one `watch_triage_result` frame,
     # then `done`. Honoured only on a headless session while WATCH_TRIAGE_ENABLED is on.
     watch_triage: Optional[WatchTriageRequest] = None
+    # A standing thread's nightly notes sweep (docs/specs/chief-of-staff-thread.md §7.2): the closed
+    # day's text, landing signals and notes, sent by the scheduled-runs worker on the posting run's
+    # own headless session while it rotates the thread. Never a turn: one model call on the
+    # `thread_sweep` Task-models slot, metered on the thread's closed session, then one
+    # `thread_sweep_result` frame and `done`. Honoured only on a headless session for a closed
+    # session whose row carries `threadScope`.
+    thread_sweep: Optional[ThreadSweepRequest] = None
     # Deliveries (agent-handoffs-and-consults.md §4.8): the cards waiting on this conversation's
     # composer that this send carries, `[{deliveryId, text?}]`, `text` present only when the card
     # was edited. Each is attached exactly once (a conditional write, issued beside the agent build)

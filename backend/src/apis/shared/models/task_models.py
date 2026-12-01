@@ -80,6 +80,7 @@ class TaskModelSlot(str, Enum):
     TOOL_SUMMARY = "tool_summary"
     COMPACTION_SUMMARY = "compaction_summary"
     DOCUMENT_EXTRACT = "document_extract"
+    THREAD_SWEEP = "thread_sweep"
 
 
 def _compaction_default() -> str:
@@ -101,6 +102,12 @@ def _extraction_available() -> bool:
     from apis.shared.feature_flags import document_extract_enabled
 
     return document_extract_enabled()
+
+
+def _thread_sweep_available() -> bool:
+    from apis.shared.feature_flags import standing_threads_enabled
+
+    return standing_threads_enabled()
 
 
 @dataclass(frozen=True)
@@ -182,6 +189,22 @@ TASK_SLOTS: tuple[TaskSlotSpec, ...] = (
         metered=True,
         available=_extraction_available,
         default_source="deploy",
+    ),
+    TaskSlotSpec(
+        slot=TaskModelSlot.THREAD_SWEEP,
+        title="Thread notes",
+        description=(
+            "Once a day, folds a standing thread's conversation into its notes: what was talked "
+            "through, what landed, and what the user asked for."
+        ),
+        guidance=(
+            "Runs once a day per thread, on about a day of conversation. The notes decide what "
+            "later check-ins repeat, so favor a model that keeps details exactly; it writes "
+            "through one tool, so a model with strict tool use keeps the shape guaranteed."
+        ),
+        default_model_id=lambda: defaults.THREAD_SWEEP_DEFAULT_MODEL_ID,
+        metered=True,
+        available=_thread_sweep_available,
     ),
 )
 

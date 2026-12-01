@@ -6205,6 +6205,21 @@ def _watch_triage_invocation(request: InvocationRequest, current_user: User) -> 
     )
 
 
+def _thread_sweep_invocation(request: InvocationRequest, current_user: User) -> StreamingResponse:
+    """A ``thread_sweep`` invocation (chief-of-staff-thread.md §7.2): a standing thread's notes sweep.
+
+    Never a turn and never ``_run_invocation``: no agent build, no history, no lease. One model
+    call on the ``thread_sweep`` slot, checked and metered in ``chat/thread_sweep.py``.
+    """
+    from apis.inference_api.chat.thread_sweep import stream_thread_sweep
+
+    return StreamingResponse(
+        stream_thread_sweep(request.thread_sweep, user_id=current_user.user_id, session_id=request.session_id),
+        media_type="text/event-stream",
+        headers=_sse_headers(request.session_id),
+    )
+
+
 async def _handoff_brief_invocation(request: InvocationRequest, current_user: User):
     """A ``handoff_brief`` invocation (agent-handoffs-and-consults.md §4.5.1).
 
@@ -6356,10 +6371,11 @@ async def _prepare_invocation(request: InvocationRequest, current_user: User) ->
 
 @router.post("/invocations")
 async def invocations(request: InvocationRequest, current_user: User = Depends(get_current_user_trusted)):
-    """The AgentCore Runtime invocation endpoint: a conversation turn, a handoff brief, a run's prompt steps, or a watcher's triage.
+    """The AgentCore Runtime invocation endpoint: a turn, a handoff brief, a run's prompt steps, a watcher's triage, or a thread's sweep.
 
     A ``workflow_prompt`` request goes through ``_workflow_prompt_invocation``, a
-    ``watch_triage`` request through ``_watch_triage_invocation`` and a ``handoff_brief``
+    ``watch_triage`` request through ``_watch_triage_invocation``, a ``thread_sweep`` request
+    through ``_thread_sweep_invocation`` and a ``handoff_brief``
     request through ``_handoff_brief_invocation``; a prewarm call in prepare mode through
     ``_prepare_invocation``; everything else is a turn, ``_run_invocation``.
     """
@@ -6369,6 +6385,8 @@ async def invocations(request: InvocationRequest, current_user: User = Depends(g
         return _workflow_prompt_invocation(request, current_user)
     if request.watch_triage is not None and not request.warm:
         return _watch_triage_invocation(request, current_user)
+    if request.thread_sweep is not None and not request.warm:
+        return _thread_sweep_invocation(request, current_user)
     if request.handoff_brief is not None and not request.warm:
         return await _handoff_brief_invocation(request, current_user)
     return await _run_invocation(request, current_user)

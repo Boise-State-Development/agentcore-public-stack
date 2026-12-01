@@ -156,6 +156,7 @@ const CALL_KIND_LABELS: Record<string, string> = {
   session_title: 'Conversation title',
   tool_summary: 'Tool activity summary',
   compaction_summary: 'Compaction summary',
+  thread_sweep: 'Thread notes sweep',
   other: 'Other',
 };
 

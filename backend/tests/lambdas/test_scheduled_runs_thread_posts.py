@@ -301,3 +301,41 @@ def test_the_thread_comes_in_the_runs_one_batch_read(sessions_metadata_table, mo
     state, feedback, thread = watch_feedback.get_watch_reads(USER_ID, "sched-x", thread_scope=DEFAULT_SCOPE)
     assert len(calls) == 1 and thread is not None and thread.current_session_id == "s-day"
     assert watch_feedback.get_watch_reads(USER_ID, "sched-x")[2] is None
+
+
+# ── ST.5: a rotation sweeps the closed day (§7.2) ──────────────────────
+
+
+async def test_a_rotation_sweeps_the_closed_day_on_the_runs_session(
+    inbox, sessions_metadata_table, threads_on, monkeypatch
+):
+    schedule = await _watcher()
+    _notifying(monkeypatch)
+    await _run(schedule)
+    repo = ThreadRepository()
+    first = repo._get(USER_ID, DEFAULT_SCOPE)
+    # Yesterday's thread: the next post rotates it.
+    repo.table.update_item(
+        Key=repo.key(USER_ID, DEFAULT_SCOPE), UpdateExpression="SET #d = :d",
+        ExpressionAttributeNames={"#d": "day"}, ExpressionAttributeValues={":d": "2026-01-01"},
+    )
+
+    sent = []
+
+    async def fake_sweep(*, user_id, session_id, request, auth, **_kw):
+        sent.append((user_id, session_id, request))
+        return {"status": "ok", "notes": {"talkedThrough": ["Thu Jan 1: the budget email"]}}
+
+    monkeypatch.setattr(worker, "run_thread_sweep", fake_sweep)
+    fresh = [{**ITEMS[0], "key": "k2", "title": "Room booking"}]
+    _stub(monkeypatch, _result(trace=[_report(outcome="notify", items=fresh)], final_message="Room booking."))
+    await _run(schedule)
+
+    ((user_id, session_id, request),) = sent
+    assert (user_id, session_id) == (USER_ID, SESSION)
+    assert request.thread_session_id == first.current_session_id
+    # The first run's post landed unopened: the sweep is told so.
+    assert [s.signal for s in request.signals] == ["not opened"]
+    thread = repo._get(USER_ID, DEFAULT_SCOPE)
+    assert thread.current_session_id != first.current_session_id
+    assert thread.notes.talked_through == ["Thu Jan 1: the budget email"]
