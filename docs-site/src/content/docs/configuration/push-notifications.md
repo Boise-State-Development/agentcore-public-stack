@@ -17,7 +17,11 @@ scheduled run waiting for an approval or an answer, a watcher that found
 something new, a schedule that stopped. A notification carries only the
 schedule's name and a fixed phrase, like "Inbox watcher · Waiting for you:
 approve a tool call". The app fetches the rest over the signed-in API, so no
-conversation text passes through Apple.
+conversation text passes through Apple. For a watcher's finding, the app's
+notification service extension reads the item on the phone before the alert is
+shown and puts the finding's title on the lock screen in place of "Found
+something new"; if it can't (signed out, offline, or no answer in 20 seconds),
+the alert keeps the fixed phrase.
 
 Every value below belongs to your organization. **None of them goes in the
 repo**, so a fork does the same steps with its own.
@@ -42,6 +46,17 @@ Copy `ios/Config/Local.xcconfig.example` to `ios/Config/Local.xcconfig`
 DEVELOPMENT_TEAM = <your team id>
 PRODUCT_BUNDLE_IDENTIFIER = <your bundle id>
 ```
+
+The app embeds a **notification service extension** whose bundle id is yours
+plus `.NotificationService`. With automatic signing, Xcode registers that App ID
+the first time it builds with your team (`-allowProvisioningUpdates` on the
+command line); if you sign manually, register it in the portal with its own
+provisioning profile. It needs no capability of its own beyond the Keychain
+group it shares with the app, which is your team prefix plus
+`AGENTCORE_KEYCHAIN_GROUP`: your bundle id plus `.shared` unless you set
+another in `Local.xcconfig`. Keychain sharing within one team needs no portal
+setup. Users updating from a build without the extension stay signed in: the
+app moves its saved sign-in into the shared group the first time it opens.
 
 The app's sign-in redirect is its bundle id, lowercased, as a URL scheme. Add
 `<your bundle id, lowercased>://auth/callback` to `CDK_NATIVE_AUTH_REDIRECT_URIS`,
