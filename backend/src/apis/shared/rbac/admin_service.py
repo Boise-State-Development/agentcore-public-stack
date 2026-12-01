@@ -23,7 +23,7 @@ from .role_constraints import (
     validate_admin_scopes,
     validate_jwt_role_mappings,
 )
-from .version import bump_roles_version
+from .role_changes import announce_role_change
 
 logger = logging.getLogger(__name__)
 
@@ -330,7 +330,7 @@ class AppRoleAdminService:
             await self.cache.invalidate_role(role_id)
             for jwt_role in existing.jwt_role_mappings:
                 await self.cache.invalidate_jwt_mapping(jwt_role)
-            bump_roles_version()
+            await announce_role_change(self.repository)
 
             logger.info(
                 f"Admin {admin.email} deleted role: {role_id}",
@@ -525,10 +525,10 @@ class AppRoleAdminService:
         await self.cache.invalidate_role(role.role_id)
         for jwt_role in role.jwt_role_mappings:
             await self.cache.invalidate_jwt_mapping(jwt_role)
-        # Bump the cross-cache watermark so any process holding a cached
-        # user profile for an affected user re-reads from the store on the
-        # next request rather than waiting for the TTL to expire.
-        bump_roles_version()
+        # Bump this process's watermark (cached user profiles re-read) and
+        # the shared counter, so every other app-api task clears its RBAC
+        # caches within one poll (role_changes.py).
+        await announce_role_change(self.repository)
 
     # =========================================================================
     # Tool Management Extensions

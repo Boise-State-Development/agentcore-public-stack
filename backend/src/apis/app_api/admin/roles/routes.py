@@ -25,6 +25,7 @@ from apis.shared.rbac.models import (
 )
 from apis.shared.rbac.admin_service import get_app_role_admin_service
 from apis.shared.rbac.cache import get_app_role_cache
+from apis.shared.rbac.role_changes import announce_role_change
 
 logger = logging.getLogger(__name__)
 
@@ -329,3 +330,5 @@ async def invalidate_cache(
 
     cache = get_app_role_cache()
     await cache.invalidate_all()
+    # invalidate_all reaches this task only; the counter reaches the rest.
+    await announce_role_change(get_app_role_admin_service().repository)
