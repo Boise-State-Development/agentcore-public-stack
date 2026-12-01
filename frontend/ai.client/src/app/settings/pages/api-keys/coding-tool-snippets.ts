@@ -56,6 +56,8 @@ export ANTHROPIC_MODEL="${MAIN_MODEL}"
 # Background tasks: keep this on a model with no long-context surcharge
 export ANTHROPIC_DEFAULT_HAIKU_MODEL="${BACKGROUND_MODEL}"
 export CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1
+# Claude Code's experimental features need headers Bedrock refuses
+export CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1
 # If /model opus or /model sonnet says "not offered", pin it
 # to a model ID from Available Models:
 # export ANTHROPIC_DEFAULT_OPUS_MODEL="<Opus model ID>"

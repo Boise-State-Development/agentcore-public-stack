@@ -255,6 +255,19 @@ async def authenticate_api_key(
     return validated_key, await _build_user_from_api_key(validated_key)
 
 
+async def lookup_api_key_owner(raw_key: str) -> tuple[ValidatedApiKey, User]:
+    """Steps 1 and 3 with no rate limit: the key and its hydrated owner.
+
+    For ``/v1/messages/count_tokens``, which caches this for a few seconds and
+    spends its rate limit with ``check_rate_limit`` on every call.
+    """
+    validated_key = await _validate_api_key(raw_key)
+    return validated_key, await _build_user_from_api_key(validated_key)
+
+
+check_rate_limit = _check_rate_limit
+
+
 async def authorize_api_key_call(
     raw_key: str,
     model_id: str,

@@ -222,7 +222,12 @@ async def _run(
 
     if isinstance(result, UpstreamError):
         release_place()
-        logger.warning("v1/chat/completions upstream refused (status=%s, model=%s)", result.status_code, call.model_id)
+        logger.warning(
+            "v1/chat/completions upstream refused (status=%s, model=%s, %s)",
+            result.status_code,
+            call.model_id,
+            result.log_reason(),
+        )
         return JSONResponse(
             status_code=result.status_code,
             content=openai_error_body(result.body, result.status_code),
