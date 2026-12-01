@@ -7,7 +7,7 @@
  * objects it can pass to the task definition and IAM grants module.
  */
 
-import { AppConfig, DEFAULT_SCHEDULE_MAX_COST_PER_DAY, agentVersionPinningOn, buildCorsOrigins, checklistStepsOn, promptStepsOn, sessionPrewarmPrepareOn } from '../../config';
+import { AppConfig, DEFAULT_SCHEDULE_MAX_COST_PER_DAY, agentVersionPinningOn, buildCorsOrigins, checklistStepsOn, promptStepsOn, sessionPrewarmPrepareOn, standingThreadsOn } from '../../config';
 import { managedKbMetricNamespace } from '../managed-kb/managed-kb-role-construct';
 import { PlatformComputeRefs } from '../platform-compute-refs';
 
@@ -340,6 +340,10 @@ export function buildAppApiEnvironment(
     // Quiet watcher (docs/specs/quiet-watcher.md): a schedule's mode and
     // modelId, and /schedules/{id}/runs and /schedules/{id}/state, only while on.
     PROACTIVE_RUNS_ENABLED: config.proactiveRuns.enabled ? 'true' : 'false',
+    // Standing threads (docs/specs/chief-of-staff-thread.md): /threads, a
+    // schedule's postToThread, and the sidebar skip of a run that posted to a
+    // thread. True only while proactive runs is on.
+    STANDING_THREADS_ENABLED: standingThreadsOn(config) ? 'true' : 'false',
     // The budget a schedule under 60 minutes gets when it names none
     // (docs/specs/proactive-trust.md §4.3). Configuration, read only while the
     // flag above is on.

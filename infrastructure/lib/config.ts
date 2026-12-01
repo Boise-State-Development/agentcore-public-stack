@@ -492,6 +492,17 @@ export interface ProactiveRunsConfig {
    */
   watchTriageEnabled: boolean;
   /**
+   * Standing threads (docs/specs/chief-of-staff-thread.md): a watch schedule
+   * that sets `postToThread` posts into one ongoing conversation per user and
+   * scope. **Opt-in while in development**: off unless
+   * CDK_STANDING_THREADS_ENABLED=true (or a `proactiveRuns.standingThreadsEnabled:
+   * true` cdk.json context), and true only while `enabled` is
+   * (`standingThreadsOn`). Sets STANDING_THREADS_ENABLED on app-api and the
+   * scheduled-runs worker. No Runtime copy: the Runtime acts only on rows the
+   * flagged writers create. A feature switch once finished.
+   */
+  standingThreadsEnabled: boolean;
+  /**
    * The daily budget, in USD, a schedule under 60 minutes gets when its request
    * names none (docs/specs/proactive-trust.md §4.3). **Configuration, not a
    * flag:** a positive number as a string, from CDK_SCHEDULE_DEFAULT_MAX_COST_PER_DAY
@@ -2249,6 +2260,10 @@ export function loadConfig(scope: cdk.App): AppConfig {
       watchTriageEnabled: process.env.CDK_WATCH_TRIAGE_ENABLED
         ? process.env.CDK_WATCH_TRIAGE_ENABLED.trim().toLowerCase() === 'true'
         : scope.node.tryGetContext('proactiveRuns')?.watchTriageEnabled ?? false,
+      // Same opt-in ternary. Read through `standingThreadsOn`, never on its own.
+      standingThreadsEnabled: process.env.CDK_STANDING_THREADS_ENABLED
+        ? process.env.CDK_STANDING_THREADS_ENABLED.trim().toLowerCase() === 'true'
+        : scope.node.tryGetContext('proactiveRuns')?.standingThreadsEnabled ?? false,
       // Configuration: the workflow forwards '' when unset, which means the default.
       scheduleDefaultMaxCostPerDay: parseScheduleDefaultMaxCostPerDay(
         process.env.CDK_SCHEDULE_DEFAULT_MAX_COST_PER_DAY ||
@@ -3703,6 +3718,15 @@ export function promptStepsOn(config: Pick<AppConfig, 'handoffs' | 'workflowRuns
  */
 export function watchTriageOn(config: Pick<AppConfig, 'proactiveRuns'>): boolean {
   return config.proactiveRuns.enabled && config.proactiveRuns.watchTriageEnabled;
+}
+
+/**
+ * Whether standing threads are on: their own switch and the quiet watcher's
+ * (docs/specs/chief-of-staff-thread.md §12). The one answer app-api's and the
+ * scheduled-runs worker's environments are written from.
+ */
+export function standingThreadsOn(config: Pick<AppConfig, 'proactiveRuns'>): boolean {
+  return config.proactiveRuns.enabled && config.proactiveRuns.standingThreadsEnabled;
 }
 
 /**

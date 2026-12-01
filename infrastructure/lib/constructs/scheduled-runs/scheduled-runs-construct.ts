@@ -14,7 +14,7 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as path from 'path';
 import { Construct } from 'constructs';
 
-import { AppConfig, watchTriageOn } from '../../config';
+import { AppConfig, standingThreadsOn, watchTriageOn } from '../../config';
 import { AlarmFactory } from '../observability/alarm-factory';
 import { logRetentionFor } from '../observability/log-retention';
 
@@ -155,6 +155,10 @@ export class ScheduledRunsConstruct extends Construct {
       // a completed watch run's probe, lastFullRunAt and wakeAt go on its
       // SCHEDSTATE# row. Only the worker reads it; the dispatcher doesn't.
       WATCH_TRIAGE_ENABLED: watchTriageOn(config) ? 'true' : 'false',
+      // Standing threads (docs/specs/chief-of-staff-thread.md): while on, a
+      // watch run whose schedule sets postToThread posts into the user's thread.
+      // Only the worker reads it; the dispatcher doesn't.
+      STANDING_THREADS_ENABLED: standingThreadsOn(config) ? 'true' : 'false',
     };
 
     const workerLogGroup = new logs.LogGroup(this, 'ScheduledRunsWorkerLogGroup', {

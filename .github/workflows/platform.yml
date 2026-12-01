@@ -728,6 +728,14 @@ jobs:
       # `CDK_WATCH_TRIAGE_ENABLED` variable to "true" in an environment to turn
       # it on there. Unset (empty string) or anything else means off.
       CDK_WATCH_TRIAGE_ENABLED: ${{ vars.CDK_WATCH_TRIAGE_ENABLED }}
+      # Standing threads (docs/specs/chief-of-staff-thread.md): a watch schedule
+      # that sets postToThread posts into one ongoing conversation per user and
+      # scope. Set on app-api and the scheduled-runs worker; no Runtime copy.
+      # True only while CDK_PROACTIVE_RUNS_ENABLED is. Opt-in while in
+      # development: set the `CDK_STANDING_THREADS_ENABLED` variable to "true"
+      # in an environment to turn it on there. Unset (empty string) or anything
+      # else means off.
+      CDK_STANDING_THREADS_ENABLED: ${{ vars.CDK_STANDING_THREADS_ENABLED }}
       # Conversation search read path: GET /sessions/search on app-api
       # (docs/specs/conversation-search.md §5). Default on: set the
       # `CDK_CONVERSATION_SEARCH_ENABLED` variable to "false" in an environment

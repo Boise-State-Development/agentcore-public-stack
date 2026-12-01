@@ -228,7 +228,7 @@ function allFlagsOn(base: AppConfig): AppConfig {
       docReconcilerArmed: true,
     },
     scheduledRuns: { enabled: true },
-    proactiveRuns: { enabled: true, watchTriageEnabled: true },
+    proactiveRuns: { enabled: true, watchTriageEnabled: true, standingThreadsEnabled: true },
     platformCosts: { enabled: true },
     feedbackEvalSampling: { enabled: true },
     memorySpaces: { enabled: true },

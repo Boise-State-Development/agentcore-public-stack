@@ -51,6 +51,7 @@ from .models import ExportReceipt, MessageMetadata, PausedTurnSnapshot, PendingI
 # The headless delivery path (ensure_session_metadata_exists) calls
 # is_preview_session, so a lazy import would only defer the crash.
 from .preview import is_preview_session
+from apis.shared.feature_flags import standing_threads_enabled
 from .rewind import RewindState
 
 # Stdlib-only normalizer for the conversation-search attributes written beside
@@ -3228,6 +3229,12 @@ def _item_to_session_metadata(item: Dict[str, Any]) -> Optional[SessionMetadata]
 
         # Skip preview sessions - they should not appear in user's session list
         if is_preview_session(item.get('sessionId', '')):
+            return None
+
+        # A run that posted into a standing thread is reached from its post, not the
+        # sidebar (chief-of-staff-thread.md §4.3 step 5). Gated by the flag, so a
+        # deployment that turns threads off sees those runs listed again.
+        if item.get('threadRun') and standing_threads_enabled():
             return None
 
         if "pendingInterrupts" in item:
