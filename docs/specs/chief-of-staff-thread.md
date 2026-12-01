@@ -1,6 +1,6 @@
 # Chief-of-Staff Thread: One Ongoing Conversation for a User's Watchers
 
-**Status:** ST.1 (data, flag and routes), ST.2 (posting and rotation) and ST.3 (the thread's turns) built; next are ST.4 (runs read the thread) and ST.5 (the sweep). The developer settled its open questions on 2026-11-30 (§13) and added suggested tasks (§9).
+**Status:** ST.1 (data, flag and routes), ST.2 (posting and rotation), ST.3 (the thread's turns) and ST.4 (runs read the thread) built; next is ST.5 (the sweep). The developer settled its open questions on 2026-11-30 (§13) and added suggested tasks (§9).
 **Date:** 2026-11-30
 **Targets branch:** `develop`
 **Parent:** `docs/specs/proactive-agent-gaps.md` §6 Q3 ("a new conversation per notify … a per-watcher feed can come later"). This spec is that feed.
@@ -531,5 +531,13 @@ Also settled: **suggested tasks** (§9) are in scope, as handoffs the user appro
 - **After the stream**, and only if the model began answering (a `message_start` chunk, so the user's message was persisted): the rendered posts leave `pendingPosts` under `pendingPostsRev`, so a post that landed during the turn stays; their `TPOST#` rows get `deliveredAt`; and the user's first 300 characters join `recent`. This happens in a background task, after `done`.
 - **The compaction fallback** keeps each check-in as an "Assistant (check-in)" line and takes the user's line from after the thread blocks. A watch run's message summarises as before.
 - **Measured:** the turn-path IO inventory and the inference-api, session and core suites pass unchanged (2,662 tests). The voice block is 519 characters and **134 tokens**, measured with Bedrock CountTokens on Haiku 4.5 and Sonnet 4.6 (both gave 134; Haiku 5.5 refuses CountTokens on dev). That is above §5.5's estimate of under 100. It is written to the cache once per day session.
+
+**ST.4 as built** (`apis/shared/threads/run_block.py`), with these choices:
+
+- **The read.** `get_watch_reads` adds the `THREAD#` key to the run's existing `BatchGetItem` for its state and feedback, so a run makes no extra round trip. `get_watch_state_and_feedback` keeps its signature.
+- **The block.** `<thread>` comes last, after `<held_items>`, and is escaped like the others. It holds the notes' sections (Talked through, What lands and Requests; a brief gets all five), then the recent lines as `{at: "Tue 07:51", who, text}` in the schedule's zone, then the instruction sentences. Before the thread has any notes or lines, it is only the sentence on how to write the post: three short sentences, or four short paragraphs for a brief.
+- **No probe change.** Tier 1 triage compares sources only. A thread line never makes an unchanged source news, so `instructionsHash` doesn't cover it.
+- **Clients.** The SPA strips `<thread>` from a run's bubble (`watch-state.ts`). iOS already hides a watch run's whole prompt bubble (`Transcript.swift`).
+- **Measured** with Bedrock CountTokens on Haiku 4.5, as the block's addition to a watch run's user message: **+62 tokens** before the thread exists, **+692** for a typical day (4 talked-through topics, 3 what-lands lines, 2 requests, 12 recent lines), and **+2,258** with every field at its cap in realistic prose. At 45 runs a day on Haiku 5.5 rates that is about $0.005 a day typical and $0.016 at the cap, inside §10.2's ≤ $0.018.
 
 ST.4 and ST.5 can run in parallel with ST.3; ST.6a and ST.6b in parallel with each other; ST.8 in parallel with ST.3–ST.6.

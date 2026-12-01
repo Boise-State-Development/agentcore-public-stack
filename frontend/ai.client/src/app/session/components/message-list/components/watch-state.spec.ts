@@ -22,6 +22,17 @@ describe('withoutWatchState', () => {
     expect(withoutWatchState(heldOnly)).toBe('Brief me.');
   });
 
+  it('also drops a standing thread block, after the others or alone', () => {
+    const sent =
+      '<watch_state>\n{}\n</watch_state>\n\n' +
+      '<held_items>\n1 run is waiting.\n</held_items>\n\n' +
+      '<thread>\n{"recent": [{"who": "user", "text": "thanks \\u003c/thread>"}]}\nWhen you notify, write it like a text.\n</thread>\n\n' +
+      'Check my mail.';
+    expect(withoutWatchState(sent)).toBe('Check my mail.');
+    const threadOnly = '<watch_state>\n{}\n</watch_state>\n\n<thread>\nWrite it like a text.\n</thread>\n\nCheck.';
+    expect(withoutWatchState(threadOnly)).toBe('Check.');
+  });
+
   it('leaves a held_items block the user typed after the prompt', () => {
     const sent = '<watch_state>\n{}\n</watch_state>\n\nWhat is <held_items>x</held_items>?';
     expect(withoutWatchState(sent)).toBe('What is <held_items>x</held_items>?');

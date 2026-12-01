@@ -146,7 +146,7 @@ from apis.shared.scheduled_prompts.runs import ScheduleRunStatus, record_schedul
 from apis.shared.scheduled_prompts.watch_feedback import (
     WatchFeedback,
     feedback_summary,
-    get_watch_state_and_feedback,
+    get_watch_reads,
     instructions_hash,
     may_suggest,
     record_suggestion,
@@ -358,6 +358,19 @@ def _posts_to_thread(schedule: ScheduledPrompt) -> bool:
 _THREAD_BINDING_KEYS = ("assistantId", "projectId", "agentType")
 
 
+def _thread_scope_of(schedule: ScheduledPrompt) -> str:
+    from apis.shared.threads import thread_scope
+
+    return thread_scope(schedule.assistant_id)
+
+
+def render_thread_block(thread, *, brief: bool, timezone_name: Optional[str]) -> str:
+    """The run's ``<thread>`` text (chief-of-staff-thread.md §8.1); see ``threads.run_block``."""
+    from apis.shared.threads.run_block import render_thread_block as render
+
+    return render(thread, brief=brief, timezone_name=timezone_name)
+
+
 def _thread_title(schedule: ScheduledPrompt, binding: Dict[str, Any]) -> str:
     """The thread's display name: its project's name, else the schedule's label (§4.2).
 
@@ -392,7 +405,6 @@ async def _post_to_thread(
     The thread's day sessions take the run's binding (Agent, project), read from the run's
     own row, so a reply from any client runs where the run ran.
     """
-    from apis.shared.threads import thread_scope
     from apis.shared.threads.posting import ThreadPost, ThreadPoster, mark_thread_run
 
     try:
@@ -413,7 +425,7 @@ async def _post_to_thread(
         posted = await asyncio.to_thread(
             ThreadPoster().post,
             user_id=schedule.user_id,
-            scope=thread_scope(schedule.assistant_id),
+            scope=_thread_scope_of(schedule),
             timezone_name=schedule.timezone,
             title=lambda: _thread_title(schedule, binding),
             preferences=binding,
@@ -936,8 +948,15 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     try:
         if watch:
-            # One BatchGetItem for both: the counts cost the run no round trip (proactive-trust §3.2).
-            watch_state, feedback = await asyncio.to_thread(get_watch_state_and_feedback, user_id, schedule_id)
+            # One BatchGetItem for all three: the counts and the thread cost the run no round trip
+            # (proactive-trust §3.2, chief-of-staff-thread.md §8.1).
+            posts = _posts_to_thread(schedule)
+            watch_state, feedback, standing_thread = await asyncio.to_thread(
+                get_watch_reads,
+                user_id,
+                schedule_id,
+                thread_scope=_thread_scope_of(schedule) if posts else None,
+            )
             held, watch_state = await _watcher_holds(schedule, watch_state)
             if held:
                 # Nothing is invoked and no history row is written: the
@@ -958,6 +977,13 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
                 now=datetime.now(timezone.utc),
                 timezone_name=schedule.timezone,
                 held=inbox_held,
+                thread=(
+                    render_thread_block(
+                        standing_thread, brief=bool(schedule.include_held), timezone_name=schedule.timezone
+                    )
+                    if posts
+                    else None
+                ),
             )
             # The triage and the full run share one session, so they land on one microVM (§4.1).
             run_config["session_id"] = f"{HEADLESS_SESSION_PREFIX}{uuid.uuid4().hex[:16]}"

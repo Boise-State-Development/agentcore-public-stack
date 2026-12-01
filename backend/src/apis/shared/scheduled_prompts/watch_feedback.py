@@ -282,11 +282,28 @@ def get_watch_state_and_feedback(
 ) -> Tuple[Optional[WatchState], Optional[WatchFeedback]]:
     """The watcher's state and its feedback in one ``BatchGetItem`` (§3.2), so a run reads both
     in the round trip it already made for the state alone."""
+    state, feedback, _thread = get_watch_reads(user_id, schedule_id)
+    return state, feedback
+
+
+def get_watch_reads(
+    user_id: str, schedule_id: str, *, thread_scope: Optional[str] = None
+) -> Tuple[Optional[WatchState], Optional[WatchFeedback], Optional[Any]]:
+    """The watcher's state, its feedback and, with ``thread_scope``, its standing thread
+    (chief-of-staff-thread.md §8.1), all in the one ``BatchGetItem`` a run already makes.
+
+    The thread is a ``StandingThread`` or ``None``; an item that won't parse reads as ``None``,
+    so a run never fails for its thread.
+    """
     table = _service._get_table()
     keys = [
         {"PK": f"USER#{user_id}", "SK": f"{STATE_SK_PREFIX}{schedule_id}"},
         _key(user_id, schedule_id),
     ]
+    if thread_scope:
+        from apis.shared.threads.models import THREAD_SK_PREFIX
+
+        keys.append({"PK": f"USER#{user_id}", "SK": f"{THREAD_SK_PREFIX}{thread_scope}"})
     request: Dict[str, Any] = {table.name: {"Keys": keys}}
     items: List[Dict[str, Any]] = []
     for _ in range(3):
@@ -297,9 +314,20 @@ def get_watch_state_and_feedback(
             break
     by_sk = {item.get("SK"): item for item in items}
     state_item = by_sk.get(keys[0]["SK"])
+    thread = None
+    if thread_scope:
+        thread_item = by_sk.get(keys[2]["SK"])
+        if thread_item:
+            from apis.shared.threads.repository import ThreadRepository
+
+            try:
+                thread = ThreadRepository._parse(thread_item)
+            except ValueError:
+                thread = None
     return (
         WatchState.model_validate(state_item) if state_item else None,
         _from_item(by_sk.get(keys[1]["SK"])),
+        thread,
     )
 
 
