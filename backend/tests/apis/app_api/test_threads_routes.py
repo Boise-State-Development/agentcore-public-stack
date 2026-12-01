@@ -96,8 +96,51 @@ async def test_lists_only_the_callers_threads(repo):
         "currentSessionId": "s-1",
         "day": "2026-11-30",
         "lastPostAt": None,
+        "unread": False,
+        "lastLine": None,
     }
     assert [t["scope"] for t in _client(repo, OTHER).get("/threads").json()] == ["ast-9"]
+
+
+@pytest.mark.asyncio
+async def test_a_thread_carries_its_day_sessions_unread_dot_and_last_line(repo):
+    """ST.6a: the list reads like a messages app (§5.4, §5.5)."""
+    await _thread(repo, scope="ast-1", session_id="s-1")
+    await _thread(repo, scope="ast-2", session_id="s-2")
+    await _thread(repo, user=OTHER, scope="ast-1", session_id="s-1")
+    repo.table.put_item(Item={"PK": f"USER#{USER.user_id}", "SK": "S#s-1", "sessionId": "s-1", "unread": True})
+    # Another user's row under the same session id is never read for this caller.
+    repo.table.put_item(Item={"PK": f"USER#{OTHER.user_id}", "SK": "S#s-2", "sessionId": "s-2", "unread": True})
+    repo.table.update_item(
+        Key=repo.key(USER.user_id, "ast-1"),
+        UpdateExpression="SET recent = :r",
+        ExpressionAttributeValues={
+            ":r": [
+                {"at": "2026-11-30T14:00:00Z", "who": "post", "text": "Budget email needs you"},
+                {"at": "2026-11-30T14:05:00Z", "who": "user", "text": "draft a reply"},
+            ]
+        },
+    )
+
+    listed = {t["scope"]: t for t in _client(repo).get("/threads").json()}
+    assert listed["ast-1"]["unread"] is True
+    assert listed["ast-1"]["lastLine"] == {"at": "2026-11-30T14:05:00Z", "who": "user", "text": "draft a reply"}
+    # No row (yet) reads as read.
+    assert listed["ast-2"]["unread"] is False and listed["ast-2"]["lastLine"] is None
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_dot_lists_the_thread_as_read(repo, monkeypatch):
+    from botocore.exceptions import ClientError
+
+    await _thread(repo, scope="ast-1")
+
+    async def boom(*args, **kwargs):
+        raise ClientError({"Error": {"Code": "ProvisionedThroughputExceededException"}}, "BatchGetItem")
+
+    monkeypatch.setattr(repo, "unread_sessions", boom)
+    (only,) = _client(repo).get("/threads").json()
+    assert only["unread"] is False
 
 
 # ── the store ───────────────────────────────────────────────────────────

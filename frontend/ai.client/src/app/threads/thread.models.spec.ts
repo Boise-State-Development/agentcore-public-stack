@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import { normalizeThreadNotes, normalizeThreadPosts } from './thread.models';
+import { withQuote } from '../session/services/session/composer-draft.service';
+
+describe('normalizeThreadPosts', () => {
+  it('reads posts leniently, oldest first, and drops one it cannot place', () => {
+    const posts = normalizeThreadPosts([
+      { postId: 'b', postedAt: '2026-12-01T16:00:00Z', label: 'W', kind: 'finding', text: 'two', items: [{ title: 'X', notificationId: 'n' }, { nope: 1 }] },
+      { postId: 'a', postedAt: '2026-12-01T14:00:00Z', text: 'one', future: true },
+      { postId: 'c', postedAt: 'not a time' },
+      { postedAt: '2026-12-01T14:00:00Z' },
+      'junk',
+    ]);
+    expect(posts.map(p => p.postId)).toEqual(['a', 'b']);
+    expect(posts[0]).toMatchObject({ kind: 'finding', label: '', items: [] });
+    expect(posts[1].items).toEqual([{ title: 'X', notificationId: 'n' }]);
+    expect(normalizeThreadPosts(undefined)).toEqual([]);
+  });
+});
+
+describe('normalizeThreadNotes', () => {
+  it('fills every section and keeps only text', () => {
+    expect(normalizeThreadNotes({ requests: ['No bot PRs', 3], extra: ['x'] })).toEqual({
+      forTheBrief: [],
+      talkedThrough: [],
+      whatLands: [],
+      aboutUser: [],
+      requests: ['No bot PRs'],
+    });
+  });
+});
+
+describe('withQuote', () => {
+  it('puts the quote first and replaces an earlier one, keeping the draft', () => {
+    expect(withQuote('> Budget email', '')).toBe('> Budget email\n');
+    expect(withQuote('> Budget email', 'send it')).toBe('> Budget email\nsend it');
+    expect(withQuote('> Room booking', '> Budget email\nsend it')).toBe('> Room booking\nsend it');
+  });
+});

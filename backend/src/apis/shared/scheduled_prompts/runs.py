@@ -96,6 +96,11 @@ class ScheduleRun(BaseModel):
     cost_pending: bool = Field(False, alias="costPending")
     #: Calls the action audit recorded as ``write`` (proactive-trust §7.3); a resume adds its own.
     write_count: int = Field(0, alias="writeCount")
+    #: Where the run posted, when its schedule posts to a standing thread
+    #: (chief-of-staff-thread.md §5.1): the thread's day session and the post, so the history
+    #: links the run to its post. Absent on a run that posted nothing.
+    thread_session_id: Optional[str] = Field(None, alias="threadSessionId")
+    post_id: Optional[str] = Field(None, alias="postId")
 
     @field_validator("cost_usd", mode="before")
     @classmethod
@@ -168,6 +173,8 @@ def record_schedule_run(
     cost_usd: Optional[float] = None,
     cost_pending: bool = False,
     write_count: int = 0,
+    thread_session_id: Optional[str] = None,
+    post_id: Optional[str] = None,
 ) -> None:
     """Write one run row for a personal schedule. Never raises: a failure is logged.
 
@@ -203,6 +210,9 @@ def record_schedule_run(
             item["costPending"] = True
         if write_count:
             item["writeCount"] = int(write_count)
+        if thread_session_id and post_id:
+            item["threadSessionId"] = thread_session_id
+            item["postId"] = post_id
         _service._get_table().put_item(Item=item)
     except Exception:
         logger.warning(

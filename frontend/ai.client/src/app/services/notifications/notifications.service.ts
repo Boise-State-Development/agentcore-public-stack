@@ -207,7 +207,11 @@ export class NotificationsService {
    * server refuses. Returns whether it was kept.
    */
   async setFeedback(notification: AppNotification, value: ItemFeedback | null): Promise<boolean> {
-    const id = notification.notificationId;
+    return this.setFeedbackById(notification.notificationId, value);
+  }
+
+  /** `setFeedback` by the row's id, for a surface that holds the id but not the row (a thread's post). */
+  async setFeedbackById(id: string, value: ItemFeedback | null): Promise<boolean> {
     const previous = this.items().find(n => n.notificationId === id)?.feedback ?? null;
     const apply = (feedback: ItemFeedback | null) =>
       this.items.update(list => list.map(n => (n.notificationId === id ? { ...n, feedback } : n)));

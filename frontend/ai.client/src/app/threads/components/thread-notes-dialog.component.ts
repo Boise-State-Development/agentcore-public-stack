@@ -1,0 +1,205 @@
+import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { HttpErrorResponse } from '@angular/common/http';
+import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import { DialogShellComponent } from '../../components/dialog/dialog-shell.component';
+import {
+  THREAD_NOTES_MAX_CHARS,
+  THREAD_NOTES_SECTIONS,
+  THREAD_NOTE_LINE_MAX_CHARS,
+  ThreadNotes,
+  ThreadNotesSection,
+  emptyThreadNotes,
+} from '../thread.models';
+import { ThreadsService } from '../threads.service';
+
+export interface ThreadNotesDialogData {
+  scope: string;
+  title: string;
+}
+
+/** `true` when the notes were saved; `undefined` when the dialog was closed without saving. */
+export type ThreadNotesDialogResult = true | undefined;
+
+type Drafts = Record<ThreadNotesSection, string>;
+
+function toDrafts(notes: ThreadNotes): Drafts {
+  return {
+    forTheBrief: notes.forTheBrief.join('\n'),
+    talkedThrough: notes.talkedThrough.join('\n'),
+    whatLands: notes.whatLands.join('\n'),
+    aboutUser: notes.aboutUser.join('\n'),
+    requests: notes.requests.join('\n'),
+  };
+}
+
+/** One section's lines, as the backend keeps them: whitespace collapsed, blank lines dropped. */
+export function draftLines(text: string): string[] {
+  return text
+    .split('\n')
+    .map(line => line.split(/\s+/).filter(Boolean).join(' '))
+    .filter(Boolean);
+}
+
+/** Why the drafts can't be saved, or `null`: the backend's caps (§7.1), checked before sending. */
+export function notesProblem(notes: ThreadNotes): string | null {
+  let total = 0;
+  for (const section of THREAD_NOTES_SECTIONS) {
+    const lines = notes[section.key];
+    if (lines.length > section.max) return `${section.label} holds at most ${section.max} lines.`;
+    for (const line of lines) {
+      if (line.length > THREAD_NOTE_LINE_MAX_CHARS) {
+        return `A line in ${section.label} is ${line.length} characters; keep each under ${THREAD_NOTE_LINE_MAX_CHARS}.`;
+      }
+      total += line.length;
+    }
+  }
+  if (total > THREAD_NOTES_MAX_CHARS) return `The notes are ${total} characters; keep them under ${THREAD_NOTES_MAX_CHARS}.`;
+  return null;
+}
+
+/**
+ * The thread's notes (chief-of-staff-thread.md §7.4): its working memory in five sections, one
+ * line per note. A save is conditional on the version it read; when the notes changed meanwhile
+ * (the nightly sweep, or another tab), the dialog loads the newer copy and says so, rather than
+ * overwriting it. An edit reaches the next run and the next day's thread, never today's.
+ */
+@Component({
+  selector: 'app-thread-notes-dialog',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [DialogShellComponent],
+  host: { class: 'block' },
+  template: `
+    <app-dialog-shell
+      [title]="'Notes · ' + data.title"
+      description="What your thread keeps between days. One note per line. Changes reach the next check-in and tomorrow's thread."
+      size="lg"
+      (closed)="close()"
+    >
+      @if (loading()) {
+        <div class="flex flex-col gap-4 px-6 py-4" aria-hidden="true">
+          @for (section of sections; track section.key) {
+            <div class="h-24 rounded-2xl bg-gray-100 animate-pulse motion-reduce:animate-none dark:bg-white/5"></div>
+          }
+        </div>
+        <span class="sr-only" role="status">Loading notes</span>
+      } @else if (loadError()) {
+        <p class="px-6 py-4 text-sm/6 text-state-danger-700 dark:text-state-danger-400" role="alert">{{ loadError() }}</p>
+      } @else {
+        <form class="flex flex-col gap-5 px-6 py-4" (submit)="$event.preventDefault(); save()">
+          @if (notice()) {
+            <p class="rounded-2xl bg-state-warning-50 px-3 py-2 text-sm/6 text-gray-900 dark:bg-state-warning-900/30 dark:text-gray-100" role="status">{{ notice() }}</p>
+          }
+          @for (section of sections; track section.key; let first = $first) {
+            <div class="flex flex-col gap-1">
+              <label [attr.for]="'notes-' + section.key" class="text-sm/6 font-medium text-gray-900 dark:text-white">{{ section.label }}</label>
+              <p [attr.id]="'notes-' + section.key + '-hint'" class="text-xs/5 text-gray-600 dark:text-gray-400">
+                {{ section.hint }} Up to {{ section.max }} lines.
+              </p>
+              <textarea
+                [attr.id]="'notes-' + section.key"
+                [attr.aria-describedby]="'notes-' + section.key + '-hint'"
+                [attr.cdkFocusInitial]="first ? '' : null"
+                rows="3"
+                [value]="drafts()[section.key]"
+                (input)="edit(section.key, $any($event.target).value)"
+                class="block w-full rounded-2xl border-0 bg-white px-3 py-2 text-sm/6 text-gray-900 ring-1 ring-gray-300 ring-inset placeholder:text-gray-500 focus:ring-2 focus:ring-primary-600 focus:ring-inset dark:bg-white/5 dark:text-white dark:ring-white/10"
+              ></textarea>
+            </div>
+          }
+          @if (problem(); as message) {
+            <p class="text-sm/6 text-state-danger-700 dark:text-state-danger-400" role="alert">{{ message }}</p>
+          }
+        </form>
+      }
+      <div dialogFooter class="flex items-center justify-end gap-3 border-t border-gray-200 px-6 py-4 dark:border-gray-700">
+        <button
+          type="button"
+          (click)="close()"
+          class="rounded-2xl px-4 py-2 text-sm/6 font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-white"
+        >Cancel</button>
+        <button
+          type="button"
+          (click)="save()"
+          [disabled]="loading() || saving() || !!loadError()"
+          class="rounded-2xl bg-primary-accessible px-4 py-2 text-sm/6 font-medium text-white hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:opacity-50"
+        >{{ saving() ? 'Saving…' : 'Save notes' }}</button>
+      </div>
+    </app-dialog-shell>
+  `,
+})
+export class ThreadNotesDialogComponent implements OnInit {
+  protected readonly data = inject<ThreadNotesDialogData>(DIALOG_DATA);
+  private readonly dialogRef = inject<DialogRef<ThreadNotesDialogResult>>(DialogRef);
+  private readonly threads = inject(ThreadsService);
+
+  protected readonly sections = THREAD_NOTES_SECTIONS;
+  protected readonly loading = signal(true);
+  protected readonly saving = signal(false);
+  protected readonly loadError = signal<string | null>(null);
+  protected readonly saveError = signal<string | null>(null);
+  protected readonly notice = signal<string | null>(null);
+  protected readonly drafts = signal<Drafts>(toDrafts(emptyThreadNotes()));
+  private version = 0;
+
+  private readonly notes = computed<ThreadNotes>(() => {
+    const drafts = this.drafts();
+    return {
+      forTheBrief: draftLines(drafts.forTheBrief),
+      talkedThrough: draftLines(drafts.talkedThrough),
+      whatLands: draftLines(drafts.whatLands),
+      aboutUser: draftLines(drafts.aboutUser),
+      requests: draftLines(drafts.requests),
+    };
+  });
+  protected readonly problem = computed(() => notesProblem(this.notes()) ?? this.saveError());
+
+  async ngOnInit(): Promise<void> {
+    await this.load();
+  }
+
+  private async load(): Promise<boolean> {
+    this.loading.set(true);
+    try {
+      const view = await this.threads.getNotes(this.data.scope);
+      this.version = view.notesVersion;
+      this.drafts.set(toDrafts(view.notes));
+      this.loadError.set(null);
+      return true;
+    } catch {
+      this.loadError.set("Couldn't load the notes. Close this and try again.");
+      return false;
+    } finally {
+      this.loading.set(false);
+    }
+  }
+
+  edit(section: ThreadNotesSection, value: string): void {
+    this.saveError.set(null);
+    this.drafts.update(drafts => ({ ...drafts, [section]: value }));
+  }
+
+  async save(): Promise<void> {
+    if (this.saving() || this.loading() || notesProblem(this.notes())) return;
+    this.saving.set(true);
+    this.saveError.set(null);
+    this.notice.set(null);
+    try {
+      await this.threads.putNotes(this.data.scope, this.notes(), this.version);
+      this.dialogRef.close(true);
+    } catch (error) {
+      if (error instanceof HttpErrorResponse && error.status === 409) {
+        if (await this.load()) {
+          this.notice.set('These notes changed since you opened them. This is the latest copy; make your change again.');
+        }
+      } else {
+        this.saveError.set("Couldn't save the notes. Try again.");
+      }
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  close(): void {
+    this.dialogRef.close(undefined);
+  }
+}

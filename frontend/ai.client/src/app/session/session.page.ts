@@ -1,3 +1,5 @@
+import { ThreadsService } from '../threads/threads.service';
+import { ThreadView } from '../threads/thread.models';
 import { Component, inject, effect, Signal, signal, computed, untracked, viewChild, OnDestroy, PLATFORM_ID, ChangeDetectionStrategy } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -106,6 +108,7 @@ export class ConversationPage implements OnDestroy {
   private agentMentionService = inject(AgentMentionService);
   private toast = inject(ToastService);
   private features = inject(FEATURES);
+  private readonly threads = inject(ThreadsService);
   private agentHandoff = inject(AgentHandoffService);
   private workflowRuns = inject(WorkflowRunService);
   private readonly workflowMerge = inject(WorkflowRunMergeService);
@@ -247,6 +250,37 @@ export class ConversationPage implements OnDestroy {
 
   // Computed signal to check if session has messages
   readonly hasMessages = computed(() => this.messages().length > 0);
+
+  /**
+   * A standing thread's day session (chief-of-staff-thread.md §5.5): chosen by the session row's
+   * `threadScope`, never by the URL, and only under `features.standingThreads`. Its name is the
+   * thread's, from the threads list, else the part of the day's title before " · {day}".
+   */
+  readonly threadView = computed<ThreadView | null>(() => {
+    if (!this.features.standingThreads) return null;
+    const session = this.sessionConversation();
+    const id = this.sessionId();
+    if (!id || session.sessionId !== id || !session.threadScope) return null;
+    const listed = this.threads.threads.hasValue()
+      ? this.threads.threads.value().find(t => t.scope === session.threadScope)
+      : undefined;
+    const title = listed?.title || (session.title ?? '').split(' · ')[0] || 'Thread';
+    return { scope: session.threadScope, title, previousSessionId: session.previousSessionId ?? null };
+  });
+
+  /** Opening a thread's day clears its dot in the sidebar; a finished reply refreshes its last line. */
+  private readonly threadListSync = effect(() => {
+    const view = this.threadView();
+    const id = this.sessionId();
+    const loading = this.isChatLoading();
+    if (!view || !id) return;
+    untracked(() => {
+      this.threads.markRead(id);
+      if (!loading && this.threadWasLoading) this.threads.refresh();
+      this.threadWasLoading = loading;
+    });
+  });
+  private threadWasLoading = false;
 
   // Chat container configuration for full-page mode
   readonly chatConfig: Partial<ChatContainerConfig> = {

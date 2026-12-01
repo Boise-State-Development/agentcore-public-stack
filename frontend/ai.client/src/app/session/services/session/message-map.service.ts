@@ -18,6 +18,7 @@ import { ToolInsightService } from '../chat/tool-insight.service';
 import { DeliveryStateService } from '../handoff/delivery-state.service';
 import { HandoffStateService } from '../handoff/handoff-state.service';
 import { WorkflowRunStateService } from '../handoff/workflow-run-state.service';
+import { ThreadPostsStateService } from '../../../threads/thread-posts-state.service';
 import { normalizeSteeringMessages } from '../chat/steering';
 import { isToolResultMessage, matchToolResultsToToolUses } from './tool-results';
 import { ChatStateService } from '../chat/chat-state.service';
@@ -110,6 +111,7 @@ export class MessageMapService {
   private toolInsight = inject(ToolInsightService);
   private handoffState = inject(HandoffStateService);
   private workflowRunState = inject(WorkflowRunStateService);
+  private threadPosts = inject(ThreadPostsStateService);
   private deliveryState = inject(DeliveryStateService);
   private injector = inject(Injector);
   private chatStateService = inject(ChatStateService);
@@ -629,6 +631,8 @@ export class MessageMapService {
       // Workflow runs (workflow-runs spec §9): an approved run's unstarted steps can be started
       // again from here after a reload.
       this.workflowRunState.hydrate(sessionId, messagesResponse.workflowRuns);
+      // A standing thread's posts (chief-of-staff-thread.md §4.5): display rows that never stream.
+      this.threadPosts.hydrate(sessionId, messagesResponse.threadPosts);
     } finally {
       if (showLoading) {
         this._isLoadingSession.set(null);

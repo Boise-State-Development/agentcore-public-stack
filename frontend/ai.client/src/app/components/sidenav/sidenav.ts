@@ -17,6 +17,7 @@ import {
   heroSparkles,
 } from '@ng-icons/heroicons/outline';
 import { SessionList } from './components/session-list/session-list';
+import { ThreadListComponent } from '../../threads/components/thread-list.component';
 import { AdminNav } from '../../admin/admin-nav';
 import { isAdminChromeRoute } from '../../shared/utils/route-chrome';
 import { SessionService } from '../../session/services/session/session.service';
@@ -37,6 +38,7 @@ import { EditSidebarDialogComponent } from './components/edit-sidebar-dialog.com
   selector: 'app-sidenav',
   imports: [
     SessionList,
+    ThreadListComponent,
     AdminNav,
     UserDropdownComponent,
     NotificationBellComponent,

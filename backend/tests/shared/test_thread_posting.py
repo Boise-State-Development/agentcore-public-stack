@@ -221,6 +221,9 @@ def test_a_new_day_rotates_once_carrying_the_seed_and_unanswered_posts(sessions_
     assert row["title"] == "Chief of Staff · Tue, Dec 1" and row["threadScope"] == SCOPE
     seed = row["threadSeed"]
     assert seed["previousSessionId"] == monday.thread_session_id
+    # ST.6a: top level too, for clients scrolling back across days; the first day has none.
+    assert row["previousSessionId"] == monday.thread_session_id
+    assert "previousSessionId" not in _row(sessions_metadata_table, monday.thread_session_id)
     assert seed["notes"] == {"requests": ["No bot PRs"]}
     assert seed["tail"] == [{"role": "user", "text": "thanks"}, {"role": "assistant", "text": "Done."}]
     # Monday's unanswered post moved across, before Tuesday's own.
@@ -283,3 +286,70 @@ def test_the_title_is_resolved_only_when_a_thread_is_created(sessions_metadata_t
         user_id=USER, scope=SCOPE, timezone_name=TZ, title=title, preferences=BINDING, post=_post(text="third")
     )
     assert calls == [1]
+
+
+# ── what clients read (ST.6a) ───────────────────────────────────────────
+
+
+def test_the_session_metadata_response_names_the_thread_and_the_day_before(sessions_metadata_table):
+    """``GET /sessions/{id}/metadata`` is built from the row as the route builds it."""
+    from apis.shared.sessions.metadata import _item_to_session_metadata
+    from apis.shared.sessions.models import SessionMetadataResponse
+
+    monday = _do(_poster(Clock(MONDAY)), _post())
+    tuesday = _do(_poster(Clock(TUESDAY)), _post(text="Morning brief"))
+
+    def response(session_id: str) -> dict:
+        metadata = _item_to_session_metadata(dict(_row(sessions_metadata_table, session_id)))
+        body = SessionMetadataResponse.model_validate(metadata.model_dump(by_alias=True))
+        return body.model_dump(by_alias=True, exclude_none=True)
+
+    assert response(tuesday.thread_session_id)["threadScope"] == SCOPE
+    assert response(tuesday.thread_session_id)["previousSessionId"] == monday.thread_session_id
+    assert response(monday.thread_session_id)["threadScope"] == SCOPE
+    assert "previousSessionId" not in response(monday.thread_session_id)
+    # The Runtime's seed is never sent to a client.
+    assert "threadSeed" not in response(tuesday.thread_session_id)
+
+
+def test_the_metadata_response_reads_a_malformed_thread_field_as_absent():
+    from apis.shared.sessions.models import SessionMetadataResponse
+
+    body = SessionMetadataResponse.model_validate(
+        {
+            "sessionId": "s",
+            "title": "t",
+            "status": "active",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "lastMessageAt": "2026-12-01T00:00:00Z",
+            "messageCount": 0,
+            "threadScope": {"not": "a string"},
+            "previousSessionId": "",
+        }
+    )
+    assert body.thread_scope is None and body.previous_session_id is None
+
+
+def test_post_items_carry_their_inbox_row_ids_once_recorded(sessions_metadata_table):
+    from apis.shared.threads.posting import attach_item_notifications
+
+    posted = _do(
+        _poster(Clock(MONDAY)),
+        _post(items=[{"key": "k1", "title": "One"}, {"key": "k2", "title": "Two"}]),
+    )
+    store = ThreadPostStore()
+    (before,) = store.list_for_session(session_id=posted.thread_session_id, user_id=USER)
+    assert all("notificationId" not in item for item in before["items"])
+
+    assert attach_item_notifications(USER, posted, {"k1": "n-1"})
+    (after,) = store.list_for_session(session_id=posted.thread_session_id, user_id=USER)
+    assert [item.get("notificationId") for item in after["items"]] == ["n-1", None]
+    assert "itemNotifications" not in after
+
+
+def test_recording_inbox_rows_never_creates_a_post(sessions_metadata_table):
+    from apis.shared.threads.posting import PostResult, attach_item_notifications
+
+    ghost = PostResult(scope=SCOPE, thread_session_id="s-x", post_id="post-x", posted_at="2026-11-30T15:00:00Z")
+    assert not attach_item_notifications(USER, ghost, {"k1": "n-1"})
+    assert not [i for i in sessions_metadata_table.scan()["Items"] if i["SK"].startswith("TPOST#")]

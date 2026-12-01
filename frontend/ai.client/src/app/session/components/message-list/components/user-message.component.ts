@@ -18,6 +18,7 @@ import { heroArrowPath, heroArrowTurnDownRight, heroArrowUturnLeft, heroCheck, h
 import { ContentBlock, Message, FileAttachmentData, FolderAttachmentData } from '../../../services/models/message.model';
 import { FolderAttachmentChipComponent } from './folder-attachment/folder-attachment-chip.component';
 import { withoutWatchState } from './watch-state';
+import { withoutThreadBlocks } from './thread-blocks';
 import { FileAttachmentBadgeComponent, ImageAttachmentGroupComponent } from './file-attachment';
 import { FEATURES } from '../../../../services/features';
 import { MessageAttachmentsComponent } from '../../attachment-card/message-attachments.component';
@@ -629,7 +630,7 @@ export class UserMessageComponent implements AfterViewInit, OnDestroy {
       // the model read it, so the text it was sent with, kept here, is the
       // worker's whole message, `<watch_state>` block and all.
       const sent = metadata['displayText'];
-      return withoutWatchState(sent) ?? sent;
+      return withoutWatchState(sent) ?? withoutThreadBlocks(sent) ?? sent;
     }
     return this.watchedPrompt();
   });
@@ -641,7 +642,9 @@ export class UserMessageComponent implements AfterViewInit, OnDestroy {
    */
   private readonly watchedPrompt = computed((): string | null => {
     const first = this.message().content.find((block: ContentBlock) => block.type === 'text' && block.text);
-    return first?.text ? withoutWatchState(first.text) : null;
+    // A standing thread's turn: its `<thread_context>` / `<check_ins>` blocks are hidden the same
+    // way (chief-of-staff-thread.md §4.5); the posts they carry show from their own rows.
+    return first?.text ? (withoutWatchState(first.text) ?? withoutThreadBlocks(first.text)) : null;
   });
 
   /**

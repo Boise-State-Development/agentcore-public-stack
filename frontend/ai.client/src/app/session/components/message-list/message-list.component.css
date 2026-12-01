@@ -43,3 +43,36 @@
 :host-context(.dark) .turn-recap-sep {
   color: var(--color-gray-600);
 }
+
+/* A standing thread's typing indicator (chief-of-staff-thread.md §5.5): three dots that rise in turn. */
+.thread-typing-dot {
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 9999px;
+  background-color: var(--color-gray-500);
+  animation: thread-typing 1.2s ease-in-out infinite;
+}
+.thread-typing-dot:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.thread-typing-dot:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes thread-typing {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.5;
+  }
+  30% {
+    transform: translateY(-0.2rem);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thread-typing-dot {
+    animation: none;
+    opacity: 0.7;
+  }
+}

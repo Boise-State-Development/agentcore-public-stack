@@ -171,6 +171,9 @@
                 </div>
 
                 <nav>
+                    @if (features.standingThreads) {
+                        <app-thread-list />
+                    }
                     <app-session-list></app-session-list>
                 </nav>
             </div>

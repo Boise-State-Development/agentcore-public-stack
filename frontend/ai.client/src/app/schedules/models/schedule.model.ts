@@ -76,6 +76,8 @@ export interface ScheduledPrompt {
    * user hasn't opened since its last run, and marks them read once it notifies. Watch mode only.
    */
   includeHeld?: boolean;
+  /** A notifying run posts into the user's standing thread (chief-of-staff-thread.md §11). Watch mode only. */
+  postToThread?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -106,6 +108,8 @@ export interface CreateScheduleRequest {
   standingInstructions?: string | null;
   /** Watch mode only; sent only when true, so every other request is unchanged. */
   includeHeld?: boolean;
+  /** Watch mode only, under `features.standingThreads`; sent only when true. */
+  postToThread?: boolean;
 }
 
 /**
@@ -152,6 +156,8 @@ export interface UpdateScheduleRequest {
   standingInstructions?: string | null;
   /** Sets or clears it; left out, unchanged. Watch mode only: leaving watch mode clears it. */
   includeHeld?: boolean;
+  /** Sets or clears it; left out, unchanged. Watch mode only: leaving watch mode clears it. */
+  postToThread?: boolean;
 }
 
 /** The longest standing instructions a watcher takes (backend `MAX_INSTRUCTIONS_CHARS`). */
@@ -205,6 +211,9 @@ export interface ScheduleRun {
   costPending?: boolean;
   /** How many `write`-class calls it made (§7.3). */
   writeCount?: number;
+  /** Where the run posted, when its schedule posts to a standing thread (chief-of-staff-thread.md §5.1). */
+  threadSessionId?: string | null;
+  postId?: string | null;
 }
 
 /** Backend `ScheduleRun.triage`: enums and a duration only. */

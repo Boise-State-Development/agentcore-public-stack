@@ -197,6 +197,8 @@ class PostResult:
     post_id: str
     created: bool = False
     rotated: bool = False
+    #: The post's ``postedAt``, which with ``post_id`` keys its ``TPOST#`` row.
+    posted_at: str = ""
 
 
 def collapse_pending(entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -265,6 +267,44 @@ def _size(value: Any) -> int:
     return len(json.dumps(value, ensure_ascii=False))
 
 
+def _attach_notification_ids(post: Dict[str, Any], by_key: Any) -> None:
+    """Give each item the id of its ``agent_item`` inbox row, for Useful / Not useful (§4.5)."""
+    if not isinstance(by_key, dict) or not isinstance(post.get("items"), list):
+        return
+    items = []
+    for item in post["items"]:
+        if isinstance(item, dict) and isinstance(by_key.get(item.get("key")), str):
+            item = {**item, "notificationId": by_key[item["key"]]}
+        items.append(item)
+    post["items"] = items
+
+
+def attach_item_notifications(
+    user_id: str, posted: "PostResult", by_key: Dict[str, str], table: Any = None
+) -> bool:
+    """Record which inbox row each of a post's items became, on its ``TPOST#`` row.
+
+    The worker writes the inbox rows after the post (§4.3 step 6), and their ids are random,
+    so a client can only send Useful / Not useful for an item if the post names them. One
+    ``UpdateItem`` on a row that must exist; never raises, so a run is never failed by it.
+    """
+    if not by_key or not posted.posted_at:
+        return False
+    try:
+        if table is None:
+            table = ThreadPostStore().table
+        table.update_item(
+            Key={"PK": f"USER#{user_id}", "SK": f"{POST_SK_PREFIX}{posted.posted_at}#{posted.post_id}"},
+            UpdateExpression="SET itemNotifications = :m",
+            ConditionExpression="attribute_exists(PK)",
+            ExpressionAttributeValues={":m": dict(by_key)},
+        )
+        return True
+    except Exception:
+        logger.warning("Thread post %s: could not record its inbox rows", posted.post_id, exc_info=True)
+        return False
+
+
 class ThreadPostStore:
     """The ``TPOST#`` rows of a session, for ``GET /messages`` (§4.5)."""
 
@@ -318,6 +358,7 @@ class ThreadPostStore:
                             if k in item
                         }
                     )
+                    _attach_notification_ids(posts[-1], item.get("itemNotifications"))
                 last = response.get("LastEvaluatedKey")
                 if not last:
                     return posts
@@ -402,7 +443,12 @@ class ThreadPoster:
             logger.warning("Thread post %s: the thread session's row is missing; shown on reload only", post.post_id)
         self._append_recent(user_id, scope, post)
         return PostResult(
-            scope=scope, thread_session_id=session_id, post_id=post.post_id, created=created, rotated=rotated
+            scope=scope,
+            thread_session_id=session_id,
+            post_id=post.post_id,
+            created=created,
+            rotated=rotated,
+            posted_at=post.posted_at,
         )
 
     # ── the thread session's row ────────────────────────────────────────
@@ -426,6 +472,10 @@ class ThreadPoster:
         extra: Dict[str, Any] = {"threadScope": thread.scope}
         if seed:
             extra["threadSeed"] = seed
+            # Top level as well, for clients: scrolling back across days follows it (§5.5).
+            # The seed's copy is the Runtime's and is never shown.
+            if seed.get("previousSessionId"):
+                extra["previousSessionId"] = seed["previousSessionId"]
         if pending:
             extra["pendingPosts"] = collapse_pending(pending)
             extra["pendingPostsRev"] = 1
