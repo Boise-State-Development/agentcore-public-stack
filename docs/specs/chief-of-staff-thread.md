@@ -1,6 +1,6 @@
 # Chief-of-Staff Thread: One Ongoing Conversation for a User's Watchers
 
-**Status:** ST.1 (data, flag and routes), ST.2 (posting and rotation), ST.3 (the thread's turns) and ST.4 (runs read the thread) built; next is ST.5 (the sweep). The developer settled its open questions on 2026-11-30 (§13) and added suggested tasks (§9).
+**Status:** ST.1 (data, flag and routes), ST.2 (posting and rotation), ST.3 (the thread's turns), ST.4 (runs read the thread) and ST.5 (the sweep) built; next are the clients (ST.6a, ST.6b). The developer settled its open questions on 2026-11-30 (§13) and added suggested tasks (§9).
 **Date:** 2026-11-30
 **Targets branch:** `develop`
 **Parent:** `docs/specs/proactive-agent-gaps.md` §6 Q3 ("a new conversation per notify … a per-watcher feed can come later"). This spec is that feed.
@@ -235,7 +235,7 @@ Considered and not proposed: rotating **by size** (Duet's apparent rule) would d
 
 The worker, in order:
 
-1. **Sweeps** the session being closed into the notes (§7), if it had any user message since the last sweep.
+1. **Sweeps** the session being closed into the notes (§7), if the user wrote in it or any of its posts left a landing signal.
 2. Creates the new session row with a `threadSeed` attribute on its `META` row, ≤ 12,000 characters:
    - the **notes** as they are after the sweep;
    - the **last 6 messages** of the closed session, user and agent text only, each cut to 600 characters, read once from its stored history;
@@ -277,7 +277,7 @@ A short, sectioned file for the thread's working memory, on the `THREAD#` item, 
 
 ### 7.2 The call
 
-- **Where:** the scheduled-runs worker, during rotation (§6.2), before the post that triggered it. A failed or timed-out sweep (20 seconds) keeps the old notes and the rotation goes ahead. Nothing waits on it but that worker invocation.
+- **Where:** during rotation (§6.2), before the post that triggered it. The scheduled-runs worker gathers the day's material and checks the result; the model call itself runs on the Runtime, as a `thread_sweep` invocation on the posting run's own headless session (warm, since that run just finished), because the Runtime already holds Bedrock, the model catalog and the cost tables and the worker holds none of them. A failed or timed-out sweep (20 seconds for the call) keeps the old notes and the rotation goes ahead. Nothing waits on it but that worker invocation.
 - **Model:** a new Task-models slot, `thread_sweep` (`apis/shared/models/task_models.py`), defaulting to the compaction slot's default (Nova 2 Lite). An admin can point it at Haiku 5.5.
 - **Request:** a constant system prompt and one constant strict tool, `write_notes(sections)`, so its prefix is the same for every thread in a deployment. The user message carries the old notes, the closed session's user and agent text (tool output excluded, cut to the newest 24,000 tokens), and the day's **landing signals** (§7.3).
 - **Metered** as a side call: `schedule_side_call_cost(call_kind="thread_sweep")` (`costs/side_call_metering.py`), added to `SIDE_CALL_KINDS` (`sessions/ledger_rollups.py:130`), so the ledger counts it under `callKind.thread_sweep`, never as a turn.
@@ -461,7 +461,7 @@ Tasks the user runs are extra, about $0.01–0.03 each, and only on Approve. Est
 
 No new resources. Per post: one `PutItem` (`TPOST#`), two `UpdateItem`s (`META`, `THREAD#`). Per run: one more key in an existing `BatchGetItem`. Per thread turn: two `UpdateItem`s after the stream. Per day: one `GetItem` and one Memory `ListEvents` at rotation.
 
-The worker needs no new IAM: it already reads and writes sessions-metadata and reads Memory events (`ScheduledRunSnapshotMemoryRead`, `scheduled-runs-construct.ts:236-251`). The Runtime already writes sessions-metadata rows (`TSUM#`, `SRCV#`); ST.3 confirms its grant reaches the `THREAD#` item under the same partition, since some of the stack's DynamoDB grants are prefix-scoped.
+The worker needs no new IAM: it already reads and writes sessions-metadata and reads Memory events (`ScheduledRunSnapshotMemoryRead`, `scheduled-runs-construct.ts:236-251`). It has no Bedrock grant, which is why the sweep's model call is a Runtime invocation (§7.2) rather than a call of its own. The Runtime already writes sessions-metadata rows (`TSUM#`, `SRCV#`); ST.3 confirms its grant reaches the `THREAD#` item under the same partition, since some of the stack's DynamoDB grants are prefix-scoped.
 
 ## 11. Existing schedules
 
@@ -475,8 +475,8 @@ The worker needs no new IAM: it already reads and writes sessions-metadata and r
 
 `STANDING_THREADS_ENABLED` / `CDK_STANDING_THREADS_ENABLED`, in development (only `"true"` enables; unset GitHub variables arrive as `""`):
 
-- **app-api** (the `/threads` routes, `postToThread` on schedules, the sidebar skip, `threadPosts` on `GET /messages`) and **the scheduled-runs worker** (posting, rotation, the sweep, the `<thread>` block). The dispatcher never reads it, so it doesn't get it (ST.1). True only while `PROACTIVE_RUNS_ENABLED` is on (`standingThreadsOn`).
-- **No Runtime copy.** The Runtime branches on the row (`threadScope`, `pendingPosts`, `threadSeed`), which only flagged writers create. That spends none of the V2 environment budget.
+- **app-api** (the `/threads` routes, `postToThread` on schedules, the sidebar skip, `threadPosts` on `GET /messages`) and **the scheduled-runs worker** (posting, rotation, asking for the sweep, the `<thread>` block). The dispatcher never reads it, so it doesn't get it (ST.1). True only while `PROACTIVE_RUNS_ENABLED` is on (`standingThreadsOn`).
+- **No Runtime copy.** The Runtime branches on the row (`threadScope`, `pendingPosts`, `threadSeed`), which only flagged writers create, and honours a `thread_sweep` invocation only for a session whose row has `threadScope`. That spends none of the V2 environment budget.
 - **SPA:** `features.standingThreads`, `false` in `environment.ts` and `environment.production.ts`, `true` in `environment.development.ts` once dev's backend is on.
 - **iOS:** none; the Today tab follows `GET /threads`.
 - **Task cards (§9)** have no flag of their own. They are part of this in-development feature and need handoffs: `standing_thread_tasks_enabled()` is this flag **and** `HANDOFFS_ENABLED`, in app-api and the worker. The Runtime's half (the write gate for `run_mode: "task"`) acts only on a request the worker sends, which only that gate lets it send. The `report` argument follows the rule for additive tool options (§9.3).
@@ -539,5 +539,15 @@ Also settled: **suggested tasks** (§9) are in scope, as handoffs the user appro
 - **No probe change.** Tier 1 triage compares sources only. A thread line never makes an unchanged source news, so `instructionsHash` doesn't cover it.
 - **Clients.** The SPA strips `<thread>` from a run's bubble (`watch-state.ts`). iOS already hides a watch run's whole prompt bubble (`Transcript.swift`).
 - **Measured** with Bedrock CountTokens on Haiku 4.5, as the block's addition to a watch run's user message: **+62 tokens** before the thread exists, **+692** for a typical day (4 talked-through topics, 3 what-lands lines, 2 requests, 12 recent lines), and **+2,258** with every field at its cap in realistic prose. At 45 runs a day on Haiku 5.5 rates that is about $0.005 a day typical and $0.016 at the cap, inside §10.2's ≤ $0.018.
+
+**ST.5 as built** (`apis/shared/threads/sweep.py`, `inference_api/chat/thread_sweep.py`), with these choices:
+
+- **Where the call runs.** §7.2 first put the model call in the worker. The worker has no Bedrock grant, no model catalog and none of the cost tables the side-call meter writes, so giving it the call would have meant new IAM and environment in three places. Instead the worker sends `InvocationRequest.thread_sweep` (`run_thread_sweep` in `apis.shared.harness`) on the posting run's own headless session, the way triage does. That session's microVM is warm because the run just finished. The Runtime makes one call on the `thread_sweep` Task-models slot (default Nova 2 Lite), meters it with `callKind: "thread_sweep"` on the thread's **closed** session, and answers with one `thread_sweep_result` frame. It writes no notes; the worker checks and writes them. The Runtime honours the request only on a headless session and only for a closed session whose row carries `threadScope`, so it needs no copy of the flag.
+- **The request.** A constant system prompt and one constant `write_notes` tool (five arrays of strings, `additionalProperties: false`, every section required), digest-pinned in `tests/shared/test_thread_sweep.py`. It is sent strict with a forced tool choice first. A model that refuses that shape with a `ValidationException` (Nova, an older Claude) is asked once more with the plain tool and `auto`. The caps are in the tool's descriptions and the prompt, not the schema, because strict schemas don't take `maxItems`; the worker enforces them. The day's material is one user message: the notes, the day, the landing signals and the conversation, each JSON with `<` escaped.
+- **The day's material.** The closed session's user and assistant text, its `<check_ins>` as `post` lines and the platform's blocks stripped, newest kept within 96,000 characters (about 24,000 tokens). It is read once at rotation, for both the seed's tail and the sweep. **Landing signals** come from the closed session's `TPOST#` rows and the owner's newest 200 inbox rows, matched by `payload.runId`, so a waiting card's `agent_needs_*` row counts too. Each post gets one signal, what the user did before what they saw: approved, declined, answered or skipped; marked useful or not useful; answered in the thread; opened; covered by a brief, never opened; not opened.
+- **When.** A day the user wrote in, or one with at least one post. A day with neither sends nothing.
+- **Checking what comes back** (`apply_sweep`). A section the sweep left out keeps its lines. Lines are cut to 300 characters, sections to their newest lines within their caps, and the oldest lines of the longest section go first until the whole is within 6,000 characters. **The Requests check:** a request is kept if it was already a note (the user's edit, or an earlier sweep's) or if at least half its words, leaving out the date and common words, are in one of the user's own messages that day. Anything else is dropped and logged as a count.
+- **Writing.** On `notesVersion` as it was before the sweep. If the user edited the notes meanwhile, the edit stands and seeds the new day; the sweep is discarded. A failed or empty sweep keeps the old notes, and the rotation goes ahead either way.
+- **Measured** with Bedrock CountTokens on Haiku 4.5: the constant prefix (system prompt and tool) is **1,167 tokens**, about 400 of them the prompt. A typical day (12 notes lines, 8 signals, 30 messages of about 300 characters) is **3,979** input tokens. The cap is about 25,000. At Haiku 5.5 rates a typical sweep is about $0.0005 and a capped one about $0.004 with 2,000 tokens out, within §10.2's ≤ $0.004. The request sets no cache point: a thread sweeps once a day, so a cache write (1.25× input) would rarely be read.
 
 ST.4 and ST.5 can run in parallel with ST.3; ST.6a and ST.6b in parallel with each other; ST.8 in parallel with ST.3–ST.6.

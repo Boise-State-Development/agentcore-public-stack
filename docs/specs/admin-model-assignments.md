@@ -274,7 +274,7 @@ assigned every call runs exactly as before, which is the CLAUDE.md case for no f
   and `task_model_defaults.py` (the code defaults, the one file to watch for AWS
   retirement notices). Routes: `GET /admin/task-models`, `PUT /admin/task-models/{slot}`
   under `admin.models`, audited as `task_model.updated`.
-- **Slots:** `session_title`, `tool_summary`, `compaction_summary`, `document_extract`.
+- **Slots:** `session_title`, `tool_summary`, `compaction_summary`, `document_extract`, and `thread_sweep` (a standing thread's nightly notes sweep, `chief-of-staff-thread.md` §7.2; shown while `STANDING_THREADS_ENABLED` is on).
   `document_digest` and `voice` are not slots yet (§4.4 option (b) still applies).
 - **Storage** as §4.1: `PK = SK = SYSTEM#TASK_MODELS`, a `slots` map of
   `{modelId, effort?, updatedAt, updatedBy}`. The catalog scan never sees it.

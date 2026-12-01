@@ -124,6 +124,7 @@ from apis.shared.harness import (
     RunAuditRecorder,
     RunResult,
     run_agent_headless,
+    run_thread_sweep,
     run_watch_triage,
 )
 from apis.shared.feature_flags import proactive_runs_enabled, standing_threads_enabled, watch_triage_enabled
@@ -390,6 +391,30 @@ def _thread_title(schedule: ScheduledPrompt, binding: Dict[str, Any]) -> str:
     return schedule.label
 
 
+def _thread_sweeper(schedule: ScheduledPrompt, run_session_id: str, loop: asyncio.AbstractEventLoop):
+    """The sweeper a rotation calls (chief-of-staff-thread.md §7.2), on the run's own session.
+
+    The poster runs in a worker thread, so the Runtime call is scheduled back onto this
+    invocation's loop and waited for there. Any failure leaves the notes as they were.
+    """
+    from apis.shared.harness.runner import THREAD_SWEEP_MAX_DURATION_SECONDS
+    from apis.shared.threads.sweep import ThreadSweeper
+
+    def invoke(request):
+        future = asyncio.run_coroutine_threadsafe(
+            run_thread_sweep(
+                user_id=schedule.user_id,
+                session_id=run_session_id,
+                request=request,
+                auth=CognitoRefreshBearerAuth(),
+            ),
+            loop,
+        )
+        return future.result(timeout=THREAD_SWEEP_MAX_DURATION_SECONDS + 5)
+
+    return ThreadSweeper(owner_email=schedule.owner_email, invoke=invoke)
+
+
 async def _post_to_thread(
     schedule: ScheduledPrompt,
     result: RunResult,
@@ -422,8 +447,10 @@ async def _post_to_thread(
             text=text,
             items=items or [],
         )
+        # A rotation sweeps the closed day on the run's session, so a run without one can't.
+        sweeper = _thread_sweeper(schedule, result.session_id, asyncio.get_running_loop()) if result.session_id else None
         posted = await asyncio.to_thread(
-            ThreadPoster().post,
+            ThreadPoster(sweep=sweeper).post,
             user_id=schedule.user_id,
             scope=_thread_scope_of(schedule),
             timezone_name=schedule.timezone,

@@ -1,6 +1,6 @@
 /**
  * Task models: the models the platform runs outside the chat turn (titles, tool
- * summaries, compaction, extraction). Mirrors `apis/app_api/admin/task_models/routes.py`.
+ * summaries, compaction, extraction, thread notes). Mirrors `apis/app_api/admin/task_models/routes.py`.
  *
  * The backend decides which models may fill a task (`eligibleModels`) and which effort
  * levels each offers; the SPA only renders those lists.
@@ -10,7 +10,8 @@ export type TaskModelSlotId =
   | 'session_title'
   | 'tool_summary'
   | 'compaction_summary'
-  | 'document_extract';
+  | 'document_extract'
+  | 'thread_sweep';
 
 export interface TaskModelOption {
   modelId: string;
