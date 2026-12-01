@@ -314,13 +314,8 @@ struct PostView: View {
                     .padding(.leading, 12)
             }
             ForEach(Array(post.bubbles.enumerated()), id: \.offset) { index, text in
-                AgentBubble {
+                AgentBubble(tapback: index == post.bubbles.count - 1 ? feedback : nil) {
                     MarkdownBlocksView(blocks: MarkdownBlock.parse(text), depth: 0)
-                }
-                .overlay(alignment: .topTrailing) {
-                    if index == post.bubbles.count - 1, let feedback {
-                        Tapback(feedback: feedback)
-                    }
                 }
             }
             if post.items.count > 1 {
@@ -351,7 +346,15 @@ struct PostView: View {
             }
         }
         .contentShape(.rect)
-        .simultaneousGesture(swipeToReply)
+        .gesture(
+            SwipeToReplyGesture(
+                changed: { swipe = min($0, Self.replyDistance + 20) },
+                ended: {
+                    if swipe > Self.replyDistance { reply() }
+                    withAnimation(.spring(duration: 0.25)) { swipe = 0 }
+                }
+            )
+        )
         .sensoryFeedback(.selection, trigger: swipe > Self.replyDistance)
         .contextMenu {
             if canGiveFeedback {
@@ -382,20 +385,44 @@ struct PostView: View {
     }
 
     private static let replyDistance: CGFloat = 60
+}
 
-    /// A swipe to the right quotes the post in the composer, as in a messaging app.
-    private var swipeToReply: some Gesture {
-        DragGesture(minimumDistance: 20)
-            .onChanged { value in
-                let dx = value.translation.width
-                // Only a mostly sideways drag; a scroll stays a scroll.
-                guard dx > 0, abs(dx) > abs(value.translation.height) * 1.5 else { return }
-                swipe = min(dx, Self.replyDistance + 20)
-            }
-            .onEnded { _ in
-                if swipe > Self.replyDistance { reply() }
-                withAnimation(.spring(duration: 0.25)) { swipe = 0 }
-            }
+/// A swipe to the right on a post, as in a messaging app. A UIKit pan that
+/// begins only on a rightward, mostly sideways drag: a SwiftUI `DragGesture` on
+/// a view inside a `ScrollView` takes vertical drags from the scroll on iOS 18,
+/// and the posts fill the screen, so the thread couldn't scroll.
+struct SwipeToReplyGesture: UIGestureRecognizerRepresentable {
+    /// The rightward distance so far.
+    let changed: (CGFloat) -> Void
+    let ended: () -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        switch recognizer.state {
+        case .began, .changed:
+            changed(max(0, recognizer.translation(in: recognizer.view).x))
+        case .ended, .cancelled, .failed:
+            ended()
+        default:
+            break
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator()
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            return velocity.x > 0 && abs(velocity.x) > abs(velocity.y) * 1.5
+        }
     }
 }
 
@@ -487,8 +514,10 @@ struct MessageBubbles: View {
     }
 }
 
-/// The agent's side: a neutral bubble on the left.
+/// The agent's side: a neutral bubble on the left, with the user's tapback on
+/// its corner.
 struct AgentBubble<Content: View>: View {
+    var tapback: InboxItem.Feedback?
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -496,6 +525,11 @@ struct AgentBubble<Content: View>: View {
             .padding(.vertical, 9)
             .padding(.horizontal, 13)
             .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 18))
+            .overlay(alignment: .topTrailing) {
+                if let tapback {
+                    Tapback(feedback: tapback)
+                }
+            }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.trailing, 44)
     }
