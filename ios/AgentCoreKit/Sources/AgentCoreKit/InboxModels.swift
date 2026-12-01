@@ -40,6 +40,25 @@ public struct InboxItem: Sendable, Equatable, Identifiable, Decodable {
         case stopped
     }
 
+    /// A watcher's finding marked Useful or Not useful (proactive-trust.md §3.2).
+    public enum Feedback: String, Sendable, Equatable {
+        case useful
+        case notUseful = "not_useful"
+    }
+
+    /// Where a finding was posted in the user's standing thread
+    /// (chief-of-staff-thread.md §4.3 step 6). The row's `conversationId`
+    /// stays the run's, so a build without threads opens the run.
+    public struct ThreadLink: Sendable, Equatable {
+        public let sessionId: String
+        public let postId: String
+
+        public init(sessionId: String, postId: String) {
+            self.sessionId = sessionId
+            self.postId = postId
+        }
+    }
+
     public let id: String
     public let kind: Kind
     public let createdAt: Date?
@@ -49,6 +68,9 @@ public struct InboxItem: Sendable, Equatable, Identifiable, Decodable {
     public let actorName: String?
     /// The conversation this row is about, when it names one the user can open.
     public let conversationId: String?
+    /// A finding's post in the standing thread, when it was posted to one.
+    public let thread: ThreadLink?
+    public let feedback: Feedback?
 
     public init(
         id: String,
@@ -57,7 +79,9 @@ public struct InboxItem: Sendable, Equatable, Identifiable, Decodable {
         isRead: Bool = false,
         projectName: String? = nil,
         actorName: String? = nil,
-        conversationId: String? = nil
+        conversationId: String? = nil,
+        thread: ThreadLink? = nil,
+        feedback: Feedback? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -66,6 +90,8 @@ public struct InboxItem: Sendable, Equatable, Identifiable, Decodable {
         self.projectName = projectName
         self.actorName = actorName
         self.conversationId = conversationId
+        self.thread = thread
+        self.feedback = feedback
     }
 
     public var needsUser: NeedsUser? {
@@ -83,6 +109,14 @@ public struct InboxItem: Sendable, Equatable, Identifiable, Decodable {
         self.isRead = container.lenient(String.self, forKey: .readAt) != nil
         self.projectName = container.lenient(String.self, forKey: .projectName)
         self.actorName = container.lenient(String.self, forKey: .actorName)
+        self.feedback = container.lenient(String.self, forKey: .feedback).flatMap(Feedback.init(rawValue:))
+        if kind == "agent_item", let sessionId = payload.threadSessionId, let postId = payload.postId,
+            !sessionId.isEmpty, !postId.isEmpty
+        {
+            self.thread = ThreadLink(sessionId: sessionId, postId: postId)
+        } else {
+            self.thread = nil
+        }
 
         switch kind {
         case "agent_needs_approval", "agent_needs_input":
@@ -139,6 +173,7 @@ public struct InboxItem: Sendable, Equatable, Identifiable, Decodable {
         case createdAt
         case readAt
         case resolution
+        case feedback
     }
 
     /// The payload fields any row kind uses. Every one is optional.
@@ -154,6 +189,8 @@ public struct InboxItem: Sendable, Equatable, Identifiable, Decodable {
         var userEmail: String?
         var answerable = false
         var prompts: [NeedsUser.Prompt] = []
+        var threadSessionId: String?
+        var postId: String?
 
         init() {}
 
@@ -170,6 +207,8 @@ public struct InboxItem: Sendable, Equatable, Identifiable, Decodable {
             userEmail = container.lenient(String.self, forKey: .userEmail)
             answerable = container.lenient(Bool.self, forKey: .answerable) ?? false
             prompts = container.lenientList(NeedsUser.Prompt.self, forKey: .prompts).elements.compactMap(\.self)
+            threadSessionId = container.lenient(String.self, forKey: .threadSessionId)
+            postId = container.lenient(String.self, forKey: .postId)
         }
 
         enum CodingKeys: String, CodingKey {
@@ -184,6 +223,8 @@ public struct InboxItem: Sendable, Equatable, Identifiable, Decodable {
             case userEmail
             case answerable
             case prompts
+            case threadSessionId
+            case postId
         }
     }
 

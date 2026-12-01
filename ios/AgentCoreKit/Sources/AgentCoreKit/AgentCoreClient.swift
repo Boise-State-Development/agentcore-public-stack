@@ -178,6 +178,36 @@ public struct AgentCoreClient: Sendable {
         return try decode(RespondResponse.self, from: data, keys: .useDefaultKeys).resumeRunId
     }
 
+    /// `POST /notifications/{id}/feedback`: a watcher's finding marked Useful or
+    /// Not useful, or the mark cleared with `nil` (proactive-trust.md §3.2).
+    public func feedback(
+        session: String,
+        notificationId: String,
+        value: InboxItem.Feedback?
+    ) async throws(AgentCoreClientError) {
+        let path = ["notifications", notificationId, "feedback"]
+        var request = request(components: path, method: "POST", session: session)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data((value.map { #"{"value":"\#($0.rawValue)"}"# } ?? #"{"value":null}"#).utf8)
+        _ = try await send(request)
+    }
+
+    /// `GET /threads`: the user's standing threads, most recently posted to
+    /// first. Empty on a server without them (the route 404s while they're off).
+    public func threads(session: String) async throws(AgentCoreClientError) -> [StandingThread] {
+        do {
+            let (data, _) = try await send(request(components: ["threads"], session: session))
+            return try decode(ThreadList.self, from: data, keys: .useDefaultKeys).threads
+        } catch .notSupported {
+            return []
+        }
+    }
+
+    /// `POST /sessions/{id}/read`: clear the conversation's unread dot.
+    public func markConversationRead(session: String, conversationId: String) async throws(AgentCoreClientError) {
+        _ = try await send(request(components: ["sessions", conversationId, "read"], method: "POST", session: session))
+    }
+
     /// `GET /runs/{runId}`.
     public func run(session: String, id runId: String) async throws(AgentCoreClientError) -> RunStatus {
         let (data, _) = try await send(request(components: ["runs", runId], session: session))

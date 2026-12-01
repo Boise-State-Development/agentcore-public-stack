@@ -1,0 +1,694 @@
+import AgentCoreKit
+import SwiftUI
+import UIKit
+
+/// The Today tab: the user's standing thread, laid out like a text conversation
+/// (docs/specs/chief-of-staff-thread.md §5.2, §5.5). The agent's posts and
+/// answers on the left, the user's messages on the right, one endless thread
+/// across days.
+struct TodayView: View {
+    let today: TodayModel
+    let inbox: InboxModel
+    let pushModel: PushModel
+    let push: PushCenter
+    let session: SessionModel
+    let user: SessionUser
+    @State private var path: [String] = []
+    @State private var reviewing: InboxItem?
+    @State private var showingAccount = false
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            content
+                .navigationTitle(today.thread?.title ?? "")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if today.threads.count > 1 {
+                        ToolbarItem(placement: .topBarLeading) {
+                            ThreadSwitcher(today: today)
+                        }
+                    }
+                    AccountButton(showingAccount: $showingAccount)
+                }
+                // "How I found this": the run's own conversation, read-only.
+                .navigationDestination(for: String.self) { runSessionId in
+                    TranscriptView(
+                        model: inbox.transcript(for: runSessionId), title: String(localized: "How I found this"))
+                }
+        }
+        .task {
+            await today.refresh()
+            await today.markRead()
+        }
+        .onAppear { push.todayOnScreen = true }
+        .onDisappear { push.todayOnScreen = false }
+        .onChange(of: push.arrivals) {
+            Task {
+                await today.refresh()
+                if push.todayOnScreen { await today.markRead() }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await today.refresh() }
+            }
+        }
+        .sheet(item: $reviewing, onDismiss: { Task { await inbox.refresh() } }) { item in
+            InboxReviewView(model: inbox.review(item)) {
+                reviewing = nil
+                if let conversationId = item.conversationId {
+                    path.append(conversationId)
+                }
+            }
+        }
+        .sheet(isPresented: $showingAccount) {
+            AccountView(
+                session: session, user: user, showsDone: true,
+                notifications: AccountNotifications(model: pushModel, center: push))
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let chat = today.chat {
+            ThreadConversation(
+                today: today, chat: chat, inbox: inbox,
+                review: review,
+                showRun: { path.append($0) }
+            )
+            .id(chat.conversationId)
+        } else if today.hasLoaded {
+            ContentUnavailableView(
+                "Nothing here yet",
+                systemImage: "message",
+                description: Text("When a watcher that posts here finds something, it shows up in this thread.")
+            )
+        } else {
+            ProgressView()
+        }
+    }
+
+    /// Answer a waiting run here when the inbox can; otherwise open its conversation.
+    private func review(_ item: InboxItem) {
+        Task { await inbox.markRead(item) }
+        if let needsUser = item.needsUser, needsUser.canAnswerHere() {
+            reviewing = item
+        } else if let conversationId = item.conversationId {
+            path.append(conversationId)
+        }
+    }
+}
+
+/// With more than one thread (two chief-of-staff Agents, say), switch between them.
+struct ThreadSwitcher: View {
+    let today: TodayModel
+
+    var body: some View {
+        Menu {
+            Picker(
+                "Thread",
+                selection: Binding(
+                    get: { today.thread?.scope ?? "" },
+                    set: { today.select(scope: $0) }
+                )
+            ) {
+                ForEach(today.threads) { thread in
+                    Label {
+                        Text(thread.title.isEmpty ? String(localized: "Thread") : thread.title)
+                    } icon: {
+                        Image(systemName: thread.unread ? "circle.fill" : "circle")
+                    }
+                    .tag(thread.scope)
+                }
+            }
+        } label: {
+            Label("Switch thread", systemImage: "arrow.left.arrow.right.circle")
+        }
+    }
+}
+
+/// One thread: the days, the open side threads on top, the composer below.
+struct ThreadConversation: View {
+    let today: TodayModel
+    @Bindable var chat: ChatModel
+    let inbox: InboxModel
+    let review: (InboxItem) -> Void
+    let showRun: (String) -> Void
+    @State private var highlighted: String?
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    EarlierDays(today: today)
+                    ForEach(today.sections()) { section in
+                        DaySeparator(name: section.name)
+                        ForEach(section.bursts) { burst in
+                            BurstView(
+                                burst: burst, inbox: inbox, highlighted: highlighted,
+                                arrived: today.arrivedPostIds,
+                                reply: { chat.quote = $0.firstLine },
+                                showRun: showRun
+                            )
+                        }
+                    }
+                    ThreadTurnStatus(chat: chat)
+                    Color.clear.frame(height: 1).id(Self.bottom)
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
+                .animation(.spring(duration: 0.35), value: today.arrivals)
+            }
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .scrollDismissesKeyboard(.interactively)
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: today.arrivals)
+            .onChange(of: today.focusPostId, initial: true) { _, postId in
+                guard let postId else { return }
+                today.focusPostId = nil
+                scroll(to: postId, with: proxy)
+            }
+            .onChange(of: chat.pendingMessage) { _, pending in
+                // The user's own message goes to the bottom, wherever they were reading.
+                if pending != nil {
+                    withAnimation { proxy.scrollTo(Self.bottom, anchor: .bottom) }
+                }
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            SideThreadCards(today: today, inbox: inbox, review: review)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                if let quote = chat.quote {
+                    ReplyQuoteBar(quote: quote) { chat.quote = nil }
+                }
+                Composer(model: chat)
+            }
+        }
+    }
+
+    private static let bottom = "thread-bottom"
+
+    private func scroll(to postId: String, with proxy: ScrollViewProxy) {
+        let target = "p-\(postId)"
+        Task {
+            // Let a just-loaded day lay out before scrolling into it.
+            try? await Task.sleep(for: .milliseconds(150))
+            withAnimation { proxy.scrollTo(target, anchor: .center) }
+            highlighted = target
+            try? await Task.sleep(for: .seconds(1.6))
+            withAnimation { highlighted = nil }
+        }
+    }
+}
+
+/// Scrolling up past the first day loads the one before it.
+struct EarlierDays: View {
+    let today: TodayModel
+
+    var body: some View {
+        if today.loadEarlierFailed {
+            Button("Couldn't load earlier messages. Try again") {
+                Task { await today.loadEarlier() }
+            }
+            .font(.footnote)
+            .frame(maxWidth: .infinity)
+        } else if today.canLoadEarlier {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .task { await today.loadEarlier() }
+                .opacity(today.chat?.transcript == nil ? 0 : 1)
+        }
+    }
+}
+
+/// "Today", "Yesterday", "Monday", or a date.
+struct DaySeparator: View {
+    let name: ThreadDayName
+
+    var body: some View {
+        Text(label)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 16)
+            .padding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var label: String {
+        switch name {
+        case .today: String(localized: "Today")
+        case .yesterday: String(localized: "Yesterday")
+        case .weekday(let day): day.formatted(.dateTime.weekday(.wide))
+        case .date(let day): day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        }
+    }
+}
+
+/// Messages that arrived together, under one time.
+struct BurstView: View {
+    let burst: ThreadBurst
+    let inbox: InboxModel
+    let highlighted: String?
+    let arrived: Set<String>
+    let reply: (ThreadPost) -> Void
+    let showRun: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: burst.isFromUser ? .trailing : .leading, spacing: 3) {
+            if let time = burst.time {
+                Text(time.formatted(date: .omitted, time: .shortened))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 10)
+                    .padding(.bottom, 2)
+            }
+            ForEach(burst.entries) { entry in
+                switch entry {
+                case .post(let post):
+                    PostView(
+                        post: post, inbox: inbox, isHighlighted: highlighted == entry.id,
+                        reply: { reply(post) }, showRun: showRun
+                    )
+                    .id(entry.id)
+                    .transition(
+                        arrived.contains(post.postId)
+                            ? .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity)
+                            : .identity)
+                case .message(let message):
+                    MessageBubbles(message: message)
+                        .id(entry.id)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: burst.isFromUser ? .trailing : .leading)
+    }
+}
+
+/// A watcher's post: its label, its bubbles sent together, its items, and the
+/// way to how it was found. Long-press for Useful / Not useful; swipe to reply.
+struct PostView: View {
+    let post: ThreadPost
+    let inbox: InboxModel
+    let isHighlighted: Bool
+    let reply: () -> Void
+    let showRun: (String) -> Void
+    @State private var swipe: CGFloat = 0
+
+    private var feedback: InboxItem.Feedback? { inbox.feedback(forPost: post.postId) }
+    private var canGiveFeedback: Bool { !inbox.rows(forPost: post.postId).isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if let label = post.label {
+                Label(label, systemImage: post.kind == .waiting ? "hourglass" : "sparkles")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 12)
+            }
+            ForEach(Array(post.bubbles.enumerated()), id: \.offset) { index, text in
+                AgentBubble {
+                    MarkdownBlocksView(blocks: MarkdownBlock.parse(text), depth: 0)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if index == post.bubbles.count - 1, let feedback {
+                        Tapback(feedback: feedback)
+                    }
+                }
+            }
+            if post.items.count > 1 {
+                ItemChips(items: post.items)
+            }
+            if let runSessionId = post.runSessionId {
+                Button {
+                    showRun(runSessionId)
+                } label: {
+                    Text("How I found this")
+                        .font(.caption.weight(.medium))
+                }
+                .padding(.leading, 12)
+                .padding(.top, 2)
+            }
+        }
+        .padding(6)
+        .background(
+            isHighlighted ? AnyShapeStyle(.tint.opacity(0.15)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 22)
+        )
+        .offset(x: swipe)
+        .overlay(alignment: .leading) {
+            if swipe > 12 {
+                Image(systemName: "arrowshape.turn.up.left.fill")
+                    .foregroundStyle(.secondary)
+                    .offset(x: swipe - 28)
+                    .accessibilityHidden(true)
+            }
+        }
+        .contentShape(.rect)
+        .simultaneousGesture(swipeToReply)
+        .sensoryFeedback(.selection, trigger: swipe > Self.replyDistance)
+        .contextMenu {
+            if canGiveFeedback {
+                Button {
+                    Task { await inbox.setFeedback(feedback == .useful ? nil : .useful, forPost: post.postId) }
+                } label: {
+                    Label("Useful", systemImage: feedback == .useful ? "hand.thumbsup.fill" : "hand.thumbsup")
+                }
+                Button {
+                    Task { await inbox.setFeedback(feedback == .notUseful ? nil : .notUseful, forPost: post.postId) }
+                } label: {
+                    Label(
+                        "Not useful", systemImage: feedback == .notUseful ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                }
+            }
+            Button(action: reply) {
+                Label("Reply", systemImage: "arrowshape.turn.up.left")
+            }
+            Button {
+                UIPasteboard.general.string = post.bubbles.joined(separator: "\n\n")
+            } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: Text("Reply"), reply)
+        .task { await inbox.markRead(post: post.postId) }
+    }
+
+    private static let replyDistance: CGFloat = 60
+
+    /// A swipe to the right quotes the post in the composer, as in a messaging app.
+    private var swipeToReply: some Gesture {
+        DragGesture(minimumDistance: 20)
+            .onChanged { value in
+                let dx = value.translation.width
+                // Only a mostly sideways drag; a scroll stays a scroll.
+                guard dx > 0, abs(dx) > abs(value.translation.height) * 1.5 else { return }
+                swipe = min(dx, Self.replyDistance + 20)
+            }
+            .onEnded { _ in
+                if swipe > Self.replyDistance { reply() }
+                withAnimation(.spring(duration: 0.25)) { swipe = 0 }
+            }
+    }
+}
+
+/// 👍 or 👎 on a post's corner.
+struct Tapback: View {
+    let feedback: InboxItem.Feedback
+
+    var body: some View {
+        Image(systemName: feedback == .useful ? "hand.thumbsup.fill" : "hand.thumbsdown.fill")
+            .font(.caption2)
+            .foregroundStyle(.white)
+            .padding(5)
+            .background(.tint, in: .circle)
+            .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: 2))
+            .offset(x: 8, y: -8)
+            .accessibilityLabel(feedback == .useful ? Text("Marked useful") : Text("Marked not useful"))
+    }
+}
+
+/// A post's items, when it reported more than one.
+struct ItemChips: View {
+    let items: [ThreadPost.Item]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    Text(item.title)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .padding(.vertical, 5)
+                        .padding(.horizontal, 10)
+                        .background(.fill.tertiary, in: .capsule)
+                }
+            }
+            .padding(.horizontal, 6)
+        }
+    }
+}
+
+/// A stored or streaming message as bubbles: the user's on the right in the
+/// accent colour, the agent's on the left. Its prompts sit under it.
+struct MessageBubbles: View {
+    let message: TranscriptMessage
+
+    var body: some View {
+        VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 6) {
+            if !message.items.isEmpty {
+                if message.role == .user {
+                    UserBubble {
+                        VStack(alignment: .leading, spacing: 8) { items }
+                    }
+                } else if message.id == "live-answer" {
+                    // Still streaming: the streaming parser keeps the settled part between draws.
+                    AgentBubble {
+                        VStack(alignment: .leading, spacing: 8) { items }
+                    }
+                } else {
+                    AgentBubble {
+                        VStack(alignment: .leading, spacing: 8) { items }
+                    }
+                    .contextMenu {
+                        Button {
+                            UIPasteboard.general.string = plainText
+                        } label: {
+                            Label("Copy", systemImage: "doc.on.doc")
+                        }
+                    }
+                }
+            }
+            ForEach(message.prompts) { prompt in
+                PromptCard(prompt: prompt)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
+    }
+
+    private var items: some View {
+        ForEach(Array(message.items.enumerated()), id: \.offset) { _, item in
+            ItemView(item: item)
+        }
+    }
+
+    private var plainText: String {
+        message.items.compactMap {
+            if case .text(let text) = $0 { return text }
+            return nil
+        }.joined(separator: "\n\n")
+    }
+}
+
+/// The agent's side: a neutral bubble on the left.
+struct AgentBubble<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .padding(.vertical, 9)
+            .padding(.horizontal, 13)
+            .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 18))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, 44)
+    }
+}
+
+/// The user's side: an accent bubble on the right.
+struct UserBubble<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .foregroundStyle(.white)
+            .tint(.white)
+            .padding(.vertical, 9)
+            .padding(.horizontal, 13)
+            .background(.tint, in: .rect(cornerRadius: 18))
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 44)
+    }
+}
+
+/// The three dots while the thread's own answer is on its way.
+struct TypingBubble: View {
+    var body: some View {
+        AgentBubble {
+            HStack(spacing: 4) {
+                ForEach(0..<3) { index in
+                    Circle()
+                        .frame(width: 7, height: 7)
+                        .foregroundStyle(.secondary)
+                        .phaseAnimator([0.3, 1.0]) { dot, phase in
+                            dot.opacity(phase)
+                        } animation: { _ in
+                            .easeInOut(duration: 0.5).delay(Double(index) * 0.15)
+                        }
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        .accessibilityElement()
+        .accessibilityLabel(Text("Typing"))
+    }
+}
+
+/// How the thread's own turn is going, under the last message: typing, or why
+/// a message didn't get its answer.
+struct ThreadTurnStatus: View {
+    let chat: ChatModel
+
+    var body: some View {
+        if chat.isAnswering, !chat.messages.contains(where: { $0.id == "live-answer" }) {
+            TypingBubble()
+                .padding(.top, 6)
+        }
+        if let failure = chat.live?.failureNotInText {
+            Label(failure, systemImage: "exclamationmark.triangle")
+                .font(.callout)
+                .foregroundStyle(.red)
+        }
+        if chat.wasStopped, chat.live != nil {
+            Label("Stopped", systemImage: "stop.circle")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        if let problem = chat.sendProblem {
+            VStack(alignment: .leading, spacing: 8) {
+                SendProblemText(problem: problem)
+                if problem == .connectionLost {
+                    Button("Refresh") {
+                        Task { await chat.refresh() }
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// The post being replied to, above the composer.
+struct ReplyQuoteBar: View {
+    let quote: String
+    let cancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(.tint)
+                .frame(width: 3)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Replying to")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(quote)
+                    .font(.footnote)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button(action: cancel) {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityLabel("Don't reply to this")
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+}
+
+/// Runs waiting on the user, from the thread's posts, as cards above the
+/// conversation (§5.3). Review opens the inbox's review.
+struct SideThreadCards: View {
+    let today: TodayModel
+    let inbox: InboxModel
+    let review: (InboxItem) -> Void
+
+    var body: some View {
+        let waiting = openWaits
+        if !waiting.isEmpty {
+            VStack(spacing: 6) {
+                ForEach(waiting, id: \.item.id) { wait in
+                    Button {
+                        review(wait.item)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "exclamationmark.bubble.fill")
+                                .foregroundStyle(.orange)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(wait.post.label ?? String(localized: "Waiting for you"))
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                                if !wait.post.firstLine.isEmpty {
+                                    Text(wait.post.firstLine)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer()
+                            Text("Review")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.tint)
+                        }
+                        .padding(10)
+                        .background(.orange.opacity(0.10), in: .rect(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.orange.opacity(0.4)))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .background(.bar)
+        }
+    }
+
+    private struct Wait {
+        let post: ThreadPost
+        let item: InboxItem
+    }
+
+    /// Each waiting post whose run can still be answered, newest first.
+    private var openWaits: [Wait] {
+        var seen = Set<String>()
+        return today.posts.reversed().compactMap { post in
+            guard post.kind == .waiting, let run = post.runSessionId, seen.insert(run).inserted,
+                let item = inbox.openWait(forRun: run)
+            else { return nil }
+            return Wait(post: post, item: item)
+        }
+    }
+}
+
+#Preview("Today") {
+    TodayView(
+        today: PreviewData.today(), inbox: PreviewData.inbox(), pushModel: PreviewData.pushModel(),
+        push: PushCenter(), session: PreviewData.session(), user: PreviewData.user)
+}
+
+#Preview("Bubbles") {
+    ScrollView {
+        VStack(spacing: 8) {
+            PostView(
+                post: PreviewData.threadPost, inbox: PreviewData.inbox(), isHighlighted: false, reply: {},
+                showRun: { _ in })
+            MessageBubbles(
+                message: TranscriptMessage(id: "u", role: .user, items: [.text("> The budget email\n\nDraft a reply")]))
+            TypingBubble()
+            ReplyQuoteBar(quote: "Two new calls for proposals match your interests") {}
+        }
+        .padding()
+    }
+}

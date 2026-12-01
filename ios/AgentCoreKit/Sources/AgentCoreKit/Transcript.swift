@@ -8,10 +8,15 @@ public struct Transcript: Sendable, Equatable {
     /// The archive's text-only copy: older than Memory keeps, so no tool calls
     /// or attachments, and the web app offers it read-only.
     public let isArchived: Bool
+    /// A standing thread's posts, oldest first. Display rows, not messages: a
+    /// post reaches the model inside the user's next message, which the
+    /// bubble shows without it (`UserText.withoutThreadBlocks`).
+    public let threadPosts: [ThreadPost]
 
-    public init(messages: [TranscriptMessage], isArchived: Bool = false) {
+    public init(messages: [TranscriptMessage], isArchived: Bool = false, threadPosts: [ThreadPost] = []) {
         self.messages = messages
         self.isArchived = isArchived
+        self.threadPosts = threadPosts
     }
 
     /// Every prompt still waiting on an answer, in transcript order.
@@ -176,7 +181,8 @@ extension Transcript {
 
         self.init(
             messages: Self.placing(interrupts.map(PendingPrompt.init), from: interrupts, in: messages),
-            isArchived: isArchived)
+            isArchived: isArchived,
+            threadPosts: pages.flatMap(\.threadPosts))
     }
 
     private static func message(
@@ -220,6 +226,7 @@ extension Transcript {
                     } else if carriesToolResults {
                         text = UserText.withoutSteeringTags(text)
                     }
+                    text = UserText.withoutThreadBlocks(text)
                 }
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
@@ -315,6 +322,32 @@ enum UserText {
         let text = text.drop(while: \.isWhitespace)
         return text.hasPrefix("<watch_state>") && text.contains("</watch_state>")
     }
+
+    /// A standing thread's turn carries what the model needs ahead of the
+    /// user's words: `<thread_context>` (the day's seed, first message only)
+    /// and `<check_ins>` (the posts since the user's last message), in
+    /// `apis/shared/threads/turn.py`. The bubble shows the user's words; the
+    /// posts are shown once, from their own rows. The server escapes every `<`
+    /// inside a block, so a closing tag is the block's own.
+    static func withoutThreadBlocks(_ text: String) -> String {
+        var text = text
+        var removed = false
+        for tag in threadBlockTags {
+            while let open = text.range(of: "<\(tag)>"),
+                let close = text.range(of: "</\(tag)>", range: open.upperBound..<text.endIndex)
+            {
+                var end = close.upperBound
+                while end < text.endIndex, text[end].isWhitespace {
+                    end = text.index(after: end)
+                }
+                text.removeSubrange(open.lowerBound..<end)
+                removed = true
+            }
+        }
+        return removed ? text.trimmingCharacters(in: .whitespacesAndNewlines) : text
+    }
+
+    static let threadBlockTags = ["thread_context", "check_ins"]
 
     /// A message typed mid-turn rides on the tool results, wrapped for the
     /// model (`STEER_OPEN_TAG` in `session/hooks/steering.py`).

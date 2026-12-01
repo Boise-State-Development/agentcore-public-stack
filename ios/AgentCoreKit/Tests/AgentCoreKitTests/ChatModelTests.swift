@@ -158,6 +158,32 @@ struct ChatModelTests {
         #expect(model.messages.count == 2)
     }
 
+    @Test("a reply to a post sends its first line as a quote ahead of the message")
+    func quotedReply() async throws {
+        let stub = Self.server()
+        let model = try Self.chat(stub)
+        await model.load()
+        model.quote = "Two new calls for proposals.\nThe first closes Friday."
+        model.draft = "Which one?"
+        model.send()
+        #expect(model.quote == nil)
+        #expect(model.pendingMessage == "> Two new calls for proposals.\n\nWhich one?")
+        await Self.settle { !model.isAnswering && model.live == nil }
+        #expect(try Self.streamBody(stub)["message"] as? String == "> Two new calls for proposals.\n\nWhich one?")
+    }
+
+    @Test("a refused reply puts both the words and the quote back")
+    func quotedReplyRefused() async throws {
+        let model = try Self.chat(Self.server(stream: (409, #"{"detail": "busy"}"#)))
+        await model.load()
+        model.quote = "The budget email"
+        model.draft = "Draft a reply"
+        model.send()
+        await Self.settle { !model.isAnswering }
+        #expect(model.draft == "Draft a reply")
+        #expect(model.quote == "The budget email")
+    }
+
     @Test("a 401 ends the session")
     func signedOut() async throws {
         let ended = EndedCounter()

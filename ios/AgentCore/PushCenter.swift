@@ -15,12 +15,16 @@ final class PushCenter {
     /// This launch's APNs token, once iOS hands it over.
     var deviceToken: Data?
     var authorization: PushAuthorization = .notDetermined
-    /// A tapped notification, waiting for the inbox to open it.
+    /// A tapped notification, waiting for the signed-in tabs to decide where it goes.
     var pendingRoute: PushRoute?
+    /// A tapped notification the tabs handed to the inbox to open.
+    var inboxRoute: PushRoute?
     /// Counts pushes that arrived while the app was open, so the inbox can refresh.
     var arrivals = 0
     /// The Inbox tab is on screen: a push there refreshes it instead of showing a banner.
     var inboxOnScreen = false
+    /// The Today tab is on screen: a post arrives in the thread instead of as a banner.
+    var todayOnScreen = false
 
     /// The device's build kind decides the APNs host its tokens belong to.
     static var environment: PushEnvironment {
@@ -104,7 +108,7 @@ extension AppDelegate: @MainActor UNUserNotificationCenterDelegate {
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         push.arrivals += 1
-        return push.inboxOnScreen ? [.list] : [.banner, .list, .sound]
+        return push.inboxOnScreen || push.todayOnScreen ? [.list] : [.banner, .list, .sound]
     }
 
     func userNotificationCenter(
