@@ -1283,6 +1283,11 @@ class MessagesListResponse(BaseModel):
         alias="workflowRuns",
         description="Workflow runs started from this conversation (workflow-runs spec §9), oldest first, each shaped like `GET /sessions/{id}/workflow-runs/{runId}` ({runId, status, request, steps: [{stepId, handoffId, agentId, agentName, request, removed, handoff}], fileIds, limits, sourceMessageIndex, approvedAt, ...}). `status` is the run's own (`open`, `approved`, `dismissed`, `stopped`, or `abandoned` for an open run a day old); each step's `handoff` is its row's view, without `relayedPrompts` (a sent step is in `handoffs` too, with them). UI only. Empty while WORKFLOW_RUNS_ENABLED is off. Returned only on the first page.",
     )
+    thread_posts: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        alias="threadPosts",
+        description="Posts a watch run made into this conversation when it is a standing thread's day session (chief-of-staff-thread.md §4.5), oldest first: {postId, postedAt, scheduleId, runId, runSessionId, label, kind, text, parts?, items, deliveredAt?}. `kind` is `finding`, `brief`, `waiting` or `task_result`; `parts` splits a brief into bubbles; `runSessionId` is the run's own conversation (\"How I found this\"). Clients place each by `postedAt` as a message from the agent. A delivered post is also in the next user message as a `<check_ins>` block, which clients strip from the bubble. Empty while STANDING_THREADS_ENABLED is off. Returned only on the first page.",
+    )
     from_archive: bool = Field(
         False,
         alias="fromArchive",

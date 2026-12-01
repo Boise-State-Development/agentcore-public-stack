@@ -1,6 +1,6 @@
 # Chief-of-Staff Thread: One Ongoing Conversation for a User's Watchers
 
-**Status:** ST.1 (data, flag and routes) built; nothing posts yet. The developer settled its open questions on 2026-11-30 (§13) and added suggested tasks (§9).
+**Status:** ST.1 (data, flag and routes) and ST.2 (posting and rotation) built; the thread's model reads posts from ST.3. The developer settled its open questions on 2026-11-30 (§13) and added suggested tasks (§9).
 **Date:** 2026-11-30
 **Targets branch:** `develop`
 **Parent:** `docs/specs/proactive-agent-gaps.md` §6 Q3 ("a new conversation per notify … a per-watcher feed can come later"). This spec is that feed.
@@ -512,5 +512,15 @@ Also settled: **suggested tasks** (§9) are in scope, as handoffs the user appro
 | **ST.7: dev readout** | A week on the dev chief of staff: cost per day against §10.2, `systemPromptHash` / `toolConfigHash` / history hashes on the thread's `C#` rows, posts per day, repeats that Talked through should have caught, sweep quality read by the user; long-term memory records extracted from `<check_ins>` (§13 decision 3) | ST.4–ST.6b |
 | **ST.8: task cards (backend)** | `items[].task` on `report` (digest pin, token measurement, the instruction sentence); the worker's suggested `HANDOFF#` rows with dedupe, caps and expiry; `POST …/handoffs/{id}/run`; `handoff_context` on `run_agent_headless`; the `task_run` worker payload; the write gate for `run_mode: "task"`; `task_result` posts; task landing signals | ST.2, handoffs |
 | **ST.9: task cards (clients)** | Web and iOS cards, the Run sheet, card state from the row, the side-thread link; a dev check that an approved task's write pauses and that Not now is never re-suggested | ST.6a, ST.6b, ST.8 |
+
+**ST.2 as built** (`apis/shared/threads/posting.py`), with these choices:
+
+- **Pending posts:** the newest 8 keep their text and at most 20 are kept, the older ones as a title line (`titleOnly`). Writes are read-modify-write under `pendingPostsRev` on the row, which ST.3's removal of delivered posts must also check and bump.
+- **Who creates a day session:** only the writer that won the pointer's conditional write (the first create, or the rotation swap). A racer that lost posts to the winner's session and waits up to about a second for its row; if the row still isn't there, the post is on its display row and the pointer's `recent`, but not in `pendingPosts`.
+- **The session's binding** is copied from the run's own row (`assistantId`, `projectId`, `agentType`), falling back to the schedule's `assistantId`. The title is the project's name, else the schedule's label, with the day: "*{title}* · Mon, Nov 30".
+- **Rotation** moves the closed session's pending posts across under its revision, so a post that lands there at the same moment stays where it landed rather than being lost.
+- **A waiting card's text** is one "Waiting for you: …" line per prompt, from the inbox's own display lines.
+- **A run answered from the inbox** posts its final message when it completes.
+- **A failed post** (any exception) leaves the run delivered as before: the run's own unread dot and its inbox rows without the thread's ids.
 
 ST.4 and ST.5 can run in parallel with ST.3; ST.6a and ST.6b in parallel with each other; ST.8 in parallel with ST.3–ST.6.

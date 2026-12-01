@@ -256,6 +256,8 @@ case "$SERVICE" in
             "backend/src/apis/shared/audit"
             "backend/src/apis/shared/tool_summaries"
             "backend/src/apis/shared/conversation_archive"
+            # Standing threads: posting, rotation and the posts' replay.
+            "backend/src/apis/shared/threads"
         )
         # Single-file COPYs hashed as manifests (same as kb-sync/rag-ingestion);
         # the dispatcher's requirements.txt lives inside its own source dir.
