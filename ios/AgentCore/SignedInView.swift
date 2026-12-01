@@ -50,6 +50,8 @@ struct SignedInTabs: View {
     let session: SessionModel
     let user: SessionUser
     @State private var selection: Section = .conversations
+    @State private var dock = ComposerDock()
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         TabView(selection: $selection) {
@@ -71,6 +73,9 @@ struct SignedInTabs: View {
             }
             .badge(inbox.unreadCount)
         }
+        // On a phone, the open chat's composer sits beside the tab bar, which
+        // shrinks while the user scrolls down to read.
+        .dockingComposer(dock, enabled: sizeClass == .compact)
         // The badge needs the count before the Inbox tab is ever opened.
         .task {
             if !inbox.hasLoaded {
@@ -166,7 +171,7 @@ struct ConversationsView: View {
             ConversationListView(list: list, selection: $selection)
                 .navigationTitle("Conversations")
                 .toolbar {
-                    AccountButton(showingAccount: $showingAccount)
+                    AccountButton(showingAccount: $showingAccount, user: user)
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
                             selection = Self.newConversation
@@ -200,17 +205,19 @@ struct ConversationsView: View {
     }
 }
 
-/// Opens the account sheet.
+/// Opens the account sheet: the signed-in user's initial, in a circle.
 struct AccountButton: ToolbarContent {
     @Binding var showingAccount: Bool
+    let user: SessionUser
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             Button {
                 showingAccount = true
             } label: {
-                Label("Account", systemImage: "person.crop.circle")
+                Monogram(user: user)
             }
+            .accessibilityLabel("Account")
         }
     }
 }

@@ -52,7 +52,7 @@ struct InboxView: View {
                     }
                     .disabled(inbox.unreadCount == 0)
                 }
-                AccountButton(showingAccount: $showingAccount)
+                AccountButton(showingAccount: $showingAccount, user: user)
             }
         }
         .task {
