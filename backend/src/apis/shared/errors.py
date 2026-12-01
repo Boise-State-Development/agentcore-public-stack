@@ -305,7 +305,15 @@ def model_read_timeout_message(raw: str) -> str:
 # "This model doesn't support the image content block" for images — the second
 # has "the" between "support" and "image", so a bare "doesn't support image"
 # substring never matched it.
-_UNSUPPORTED_DOCUMENT_MARKERS = ("doesn't support document", "does not support document")
+# A model that reads images but refuses PDFs words it differently, measured
+# 2026-12-01 against the GPT-6.2 family on bedrock-runtime: "The model
+# 'openai.gpt-6.2-sol' does not support PDF input."
+_UNSUPPORTED_DOCUMENT_MARKERS = (
+    "doesn't support document",
+    "does not support document",
+    "does not support pdf",
+    "doesn't support pdf",
+)
 _UNSUPPORTED_IMAGE_MARKERS = (
     "doesn't support image",
     "does not support image",

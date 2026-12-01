@@ -73,12 +73,14 @@ from apis.shared.files.attachment_plan import (
     REASON_DOCUMENTS_AS_TEXT,
     REASON_FORCED,
     REASON_FACTS_PENDING,
+    REASON_NO_NATIVE_PDF,
     REASON_NO_ROW,
     REASON_PDF_PAGE_LIMIT,
     REASON_REQUEST_PAGE_LIMIT,
     REASON_WITHIN_BUDGET,
     VARIANT_COMPACT,
     VARIANT_HIGH,
+    no_native_pdf_text_limit,
     persist_document_handles,
     REASON_PROVIDER_NEEDS_TEXT,
     REASON_OVER_BUDGET,
@@ -120,6 +122,7 @@ from apis.shared.files.reference_attachments import (
     render_references_section,
 )
 from apis.shared.models.managed_models import get_default_managed_model, list_managed_models
+from apis.shared.models.native_pdf import reads_native_pdf
 from apis.shared.models.retirement import resolve_effective_model, retired_model_message
 from apis.shared.quota import (
     QuotaExceededEvent,
@@ -1809,6 +1812,7 @@ async def _build_document_tools(
     *,
     turn_has_image: bool = False,
     image_hint: Optional["asyncio.Task[bool]"] = None,
+    pdf_as_text: bool = False,
 ) -> Tuple[list, str]:
     """Context-bound ``document_read`` for a session that has a readable attachment,
     and the gate's kind (``documents``, ``images`` or ``""``).
@@ -1830,7 +1834,8 @@ async def _build_document_tools(
     anything" injects the tool for spreadsheet and deck attachments, which it
     cannot read. ``text_only`` (the turn's model reads TEXT only) makes its
     page-range reads return text; the model is in the cache key, so the flag
-    needs no key element of its own.
+    needs no key element of its own. ``pdf_as_text`` (the model refuses native
+    PDFs) does the same for PDF page ranges alone, on the same footing.
     """
     from apis.shared.files.document_read import ATTACHMENTS_DOCUMENTS
 
@@ -1849,7 +1854,11 @@ async def _build_document_tools(
 
     tools = [
         make_document_read_tool(
-            session_id, user_id, text_only=text_only, ancestor_session_ids=ancestor_session_ids
+            session_id,
+            user_id,
+            text_only=text_only,
+            ancestor_session_ids=ancestor_session_ids,
+            pdf_as_text=pdf_as_text,
         )
     ]
 
@@ -4035,6 +4044,9 @@ class ExtractedDocument:
     #: An eval fixture forced this file to ``text`` (``attachment_plan``); the
     #: model is not text-only, so the section's header says neither.
     forced: bool = False
+    #: A PDF sent as its text because the model refuses native PDFs
+    #: (``no_native_pdf``); the section's header says so.
+    pdf_as_text: bool = False
 
 
 def _extract_document_text(file, fmt: str, limit: int) -> Optional[ExtractedDocument]:
@@ -4075,6 +4087,7 @@ def _plan_for_model(attachments: TurnAttachments, turn_model: "TurnModel") -> No
             context_window=turn_model.context_window,
             model_id=turn_model.model_id,
             chat_ceiling=_chat_ceiling(turn_model.context_window) if budgeted else None,
+            native_pdf=reads_native_pdf(turn_model.model_id),
         )
     attachments.plan = refine_for_model(
         attachments.plan,
@@ -4317,14 +4330,20 @@ async def _carry_out_forced_modes(attachments: TurnAttachments, turn_model: "Tur
     document on a Converse model with documents-as-text off) becomes its
     extracted text layer in the user message, as a text-only model's does,
     held to ``FORCED_TEXT_MAX_CHARS``; one the projection renders is
-    pre-rendered with the rest by ``_prerender_documents_as_text``.
+    pre-rendered with the rest by ``_prerender_documents_as_text``. A PDF the
+    token profile sends as text (a page limit), and every PDF for a model that
+    refuses native PDFs (``no_native_pdf``, held to the turn's document budget),
+    are extracted the same way.
     """
     _plan_for_model(attachments, turn_model)
     if attachments.plan is None or not attachments.files_to_send:
         return
-    # A PDF the token profile sends as text (past the model's page limit) takes
-    # the same extraction as a forced ``text`` PDF.
-    forced = _inline_by_reason(attachments, REASON_FORCED, REASON_PDF_PAGE_LIMIT, REASON_REQUEST_PAGE_LIMIT)
+    # A PDF the token profile sends as text (past the model's page limit), and
+    # any PDF for a model that refuses native PDFs, take the same extraction as
+    # a forced ``text`` PDF.
+    forced = _inline_by_reason(
+        attachments, REASON_FORCED, REASON_PDF_PAGE_LIMIT, REASON_REQUEST_PAGE_LIMIT, REASON_NO_NATIVE_PDF
+    )
     if not forced:
         return
     entries = {e.index: e for e in attachments.plan.entries}
@@ -4349,15 +4368,23 @@ async def _carry_out_forced_modes(attachments: TurnAttachments, turn_model: "Tur
     if not to_extract:
         logger.info("forced delivery: %d native pinned, 0 converted to text", len(pins))
         return
+    pdf_limit = no_native_pdf_text_limit(attachments.model_facts, attachments.profile)
+
+    def limit_for(index: int) -> int:
+        return pdf_limit if entries[index].reason == REASON_NO_NATIVE_PDF else FORCED_TEXT_MAX_CHARS
+
     results = await asyncio.gather(
-        *(asyncio.to_thread(_extract_document_text, f, fmt, FORCED_TEXT_MAX_CHARS) for _, f, fmt in to_extract),
+        *(asyncio.to_thread(_extract_document_text, f, fmt, limit_for(i)) for i, f, fmt in to_extract),
         return_exceptions=True,
     )
     gone = set()
     for (index, file, fmt), result in zip(to_extract, results):
         gone.add(index)
         if isinstance(result, ExtractedDocument):
-            result.forced = True
+            if entries[index].reason == REASON_NO_NATIVE_PDF:
+                result.pdf_as_text = True
+            else:
+                result.forced = True
             attachments.extracted_documents.append(result)
             continue
         if isinstance(result, BaseException):
@@ -4438,14 +4465,22 @@ def _build_extracted_documents_section(extracted: list, document_read_available:
     """
     if not extracted:
         return ""
-    header = (
-        "_The attached document(s) below were converted to text. Layout, images, charts and scanned "
-        "pages are not included._"
-        if all(getattr(doc, "forced", False) for doc in extracted)
-        else "_The selected model reads text only, so the attached document(s) below "
-        "were converted to text. Layout, images, charts and scanned pages are not "
-        "included._"
-    )
+    if not all(getattr(doc, "forced", False) or getattr(doc, "pdf_as_text", False) for doc in extracted):
+        header = (
+            "_The selected model reads text only, so the attached document(s) below "
+            "were converted to text. Layout, images, charts and scanned pages are not "
+            "included._"
+        )
+    elif any(getattr(doc, "pdf_as_text", False) for doc in extracted):
+        header = (
+            "_The selected model can't read PDF files, so the attached PDF(s) below were "
+            "converted to text. Layout, images, charts and scanned pages are not included._"
+        )
+    else:
+        header = (
+            "_The attached document(s) below were converted to text. Layout, images, charts and scanned "
+            "pages are not included._"
+        )
     parts = [header]
     for doc in extracted:
         name = doc.filename.replace('"', "'")
@@ -4906,6 +4941,7 @@ async def _build_turn_tools(
     document_ancestor_session_ids: Sequence[str] = (),
     document_hint: Optional["asyncio.Task[bool]"] = None,
     image_hint: Optional["asyncio.Task[bool]"] = None,
+    model_id: Optional[str] = None,
 ) -> TurnTools:
     """Map stage B11 (in ``tools``): every injected tool, and the key material
     that describes them. Closures only — no IO except the ``document_read``
@@ -5022,6 +5058,7 @@ async def _build_turn_tools(
         document_hint=document_hint,
         turn_has_image=turn_has_image,
         image_hint=image_hint,
+        pdf_as_text=not reads_native_pdf(model_id),
     )
     extra_tools = extra_tools + document_tools
 
@@ -5164,6 +5201,7 @@ async def _build_resume_tools(
         text_only_model=bool(snapshot.text_only_model),
         turn_project_id=_project_id_from_snapshot(snapshot),
         document_ancestor_session_ids=document_ancestor_session_ids,
+        model_id=snapshot.model_id,
     )
     client_tools = _build_client_tools(resume_request)
     if client_tools:
@@ -7511,6 +7549,7 @@ async def _run_invocation(
                 # rows read before the lease; None when the send carries neither.
                 document_hint=_turn_file_hint(handoff_turn, delivery_turn, KIND_DOCUMENT),
                 image_hint=_turn_file_hint(handoff_turn, delivery_turn, KIND_IMAGE),
+                model_id=turn_model.model_id,
             )
             # Client-executed tools (terminal only; the SPA never declares any).
             # Key-described by construction: the digest is a cache-key element,
