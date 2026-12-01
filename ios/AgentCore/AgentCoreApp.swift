@@ -33,7 +33,15 @@ struct AgentCoreApp: App {
 enum AppStores {
     static let bundleIdentifier = Bundle.main.bundleIdentifier ?? "org.example.agentcore"
     static var server: UserDefaultsServerStore { UserDefaultsServerStore() }
-    static var session: KeychainSessionStore { KeychainSessionStore(service: "\(bundleIdentifier).session") }
+    /// In the Keychain group the app shares with its notification service extension
+    /// (docs/specs/push-notifications.md §5.5), named by the Info.plist the build
+    /// fills in. Without one, the app's own group, as before.
+    static var session: KeychainSessionStore {
+        let configuration =
+            SessionKeychainConfiguration(info: Bundle.main.infoDictionary ?? [:])
+            ?? SessionKeychainConfiguration(appBundleIdentifier: bundleIdentifier, accessGroup: nil)
+        return configuration.store
+    }
 }
 
 extension SessionModel {

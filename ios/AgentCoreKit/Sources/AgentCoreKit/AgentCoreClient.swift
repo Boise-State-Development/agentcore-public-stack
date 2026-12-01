@@ -125,6 +125,22 @@ public struct AgentCoreClient: Sendable {
         _ = try await send(request(path: "notifications/read-all", method: "POST", session: session))
     }
 
+    /// `GET /notifications/{id}`: one of the caller's rows, read without marking it
+    /// read. The notification service extension reads a finding's title here
+    /// (docs/specs/push-notifications.md §5.5), within `timeout` seconds when given.
+    public func inboxItem(
+        session: String,
+        notificationId: String,
+        timeout: TimeInterval? = nil
+    ) async throws(AgentCoreClientError) -> InboxItem {
+        var request = request(components: ["notifications", notificationId], session: session)
+        if let timeout {
+            request.timeoutInterval = timeout
+        }
+        let (data, _) = try await send(request)
+        return try decode(InboxItem.self, from: data, keys: .useDefaultKeys)
+    }
+
     /// `GET /notifications/{id}/prompts`: the live prompts behind a waiting run's row.
     public func inboxPrompts(
         session: String,

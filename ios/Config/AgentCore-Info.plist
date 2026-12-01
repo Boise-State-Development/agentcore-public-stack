@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Merged into the app's generated Info.plist (Base.xcconfig). Only the keys the
+  INFOPLIST_KEY_ settings can't express go here. Both are read by
+  SessionKeychainConfiguration: the app's id names the session's Keychain
+  service, and the group is the one it shares with its notification service
+  extension (docs/specs/push-notifications.md §5.5). No ids: the build fills
+  them in.
+-->
+<plist version="1.0">
+<dict>
+	<key>AgentCoreAppBundleIdentifier</key>
+	<string>$(AGENTCORE_APP_BUNDLE_IDENTIFIER)</string>
+	<key>AgentCoreKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)$(AGENTCORE_KEYCHAIN_GROUP)</string>
+</dict>
+</plist>

@@ -1,0 +1,30 @@
+// The notification service extension's target settings
+// (docs/specs/push-notifications.md §5.5). Layered over the project's
+// Debug.xcconfig / Release.xcconfig (and so Base.xcconfig and Local.xcconfig),
+// so it shares the app's team, version and Swift settings, and overrides only
+// what an extension needs differently.
+
+// The app's id plus a suffix, as iOS requires of an embedded extension.
+// $(inherited) is the project-level value: the placeholder, or Local.xcconfig's.
+PRODUCT_BUNDLE_IDENTIFIER = $(inherited).NotificationService
+// The app's id again, for the shared Keychain group and the Info.plist: the
+// extension's own id with its last component removed (`:base`).
+AGENTCORE_APP_BUNDLE_IDENTIFIER = $(PRODUCT_BUNDLE_IDENTIFIER:base)
+
+PRODUCT_NAME = NotificationService
+INFOPLIST_FILE = Config/NotificationService-Info.plist
+INFOPLIST_KEY_CFBundleDisplayName = NotificationService
+CODE_SIGN_ENTITLEMENTS = Config/NotificationService.entitlements
+APPLICATION_EXTENSION_API_ONLY = YES
+SKIP_INSTALL = YES
+ENABLE_PREVIEWS = NO
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks @executable_path/../../Frameworks
+
+// The app's Info.plist and asset settings from Base.xcconfig don't apply to an extension.
+INFOPLIST_KEY_UIApplicationSceneManifest_Generation = NO
+INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = NO
+INFOPLIST_KEY_UILaunchScreen_Generation = NO
+INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone =
+INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad =
+ASSETCATALOG_COMPILER_APPICON_NAME =
+ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME =
