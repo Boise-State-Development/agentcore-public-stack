@@ -64,6 +64,22 @@ public enum PushRoute: Sendable, Equatable {
     }
 }
 
+/// The push's own string keys (`notificationId`, `kind`, `sessionId`), from a
+/// notification's `userInfo`. Everything else (`aps`) is iOS's.
+public enum PushPayload {
+    public static let keys = ["notificationId", "kind", "sessionId"]
+
+    public static func strings(from userInfo: [AnyHashable: Any]) -> [String: String] {
+        var payload: [String: String] = [:]
+        for key in keys {
+            if let value = userInfo[key] as? String {
+                payload[key] = value
+            }
+        }
+        return payload
+    }
+}
+
 extension Data {
     /// An APNs device token as the lower-case hex the server stores.
     public var apnsTokenString: String {

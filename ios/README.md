@@ -69,6 +69,13 @@ Sign-in, your conversations (to read and to write in), and your inbox:
   the signed-in API. Signing the phone out stops them, and so does the
   **On this phone** toggle in the account sheet, which removes the phone's
   token from the server and is remembered across launches.
+- **A finding's title on the lock screen.** A watcher's notification arrives
+  as "*label* — Found something new"; the app's notification service extension
+  reads that one row (`GET /notifications/{id}`, which marks nothing read) as
+  the signed-in user and shows the finding's title instead, so the title never
+  passes through Apple. It shares the app's sign-in through a Keychain access
+  group; when it can't read the row (signed out, offline, a phone not unlocked
+  since it restarted, or 20 seconds without an answer) the original text shows.
 - **Approve or Decline from the notification** when a run waits on a single
   tool approval: long-press, unlock with Face ID or the passcode, and the app
   sends the same answer the Inbox would, in the background. It says so only
@@ -99,6 +106,15 @@ environment) before it can sign in.
   no APNs token, so it never offers notifications. To try a tap without a
   server, drop a `.apns` file with `notificationId`, `kind` and `sessionId`
   keys on the simulator, or run `xcrun simctl push booted <bundle id> file.apns`.
+- **The notification service extension** (`NotificationService/`) is a second
+  target with its own bundle id, the app's plus `.NotificationService`. With
+  automatic signing, Xcode registers it the first time you build with your team
+  (`-allowProvisioningUpdates` from the command line). The app and the extension
+  share the Keychain group `$(AppIdentifierPrefix)$(AGENTCORE_KEYCHAIN_GROUP)`;
+  `AGENTCORE_KEYCHAIN_GROUP` defaults to your bundle id plus `.shared`, and you
+  can set your own in `Local.xcconfig`. An app updated from a build without the
+  group moves its saved sign-in into it the first time it opens, so nobody is
+  signed out.
 - Build **with** simulator signing (the default). `CODE_SIGNING_ALLOWED=NO`
   builds an app with no entitlements, and the Keychain then refuses to store
   the session (`-34018`), which the app reports as "Couldn't save your
@@ -134,8 +150,8 @@ install:
 
 ```bash
 cd ios
-swift format lint --strict --recursive --parallel AgentCore AgentCoreKit
-swift format --in-place --recursive AgentCore AgentCoreKit
+swift format lint --strict --recursive --parallel AgentCore AgentCoreKit NotificationService
+swift format --in-place --recursive AgentCore AgentCoreKit NotificationService
 ```
 
 ## Layout
@@ -146,6 +162,8 @@ ios/
 ├── AgentCore.xcodeproj/      Thin app shell. Synchronized folders, so adding a
 │                             file does not touch project.pbxproj.
 ├── AgentCore/                App target: SwiftUI views, assets, privacy manifest.
+├── NotificationService/      Notification service extension: a finding's title
+│                             on the lock screen (logic in the package).
 ├── AgentCoreKit/             Local Swift package: everything that is not a view,
 │   ├── Sources/              with its own test target. Most work lands here.
 │   └── Tests/
@@ -160,7 +178,10 @@ The project file carries **no build settings**. Everything is in `Config/`:
 |---|---|---|
 | `Base.xcconfig` | Platform, Swift 6 language mode, complete concurrency checking, warnings as errors, generated Info.plist keys | yes |
 | `Debug.xcconfig` / `Release.xcconfig` | Per-configuration optimisation and debug-info settings, and the APNs environment (`APS_ENVIRONMENT`) | yes |
-| `AgentCore.entitlements` | `aps-environment` and Time Sensitive Notifications, no ids | yes |
+| `AgentCore.entitlements` | `aps-environment`, Time Sensitive Notifications and the shared Keychain group, no ids | yes |
+| `AgentCore-Info.plist` | The two custom keys merged into the generated Info.plist: the app's id and the shared Keychain group | yes |
+| `NotificationService.xcconfig` | The extension target's settings, layered over the project's | yes |
+| `NotificationService-Info.plist` / `.entitlements` | The extension point, the same two keys, and the shared Keychain group | yes |
 | `Version.xcconfig` | `MARKETING_VERSION`, generated from the repo-root `VERSION` by `scripts/common/sync-version.sh` | yes, do not edit |
 | `Local.xcconfig` | `DEVELOPMENT_TEAM` and a real `PRODUCT_BUNDLE_IDENTIFIER` | **no** (copy from `Local.xcconfig.example`) |
 

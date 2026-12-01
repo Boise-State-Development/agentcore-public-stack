@@ -8,7 +8,7 @@ This adds to the repo-root `CLAUDE.MD` and doesn't replace it. The root file's c
 - **Swift 6.2 toolchain** (`.swift-version`, `swift-tools-version: 6.2`), Swift 6 language mode, `SWIFT_STRICT_CONCURRENCY = complete`, **every warning is an error** in both the app and the package. Xcode 26 or newer; CI builds with Xcode 27.
 - **Thin app, fat package.** The app target holds views and app lifecycle only. Models, networking, SSE parsing, auth and anything testable without a UI go in the local `AgentCoreKit` package.
 - Bundle id `org.example.agentcore` is a placeholder. A real one comes from the untracked `Config/Local.xcconfig`.
-- Status: sign-in works end to end against a deployment (`docs/specs/native-app-auth.md`), and the signed-in app has two tabs: conversations, which the user can read and write in (`ChatModel`, streaming `POST /chat/stream`, Stop), and the inbox, which answers a waiting scheduled run from the phone. A session signed out from the web app's Signed-in apps and terminals card is noticed when the app returns to the foreground (`SessionModel.revalidate`). Push (`docs/specs/push-notifications.md` P.2, P.4): the Inbox offers Turn on notifications when the server sends push, the app registers its APNs token each launch, a tap opens the item, and a run waiting on one approval can be approved or declined from the notification after Face ID (`LockScreenAnswer`). Next: answering a paused prompt inside a conversation, and attachments.
+- Status: sign-in works end to end against a deployment (`docs/specs/native-app-auth.md`), and the signed-in app has two tabs: conversations, which the user can read and write in (`ChatModel`, streaming `POST /chat/stream`, Stop), and the inbox, which answers a waiting scheduled run from the phone. A session signed out from the web app's Signed-in apps and terminals card is noticed when the app returns to the foreground (`SessionModel.revalidate`). Push (`docs/specs/push-notifications.md` P.2, P.4): the Inbox offers Turn on notifications when the server sends push, the app registers its APNs token each launch, a tap opens the item, a run waiting on one approval can be approved or declined from the notification after Face ID (`LockScreenAnswer`), and a watcher's finding shows its title on the lock screen through the notification service extension (P.6, `NotificationEnricher`). Next: answering a paused prompt inside a conversation, and attachments.
 
 ## Open source first
 
@@ -30,8 +30,8 @@ Always build with `-workspace`, never `-project`. A local package's tests only e
 cd ios
 xcodebuild test -workspace AgentCore.xcworkspace -scheme AgentCore \
   -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGNING_ALLOWED=NO
-swift format lint --strict --recursive --parallel AgentCore AgentCoreKit
-swift format --in-place --recursive AgentCore AgentCoreKit
+swift format lint --strict --recursive --parallel AgentCore AgentCoreKit NotificationService
+swift format --in-place --recursive AgentCore AgentCoreKit NotificationService
 ```
 
 - If the session has Xcode's MCP tools or the iOS simulator tool, prefer them for build, test, run and preview. Their output is structured and smaller. The commands above are the fallback, and they are what CI runs.
@@ -62,6 +62,7 @@ ios/
 │   ├── AppInfo.swift           Build-time facts (marketing version from Info.plist).
 │   ├── PrivacyInfo.xcprivacy   Privacy manifest (UserDefaults, for the saved server).
 │   └── Assets.xcassets/        App icon and accent color.
+├── NotificationService/        Notification service extension target: iOS's plumbing only (`NotificationService.swift`) and its privacy manifest. The logic is `NotificationRewrite` / `NotificationEnricher` in the package.
 ├── AgentCoreKit/               Local Swift package. Most work lands here.
 │   ├── Package.swift           iOS 18, Swift 6 mode, warnings as errors, no third-party deps.
 │   ├── Sources/AgentCoreKit/   Library code: server validation, PKCE, the client, Keychain store, SessionModel, conversation and transcript models.
@@ -69,7 +70,9 @@ ios/
 ├── Config/                     All build settings, as xcconfig.
 │   ├── Base.xcconfig           Platform, Swift settings, generated Info.plist keys, placeholder identity.
 │   ├── Debug/Release.xcconfig  Per-configuration settings (and APS_ENVIRONMENT). Both include Local.xcconfig last.
-│   ├── AgentCore.entitlements  aps-environment and Time Sensitive Notifications. No ids.
+│   ├── AgentCore.entitlements  aps-environment, Time Sensitive Notifications, the shared Keychain group. No ids.
+│   ├── AgentCore-Info.plist    The only custom Info.plist keys (app id, shared Keychain group), merged into the generated one.
+│   ├── NotificationService.*   The extension's xcconfig (target level), Info.plist (extension point) and entitlements.
 │   ├── Version.xcconfig        Generated from the repo-root VERSION. Don't edit.
 │   └── Local.xcconfig.example  Template for the untracked signing file.
 ├── .swift-format               Formatter and lint rules (no force unwrap or force try, ordered imports).
@@ -80,7 +83,7 @@ ios/
 
 **Project files**
 - **Never edit `project.pbxproj` by hand.** Synchronized folders mean a new file under `AgentCore/` is picked up without touching it. If a change seems to need the project file (a new target, a build phase), stop and ask.
-- Build settings go in `Config/*.xcconfig`, never in the project. Info.plist keys are `INFOPLIST_KEY_*` lines in `Base.xcconfig`, because the plist is generated and there is no Info.plist file.
+- Build settings go in `Config/*.xcconfig`, never in the project. The project's two targets (the app and `NotificationService`) carry no settings of their own: the project level takes `Debug`/`Release.xcconfig`, and the extension's target level takes `NotificationService.xcconfig`. Info.plist keys are `INFOPLIST_KEY_*` lines in `Base.xcconfig`, because the plist is generated; the only Info.plist files hold keys those lines can't express (custom keys, `NSExtension`) and are merged into the generated one.
 - Ask before changing the deployment target, entitlements, capabilities or URL types.
 - To bump the version, edit the repo-root `VERSION` and run `bash scripts/common/sync-version.sh`. Never edit `MARKETING_VERSION`.
 
@@ -111,5 +114,6 @@ ios/
   - Sign-in is the app-bound handoff: `/auth/login?client=native` in an `ASWebAuthenticationSession` (shared with Safari for a provider's button, so SSO carries over; ephemeral for the hosted sign-in, which would otherwise reuse Cognito's session of whoever signed in last; `NativeSignIn.browserSession`), a one-time handoff code, an app-side PKCE verifier, then `POST /auth/native/exchange`. Don't use the terminal's device grant (`/auth/cli/*`): it isn't bound to the device that started it.
   - Call this path **native**, not "device". In this codebase, "device" means the terminal's device grant.
   - Store the sealed value only in the Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, no iCloud sync). Never in UserDefaults, files, URLs or logs. A `401` means signed out.
+  - The item lives in the Keychain access group the app shares with its notification service extension (`SessionKeychainConfiguration`, from the Info.plist). `KeychainSessionStore` moves an older install's item into it on read, copying before it deletes, so the move never signs anyone out. The extension only reads the item; it never writes, moves or deletes it.
   - Don't invent a new way to present a session. If the app needs something new from the backend, it goes in app-api. Never add routes to inference-api (root file, Inference API boundary).
 - **Local development:** `ServerConfiguration` allows `http://` on loopback only, so the simulator can reach a local app-api at `http://localhost:8000`.

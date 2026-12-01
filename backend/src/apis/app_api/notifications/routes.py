@@ -182,6 +182,41 @@ def mark_read(notification_id: str, user: User = Depends(get_current_user_from_s
 _NOTIFICATION_ID = Path(..., min_length=1, max_length=64, pattern=r"^[0-9]{13}-[0-9a-f]{12}$")
 
 
+@router.get("/{notification_id}", response_model=NotificationResponse, response_model_by_alias=True)
+async def get_notification(
+    notification_id: str = _NOTIFICATION_ID,
+    user: User = Depends(get_current_user_from_session),
+) -> NotificationResponse:
+    """One of the caller's rows, in the list's shape (push-notifications.md §5.5).
+
+    The iOS app's notification service extension reads an ``agent_item``'s title here to show
+    it on the lock screen, so the title never passes through Apple. **Reading marks nothing
+    read** and settles nothing: it doesn't run the list's lapsed-wait expiry, which marks a
+    row read, so a notification on the lock screen leaves the row unread in the bell. Keyed on
+    the caller's inbox, so another user's id is a 404, as is an id that is gone.
+    """
+    try:
+        notification, prefs = await asyncio.gather(
+            asyncio.to_thread(_svc().get, user.email, notification_id),
+            _bell_prefs(user),
+        )
+    except Exception:
+        logger.exception("Failed to read a notification")
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Notifications are unavailable.")
+    if notification is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notification not found")
+    actor_name = None
+    if notification.actor_email:
+        # Blocking (it may refresh the directory snapshot), so off the event loop.
+        names = await asyncio.to_thread(display_names, {notification.actor_email})
+        actor_name = names.get(notification.actor_email)
+    return NotificationResponse(
+        **notification.model_dump(),
+        actor_name=actor_name,
+        counts_toward_badge=counts_on_badge(prefs, urgency_for(notification.kind, notification.payload or {})),
+    )
+
+
 class InboxPromptsResponse(BaseModel):
     """The live prompts behind a needs-user row, in the relay's wire shape."""
 

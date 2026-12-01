@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Merged into the notification service extension's generated Info.plist
+  (NotificationService.xcconfig): the extension point, and the same two keys as
+  AgentCore-Info.plist, so the extension finds the app's session in the shared
+  Keychain group (docs/specs/push-notifications.md §5.5). No ids: the build
+  fills them in.
+-->
+<plist version="1.0">
+<dict>
+	<key>AgentCoreAppBundleIdentifier</key>
+	<string>$(AGENTCORE_APP_BUNDLE_IDENTIFIER)</string>
+	<key>AgentCoreKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)$(AGENTCORE_KEYCHAIN_GROUP)</string>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.usernotifications.service</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>$(PRODUCT_MODULE_NAME).NotificationService</string>
+	</dict>
+</dict>
+</plist>

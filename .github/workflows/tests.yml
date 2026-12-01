@@ -260,7 +260,7 @@ jobs:
           xcodebuild -version
           swift --version
       - name: Lint (swift format, ships with Xcode)
-        run: swift format lint --strict --recursive --parallel AgentCore AgentCoreKit
+        run: swift format lint --strict --recursive --parallel AgentCore AgentCoreKit NotificationService
       - name: Pick the newest iPhone simulator on the image
         id: sim
         # Numbered models only ("iPhone 17 Pro Max"), sorted by the model

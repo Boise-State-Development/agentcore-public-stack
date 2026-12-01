@@ -89,13 +89,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     /// The push's own string keys. Everything else (`aps`) is iOS's.
     nonisolated static func payload(_ userInfo: [AnyHashable: Any]) -> [String: String] {
-        var payload: [String: String] = [:]
-        for key in ["notificationId", "kind", "sessionId"] {
-            if let value = userInfo[key] as? String {
-                payload[key] = value
-            }
-        }
-        return payload
+        PushPayload.strings(from: userInfo)
     }
 }
 
