@@ -288,6 +288,7 @@ from apis.app_api.users.routes import router as users_router
 from apis.app_api.user_settings.routes import router as user_settings_router
 from apis.app_api.arrangements.routes import router as arrangements_router
 from apis.app_api.notification_preferences.routes import router as notification_preferences_router
+from apis.app_api.threads.routes import router as threads_router
 from apis.app_api.connectors.routes import router as connectors_router
 from apis.app_api.file_sources.routes import router as file_sources_router
 from apis.app_api.export_targets.routes import router as export_targets_router
@@ -330,6 +331,7 @@ app.include_router(users_router)
 app.include_router(user_settings_router)
 app.include_router(arrangements_router)  # /users/me/arrangements/*; 404s while ORGANIZE_LISTS_ENABLED is off
 app.include_router(notification_preferences_router)  # 404s unless PROACTIVE_RUNS_ENABLED or PUSH_NOTIFICATIONS_ENABLED
+app.include_router(threads_router)  # Standing threads; 404s unless STANDING_THREADS_ENABLED (and PROACTIVE_RUNS_ENABLED)
 app.include_router(models_router)
 app.include_router(costs_router)
 app.include_router(quota_requests_router)  # /quota/* quota requests; 404s while QUOTA_REQUESTS_ENABLED is off

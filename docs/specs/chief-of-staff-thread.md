@@ -1,6 +1,6 @@
 # Chief-of-Staff Thread: One Ongoing Conversation for a User's Watchers
 
-**Status:** Draft, not built. The developer settled its open questions on 2026-11-30 (§13) and added suggested tasks (§9).
+**Status:** ST.1 (data, flag and routes) built; nothing posts yet. The developer settled its open questions on 2026-11-30 (§13) and added suggested tasks (§9).
 **Date:** 2026-11-30
 **Targets branch:** `develop`
 **Parent:** `docs/specs/proactive-agent-gaps.md` §6 Q3 ("a new conversation per notify … a per-watcher feed can come later"). This spec is that feed.
@@ -99,6 +99,7 @@ When `_finish_watch_run` decides **notify** for a schedule with `postToThread` (
    kind: "finding" | "brief" | "waiting" | "task_result"
    taskIds?      the suggested tasks this post carries (§9.3), ≤ 2
    text          the run's final assistant text, ≤ 4,000 characters
+   parts?        the same text split into ≤ 4 bubbles on its paragraphs, for a brief (§5.5)
    items         [{key, title, urgency, source}] from report, ≤ 10
    deliveredAt?  set when a user turn first carries it (§4.4)
    ```
@@ -186,6 +187,36 @@ We already have two kinds; the thread only shows them:
 - `DELETE /threads/{scope}`: removes the pointer; schedules that post to it start a new one on their next post.
 
 All read and write under `USER#{caller}` only. The terminal client needs nothing: it never sees `threadPosts` unless it asks for a thread session's messages, and then an unknown field is ignored.
+
+### 5.5 Design language: it should feel like texting
+
+Added 2026-11-30 at the developer's request. The category's apps feel like a text conversation with a person, largely because **the assistant writes first**. A thread already makes that true underneath; this section makes it look and read that way. The rule: the thread uses the visual grammar of a messaging app, not of a chat-with-a-document page.
+
+**What makes it feel like texting, and what we do:**
+
+| Messaging app | In the thread | Where it's decided |
+|---|---|---|
+| **They text you first.** A new message arrives on its own, with a sound and a badge | A post lands as an incoming bubble, with the badge on the Today tab and the thread's sidebar row. In the foreground, a soft haptic or sound and the bubble animates in. A post that arrives while the user is reading scrolls in, never jumps the view | Clients |
+| **A contact, not a tool.** A name and an avatar at the top, and on the lock screen | The header is the Agent's or project's name and icon, like a contact. A push reads "*{name}*: *{first line of the post}*", through the notification service extension from P.6 (PR #2605), which already reads the row on the phone so the text never passes through Apple | Clients, push |
+| **Short messages.** People text a line or two, sometimes in a few bubbles | A post is written to be read on a lock screen: the point in the first line, at most three short sentences, no headings or tables. Detail lives behind **How I found this**. A brief may be up to four bubbles sent together (`TPOST#.parts`, split by the worker on the run's paragraphs), shown as one group with one timestamp | Watch instruction (user message), worker |
+| **One endless thread.** Scroll up to see last week | Rotation is invisible. Today opens at the bottom of the current session, and scrolling up loads the previous days through `previousSessionId`, with "Today", "Yesterday", "Monday" separators. Sessions are a storage detail, never a screen | Clients |
+| **Bubbles, left and right.** | Agent bubbles on the left in a neutral fill; the user's on the right in the accent colour. Timestamps are grouped (one per burst, like "7:02 AM"), not one per message. Long answers to the user's own questions still render as rich text, inside the bubble | Clients |
+| **Typing…** | While the thread's own reply streams, a typing indicator, then the text. No typing indicator for a background run, since we don't know it will post until it's done | Clients |
+| **Tapbacks and quick replies.** | A long-press on a post offers 👍 and 👎, which are the existing Useful and Not useful. Task cards (§9) sit under their post as quick-reply chips ("Draft a reply", "Remind me Thursday"), Duet's "draft chips" | Clients, §9 |
+| **Reply to a specific message.** | Swipe a post to reply to it: the composer shows a quote of the post's first line, and the sent message carries it as a one-line quote, so the model knows which post "send it" means. The quote is part of the user's own message text, so it costs nothing new | Clients |
+| **A plain composer.** | The thread's composer has no model picker, tool toggles or "new conversation" button. Those belong to the scope's settings, and the thread sends the scope's own choices on every turn, as `ios/CLAUDE.md` requires for a stable prompt cache | Clients |
+| **Read state.** | A post the user has scrolled past is read: its inbox row is marked read, so the bell and the badge agree with what the user saw | Clients, existing `mark_read` |
+| **It talks like a person.** | A thread session's system prompt carries one constant paragraph of messaging voice: first person, short, no preamble, ask one question at a time, and offer to do the next step rather than describing it. It is chosen from the session row's `threadScope`, which is set before the session's first turn, so it is constant for the session's life and never moves a cached prefix; an ordinary conversation on the same Agent is byte-identical to today. ST.3 measures it with CountTokens (estimate: under 100 tokens) | Runtime (ST.3) |
+
+**What it deliberately doesn't copy:**
+
+- **No fake presence.** No "online" dot and no read receipts on the user's messages. The agent isn't sitting there, and a receipt it never reads would be a small lie.
+- **No streaks or nudges to reply.** A post that gets no answer is fine. Duet's "second check-in only after the user replies" stays with H.4 (§13, decision 8).
+- **Not a bubble-only layout for real work.** A drafted email, a table or a document the user asked for renders as a card inside the bubble, with Open, not squeezed into a text balloon.
+
+**The web app** uses the same grammar on the thread page, a "messages" layout of the conversation component chosen by the session's `threadScope`. The sidebar row shows the last message's first line and time, like a messages list. Other conversations keep today's layout.
+
+**Open-source lens.** Nothing here is per deployment: the name and icon are the Agent's or project's, and the voice paragraph is part of the platform prompt, in the tree once, with no institution's name.
 
 ## 6. Rotation
 
@@ -401,7 +432,7 @@ Approved, edited before running, and Not now become landing signals (§7.3), so 
 ### 10.1 The contract
 
 - **Interactive turn path.** No new awaited call: `pendingPosts`, `threadSeed` and `threadScope` ride on the `META` read every turn already makes. The post-stream writes (delivered posts, `recent`) are gathered after `done`. The turn-path IO inventory test is unchanged, and ST.3's PR says so.
-- **The thread's prefix.** Tools, system prompt and memory block are the scope's ordinary ones; v1 adds no thread-only tool. Posts and the seed enter only as text in a new user message and are persisted with it, so restored history is byte-stable. Nothing rewrites a session between turns. Notes edits never touch a live session.
+- **The thread's prefix.** Tools and memory block are the scope's ordinary ones, and v1 adds no thread-only tool. The system prompt is the scope's plus one constant messaging-voice paragraph (§5.5), fixed for the session's life because `threadScope` is on its row before its first turn. Posts and the seed enter only as text in a new user message and are persisted with it, so restored history is byte-stable. Nothing rewrites a session between turns. Notes edits never touch a live session.
 - **Watch runs.** The `<thread>` block is in the user message. The system prompt doesn't move. The `report` spec moves once, at the deploy that adds `items[].task` (§9.3), and is then constant.
 - **The sweep** has a constant prefix per deployment and no history to break.
 
@@ -444,7 +475,7 @@ The worker needs no new IAM: it already reads and writes sessions-metadata and r
 
 `STANDING_THREADS_ENABLED` / `CDK_STANDING_THREADS_ENABLED`, in development (only `"true"` enables; unset GitHub variables arrive as `""`):
 
-- **app-api** (the `/threads` routes, `postToThread` on schedules, `threadPosts` on `GET /messages`) and **both scheduled-runs Lambdas** (posting, rotation, the sweep, the `<thread>` block). True only while `PROACTIVE_RUNS_ENABLED` is on (`standingThreadsOn`).
+- **app-api** (the `/threads` routes, `postToThread` on schedules, the sidebar skip, `threadPosts` on `GET /messages`) and **the scheduled-runs worker** (posting, rotation, the sweep, the `<thread>` block). The dispatcher never reads it, so it doesn't get it (ST.1). True only while `PROACTIVE_RUNS_ENABLED` is on (`standingThreadsOn`).
 - **No Runtime copy.** The Runtime branches on the row (`threadScope`, `pendingPosts`, `threadSeed`), which only flagged writers create. That spends none of the V2 environment budget.
 - **SPA:** `features.standingThreads`, `false` in `environment.ts` and `environment.production.ts`, `true` in `environment.development.ts` once dev's backend is on.
 - **iOS:** none; the Today tab follows `GET /threads`.
@@ -473,11 +504,11 @@ Also settled: **suggested tasks** (§9) are in scope, as handoffs the user appro
 | **ST.0** | This spec | — |
 | **ST.1: data and flag** | Flag plumbing (app-api, scheduled-runs Lambdas, CDK, `platform.yml`, SPA flag); the `THREAD#` store; `postToThread` on schedules; `threadRun` and the sidebar skip; `GET /threads`, notes routes, `DELETE /threads/{scope}` | — |
 | **ST.2: posting and rotation (worker)** | `TPOST#` rows, `pendingPosts`, the unread move, the inbox payload fields, `recent`; daily rotation with `threadSeed` (no sweep yet; notes carried as they are); `threadPosts` on `GET /messages` | ST.1 |
-| **ST.3: the thread's turns (Runtime)** | `<thread_context>` and `<check_ins>` in `apply_turn_prompt_extras`; post-stream `deliveredAt` and `recent`; the compaction fallback keeps check-ins; byte-stability tests and the unchanged turn-path IO inventory | ST.2 |
-| **ST.4: runs read the thread** | The `<thread>` block, its key in the worker's batch read; CountTokens figures in the PR | ST.2 |
+| **ST.3: the thread's turns (Runtime)** | `<thread_context>` and `<check_ins>` in `apply_turn_prompt_extras`; the constant messaging-voice paragraph for a thread session (§5.5, CountTokens in the PR); post-stream `deliveredAt` and `recent`; the compaction fallback keeps check-ins; byte-stability tests and the unchanged turn-path IO inventory | ST.2 |
+| **ST.4: runs read the thread** | The `<thread>` block, its key in the worker's batch read; the "write it like a text" sentence for a run that posts (§5.5); CountTokens figures in the PR | ST.2 |
 | **ST.5: the sweep** | The `thread_sweep` Task-models slot, the constant prompt and strict tool (digest-pinned), landing signals, the Requests check, metering and ledger kind | ST.2 |
-| **ST.6a: web app** | Threads in the sidebar, posts in the timeline, block stripping, the schedule form's checkbox, the Notes panel | ST.3 |
-| **ST.6b: iOS** | `ThreadModels`, the Today tab, push and inbox routing to a post, block stripping, `docs-site/` page | ST.3 |
+| **ST.6a: web app** | Threads in the sidebar with the last line and time, the messages layout (§5.5), posts in the timeline, block stripping, the schedule form's checkbox, the Notes panel | ST.3 |
+| **ST.6b: iOS** | `ThreadModels`, the Today tab in the messaging design (§5.5: bubbles, endless scroll across days, tapbacks, swipe to reply, arrival haptics), the push's first line through P.6's extension, push and inbox routing to a post, block stripping, `docs-site/` page | ST.3 |
 | **ST.7: dev readout** | A week on the dev chief of staff: cost per day against §10.2, `systemPromptHash` / `toolConfigHash` / history hashes on the thread's `C#` rows, posts per day, repeats that Talked through should have caught, sweep quality read by the user; long-term memory records extracted from `<check_ins>` (§13 decision 3) | ST.4–ST.6b |
 | **ST.8: task cards (backend)** | `items[].task` on `report` (digest pin, token measurement, the instruction sentence); the worker's suggested `HANDOFF#` rows with dedupe, caps and expiry; `POST …/handoffs/{id}/run`; `handoff_context` on `run_agent_headless`; the `task_run` worker payload; the write gate for `run_mode: "task"`; `task_result` posts; task landing signals | ST.2, handoffs |
 | **ST.9: task cards (clients)** | Web and iOS cards, the Run sheet, card state from the row, the side-thread link; a dev check that an approved task's write pauses and that Not now is never re-suggested | ST.6a, ST.6b, ST.8 |

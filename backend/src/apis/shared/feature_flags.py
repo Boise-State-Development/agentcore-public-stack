@@ -343,6 +343,24 @@ def watch_triage_enabled() -> bool:
     return proactive_runs_enabled()
 
 
+def standing_threads_enabled() -> bool:
+    """Whether a user's watch schedules can post into one ongoing thread.
+
+    ``docs/specs/chief-of-staff-thread.md``. While on, app-api serves ``/threads`` and
+    accepts a watch schedule's ``postToThread``, the sidebar leaves out a run conversation
+    that posted to a thread, and the scheduled-runs worker posts a notifying run into the
+    owner's thread. **Opt-in while in development**: only ``"true"`` enables it; an unset
+    GitHub variable arrives as ``""`` and is off. It needs ``PROACTIVE_RUNS_ENABLED`` too,
+    here as in CDK (``standingThreadsOn``), which writes the variable on app-api and the
+    worker. The Runtime has no copy: it acts only on rows the flagged writers create.
+
+    A **feature switch** once finished: it is a product choice that changes what a user sees.
+    """
+    if os.environ.get("STANDING_THREADS_ENABLED", "").strip().lower() != "true":
+        return False
+    return proactive_runs_enabled()
+
+
 def memory_spaces_enabled() -> bool:
     """Whether the Memory Spaces feature is enabled for this environment.
 

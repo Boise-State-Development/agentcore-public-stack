@@ -277,6 +277,7 @@ async def create_scheduled_prompt(
     act_without_asking: Optional[List[str]] = None,
     standing_instructions: Optional[str] = None,
     include_held: bool = False,
+    post_to_thread: bool = False,
 ) -> ScheduledPrompt:
     """Create an active scheduled prompt, due at the next occurrence of its cadence.
 
@@ -329,6 +330,7 @@ async def create_scheduled_prompt(
         act_without_asking=act_without_asking or None,
         standing_instructions=standing_instructions or None,
         include_held=include_held,
+        post_to_thread=post_to_thread,
         created_at=now,
         updated_at=now,
     )
@@ -340,6 +342,8 @@ async def create_scheduled_prompt(
     if not schedule.include_held:
         # Stored only while true, so every other schedule's record is as it was.
         item.pop("includeHeld", None)
+    if not schedule.post_to_thread:
+        item.pop("postToThread", None)
     # Kept by the worker as runs happen; a schedule starts with none of them.
     for counter in ("spendToday", "budgetDaysAtLimit", "costPendingRuns"):
         item.pop(counter, None)
@@ -640,6 +644,7 @@ async def update_scheduled_prompt(
     act_without_asking: Union[List[str], None, _Unset] = UNSET,
     standing_instructions: Union[str, None, _Unset] = UNSET,
     include_held: Optional[bool] = None,
+    post_to_thread: Optional[bool] = None,
 ) -> Optional[ScheduledPrompt]:
     """Edit a schedule's fields in place.
 
@@ -666,6 +671,7 @@ async def update_scheduled_prompt(
 
     ``include_held``: ``None`` leaves it, ``True`` sets it, ``False`` removes the attribute,
     so a schedule without it reads as it did before (hold-for-brief-and-daily-limit.md §3.3).
+    ``post_to_thread`` follows the same rule (chief-of-staff-thread.md §11).
     """
     from .budget import active_hold, respect_hold, spend_for_today, to_usd, utc_now
 
@@ -763,6 +769,11 @@ async def update_scheduled_prompt(
         values[":includeHeld"] = True
     elif include_held is False:
         remove_parts.append("includeHeld")
+    if post_to_thread is True:
+        set_parts.append("postToThread = :postToThread")
+        values[":postToThread"] = True
+    elif post_to_thread is False:
+        remove_parts.append("postToThread")
     for attr, value in (
         ("assistantId", assistant_id),
         ("enabledTools", enabled_tools),

@@ -121,6 +121,9 @@ class CreatePersonalScheduleRequest(CreateScheduleRequest):
     #: A morning brief (hold-for-brief-and-daily-limit.md §3.3): each run also lists the
     #: findings the user hasn't opened. Watch mode only.
     include_held: bool = Field(False, alias="includeHeld")
+    #: Standing threads (chief-of-staff-thread.md §11): a notifying run posts into the user's
+    #: ongoing thread. Watch mode only, while STANDING_THREADS_ENABLED is on.
+    post_to_thread: bool = Field(False, alias="postToThread")
 
 
 class UpdatePersonalScheduleRequest(UpdateScheduleRequest):
@@ -142,6 +145,8 @@ class UpdatePersonalScheduleRequest(UpdateScheduleRequest):
     )
     #: Sets or clears it; left out, unchanged. Watch mode only. A switch to standard clears it.
     include_held: Optional[bool] = Field(None, alias="includeHeld")
+    #: Sets or clears it; left out, unchanged. Watch mode only. A switch to standard clears it.
+    post_to_thread: Optional[bool] = Field(None, alias="postToThread")
 
     @model_validator(mode="after")
     def _clear_model_excludes_model(self) -> "UpdatePersonalScheduleRequest":
@@ -200,6 +205,9 @@ class ScheduledPromptResponse(BaseModel):
     include_held: bool = Field(
         False, alias="includeHeld", description="Each run also lists what the user hasn't opened since the last run"
     )
+    post_to_thread: bool = Field(
+        False, alias="postToThread", description="A notifying run posts into the user's ongoing thread"
+    )
     created_at: str = Field(..., alias="createdAt")
     updated_at: str = Field(..., alias="updatedAt")
 
@@ -239,6 +247,7 @@ class ScheduledPromptResponse(BaseModel):
             act_without_asking=schedule.act_without_asking,
             standing_instructions=schedule.standing_instructions,
             include_held=schedule.include_held,
+            post_to_thread=schedule.post_to_thread,
             created_at=schedule.created_at,
             updated_at=schedule.updated_at,
         )

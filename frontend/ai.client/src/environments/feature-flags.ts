@@ -346,6 +346,16 @@ export interface FeatureFlags {
   proactiveRuns: boolean;
 
   /**
+   * Standing threads (docs/specs/chief-of-staff-thread.md): a watch schedule's
+   * "Post to my thread" choice, and the user's ongoing threads in the sidebar.
+   * Backend: STANDING_THREADS_ENABLED (app-api and the scheduled-runs worker;
+   * `/threads` 404s and `postToThread` is refused while off), true only while
+   * PROACTIVE_RUNS_ENABLED is. In development: `false` everywhere until the
+   * `development` GitHub environment sets CDK_STANDING_THREADS_ENABLED=true.
+   */
+  standingThreads: boolean;
+
+  /**
    * Push notifications (docs/specs/push-notifications.md, P.3): the push half
    * of Settings → Notifications — quiet hours, "urgent items break through",
    * and push on or off for each urgency. The bell half of that page shows

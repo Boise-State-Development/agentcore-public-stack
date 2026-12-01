@@ -52,7 +52,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from apis.shared.auth.dependencies import get_current_user_from_session
 from apis.shared.auth.models import User
-from apis.shared.feature_flags import proactive_runs_enabled, scheduled_runs_enabled
+from apis.shared.feature_flags import proactive_runs_enabled, scheduled_runs_enabled, standing_threads_enabled
 from apis.shared.rbac.service import get_app_role_service
 from apis.shared.scheduled_prompts.service import (
     MIN_INTERVAL_MINUTES,
@@ -274,6 +274,24 @@ def _check_include_held(value: Optional[bool], *, mode: Optional[str]) -> None:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=_HELD_WATCH_ONLY_DETAIL)
 
 
+_THREAD_OFF_DETAIL = "Posting to a thread is not available here."
+_THREAD_WATCH_ONLY_DETAIL = "Posting to a thread is for a schedule in watch mode."
+
+
+def _check_post_to_thread(value: Optional[bool], *, mode: Optional[str]) -> None:
+    """Refuse ``postToThread: true`` (chief-of-staff-thread.md §11) while standing threads are
+    off, and on a schedule whose mode (after the edit) isn't ``watch``. ``false`` and absent are
+    always accepted, so an older client's request is unchanged. Project schedules never get
+    here, as for ``includeHeld``.
+    """
+    if not value:
+        return
+    if not standing_threads_enabled():
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=_THREAD_OFF_DETAIL)
+    if mode != "watch":
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=_THREAD_WATCH_ONLY_DETAIL)
+
+
 def _resume_time(schedule) -> str:
     """A resumed schedule's ``nextRunAt``: its cadence from now, never inside a budget hold.
 
@@ -387,6 +405,7 @@ async def create_schedule(
     budget = _create_budget(request)
     instructions = _check_standing_instructions(request.standing_instructions, mode=request.mode)
     _check_include_held(request.include_held, mode=request.mode)
+    _check_post_to_thread(request.post_to_thread, mode=request.mode)
     exemptions = await _check_act_without_asking(user, request.act_without_asking)
     enabled_tools = await _resolve_enabled_tools_snapshot(user, request.enabled_tools)
     try:
@@ -411,6 +430,7 @@ async def create_schedule(
             act_without_asking=exemptions or None,
             standing_instructions=instructions,
             include_held=request.include_held,
+            post_to_thread=request.post_to_thread,
         )
     except ScheduledPromptLimitExceeded as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -512,6 +532,15 @@ async def update_schedule(
     else:
         held_arg = None
 
+    _check_post_to_thread(request.post_to_thread, mode=effective_mode)
+    if request.post_to_thread is not None:
+        thread_arg: Optional[bool] = request.post_to_thread
+    elif effective_mode != "watch" and schedule.post_to_thread:
+        # A schedule leaving watch mode stops posting: only a watch run posts.
+        thread_arg = False
+    else:
+        thread_arg = None
+
     budget_arg = _update_budget(
         request,
         schedule,
@@ -567,6 +596,7 @@ async def update_schedule(
             act_without_asking=exemptions_arg,
             standing_instructions=instructions_arg,
             include_held=held_arg,
+            post_to_thread=thread_arg,
         )
     except InvalidTimezoneError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

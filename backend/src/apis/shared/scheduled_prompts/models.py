@@ -160,6 +160,13 @@ class ScheduledPrompt(BaseModel):
     include_held: bool = Field(
         False, alias="includeHeld", description="Include what the user hasn't opened since the last run"
     )
+    # Standing threads (docs/specs/chief-of-staff-thread.md §11): a notifying run posts into
+    # the owner's ongoing thread for this schedule's scope instead of leaving a conversation
+    # of its own. Watch mode only, personal only, settable only while STANDING_THREADS_ENABLED
+    # is on. Stored only while true.
+    post_to_thread: bool = Field(
+        False, alias="postToThread", description="Post what a run finds into the user's ongoing thread"
+    )
     #: Run rows whose cost never arrived (``costPending``), for the next run to fill in
     #: from their sessions' ``C#`` rows. Only a run after a failure pays that read.
     cost_pending_runs: int = Field(0, alias="costPendingRuns")

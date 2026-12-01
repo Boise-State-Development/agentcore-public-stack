@@ -179,6 +179,7 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     proactiveRuns: {
       enabled: false,
       watchTriageEnabled: false,
+      standingThreadsEnabled: false,
     },
     platformCosts: {
       enabled: false,
