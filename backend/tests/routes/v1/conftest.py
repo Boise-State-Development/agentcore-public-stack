@@ -7,6 +7,7 @@ list, so "may this user run this model" is decided as in production.
 """
 
 import asyncio
+import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -69,6 +70,46 @@ def fixture_frames() -> List[bytes]:
     return [block + b"\n\n" for block in data.split(b"\n\n") if block.strip()]
 
 
+def _sse(event: str, data: dict) -> bytes:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n".encode()
+
+
+def message_frames(message: dict) -> List[bytes]:
+    """The SSE frames Bedrock streams for the non-streamed ``message``.
+
+    Every gateway call goes upstream streamed, so a test that gives the mock a
+    non-streamed reply body is answered with this stream of it.
+    """
+    usage = message.get("usage") or {}
+    frames = [_sse("message_start", {"type": "message_start",
+                                     "message": {**message, "content": [], "stop_reason": None,
+                                                 "usage": {**usage, "output_tokens": 1}}})]
+    for index, block in enumerate(message.get("content") or []):
+        kind = block.get("type")
+        start = {"text": {"type": "text", "text": ""}, "thinking": {"type": "thinking", "thinking": ""},
+                 "tool_use": {**block, "input": {}}}.get(kind, block)
+        frames.append(_sse("content_block_start", {"type": "content_block_start", "index": index, "content_block": start}))
+        deltas = []
+        if kind == "text":
+            deltas = [{"type": "text_delta", "text": block["text"]}]
+        elif kind == "thinking":
+            deltas = [{"type": "thinking_delta", "thinking": block["thinking"]},
+                      {"type": "signature_delta", "signature": block.get("signature")}]
+        elif kind == "tool_use" and block.get("input"):
+            raw = json.dumps(block["input"])
+            deltas = [{"type": "input_json_delta", "partial_json": raw[:3]},
+                      {"type": "input_json_delta", "partial_json": raw[3:]}]
+        for delta in deltas:
+            frames.append(_sse("content_block_delta", {"type": "content_block_delta", "index": index, "delta": delta}))
+        frames.append(_sse("content_block_stop", {"type": "content_block_stop", "index": index}))
+    frames.append(_sse("message_delta", {"type": "message_delta",
+                                         "delta": {"stop_reason": message.get("stop_reason"),
+                                                   "stop_sequence": message.get("stop_sequence")},
+                                         "usage": usage}))
+    frames.append(_sse("message_stop", {"type": "message_stop"}))
+    return frames
+
+
 @dataclass
 class Upstream:
     """What the mocked Bedrock route answers, and what it was sent."""
@@ -83,14 +124,22 @@ class Upstream:
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        if self.chunks is None:
+        chunks = self.chunks
+        if chunks is None and self.status < 400 and _asks_to_stream(request):
+            try:
+                reply = json.loads(self.body)
+            except ValueError:
+                reply = None
+            if isinstance(reply, dict) and reply.get("type") == "message":
+                chunks = message_frames(reply)
+        if chunks is None:
             return httpx.Response(self.status, content=self.body,
                                   headers={"content-type": "application/json"})
         upstream = self
 
         class _Body(httpx.AsyncByteStream):
             async def __aiter__(self):
-                for i, chunk in enumerate(upstream.chunks):
+                for i, chunk in enumerate(chunks):
                     if upstream.hang_after is not None and i >= upstream.hang_after:
                         await asyncio.sleep(3600)
                     if i in upstream.gaps:
@@ -101,6 +150,13 @@ class Upstream:
                 upstream.closed.append(True)
 
         return httpx.Response(self.status, stream=_Body(), headers={"content-type": "text/event-stream"})
+
+
+def _asks_to_stream(request: httpx.Request) -> bool:
+    try:
+        return json.loads(request.content).get("stream") is True
+    except (ValueError, AttributeError):
+        return False
 
 
 @pytest.fixture

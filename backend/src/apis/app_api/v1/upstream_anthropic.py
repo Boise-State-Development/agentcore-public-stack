@@ -26,6 +26,7 @@ import os
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Union
 
+import anyio
 import httpx
 
 logger = logging.getLogger(__name__)
@@ -242,22 +243,6 @@ def parse_frame(frame: bytes) -> tuple[Optional[str], Any]:
 _background: set = set()
 
 
-async def run_detached(coro: Awaitable[None]) -> None:
-    """Run ``coro`` in its own task and wait for it; cancelling the waiter
-    does not cancel it.
-
-    A client disconnect cancels the request's task. The upstream close and the
-    cost row must still happen, since Bedrock has already billed the input
-    (review #8). An anyio shielded scope stops anyio's own cancellation, not a
-    native ``Task.cancel()``; ``asyncio.shield`` over a task nobody else holds
-    stops both.
-    """
-    task = asyncio.ensure_future(coro)
-    _background.add(task)
-    task.add_done_callback(_background.discard)
-    await asyncio.shield(task)
-
-
 # ---------------------------------------------------------------------------
 # Streams
 # ---------------------------------------------------------------------------
@@ -363,28 +348,172 @@ class FrameStream:
         await asyncio.wait({self._start_closing()})
 
 
+# ---------------------------------------------------------------------------
+# Non-streamed replies, read as a stream
+# ---------------------------------------------------------------------------
+
+#: What a non-streamed reply sends while the answer is still being folded.
+#: Leading whitespace is valid JSON, and every SDK's parser skips it.
+JSON_KEEPALIVE = b"\n"
+
+#: Response headers for a non-streamed reply sent as a ``StreamingResponse``.
+#: ``Content-Encoding: identity`` makes ``StreamSafeGZipMiddleware`` pass the
+#: body through: gzip would hold each one-byte keepalive in its compressor,
+#: and CloudFront would see nothing for 60 s.
+JSON_STREAM_HEADERS = {
+    "Cache-Control": "no-cache",
+    "X-Accel-Buffering": "no",
+    "Content-Encoding": "identity",
+}
+
+
+class MessageFolder:
+    """Anthropic SSE frames folded back into the non-streamed message body.
+
+    The same fold the Anthropic SDKs do: ``message_start`` gives the message,
+    each ``content_block_start`` a block, deltas extend it, ``message_delta``
+    sets the stop reason and the final usage. ``done`` once ``message_stop``
+    arrives; ``error`` holds an upstream ``error`` frame's ``error`` object.
+    """
+
+    def __init__(self) -> None:
+        self.message: Optional[Dict[str, Any]] = None
+        self.done = False
+        self.error: Optional[Any] = None
+        self._json: Dict[Any, str] = {}
+
+    def _block(self, index: Any) -> Optional[Dict[str, Any]]:
+        content = (self.message or {}).get("content")
+        if isinstance(content, list) and isinstance(index, int) and 0 <= index < len(content):
+            block = content[index]
+            return block if isinstance(block, dict) else None
+        return None
+
+    def feed(self, event: Optional[str], data: Any) -> None:
+        if not isinstance(data, dict):
+            return
+        kind = data.get("type") or event
+        if kind == "message_start" and isinstance(data.get("message"), dict):
+            self.message = {**data["message"], "content": []}
+        elif self.message is None:
+            if kind == "error":
+                self.error = data.get("error")
+        elif kind == "content_block_start" and isinstance(data.get("content_block"), dict):
+            self.message["content"].append(dict(data["content_block"]))
+        elif kind == "content_block_delta":
+            block, delta = self._block(data.get("index")), data.get("delta") or {}
+            if block is None:
+                return
+            delta_type = delta.get("type")
+            if delta_type == "text_delta":
+                block["text"] = (block.get("text") or "") + (delta.get("text") or "")
+            elif delta_type == "input_json_delta":
+                index = data.get("index")
+                self._json[index] = self._json.get(index, "") + (delta.get("partial_json") or "")
+            elif delta_type == "thinking_delta":
+                block["thinking"] = (block.get("thinking") or "") + (delta.get("thinking") or "")
+            elif delta_type == "signature_delta":
+                block["signature"] = delta.get("signature")
+            elif delta_type == "citations_delta":
+                block.setdefault("citations", []).append(delta.get("citation"))
+        elif kind == "content_block_stop":
+            index = data.get("index")
+            block = self._block(index)
+            if block is not None and self._json.get(index):
+                try:
+                    block["input"] = json.loads(self._json.pop(index))
+                except ValueError:
+                    self.error = {"type": "api_error", "message": "The model returned unreadable tool input."}
+        elif kind == "message_delta":
+            self.message.update(data.get("delta") or {})
+            usage = data.get("usage")
+            if isinstance(usage, dict):
+                merged = dict(self.message.get("usage") or {})
+                merged.update({k: v for k, v in usage.items() if v is not None})
+                self.message["usage"] = merged
+        elif kind == "message_stop":
+            self.done = True
+        elif kind == "error":
+            self.error = data.get("error")
+
+
+def screened_error(error: Any, fallback: str) -> Dict[str, Any]:
+    """An upstream ``error`` object safe to relay: never a message naming an ARN."""
+    message = error.get("message") if isinstance(error, dict) else None
+    if not isinstance(message, str) or "arn:aws:" in message:
+        message = fallback
+    error_type = error.get("type") if isinstance(error, dict) else None
+    return {"type": error_type if isinstance(error_type, str) else "api_error", "message": message}
+
+
+async def folded_json_body(
+    stream: FrameStream,
+    *,
+    keepalive_interval: float,
+    render: Callable[[Dict[str, Any]], bytes],
+    render_error: Callable[[Dict[str, Any]], bytes],
+) -> AsyncIterator[bytes]:
+    """A non-streamed reply's body, read from an upstream stream.
+
+    Sends ``JSON_KEEPALIVE`` whenever ``keepalive_interval`` seconds pass
+    without a byte to the client, whether the upstream is silent or busy
+    streaming tokens nobody sees yet, then ``render(message)``.
+
+    shortcut: the 200 is committed with the first keepalive, so an error after
+    it (an upstream ``error`` frame, a stream that stops early) can only be a
+    JSON error body under that 200. Rare; a client that cannot accept it
+    should stream.
+    """
+    folder = MessageFolder()
+    loop = asyncio.get_running_loop()
+    last_sent = loop.time()
+    try:
+        async for item in stream.frames():
+            if item is not PING and isinstance(item, bytes):
+                folder.feed(*parse_frame(item))
+                if folder.done or folder.error is not None:
+                    break
+            if item is PING or loop.time() - last_sent >= keepalive_interval:
+                last_sent = loop.time()
+                yield JSON_KEEPALIVE
+        if folder.done and folder.error is None and folder.message is not None:
+            yield render(folder.message)
+        else:
+            if folder.error is None:
+                logger.warning("Upstream Anthropic stream ended without message_stop")
+            yield render_error(screened_error(folder.error, "The model response was interrupted."))
+    finally:
+        # Stop reading upstream, wait for the close and the cost row; shielded
+        # from Starlette's disconnect cancellation (as the streamed relays).
+        with anyio.CancelScope(shield=True):
+            await stream.aclose()
+
+
 @dataclass
 class UpstreamOk:
-    """A 2xx: the whole body (non-streamed), or an open ``FrameStream``."""
+    """A 2xx: the open ``FrameStream``."""
 
     status_code: int
-    body: Optional[bytes] = None
-    stream: Optional[FrameStream] = None
+    stream: FrameStream
 
 
 async def call_messages(
     payload: bytes,
     *,
-    streaming: bool,
     anthropic_version: Optional[str],
     anthropic_beta: Optional[str],
     ping_interval: float,
     on_close: Callable[[UsageTracker], Awaitable[None]],
 ) -> Union[UpstreamOk, UpstreamError]:
-    """POST ``payload`` to Bedrock's ``/anthropic/v1/messages``.
+    """POST ``payload``, a streamed request, to Bedrock's ``/anthropic/v1/messages``.
 
-    Raises ``GatewayFailure`` when no call could be made. On a non-streamed
-    2xx the caller reads usage off the body; a stream's ``on_close`` gets it.
+    Every call streams, including the ones a client asked not to: a
+    non-streamed upstream call sends nothing until the answer is done, and
+    CloudFront cuts the request at 60 s (``folded_json_body``). The status
+    still arrives before any byte, so a refusal is returned as one.
+
+    Raises ``GatewayFailure`` when no call could be made. The stream's
+    ``on_close`` gets the usage.
     """
     aws_region = region()
     try:
@@ -406,7 +535,7 @@ async def call_messages(
         logger.error("Upstream Anthropic request failed: %s", type(exc).__name__)
         raise GatewayFailure(502, "The model service could not be reached.") from exc
 
-    if response.status_code >= 400 or not streaming:
+    if response.status_code >= 400:
         try:
             body = await response.aread()
         except httpx.HTTPError as exc:
@@ -414,9 +543,7 @@ async def call_messages(
             raise GatewayFailure(502, "The model service response was interrupted.") from exc
         finally:
             await response.aclose()
-        if response.status_code >= 400:
-            return sanitize_upstream_error(response.status_code, body)
-        return UpstreamOk(response.status_code, body=body)
+        return sanitize_upstream_error(response.status_code, body)
 
     return UpstreamOk(
         response.status_code,

@@ -27,6 +27,7 @@ from .conftest import (
     fixture_bytes,
     fixture_frames,
     make_app,
+    message_frames,
     stored_rows,
     wait_for_rows,
 )
@@ -142,19 +143,41 @@ def _translate(body, default_max_tokens=None):
 
 
 class TestRequestTranslation:
-    def test_system_and_developer_messages_become_system_blocks_in_order(self):
+    def test_leading_system_and_developer_messages_become_system_blocks_in_order(self):
         out = _translate(
             {
                 "messages": [
                     {"role": "system", "content": "Be brief."},
-                    {"role": "user", "content": "hi"},
                     {"role": "developer", "content": [{"type": "text", "text": "Use metric."}]},
+                    {"role": "user", "content": "hi"},
                 ],
                 "max_tokens": 5,
             }
         )
         assert [b["text"] for b in out["system"]] == ["Be brief.", "Use metric."]
         assert [m["role"] for m in out["messages"]] == ["user"]
+
+    def test_a_late_system_message_is_user_text_so_the_system_prefix_stays_put(self):
+        """Review r4 #3: a status note injected each turn must not move the
+        system block (and the cache breakpoint after it)."""
+        call = {"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}
+        turn1 = [
+            {"role": "system", "content": "Be brief."},
+            {"role": "user", "content": "hi"},
+            {"role": "developer", "content": [{"type": "text", "text": "Use metric."}]},
+        ]
+        turn2 = turn1 + [
+            {"role": "assistant", "content": None, "tool_calls": [call]},
+            {"role": "system", "content": "Step 2 of 3."},
+            {"role": "tool", "tool_call_id": "c1", "content": "x"},
+        ]
+        first, second = _translate({"messages": turn1, "tools": TOOLS}), _translate({"messages": turn2, "tools": TOOLS})
+        assert first["system"] == second["system"] == [{"type": "text", "text": "Be brief.", "cache_control": {"type": "ephemeral"}}]
+        assert first["messages"] == [{"role": "user", "content": [{"type": "text", "text": "hi"}, {"type": "text", "text": "[system] Use metric."}]}]
+        # The note that landed before the tool result goes after it: Anthropic
+        # wants a user turn's tool_result blocks first.
+        assert [b["type"] for b in second["messages"][2]["content"]] == ["tool_result", "text"]
+        assert second["messages"][2]["content"][1]["text"] == "[system] Step 2 of 3."
 
     def test_multi_part_text_and_a_data_uri_image(self):
         out = _translate(
@@ -577,6 +600,88 @@ class TestSdkContract:
 
 
 # ---------------------------------------------------------------------------
+# Non-streamed calls outlast CloudFront's 60 s origin timeout (review r4 #1)
+# ---------------------------------------------------------------------------
+
+
+def _with_gzip(app):
+    from apis.shared.middleware.compression import StreamSafeGZipMiddleware
+
+    app.add_middleware(StreamSafeGZipMiddleware, minimum_size=1, compresslevel=6)
+
+
+class TestNonStreamedKeepalive:
+    """Every upstream call streams. A non-streamed reply is a 200 JSON body that
+    sends ``\n`` while the frames are folded, so CloudFront never sees 60 s of
+    silence and answers 504 (which the ``openai`` SDK would retry twice)."""
+
+    @pytest.mark.asyncio
+    async def test_a_silent_upstream_gets_newlines_and_the_sdk_parses_the_reply(self, gw, monkeypatch):
+        monkeypatch.setattr(chat_completions, "PING_INTERVAL_SECONDS", 0.05)
+        gw.upstream.chunks = message_frames(TOOL_REPLY)
+        gw.upstream.gaps = {0: 0.2}  # 20 s of silence before message_start, shrunk
+        async with _sdk() as client:
+            raw = await client.chat.completions.with_raw_response.create(**BODY, tools=TOOLS)
+            completion = raw.parse()
+        assert raw.http_response.content.startswith(b"\n\n")
+        assert raw.headers["content-type"] == "application/json"
+        assert _sent(gw)["stream"] is True
+        choice = completion.choices[0]
+        assert choice.finish_reason == "tool_calls" and choice.message.content == "Listing it."
+        [call] = choice.message.tool_calls
+        assert json.loads(call.function.arguments) == {"path": "."}
+        assert "SECRET-THOUGHT" not in completion.model_dump_json()
+        assert completion.usage.completion_tokens == 4
+        [row] = await wait_for_rows(gw)
+        assert row.token_usage.output_tokens == 4 and row.model_extra.get("usageEstimated") is None
+        assert stream_cap.get_stream_cap().open_for(KEY.key_id) == 0
+
+    def test_a_busy_upstream_gets_newlines_too(self, gw, monkeypatch):
+        """Frames that keep arriving reset no client-side clock: nothing reaches
+        the client until the answer is folded, so the keepalive is timed from
+        the last byte sent, not from the last upstream frame."""
+        monkeypatch.setattr(chat_completions, "PING_INTERVAL_SECONDS", 0.05)
+        frames = message_frames(TEXT_REPLY)
+        gw.upstream.chunks = frames
+        gw.upstream.gaps = {i: 0.02 for i in range(len(frames))}
+        resp = _post(body=BODY)
+        assert resp.status_code == 200
+        assert resp.content.startswith(b"\n")
+        assert json.loads(resp.content)["choices"][0]["message"]["content"] == "Hello."
+
+    def test_the_gzip_middleware_passes_it_through_unbuffered(self, gw, monkeypatch):
+        monkeypatch.setattr(chat_completions, "PING_INTERVAL_SECONDS", 0.05)
+        gw.upstream.chunks = message_frames(TEXT_REPLY)
+        gw.upstream.gaps = {0: 0.15}
+        resp = _client(make_app(_with_gzip)).post(
+            "/v1/chat/completions",
+            headers={"authorization": f"Bearer {API_KEY}", "accept-encoding": "gzip"},
+            json=BODY,
+        )
+        assert resp.headers["content-encoding"] == "identity"
+        assert resp.content.startswith(b"\n")
+        assert json.loads(resp.content)["object"] == "chat.completion"
+
+    def test_an_error_after_the_first_byte_is_an_error_body_under_200(self, gw, monkeypatch):
+        monkeypatch.setattr(chat_completions, "PING_INTERVAL_SECONDS", 0.05)
+        error = {"type": "error", "error": {"type": "api_error", "message": "denied on arn:aws:bedrock:us-west-2:123456789012:x"}}
+        gw.upstream.chunks = message_frames(TEXT_REPLY)[:2] + [_sse("error", error)]
+        gw.upstream.gaps = {1: 0.15}
+        resp = _post(body=BODY)
+        assert resp.status_code == 200 and resp.content.startswith(b"\n")
+        body = json.loads(resp.content)
+        assert body["error"]["type"] == "server_error"
+        assert b"arn:aws:" not in resp.content
+        assert stream_cap.get_stream_cap().open_for(KEY.key_id) == 0
+
+    def test_an_upstream_that_stops_early_is_an_error_body_never_a_partial_answer(self, gw):
+        gw.upstream.chunks = message_frames(TEXT_REPLY)[:3]
+        body = json.loads(_post(body=BODY).content)
+        assert body["error"]["message"] == "The model response was interrupted."
+        assert "choices" not in body
+
+
+# ---------------------------------------------------------------------------
 # Cost
 # ---------------------------------------------------------------------------
 
@@ -724,6 +829,20 @@ class TestUpstreamErrors:
             assert resp.headers["retry-after"] == "5"
         assert stream_cap.get_stream_cap().open_for(KEY.key_id) == 0
         assert stored_rows(gw) == []
+
+    def test_prompt_too_long_is_context_length_exceeded(self, gw):
+        """Review r4 #2: OpenAI-format clients compact on this code."""
+        gw.upstream.status = 400
+        gw.upstream.body = (
+            b'{"type":"error","error":{"type":"invalid_request_error",' b'"message":"prompt is too long: 1012345 tokens > 1000000 maximum"}}'
+        )
+        error = _post(body=BODY).json()["error"]
+        assert error == {
+            "message": "prompt is too long: 1012345 tokens > 1000000 maximum",
+            "type": "invalid_request_error",
+            "param": "messages",
+            "code": "context_length_exceeded",
+        }
 
     @pytest.mark.asyncio
     async def test_sdk_reads_the_upstream_message(self, gw):

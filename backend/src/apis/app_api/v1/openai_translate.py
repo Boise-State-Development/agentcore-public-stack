@@ -160,19 +160,36 @@ def _tool_result_block(message: Dict[str, Any]) -> Dict[str, Any]:
     return block
 
 
+def _late_system_note(content: Any) -> List[Dict[str, Any]]:
+    """A system message that arrives mid-conversation, as user text."""
+    text = "\n".join(block["text"] for block in _system_text(content))
+    return [{"type": "text", "text": f"[system] {text}"}] if text else []
+
+
 def _messages(raw: Any) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """``(system blocks, messages)``. Consecutive turns of one role merge, so
-    tool results and the user text after them form one user turn."""
+    tool results and the user text after them form one user turn.
+
+    Only the leading ``system`` / ``developer`` messages form the system
+    prompt. One that comes after the first other message is folded into user
+    text (``[system] ...``): hoisting it would change the system block, and
+    with it the cache breakpoint after it, on every turn that adds one.
+    """
     if not isinstance(raw, list) or not raw:
         raise _bad("messages: must be a non-empty list")
     system: List[Dict[str, Any]] = []
     turns: List[Dict[str, Any]] = []
+    leading = True
 
     def add(role: str, blocks: List[Dict[str, Any]]) -> None:
         if not blocks:
             return
         if turns and turns[-1]["role"] == role:
             turns[-1]["content"].extend(blocks)
+            if role == "user":
+                # Anthropic wants a user turn's tool_result blocks first; a
+                # late system note may have landed before them. Stable sort.
+                turns[-1]["content"].sort(key=lambda block: block.get("type") != "tool_result")
         else:
             turns.append({"role": role, "content": list(blocks)})
 
@@ -181,9 +198,13 @@ def _messages(raw: Any) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
             raise _bad("messages: each message must be an object")
         role = message.get("role")
         if role in ("system", "developer"):
-            # Wherever they appear, in order: Anthropic has one system prompt.
-            system.extend(_system_text(message.get("content")))
-        elif role == "user":
+            if leading:
+                system.extend(_system_text(message.get("content")))
+            else:
+                add("user", _late_system_note(message.get("content")))
+            continue
+        leading = False
+        if role == "user":
             add("user", _content_blocks(message.get("content"), "user", allow_images=True))
         elif role == "assistant":
             blocks = _content_blocks(message.get("content"), "assistant", allow_images=False)
@@ -450,6 +471,11 @@ _ERROR_TYPES = {
 }
 
 
+#: How Bedrock words a prompt over the model's context window (spike F8):
+#: ``prompt is too long: N tokens > M maximum``.
+_CONTEXT_OVERFLOW_PREFIX = "prompt is too long"
+
+
 def openai_error_body(anthropic_body: bytes, status_code: int) -> Dict[str, Any]:
     """An Anthropic error body in OpenAI's shape, wording unchanged."""
     message = f"The model service returned an error (status {status_code})."
@@ -465,7 +491,26 @@ def openai_error_body(anthropic_body: bytes, status_code: int) -> Dict[str, Any]
                 error_type = _ERROR_TYPES.get(raw_type, raw_type)
     except ValueError:
         pass
-    return {"error": {"message": message, "type": error_type, "param": None, "code": None}}
+    code: Optional[str] = None
+    param: Optional[str] = None
+    if status_code == 400 and message.startswith(_CONTEXT_OVERFLOW_PREFIX):
+        # OpenAI-format clients (LiteLLM, LangChain) compact or truncate on
+        # this code; with ``code: null`` they show the raw error instead.
+        code, param = "context_length_exceeded", "messages"
+    return {"error": {"message": message, "type": error_type, "param": param, "code": code}}
+
+
+def openai_error_object(error: Dict[str, Any]) -> Dict[str, Any]:
+    """A screened upstream ``error`` object (``screened_error``) in OpenAI's shape."""
+    error_type = error.get("type") or "server_error"
+    return {
+        "error": {
+            "message": error.get("message"),
+            "type": _ERROR_TYPES.get(error_type, error_type),
+            "param": None,
+            "code": None,
+        }
+    }
 
 
 # ---------------------------------------------------------------------------

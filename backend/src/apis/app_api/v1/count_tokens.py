@@ -156,6 +156,9 @@ def invoke_model_body(body: Dict[str, Any]) -> bytes:
 # ---------------------------------------------------------------------------
 
 _lock = threading.Lock()
+#: The executor's own lock. ``_get_executor`` runs on the event loop; sharing
+#: ``_lock`` would make the loop wait while a worker builds the boto3 client.
+_executor_lock = threading.Lock()
 _client: Any = None
 _executor: Optional[ThreadPoolExecutor] = None
 #: Base ids ``CountTokens`` said it does not support; counted with the proxy
@@ -187,7 +190,7 @@ def _bedrock_client() -> Any:
 
 def _get_executor() -> ThreadPoolExecutor:
     global _executor
-    with _lock:
+    with _executor_lock:
         if _executor is None:
             _executor = ThreadPoolExecutor(max_workers=POOL_SIZE, thread_name_prefix="v1-count-tokens")
         return _executor
@@ -195,11 +198,12 @@ def _get_executor() -> ThreadPoolExecutor:
 
 def reset_for_tests() -> None:
     global _client, _executor
-    with _lock:
+    with _executor_lock:
         if _executor is not None:
             _executor.shutdown(wait=False)
-        _client = None
         _executor = None
+    with _lock:
+        _client = None
     _unsupported.clear()
 
 
