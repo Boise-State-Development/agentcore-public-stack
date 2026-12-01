@@ -209,7 +209,10 @@ class InvocationRequest(BaseModel):
     # the `report` tool (only on a headless session, and only while the
     # Runtime's PROACTIVE_RUNS_ENABLED is on). Absent on every interactive
     # request, so a web or terminal turn is byte-for-byte unchanged.
-    run_mode: Optional[Literal["watch"]] = None
+    # "task" is a standing thread's task card run (docs/specs/chief-of-staff-thread.md §9.4): the
+    # worker's headless first turn of a handoff the user approved. It gets the write gate with
+    # nothing exempt, is never cached, and gets no `report`.
+    run_mode: Optional[Literal["watch", "task"]] = None
     # A quiet watcher whose next run lands inside the hour asks for a 1h TTL on
     # its tools + system cachePoints, so that run reads the prefix the last one
     # wrote instead of re-writing it (docs/specs/quiet-watcher.md §6.2). Sent
@@ -224,7 +227,7 @@ class InvocationRequest(BaseModel):
     # lands on the run's rows. Absent from the SPA, the TUI and the iOS app, so a request
     # without them behaves exactly as before.
     run_id: Optional[str] = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
-    run_trigger: Optional[Literal["schedule", "run_now", "inbox_respond"]] = None
+    run_trigger: Optional[Literal["schedule", "run_now", "inbox_respond", "task"]] = None
     # The schedule a scheduled run belongs to, for the action rows' listing partition
     # (`RUNACTS#{userId}#{scheduleId}`). Sent with `run_trigger: "schedule"` only.
     run_schedule_id: Optional[str] = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")

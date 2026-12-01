@@ -86,6 +86,34 @@ class WatchItem:
     urgency: str = DEFAULT_URGENCY
     #: Where it came from, normalised (``watch_feedback.normalize_source``); ``(none)`` if unusable.
     source: str = "(none)"
+    #: A task card this item offers (chief-of-staff-thread.md §9.3): ``{title, why, prompt, agent?}``,
+    #: held to the ``report`` caps. Only a run that posts to a thread with task cards on uses it.
+    task: Optional[Dict[str, str]] = None
+
+
+#: The caps on an item's task (``watch_report_tool``'s ``MAX_TASK_*``, read here by value).
+TASK_TITLE_MAX_CHARS = 60
+TASK_WHY_MAX_CHARS = 200
+TASK_PROMPT_MAX_CHARS = 1500
+TASK_AGENT_MAX_CHARS = 120
+
+
+def _task(raw: Any) -> Optional[Dict[str, str]]:
+    """An item's task, trimmed to its caps; ``None`` without a title and a prompt."""
+    if not isinstance(raw, dict):
+        return None
+    title = " ".join(str(raw.get("title") or "").split())[:TASK_TITLE_MAX_CHARS]
+    prompt = str(raw.get("prompt") or "").strip()[:TASK_PROMPT_MAX_CHARS]
+    if not title or not prompt:
+        return None
+    task = {"title": title, "prompt": prompt}
+    why = " ".join(str(raw.get("why") or "").split())[:TASK_WHY_MAX_CHARS]
+    if why:
+        task["why"] = why
+    agent = " ".join(str(raw.get("agent") or "").split())[:TASK_AGENT_MAX_CHARS]
+    if agent:
+        task["agent"] = agent
+    return task
 
 
 @dataclass
@@ -223,6 +251,7 @@ def _items(raw: Any, label: str) -> List[WatchItem]:
                 title=title[:MAX_TITLE_CHARS],
                 urgency=urgency if urgency in URGENCIES else DEFAULT_URGENCY,
                 source=normalize_source(entry.get("source")),
+                task=_task(entry.get("task")),
             )
         )
     return items

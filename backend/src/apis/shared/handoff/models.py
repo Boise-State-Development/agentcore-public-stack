@@ -250,6 +250,20 @@ class Handoff(BaseModel):
     tool_use_id: Optional[str] = Field(
         None, alias="toolUseId", description="The suggest_handoff call, which places the chip under its message"
     )
+    # A standing thread's task card (chief-of-staff-thread.md §9): a suggestion written by the
+    # scheduled-runs worker from a watch run's ``report``, on the thread's day session.
+    origin: Optional[Dict[str, str]] = Field(
+        None, description="{scheduleId, runId, itemKey}: the watch run and item a task card came from"
+    )
+    expires_at: Optional[str] = Field(
+        None, alias="expiresAt", description="A task card left open reads as expired after this time"
+    )
+    run_claimed_at: Optional[str] = Field(
+        None, alias="runClaimedAt", description="When the user pressed Run on a task card; a second Run is refused"
+    )
+    prompt_edited: Optional[bool] = Field(
+        None, alias="promptEdited", description="Whether the user edited a task card's prompt before Run"
+    )
     # A step of a workflow run (docs/specs/workflow-runs.md §3.1, §9). A row with no ``runId`` is
     # a handoff of its own, exactly as before; a step row is a ``mention`` accepted the same way.
     run_id: Optional[str] = Field(None, alias="runId", description="The WFRUN# run this row is a step of")

@@ -361,6 +361,17 @@ def standing_threads_enabled() -> bool:
     return proactive_runs_enabled()
 
 
+
+def standing_thread_tasks_enabled() -> bool:
+    """Task cards in a standing thread (chief-of-staff-thread.md §9): standing threads **and** handoffs.
+
+    No flag of its own: task cards are part of the in-development standing threads and are built
+    from handoffs, so both must be on. Read by app-api (the Run route) and the scheduled-runs
+    worker (writing cards, running tasks). The Runtime's half acts only on a ``run_mode: "task"``
+    request, which only this gate lets the worker send.
+    """
+    return standing_threads_enabled() and handoffs_enabled()
+
 def memory_spaces_enabled() -> bool:
     """Whether the Memory Spaces feature is enabled for this environment.
 

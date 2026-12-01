@@ -81,3 +81,10 @@ def test_every_turn_build_carries_the_text_only_flag():
     assert ast.unparse(resume["text_only_model"]) == "bool(snapshot.text_only_model)"
     assert len(dispatch) == 1
     assert ast.unparse(dispatch[0]["text_only_model"]) == "is_text_only_model(input_modalities)"
+
+
+def test_a_task_runs_agent_is_never_cached():
+    """A task card's run carries its write gate (chief-of-staff-thread.md §9.4), registered on the
+    agent. Cached, a later attended turn in the task's conversation would be gated too."""
+    main = [kw for kw in _get_agent_calls() if _is_false(kw.get("is_resume")) and "extra_tools_key_described" in kw]
+    assert ast.unparse(main[0]["cache_write"]) == "not _is_task_run(input_data)"

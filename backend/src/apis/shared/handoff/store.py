@@ -266,6 +266,80 @@ class HandoffStore:
             raise
         return _from_item(resp["Attributes"])
 
+    def claim_task_run(
+        self, user_id: str, handoff_id: str, *, request: str, prompt_edited: bool
+    ) -> Optional[Handoff]:
+        """A task card's **Run** (chief-of-staff-thread.md §9.4): mark it claimed, once.
+
+        The row stays ``open``, because the target's first turn accepts it (``open → running``)
+        exactly as for any handoff; ``runClaimedAt`` is the guard against a second Run. The
+        edited prompt replaces ``request``. ``None`` when the row isn't the caller's open
+        suggestion or was already claimed.
+        """
+        table = self._require_table()
+        try:
+            resp = table.update_item(
+                Key={"PK": f"USER#{user_id}", "SK": f"{_SK_PREFIX}{handoff_id}"},
+                UpdateExpression="SET runClaimedAt = :now, #request = :request, promptEdited = :edited, #updatedAt = :now",
+                ConditionExpression="attribute_exists(SK) AND #status = :open AND #kind = :suggested "
+                "AND attribute_not_exists(runClaimedAt)",
+                ExpressionAttributeNames={
+                    "#status": "status",
+                    "#kind": "kind",
+                    "#updatedAt": "updatedAt",
+                    "#request": "request",
+                },
+                ExpressionAttributeValues={
+                    ":now": datetime.now(timezone.utc).isoformat(),
+                    ":request": request,
+                    ":edited": bool(prompt_edited),
+                    ":open": "open",
+                    ":suggested": "suggested",
+                },
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as exc:
+            if _is_conditional_failure(exc):
+                return None
+            raise
+        return _from_item(resp["Attributes"])
+
+    def mark_task_started(self, user_id: str, handoff_id: str, run_id: str) -> bool:
+        """The worker's guard before a task card's run (§9.4): ``True`` once, for the claimed run.
+
+        A retried event finds ``taskStartedAt`` set and runs nothing, so a task never makes a
+        second model call.
+        """
+        table = self._require_table()
+        try:
+            table.update_item(
+                Key={"PK": f"USER#{user_id}", "SK": f"{_SK_PREFIX}{handoff_id}"},
+                UpdateExpression="SET taskStartedAt = :now, taskRunId = :run",
+                ConditionExpression="attribute_exists(SK) AND attribute_exists(runClaimedAt) "
+                "AND attribute_not_exists(taskStartedAt)",
+                ExpressionAttributeValues={":now": datetime.now(timezone.utc).isoformat(), ":run": run_id},
+            )
+            return True
+        except ClientError as exc:
+            if _is_conditional_failure(exc):
+                return False
+            raise
+
+    def release_task_run(self, user_id: str, handoff_id: str) -> None:
+        """Give a claimed card back when its run could not be handed over. Only while still ``open``."""
+        table = self._require_table()
+        try:
+            table.update_item(
+                Key={"PK": f"USER#{user_id}", "SK": f"{_SK_PREFIX}{handoff_id}"},
+                UpdateExpression="REMOVE runClaimedAt",
+                ConditionExpression="attribute_exists(SK) AND #status = :open",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={":open": "open"},
+            )
+        except ClientError as exc:
+            if not _is_conditional_failure(exc):
+                raise
+
     def start_suggested(
         self,
         user_id: str,

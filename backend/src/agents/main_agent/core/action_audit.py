@@ -62,7 +62,7 @@ EXCLUDED_TOOLS: FrozenSet[str] = frozenset({"report", "ask_user_question", "requ
 REFUSED_TEXT = "This action wasn't run because it couldn't be recorded."
 
 #: The triggers whose runs are unattended (the harness sends one as ``run_trigger``).
-UNATTENDED_TRIGGERS: FrozenSet[str] = frozenset({"schedule", "run_now", "inbox_respond"})
+UNATTENDED_TRIGGERS: FrozenSet[str] = frozenset({"schedule", "run_now", "inbox_respond", "task"})
 
 WRITE = "write"
 UNCLASSIFIED = "unclassified"

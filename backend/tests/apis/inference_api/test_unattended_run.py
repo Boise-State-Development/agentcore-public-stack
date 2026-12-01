@@ -109,3 +109,50 @@ def test_the_request_fields_are_optional_and_bounded():
         _request(run_trigger="manual")
     with pytest.raises(Exception):
         _request(act_without_asking=[f"m/t{i}" for i in range(21)])
+
+
+# ── a standing thread's task card run (chief-of-staff-thread.md §9.4, ST.8) ──
+
+
+@pytest.fixture()
+def tasks_runtime(monkeypatch):
+    monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "true")
+    monkeypatch.setenv("HANDOFFS_ENABLED", "true")
+
+
+def test_a_task_run_is_one_only_headless_and_with_handoffs_on(tasks_runtime, monkeypatch):
+    assert routes._is_task_run(_request(run_mode="task"))
+    assert not routes._is_task_run(_request(run_mode="task", session_id="sess-web"))
+    assert not routes._is_task_run(_request(run_mode="watch"))
+    monkeypatch.setenv("HANDOFFS_ENABLED", "")
+    assert not routes._is_task_run(_request(run_mode="task"))
+
+
+def test_a_task_run_is_gated_with_nothing_exempt(tasks_runtime, monkeypatch):
+    seen = {}
+
+    class Gate:
+        def __init__(self, facts, act_without_asking):
+            seen["exempt"] = tuple(act_without_asking)
+
+        def register(self, agent):
+            seen["registered"] = True
+
+    monkeypatch.setattr("agents.main_agent.session.hooks.watch_write_gate.WatchWriteGate", Gate)
+    agent = SimpleNamespace(agent=SimpleNamespace(), tool_facts=lambda: None)
+    assert routes._attach_watch_write_gate(agent, _request(run_mode="task"), ("github/merge_pr",)) is True
+    assert seen == {"exempt": (), "registered": True}
+
+
+def test_a_task_runs_pause_keeps_its_mode(tasks_runtime):
+    agent = SimpleNamespace(_construction_snapshot={})
+    routes._record_run_mode_on(agent, _request(run_mode="task"))
+    assert agent._construction_snapshot == {"run_mode": "task"}
+    assert _snapshot(runMode="task").run_mode == "task"
+
+
+def test_a_task_run_is_unattended_and_audited(tasks_runtime):
+    run = routes._unattended_run(
+        _request(run_mode="task", run_id="run-task1", run_trigger="task"), None, is_resume=False, user_id="u"
+    )
+    assert run is not None and run.trigger == "task" and run.act_without_asking == ()

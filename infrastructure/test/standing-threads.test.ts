@@ -7,7 +7,9 @@
  *   - app-api and the scheduled-runs worker get STANDING_THREADS_ENABLED; the
  *     dispatcher doesn't read it and doesn't get it;
  *   - the AgentCore Runtime never gets it: it acts only on rows the flagged
- *     writers create, so the flag spends none of the V2 environment budget.
+ *     writers create, so the flag spends none of the V2 environment budget;
+ *   - the worker gets HANDOFFS_ENABLED, true only while standing threads and
+ *     handoffs are both on: task cards (§9) are built from handoffs (ST.8).
  */
 import * as cdk from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
@@ -49,10 +51,11 @@ function load(ctx: Record<string, unknown> = {}): AppConfig {
   return loadConfig(app);
 }
 
-function synth(enabled: boolean, standingThreadsEnabled: boolean): Template {
+function synth(enabled: boolean, standingThreadsEnabled: boolean, handoffsEnabled = false): Template {
   const config = createMockConfig({
     scheduledRuns: { enabled: true },
     proactiveRuns: { enabled, watchTriageEnabled: false, standingThreadsEnabled },
+    ...(handoffsEnabled ? { handoffs: { enabled: true, briefEnabled: false, suggestionsEnabled: false } } : {}),
   });
   const app = new cdk.App();
   mockSsmContext(app, config);
@@ -155,6 +158,15 @@ describe('standing threads wiring', () => {
       expect(lambdaEnvironment(template, 'ScheduledRunsWorkerLambda').STANDING_THREADS_ENABLED).toBe(expected);
       expect(appApiEnv(template).STANDING_THREADS_ENABLED).toBe(expected);
     }
+  });
+
+  it('gives the worker HANDOFFS_ENABLED only while standing threads and handoffs are both on', () => {
+    const withHandoffs = synth(true, true, true);
+    const handoffsOnly = synth(true, false, true);
+    expect(lambdaEnvironment(withHandoffs, 'ScheduledRunsWorkerLambda').HANDOFFS_ENABLED).toBe('true');
+    expect(lambdaEnvironment(handoffsOnly, 'ScheduledRunsWorkerLambda').HANDOFFS_ENABLED).toBe('false');
+    expect(lambdaEnvironment(on, 'ScheduledRunsWorkerLambda').HANDOFFS_ENABLED).toBe('false');
+    expect(lambdaEnvironment(withHandoffs, 'ScheduledRunsDispatcherLambda')).not.toHaveProperty('HANDOFFS_ENABLED');
   });
 
   it('leaves the dispatcher and the AgentCore Runtime without it', () => {

@@ -339,3 +339,127 @@ async def test_a_rotation_sweeps_the_closed_day_on_the_runs_session(
     thread = repo._get(USER_ID, DEFAULT_SCOPE)
     assert thread.current_session_id != first.current_session_id
     assert thread.notes.talked_through == ["Thu Jan 1: the budget email"]
+
+
+# ── ST.8: task cards (§9) ──────────────────────────────────────────────
+
+TASK = {"title": "Draft a reply", "why": "They asked for a date", "prompt": "Draft a reply proposing Thursday."}
+
+
+@pytest.fixture()
+def tasks_on(threads_on, monkeypatch):
+    monkeypatch.setenv("HANDOFFS_ENABLED", "true")
+
+
+async def _offering_run(monkeypatch, schedule, key="k1"):
+    items = [{**ITEMS[0], "key": key, "task": TASK}, {**ITEMS[0], "key": f"{key}-plain", "title": "No task"}]
+    _stub(monkeypatch, _result(trace=[_report(outcome="notify", items=items)], final_message=SAID))
+    return await _run(schedule)
+
+
+async def test_a_run_offers_task_cards_on_its_post(inbox, sessions_metadata_table, tasks_on, monkeypatch):
+    from apis.shared.handoff.store import HandoffStore
+
+    schedule = await _watcher()
+    await _offering_run(monkeypatch, schedule)
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    (post,) = ThreadPostStore().list_for_session(session_id=thread.current_session_id, user_id=USER_ID)
+    (card,) = HandoffStore().list_for_session(USER_ID, thread.current_session_id)
+    assert post["taskIds"] == [card.handoff_id]
+    assert (card.kind, card.status, card.title, card.request) == ("suggested", "open", TASK["title"], TASK["prompt"])
+    assert card.origin == {"scheduleId": schedule.schedule_id, "runId": "run-abc", "itemKey": "k1"}
+    assert [c["itemKey"] for c in thread.task_cards] == ["k1"]
+
+
+async def test_no_cards_without_handoffs(inbox, sessions_metadata_table, threads_on, monkeypatch):
+    from apis.shared.handoff.store import HandoffStore
+
+    monkeypatch.delenv("HANDOFFS_ENABLED", raising=False)
+    schedule = await _watcher()
+    await _offering_run(monkeypatch, schedule)
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    (post,) = ThreadPostStore().list_for_session(session_id=thread.current_session_id, user_id=USER_ID)
+    assert "taskIds" not in post
+    assert HandoffStore().list_for_session(USER_ID, thread.current_session_id) == []
+
+
+def _task_payload(card, thread_session_id: str) -> dict:
+    return {
+        "kind": "task_run",
+        "userId": USER_ID,
+        "email": EMAIL,
+        "handoffId": card.handoff_id,
+        "runId": "run-task1",
+        "threadSessionId": thread_session_id,
+        "targetSessionId": "headless-task0001",
+        "agentId": "ast-mail",
+        "prompt": "Draft a reply proposing Thursday.",
+        "contextText": "<conversation_excerpt>…</conversation_excerpt>",
+        "title": "Draft a reply",
+    }
+
+
+async def test_an_approved_task_runs_once_and_posts_its_result(inbox, sessions_metadata_table, tasks_on, monkeypatch):
+    from apis.shared.handoff.store import HandoffStore
+
+    schedule = await _watcher()
+    await _offering_run(monkeypatch, schedule)
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    store = HandoffStore()
+    (card,) = store.list_for_session(USER_ID, thread.current_session_id)
+    store.claim_task_run(USER_ID, card.handoff_id, request=card.request, prompt_edited=False)
+
+    calls = _stub(
+        monkeypatch,
+        _result(run_id="run-task1", session_id="headless-task0001", final_message="Here's the draft: …"),
+    )
+    payload = _task_payload(card, thread.current_session_id)
+    assert (await worker.run_task(payload))["result"] == "completed"
+    (call,) = calls
+    assert (call["run_mode"], call["trigger"], call["session_id"], call["rag_assistant_id"]) == (
+        "task",
+        "task",
+        "headless-task0001",
+        "ast-mail",
+    )
+    assert call["handoff_context"] == {"handoffId": card.handoff_id, "text": payload["contextText"]}
+    assert call["audit_started"] is True and call["mark_unread"] is False
+
+    posts = ThreadPostStore().list_for_session(session_id=thread.current_session_id, user_id=USER_ID)
+    result = posts[-1]
+    assert (result["kind"], result["text"], result["taskIds"]) == ("task_result", "Here's the draft: …", [card.handoff_id])
+    assert result["runSessionId"] == "headless-task0001"
+
+    # A retried event never runs it again.
+    assert (await worker.run_task(payload))["result"] == "dropped"
+    assert len(calls) == 1
+
+
+async def test_a_task_that_pauses_posts_a_waiting_card(inbox, sessions_metadata_table, tasks_on, monkeypatch):
+    from apis.shared.handoff.store import HandoffStore
+
+    schedule = await _watcher()
+    await _offering_run(monkeypatch, schedule)
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    store = HandoffStore()
+    (card,) = store.list_for_session(USER_ID, thread.current_session_id)
+    store.claim_task_run(USER_ID, card.handoff_id, request=card.request, prompt_edited=False)
+    _stub(
+        monkeypatch,
+        _result("needs_user", run_id="run-task1", session_id="headless-task0001", final_message="Drafted it."),
+    )
+    await worker.run_task(_task_payload(card, thread.current_session_id))
+    last = ThreadPostStore().list_for_session(session_id=thread.current_session_id, user_id=USER_ID)[-1]
+    assert last["kind"] == "waiting" and last["text"].startswith("Drafted it.") and "Waiting for you" in last["text"]
+
+
+async def test_an_unclaimed_card_never_runs(inbox, sessions_metadata_table, tasks_on, monkeypatch):
+    from apis.shared.handoff.store import HandoffStore
+
+    schedule = await _watcher()
+    await _offering_run(monkeypatch, schedule)
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    (card,) = HandoffStore().list_for_session(USER_ID, thread.current_session_id)
+    calls = _stub(monkeypatch, _result(run_id="run-task1", session_id="headless-task0001"))
+    assert (await worker.run_task(_task_payload(card, thread.current_session_id)))["result"] == "dropped"
+    assert calls == []
