@@ -37,6 +37,20 @@ fork that wants its own release page changes that one line. The rename from
 `agentcore-tui` (`2abd8e6a`) was for the same audience: AWS may ship an
 "agentcore" CLI, and a fork's users would confuse the two.
 
+**Updates: `/update`, sourced from uv's receipt.** `update.py` reads
+`uv-receipt.toml` in `sys.prefix` for the release URL the user installed from,
+so the repo to check is the fork they installed from, with nothing stamped into
+the build; `update_repo` in the config overrides it. "Latest" is GitHub's
+`releases/latest`, cached a day in `state.json` (failures too: 60 unauthenticated
+requests an hour per IP). The startup check is a background worker that only
+ever adds a Notice. `/update` forces a check, then the app **exits** with an
+`UpdateRequest` and `cli._install_update` runs `uv tool install --force <url>`
+on a normal terminal and `os.execv`s the same argv. Installing inside Textual
+would hide uv's output, and a running Python cannot load the new code anyway.
+No receipt or no `uv` on PATH means it prints the command and changes nothing.
+Tests: an autouse fixture stubs `update.fetch_latest` and the state file, so no
+test can reach GitHub; `update_check` defaults off on a bare `Config`.
+
 ## UX paradigm: slash commands invoke features, keys do not
 
 Decided 2026-10-29, modelled on Kiro CLI. **Every feature is a slash command**
@@ -370,7 +384,8 @@ tui/src/aps_tui/
 ├── credentials.py    which credential is held (API key / BFF session) + capabilities
 ├── keyring_store.py  credential access (OS keyring or encrypted file); owns APP_NAME
 ├── credential_file.py the passphrase-encrypted store for hosts with no keyring
-├── state.py          local bookkeeping the client writes (banner version)
+├── state.py          local bookkeeping the client writes (banner version, update cache)
+├── update.py         newer-release check (uv receipt -> GitHub) and the /update command
 ├── conversation.py   domain: Message + ConversationStore
 ├── turn.py           BaseTurnController + TurnController/AgentTurnController,
 │                     behind the TurnSink protocol

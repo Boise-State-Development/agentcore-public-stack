@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import os
 import sys
 from pathlib import Path
 
@@ -31,6 +32,7 @@ from .config import (
 from .credential_file import CredentialFile, WrongPassphraseError
 from .errors import AgentCoreTuiError, ConfigError
 from .keyring_store import StorePreference
+from .update import UpdateRequest
 from .logging_setup import (
     ENV_LOG_CONTENT,
     ENV_LOG_LEVEL,
@@ -485,6 +487,26 @@ def _describe_session(base_url: str) -> str:
     return f"none ({unavailable})" if unavailable else "none"
 
 
+def _describe_updates(config: Config) -> str:
+    """One line on whether a newer release exists. Uses the day-old cache."""
+    import asyncio
+
+    from . import update
+
+    if not config.update_check:
+        return "not checked (update_check = false)"
+    repo = update.resolve_repo(config.update_repo, update.detect_installation())
+    if repo is None:
+        return "unknown source (not a `uv tool install` from a release; see update_repo)"
+    result = asyncio.run(update.check(repo))
+    if result.latest is None:
+        return f"could not check ({result.error})"
+    newer = result.newer_than(__version__)
+    if newer is None:
+        return f"up to date (latest release in {repo} is {result.latest.version})"
+    return f"{newer.version} available from {repo}; `/update` in chat installs it"
+
+
 def _command_status(args: argparse.Namespace) -> int:
     _prepare_credential_store(args, create=False)
     config = resolve_config(base_url=args.base_url, model_id=args.model_id, config_file=args.config_file)
@@ -504,6 +526,8 @@ def _command_status(args: argparse.Namespace) -> int:
         if not keyring_store.using_file_store():
             # The variable's NAME (config.ENV_API_KEY), never a key value.
             print("              set AGENTCORE_API_KEY in your environment instead")
+
+    print(f"updates     : {_describe_updates(config)}")
 
     if not config.base_url:
         return 1
@@ -550,11 +574,46 @@ def _command_chat(args: argparse.Namespace) -> int:
             # still ours; inside the app there is no way to.
             _create_credential_file(keyring_store.credential_file_path(), automatic=True)
         result = ChatApp(config, config_file=args.config_file).run()
+        if isinstance(result, UpdateRequest):
+            return _install_update(result)
         if result != RESTART:
             return 0
         # First-run setup stored a base URL and a credential; start again from
         # them. The banner was already shown (or already seen), so not again.
         force_banner = False
+
+
+def _install_update(request: UpdateRequest) -> int:
+    """Run uv to install ``request``, then start the new version in this terminal.
+
+    Done here, after the app has exited, so uv's output reaches a normal
+    terminal and the new code is loaded by a fresh process: a running Python
+    cannot swap its own modules.
+    """
+    import subprocess
+
+    print(f"Updating aps-tui {__version__} -> {request.release.version}\n  {' '.join(request.command)}\n", flush=True)
+    try:
+        completed = subprocess.run(list(request.command), check=False)
+    except OSError as exc:
+        print(f"error: could not run uv: {exc}", file=sys.stderr)
+        return 1
+    if completed.returncode != 0:
+        print(f"error: uv exited with status {completed.returncode}; aps-tui was not updated.", file=sys.stderr)
+        print(f"  Release notes and the wheel: {request.release.page_url}", file=sys.stderr)
+        return 1
+
+    print(f"\nUpdated to {request.release.version}. Notes: {request.release.page_url}")
+    entrypoint = Path(sys.argv[0])
+    if sys.platform == "win32" or not entrypoint.is_file():
+        # Windows has no exec that replaces the process in place, and without
+        # a real entrypoint path there is nothing safe to exec.
+        print("Start aps-tui again to use it.")
+        return 0
+    print("Restarting...\n", flush=True)
+    # The same command line, so flags such as --base-url survive the restart.
+    os.execv(str(entrypoint), [str(entrypoint), *sys.argv[1:]])
+    return 0  # pragma: no cover - execv does not return
 
 
 def _read_piped_stdin() -> str | None:
