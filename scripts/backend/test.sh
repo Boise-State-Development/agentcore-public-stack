@@ -10,10 +10,10 @@ set -euo pipefail
 # recreating scripts/stack-*, so the coverage variant lives here instead.
 #
 # This is the COVERAGE variant used by nightly.yml's "Test Backend with
-# Coverage" job (it emits backend/coverage.json + backend/htmlcov/ which the
-# workflow uploads as the `backend-coverage` artifact and feeds to the
-# coverage-analysis jobs). The plain, no-coverage gate used by
-# nightly-deploy-pipeline.yml / backend.yml stays inline (`uv run pytest`).
+# Coverage" job. It emits backend/coverage.json + backend/htmlcov/, which the
+# workflow uploads as the `backend-coverage` artifact; the total percentage
+# goes in the run summary (scripts/nightly/coverage-percent.py). The plain,
+# no-coverage gate used by tests.yml / backend.yml stays inline (`uv run pytest`).
 #
 # Runs on a fresh, isolated GitHub runner: the uv *cache* (~/.cache/uv +
 # backend/.venv) is restored by the install-backend job, but the uv *binary*

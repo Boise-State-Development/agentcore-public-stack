@@ -70,7 +70,8 @@ The platform stands up in four parts, each owned by its own workflow.
 | `frontend-deploy.yml` | Frontend changes / manual | Builds the Angular SPA, syncs to S3, invalidates CloudFront |
 | `bootstrap-data-seeding.yml` | Manual | Seeds DynamoDB with default config (first deploy only) |
 | `teardown.yml` | Manual | Destroys the stack — for cleanup |
-| `nightly-deploy-pipeline.yml` | Nightly / manual | Full end-to-end: platform → backend → frontend |
+| `nightly.yml` | Nightly / manual | Backend and frontend tests with coverage; the eval harness against a deployed dev environment |
+| `weekly.yml` | Weekly / manual | Playwright E2E against a deployed dev environment; Trivy scan of every backend image |
 
 ## Before you begin
 
