@@ -323,8 +323,28 @@ class TestWatchRoutes:
             "costUsd": None,
             "costPending": False,
             "writeCount": 0,
+            "threadSessionId": None,
+            "postId": None,
         }
         assert listing.call_args.args == (USER_ID, SCHEDULE_ID)
+
+    def test_a_run_that_posted_links_to_its_post(self, monkeypatch):
+        """chief-of-staff-thread.md §5.1: the history links a run to the post it made in its thread."""
+        client = _client(monkeypatch)
+        _stub_read(monkeypatch, _make_schedule())
+        run = ScheduleRun(
+            run_id="run-3",
+            schedule_id=SCHEDULE_ID,
+            status="notify",
+            finished_at="2026-11-25T03:00:00Z",
+            session_id="headless-3",
+            thread_session_id="day-1",
+            post_id="post-abc",
+        )
+        monkeypatch.setattr(schedules_routes, "list_schedule_runs", MagicMock(return_value=[run]))
+
+        (body,) = client.get(f"/schedules/{SCHEDULE_ID}/runs").json()["runs"]
+        assert (body["threadSessionId"], body["postId"], body["sessionId"]) == ("day-1", "post-abc", "headless-3")
 
     def test_state_is_null_before_a_watcher_has_run(self, monkeypatch):
         client = _client(monkeypatch)
