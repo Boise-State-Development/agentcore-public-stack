@@ -52,6 +52,7 @@ ios/
 │   ├── SignedInView.swift      The signed-in tabs, the conversations split view, and the account sheet (notifications on/off, Sign out).
 │   ├── ConversationListView.swift  Conversations, newest first, paged; pull to refresh.
 │   ├── ChatView.swift          One conversation to write in: the transcript, the streaming answer, the composer with Send and Stop.
+│   ├── ComposerDock.swift      On iOS 26.1+ phones, the open chat's composer in the tab bar's accessory (beside the tab bar, which minimizes while scrolling up), handed to a floating composer above the keyboard while typing; tap-to-dismiss; the account monogram.
 │   ├── TodayView.swift         The Today tab: a standing thread as bubbles across days, posts with tapbacks and swipe to reply, waiting runs as cards.
 │   ├── TranscriptView.swift    The transcript's pieces (markdown, attachment chips, prompt cards; no tool calls), and the read-only view the Inbox opens.
 │   ├── MarkdownView.swift      Message markdown laid out: paragraphs, lists, quotes, code, tables.

@@ -24,12 +24,12 @@ struct TodayView: View {
                 .navigationTitle(today.thread?.title ?? "")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    if today.threads.count > 1 {
-                        ToolbarItem(placement: .topBarLeading) {
-                            ThreadSwitcher(today: today)
-                        }
+                    // The thread's mark in the middle, no title text: the
+                    // thread is the whole screen, so the header stays out of it.
+                    ToolbarItem(placement: .principal) {
+                        ThreadMark(today: today)
                     }
-                    AccountButton(showingAccount: $showingAccount)
+                    AccountButton(showingAccount: $showingAccount, user: user)
                 }
                 // "How I found this": the run's own conversation, read-only.
                 .navigationDestination(for: String.self) { runSessionId in
@@ -100,9 +100,48 @@ struct TodayView: View {
     }
 }
 
-/// With more than one thread (two chief-of-staff Agents, say), switch between them.
-struct ThreadSwitcher: View {
+/// The header's middle: a mark for the thread, on glass. With more than one
+/// thread (two chief-of-staff Agents, say) it opens the switcher.
+struct ThreadMark: View {
     let today: TodayModel
+
+    var body: some View {
+        if today.threads.count > 1 {
+            ThreadSwitcher(today: today) {
+                mark
+            }
+            .accessibilityLabel(Text("Switch thread, \(title)"))
+        } else {
+            mark
+                .accessibilityElement()
+                .accessibilityLabel(Text(title))
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private var title: String {
+        let title = today.thread?.title ?? ""
+        return title.isEmpty ? String(localized: "Thread") : title
+    }
+
+    @ViewBuilder
+    private var mark: some View {
+        let icon = Image(systemName: "sparkles")
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(.tint)
+            .frame(width: 48, height: 48)
+        if #available(iOS 26.0, *) {
+            icon.glassEffect(.regular.interactive(), in: .circle)
+        } else {
+            icon.background(.bar, in: .circle)
+        }
+    }
+}
+
+/// With more than one thread (two chief-of-staff Agents, say), switch between them.
+struct ThreadSwitcher<Mark: View>: View {
+    let today: TodayModel
+    @ViewBuilder let label: Mark
 
     var body: some View {
         Menu {
@@ -123,7 +162,7 @@ struct ThreadSwitcher: View {
                 }
             }
         } label: {
-            Label("Switch thread", systemImage: "arrow.left.arrow.right.circle")
+            label
         }
     }
 }
@@ -165,6 +204,8 @@ struct ThreadConversation: View {
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
+            .dismissesKeyboardOnTap()
+            .softScrollEdges()
             .sensoryFeedback(.impact(flexibility: .soft), trigger: today.arrivals)
             .onChange(of: today.focusPostId, initial: true) { _, postId in
                 guard let postId else { return }
@@ -186,9 +227,10 @@ struct ThreadConversation: View {
                 if let quote = chat.quote {
                     ReplyQuoteBar(quote: quote) { chat.quote = nil }
                 }
-                Composer(model: chat)
+                ComposerSlot(model: chat)
             }
         }
+        .docksComposer(of: chat)
     }
 
     private static let bottom = "thread-bottom"

@@ -18,8 +18,9 @@ struct ChatView: View {
     var body: some View {
         content
             .safeAreaInset(edge: .bottom) {
-                Composer(model: model)
+                ComposerSlot(model: model)
             }
+            .docksComposer(of: model)
             .navigationTitle(model.title ?? (model.startedNew ? String(localized: "New conversation") : ""))
             .navigationBarTitleDisplayMode(.inline)
             .task {
@@ -110,6 +111,8 @@ struct ChatTranscript: View {
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
+        .dismissesKeyboardOnTap()
+        .softScrollEdges()
     }
 }
 
@@ -182,24 +185,8 @@ struct Composer: View {
                 .padding(.horizontal, 12)
                 .background(.fill.tertiary, in: .rect(cornerRadius: 18))
 
-            if model.isAnswering {
-                Button {
-                    model.stop()
-                } label: {
-                    Image(systemName: "stop.circle.fill")
-                        .font(.title)
-                }
-                .accessibilityLabel("Stop")
-            } else {
-                Button {
-                    model.send()
-                } label: {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.title)
-                }
-                .disabled(!model.canSend)
-                .accessibilityLabel("Send")
-            }
+            ComposerAction(model: model)
+                .font(.title)
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
