@@ -266,6 +266,8 @@ describe('ModelCatalogPage', () => {
       //    publishes $0.11 against $2.20 US CRIS ($0.10 against $2.00 Global).
       //  - Kimi K3.1 reads at 0.05x: its card publishes $0.22 against $4.40
       //    US CRIS ($0.20 against $4.00 Global). K3 still reads at 0.1x.
+      //  - Ergo 1.0 reads at 0.03x: Price List API, $0.033 against $1.10 US
+      //    CRIS, 2026-12-02, and its card's Global $0.03 against $1.00.
       //  - GPT-5.5 has no write bucket: its card's cache-write cell is an em
       //    dash, and a live probe reported `cache_write_tokens: 0` on every turn
       //    while reading the prefix back from cache.
@@ -273,6 +275,7 @@ describe('ModelCatalogPage', () => {
       const READ_MULTIPLIER: Record<string, number> = {
         'claude-opus-5-5': 0.05,
         'claude-sonnet-5-5': 0.05,
+        'ergo-1-0': 0.03,
         'gpt-6-1-sol': 0.05,
         'kimi-k3-1': 0.05,
       };
