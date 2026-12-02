@@ -406,6 +406,91 @@ public struct AgentCoreClient: Sendable {
         _ = try await send(request)
     }
 
+    // MARK: - Schedules
+
+    /// `GET /schedules`: the user's schedules and what this deployment's offer.
+    /// `.notSupported` when the server has scheduled runs off (every route 404s).
+    public func schedules(
+        session: String
+    ) async throws(AgentCoreClientError) -> (
+        schedules: [Schedule], features: ScheduleFeatures
+    ) {
+        let (data, _) = try await send(request(components: ["schedules"], session: session))
+        let list = try decode(ScheduleList.self, from: data, keys: .useDefaultKeys)
+        return (list.schedules, list.features)
+    }
+
+    /// `GET /runs/grant`: whether the account's scheduled runs are on. Only the
+    /// web app turns them on.
+    public func scheduledRunsOn(session: String) async throws(AgentCoreClientError) -> Bool {
+        let (data, _) = try await send(request(components: ["runs", "grant"], session: session))
+        return try decode(GrantStatus.self, from: data, keys: .useDefaultKeys).enabled
+    }
+
+    /// `POST /schedules`.
+    public func createSchedule(
+        session: String, body: [String: JSONValue]
+    ) async throws(ScheduleProblem) -> Schedule {
+        var request = request(components: ["schedules"], method: "POST", session: session)
+        try Self.attach(body, to: &request)
+        return try Self.schedule(from: await scheduleWrite(request))
+    }
+
+    /// `PATCH /schedules/{id}` with only what changed.
+    public func updateSchedule(
+        session: String, id scheduleId: String, body: [String: JSONValue]
+    ) async throws(ScheduleProblem) -> Schedule {
+        var request = request(components: ["schedules", scheduleId], method: "PATCH", session: session)
+        try Self.attach(body, to: &request)
+        return try Self.schedule(from: await scheduleWrite(request))
+    }
+
+    /// `POST /schedules/{id}/pause` or `…/resume`.
+    public func setSchedulePaused(
+        session: String, id scheduleId: String, paused: Bool
+    ) async throws(ScheduleProblem) -> Schedule {
+        let path = ["schedules", scheduleId, paused ? "pause" : "resume"]
+        return try Self.schedule(from: await scheduleWrite(request(components: path, method: "POST", session: session)))
+    }
+
+    /// `DELETE /schedules/{id}`: the schedule and its timer, gone.
+    public func deleteSchedule(session: String, id scheduleId: String) async throws(ScheduleProblem) {
+        _ = try await scheduleWrite(request(components: ["schedules", scheduleId], method: "DELETE", session: session))
+    }
+
+    /// A schedule write's answer, or what went wrong in the server's own words.
+    private func scheduleWrite(_ request: URLRequest) async throws(ScheduleProblem) -> Data {
+        let data: Data
+        let response: HTTPURLResponse
+        do {
+            (data, response) = try await sendUnchecked(request)
+        } catch {
+            throw .unreachable
+        }
+        switch response.statusCode {
+        case 200..<300: return data
+        case 401: throw .signedOut
+        case 404: throw .notFound
+        case 400, 409, 422: throw .refused(RefusalDetail.sentence(in: data) ?? "The server refused this change.")
+        default: throw .failed
+        }
+    }
+
+    private static func attach(_ body: [String: JSONValue], to request: inout URLRequest) throws(ScheduleProblem) {
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        do {
+            // Default keys: the body is already in the route's camelCase aliases.
+            request.httpBody = try JSONEncoder().encode(body)
+        } catch {
+            throw .failed
+        }
+    }
+
+    private static func schedule(from data: Data) throws(ScheduleProblem) -> Schedule {
+        guard let schedule = try? JSONDecoder().decode(Schedule.self, from: data) else { throw .failed }
+        return schedule
+    }
+
     /// 50 pages of 200 is far past any conversation compaction allows.
     static let maxTranscriptPages = 50
 
@@ -532,6 +617,21 @@ private struct RefusalBody: Decodable {
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         code = (try? container.decode(Detail.self, forKey: .detail))?.code
+    }
+}
+
+/// A refusal's `detail` as a sentence: FastAPI's `HTTPException` sends a
+/// string, and a request that fails validation sends a list whose first `msg`
+/// is the reason ("Value error, interval must be at least 15 minutes").
+enum RefusalDetail {
+    static func sentence(in data: Data) -> String? {
+        guard let body = try? JSONDecoder().decode([String: JSONValue].self, from: data), let detail = body["detail"]
+        else { return nil }
+        if let text = detail.stringValue, !text.isEmpty { return text }
+        guard let first = detail.arrayValue?.first?.objectValue?["msg"]?.stringValue else { return nil }
+        let prefix = "Value error, "
+        let text = first.hasPrefix(prefix) ? String(first.dropFirst(prefix.count)) : first
+        return text.isEmpty ? nil : text.prefix(1).uppercased() + text.dropFirst()
     }
 }
 

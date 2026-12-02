@@ -5,7 +5,8 @@ RBAC, same quotas and the same cost tracking as the web app, on a phone.
 
 ## What it does today
 
-Sign-in, your conversations (to read and to write in), and your inbox:
+Sign-in, your conversations (to read and to write in), your inbox and your
+schedules:
 
 - **Choose a server.** The user enters the deployment's app-api address. It
   is checked (`https` anywhere, `http` only on loopback) and must answer
@@ -81,6 +82,17 @@ Sign-in, your conversations (to read and to write in), and your inbox:
   sends the same answer the Inbox would, in the background. It says so only
   when it didn't go through: already answered, expired, signed out, or
   scheduled runs turned off.
+- **Schedules** (`GET /schedules`): your schedules and watchers, with how
+  often each runs, when it runs next, why it stopped, and today's spend
+  against its budget. Pause, resume or delete one (swipe, or press and hold),
+  and create or edit a personal one: the prompt, when it runs, its Agent and,
+  where the deployment has watchers (`PROACTIVE_RUNS_ENABLED`), watch mode,
+  standing instructions, a morning brief, a daily budget and, with standing
+  threads, Post to my thread. The form checks what the server checks, and an
+  edit sends only what changed, so a tool list or model set on the web stays.
+  A project's schedule can be paused or deleted here and changed in its
+  project. The phone can't turn scheduled runs on for an account (only a
+  browser session can, by design); when they are off the tab says so.
 
 The design is `docs/specs/native-app-auth.md`. The server half
 (`client=native` on `/auth/login` and `POST /auth/native/exchange`) is in

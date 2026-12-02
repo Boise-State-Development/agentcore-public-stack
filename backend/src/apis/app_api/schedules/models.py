@@ -253,12 +253,30 @@ class ScheduledPromptResponse(BaseModel):
         )
 
 
+class ScheduleFeatures(BaseModel):
+    """What this deployment's schedules offer, for a client built without its flags.
+
+    The SPA knows these at build time; the iOS app is built once for every
+    deployment, so it reads them here. Additive: a client that ignores it is unchanged.
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    #: Watch mode and the watcher fields (``PROACTIVE_RUNS_ENABLED``).
+    watch: bool = False
+    #: ``postToThread`` (``STANDING_THREADS_ENABLED``, which needs watch mode).
+    post_to_thread: bool = Field(False, alias="postToThread")
+    #: The budget a schedule under 60 minutes gets when it names none; null while watch mode is off.
+    default_max_cost_per_day: Optional[float] = Field(None, alias="defaultMaxCostPerDay")
+
+
 class ScheduledPromptsListResponse(BaseModel):
     """Response for listing the caller's scheduled prompts."""
 
     model_config = ConfigDict(populate_by_name=True)
 
     schedules: List[ScheduledPromptResponse] = Field(default_factory=list)
+    features: ScheduleFeatures = Field(default_factory=ScheduleFeatures)
 
 
 class ScheduleRunsResponse(BaseModel):
