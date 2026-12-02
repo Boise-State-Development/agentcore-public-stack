@@ -4,6 +4,7 @@ import {
   buildCodingToolSnippets,
   gatewayBaseUrl,
   KEY_PLACEHOLDER,
+  OPEN_MODELS,
 } from './coding-tool-snippets';
 
 describe('coding tool snippets', () => {
@@ -67,6 +68,26 @@ describe('coding tool snippets', () => {
     expect(code).toContain(`api_key="${KEY_PLACEHOLDER}",`);
     expect(code).toContain('client.chat.completions.create(');
     expect(code).toMatch(/model="us\.anthropic\.claude-/);
+  });
+
+  it('gives OpenCode an OpenAI-compatible provider on /v1 with open models', () => {
+    const code = byId('opencode').code;
+    const config = JSON.parse(code.replace(KEY_PLACEHOLDER, 'k'));
+    const provider = config.provider.gateway;
+    expect(provider.npm).toBe('@ai-sdk/openai-compatible');
+    expect(provider.options.baseURL).toBe(`${base}/v1`);
+    expect(Object.keys(provider.models)).toEqual(OPEN_MODELS.map((m) => m.id));
+    expect(config.model).toBe(`gateway/${OPEN_MODELS[0].id}`);
+  });
+
+  it('gives Cline an OpenAI Compatible block for open models on /v1', () => {
+    const code = byId('cline').code;
+    expect(code).toContain('API Provider:          OpenAI Compatible');
+    expect(code).toContain(`Base URL:              ${base}/v1\n`);
+  });
+
+  it('says Claude Code stays Claude-only', () => {
+    expect(byId('claude-code').code).toContain('# Claude Code works with Claude models only.');
   });
 
   it('never carries a key, only the placeholder', () => {
