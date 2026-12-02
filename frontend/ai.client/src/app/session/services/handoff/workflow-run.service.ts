@@ -424,11 +424,17 @@ export class WorkflowRunService {
     return this.handoff.previewPrompt(single);
   }
 
-  /** Close the sheet without starting: dismiss the run and give the request back to the composer. */
+  /**
+   * Close the sheet without starting: dismiss the run. A run of mentions gives its request back to
+   * the composer, which gave it up when the sheet opened. A saved workflow's request is the
+   * workflow's own text: the composer never held it, and handing it over would replace whatever
+   * the user has typed there and hold back a later run's merge, which waits for an empty composer.
+   */
   cancel(sourceSessionId: string): void {
     const review = this.state.reviewFor(sourceSessionId);
     if (!review) return;
     this.discard(sourceSessionId, review);
+    if (review.workflow) return;
     const text = review.request.trim();
     if (text) this.composerDraft.request(sourceSessionId, text);
   }
