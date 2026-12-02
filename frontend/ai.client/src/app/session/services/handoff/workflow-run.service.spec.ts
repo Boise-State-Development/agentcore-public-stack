@@ -121,7 +121,7 @@ describe('WorkflowRunService', () => {
         provideHttpClientTesting(),
         { provide: ConfigService, useValue: { appApiUrl: () => API } },
         { provide: FEATURES, useFactory: () => features },
-        { provide: FileUploadService, useValue: { listSessionFiles: async () => sourceFiles } },
+        { provide: FileUploadService, useValue: { listSessionFiles: async () => sourceFiles, readyUploadIds: signal<string[]>([]) } },
         { provide: MessageMapService, useValue: { getMessagesForSession: () => signal(sourceMessages) } },
         {
           provide: ChatRequestService,

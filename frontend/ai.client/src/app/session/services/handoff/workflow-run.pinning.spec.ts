@@ -158,7 +158,7 @@ function configure(agentVersionPinning: boolean): void {
       provideHttpClientTesting(),
       { provide: ConfigService, useValue: { appApiUrl: () => API } },
       { provide: FEATURES, useValue: { handoffBrief: false, handoffs: true, workflowRuns: true, workflows: true, agentVersionPinning } },
-      { provide: FileUploadService, useValue: { listSessionFiles: async (): Promise<FileMetadata[]> => [] } },
+      { provide: FileUploadService, useValue: { listSessionFiles: async (): Promise<FileMetadata[]> => [], readyUploadIds: signal<string[]>([]) } },
       { provide: MessageMapService, useValue: { getMessagesForSession: () => signal([]) } },
       { provide: ChatRequestService, useValue: { buildHandoffBriefRequest: vi.fn(), submitHandoffRequest: vi.fn() } },
       { provide: ChatStateService, useValue: { isSessionLoading: () => false, viewedSessionId: () => 'src' } },
