@@ -91,6 +91,7 @@ describe('ComposerAddMenuComponent', () => {
   let skillCommands: ReturnType<typeof signal<SkillCommand[]>>;
   let tools: ReturnType<typeof signal<Tool[]>>;
   let boundProject: ReturnType<typeof signal<Project | null>>;
+  let boundAgentId: ReturnType<typeof signal<string | null>>;
   let states: Record<string, 'connected' | 'disconnected' | 'unknown'>;
   let listWorkflows: ReturnType<typeof vi.fn>;
   let startWorkflow: ReturnType<typeof vi.fn>;
@@ -140,6 +141,7 @@ describe('ComposerAddMenuComponent', () => {
     ]);
     states = { google: 'connected', slack: 'disconnected' };
     boundProject = signal<Project | null>(null);
+    boundAgentId = signal<string | null>(null);
 
     await TestBed.configureTestingModule({
       imports: [ComposerAddMenuComponent],
@@ -148,7 +150,7 @@ describe('ComposerAddMenuComponent', () => {
         { provide: Router, useValue: { navigate } },
         { provide: ToastService, useValue: { error: vi.fn(), warning: vi.fn(), info: vi.fn(), success: vi.fn() } },
         { provide: FileSourceService, useValue: { listFileSources } },
-        { provide: ConversationBindingService, useValue: { boundProject } },
+        { provide: ConversationBindingService, useValue: { boundProject, boundAgentId } },
         { provide: WorkflowsApiService, useValue: { list: listWorkflows } },
         { provide: WorkflowStartService, useValue: { start: startWorkflow } },
         {
@@ -256,6 +258,28 @@ describe('ComposerAddMenuComponent', () => {
       await openSubmenu('composer-add-workflows');
       (overlay('composer-workflows-menu')!.querySelector('[data-workflow="k2/audit"]') as HTMLButtonElement).click();
       expect(startWorkflow).toHaveBeenCalledWith({ skillId: 'k2', name: 'audit' }, {});
+    });
+
+    it('on an Agent’s page with no conversation yet, a pick starts the new one on that Agent', async () => {
+      boundAgentId.set('ast-1');
+      fixture.componentRef.setInput('showWorkflows', true);
+      await openMenu();
+      await openSubmenu('composer-add-workflows');
+      (overlay('composer-workflows-menu')!.querySelector('[data-workflow="k2/audit"]') as HTMLButtonElement).click();
+      expect(startWorkflow).toHaveBeenCalledWith({ skillId: 'k2', name: 'audit' }, { assistantId: 'ast-1' });
+    });
+
+    it('in an Agent’s conversation, a pick names both the conversation and the Agent', async () => {
+      boundAgentId.set('ast-1');
+      fixture.componentRef.setInput('showWorkflows', true);
+      fixture.componentRef.setInput('sessionId', 'src');
+      await openMenu();
+      await openSubmenu('composer-add-workflows');
+      (overlay('composer-workflows-menu')!.querySelector('[data-workflow="k1/review"]') as HTMLButtonElement).click();
+      expect(startWorkflow).toHaveBeenCalledWith(
+        { skillId: 'k1', name: 'review' },
+        { sessionId: 'src', assistantId: 'ast-1' },
+      );
     });
   });
 
