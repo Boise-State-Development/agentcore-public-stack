@@ -149,9 +149,9 @@ describe('the run sheet’s estimate for a prompt step', () => {
   it('counts no card, and the files only when the step reads them', () => {
     const card = 'c'.repeat(4000); // 1,000 tokens
     const base = { modelId: 'us.anthropic.claude-haiku-5-5', inputPricePerMillionTokens: rate, request: '' };
-    const agent = estimateRunInputUsd({ steps: [base], card, fileTokens: [10_000] })!;
-    const prompt = estimateRunInputUsd({ steps: [{ ...base, card: false }], card, fileTokens: [10_000] })!;
-    const noFiles = estimateRunInputUsd({ steps: [{ ...base, card: false, files: false }], card, fileTokens: [10_000] })!;
+    const agent = estimateRunInputUsd({ steps: [base], card, files: [{ textTokens: 10_000, pageImageTokens: 0 }] })!;
+    const prompt = estimateRunInputUsd({ steps: [{ ...base, card: false }], card, files: [{ textTokens: 10_000, pageImageTokens: 0 }] })!;
+    const noFiles = estimateRunInputUsd({ steps: [{ ...base, card: false, files: false }], card, files: [{ textTokens: 10_000, pageImageTokens: 0 }] })!;
     const factor = tokenizerFactor(base.modelId);
     expect(agent).toBeCloseTo((11_000 * factor * rate) / 1_000_000);
     expect(prompt).toBeCloseTo((10_000 * factor * rate) / 1_000_000);
@@ -160,8 +160,8 @@ describe('the run sheet’s estimate for a prompt step', () => {
 
   it('a step that reads no files is priced while a file is still being prepared', () => {
     const steps = [{ modelId: 'm', inputPricePerMillionTokens: rate, request: 'r'.repeat(40), card: false, files: false }];
-    expect(estimateRunInputUsd({ steps, card: '', fileTokens: [null] })).not.toBeNull();
-    expect(estimateRunInputUsd({ steps: [{ ...steps[0], files: true }], card: '', fileTokens: [null] })).toBeNull();
+    expect(estimateRunInputUsd({ steps, card: '', files: [null] })).not.toBeNull();
+    expect(estimateRunInputUsd({ steps: [{ ...steps[0], files: true }], card: '', files: [null] })).toBeNull();
   });
 });
 

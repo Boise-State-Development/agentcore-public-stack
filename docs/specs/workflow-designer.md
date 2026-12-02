@@ -1229,7 +1229,8 @@ reads work as they do for Agent steps. The envelope is unchanged: 8 steps.
 - **Progress:** `stepState` reads a prompt row's own status.
 - **The run row** shows a prompt step without a link, with its answer in a block that opens.
 - **The sheet** labels it "Prompt · *model*" and estimates it at the catalog rate. The estimate stays an upper
-  bound: it does not count the cache read.
+  bound: it does not count the cache read. *Changed 2026-12-01 (workflow-runs §11):* it now prices one cache
+  write of the documents per model, then reads, as the Runtime sends them.
 - **The designer:** Add step offers Prompt. The Step tab gives a model picker (only models the user can use) and
   the instruction. The graph card names the model.
 
@@ -1625,7 +1626,9 @@ three verdict sets and ten budget values) on Haiku 5.5, the same step on Sonnet 
   - **The estimate** is one call per set. Each call pays the constant tool and frame (~850 tokens, D.7b's
     measurement) and its field list. The documents are counted in full on a model's first checklist call and at the
     cache-read rate (0.1×) on the rest, as D.7b measured: one write per (kind, model), then reads. Prompt steps keep
-    D.6c's upper bound.
+    D.6c's upper bound. *Changed 2026-12-01 (workflow-runs §11):* the first call pays the cache-write rate, not
+    the input rate, the rates are the catalog row's (a read is 0.05× on Sonnet 5.5 and Opus 5.5), and prompt
+    steps are priced the same way in their own group.
 - **The queue.** Checklist steps ride the prompt branch on the same `workflow_prompt` invocation, take no Agent slots,
   and keep D.6c's rules (one invocation in flight per run, the bounded `reads_pending` retries). Each settles from its
   frame, which carries `kind`. Its row is then read, and so is the run (`GET …/workflow-runs/{runId}`), from which

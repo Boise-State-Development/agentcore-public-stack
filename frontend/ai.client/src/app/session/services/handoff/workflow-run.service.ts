@@ -176,6 +176,9 @@ export class WorkflowRunService {
             removed: false,
             modelId: step.modelId,
             inputPricePerMillionTokens: step.inputPricePerMillionTokens,
+            cachesDocuments: step.cachesDocuments,
+            cacheWritePricePerMillionTokens: step.cacheWritePricePerMillionTokens,
+            cacheReadPricePerMillionTokens: step.cacheReadPricePerMillionTokens,
             ...(step.kind === 'checklist' ? { fieldSets: step.fieldSets ?? [] } : {}),
             workflowStep: workflowStepFor(current.workflow, created.run.steps[index]?.stepName, created.run.steps[index]?.reads, pins),
           }),
@@ -675,6 +678,8 @@ export class WorkflowRunService {
           sizeBytes: f.sizeBytes,
           linkedFrom: f.linkedFrom ?? null,
           estimatedTokens: f.estimatedTokens ?? null,
+          textTokens: f.textTokens ?? null,
+          pageImageTokens: f.pageImageTokens ?? null,
           pages: f.pages ?? null,
         }));
     } catch {

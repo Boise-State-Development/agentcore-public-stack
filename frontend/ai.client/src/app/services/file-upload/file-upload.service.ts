@@ -281,6 +281,13 @@ export interface FileMetadata {
    * `null` until prepared, for a non-document and for a reference row. For estimates only.
    */
   estimatedTokens?: number | null;
+  /**
+   * The same document in the two parts a price needs: its text (characters / 4, billed at each
+   * model's tokenizer factor) and a PDF's page images (the same on every model; 0 otherwise).
+   * `null` wherever `estimatedTokens` is.
+   */
+  textTokens?: number | null;
+  pageImageTokens?: number | null;
   /** A document's page count, when known. */
   pages?: number | null;
 }
