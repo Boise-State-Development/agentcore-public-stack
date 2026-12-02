@@ -6,9 +6,11 @@ OpenAI clients alike; each entry carries both formats' fields, and both read
 with a 3 s timeout and follows no redirect, so the path is declared without a
 trailing slash and the whole catalog is returned on one page.
 
-Only models a ``/v1`` route serves are listed: Bedrock Claude, today. Both
-``/v1/messages`` and ``/v1/chat/completions`` refuse anything else as
-``model_not_served``, and OpenAI clients (Continue, Cline) show the whole list.
+Only models a ``/v1`` route serves are listed: Bedrock Claude (both routes),
+and the open-weight and GPT rows ``/v1/chat/completions`` passes through
+(``upstream_openai.serves_chat_completions``). It is one list for both
+formats, so Claude Code shows those too; ``/v1/messages`` refuses them as
+``model_not_served`` with a message naming ``/v1/chat/completions``.
 """
 
 import logging
@@ -25,6 +27,7 @@ from apis.shared.models.models import ManagedModel, ModelStatus
 from .common import api_key_from_headers, v1_rate_limit
 from .errors import anthropic_error, render_refusal_anthropic
 from .messages import anthropic_aliases
+from .upstream_openai import serves_chat_completions
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +48,12 @@ def _model_entry(model: ManagedModel) -> Dict[str, Any]:
 
 
 def _served(model: ManagedModel) -> bool:
-    """A model a ``/v1`` route serves: Claude on the Bedrock provider."""
-    return (model.provider or "bedrock").lower() == "bedrock" and bool(anthropic_aliases(model.model_id))
+    """A model a ``/v1`` route serves: Claude on the Bedrock provider, or an
+    open-weight / GPT row on an OpenAI-surface provider."""
+    provider = (model.provider or "bedrock").lower()
+    if provider == "bedrock":
+        return bool(anthropic_aliases(model.model_id))
+    return serves_chat_completions(model.model_id, provider)
 
 
 def _listable(model: ManagedModel) -> bool:

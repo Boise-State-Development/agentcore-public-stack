@@ -10,7 +10,8 @@ pass-through (``upstream_anthropic``), not a translator:
    Bedrock would refuse (``safe_metadata``). Those are the only body changes.
    ``upstream_headers`` drops ``anthropic-beta`` values Bedrock refuses.
 3. Run the shared API-key guard (key, rate limit, owner, quota, retirement,
-   RBAC, routing). Only Bedrock Claude models are served here.
+   RBAC, routing). Only Bedrock Claude models are served here; an open-weight
+   or GPT row is refused with a message naming ``/v1/chat/completions``.
 4. Call Bedrock, always streamed, and relay its frames, with our own
    ``ping`` after 15 s of upstream silence. A non-streamed request is folded
    back into one message body behind ``\n`` keepalives
@@ -145,6 +146,16 @@ def safe_metadata(body: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 def _is_bedrock_claude(call: ApiKeyCall) -> bool:
     return call.provider == "bedrock" and bool(anthropic_aliases(call.model_id))
+
+
+def _not_served_message(call: ApiKeyCall) -> str:
+    """Why ``/v1/messages`` refuses a model, naming the route that serves it, if any."""
+    if call.is_openai_surface:
+        return (
+            f"Model {call.model_id} is not served on /v1/messages, which serves Claude only; "
+            "call it on /v1/chat/completions with an OpenAI-compatible client"
+        )
+    return f"Model {call.model_id} is not served on /v1/messages; use a Claude model"
 
 
 # ---------------------------------------------------------------------------
@@ -282,11 +293,7 @@ async def create_message(
         # so the ownership rule (§5.3) reads the same on every route.
         call.release_slot()
         if not _is_bedrock_claude(call):
-            raise refusal(
-                400,
-                "model_not_served",
-                f"Model {call.model_id} is not served on /v1/messages; use a Claude model",
-            )
+            raise refusal(400, "model_not_served", _not_served_message(call))
         release_place = stream_cap.get_stream_cap().acquire(call.key.key_id)
     except ApiKeyCallRefused as refused:
         return render_refusal_anthropic(refused)

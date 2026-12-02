@@ -10,7 +10,9 @@ One module per route family (``messages``, ``count_tokens``, ``models``,
 so a new family is a new file and one ``include_router`` line. Shared parts:
 ``common`` (credential, rate limit, availability), ``errors`` (every refusal
 kind in both wire formats), ``upstream_anthropic`` (the Bedrock call, relay
-and usage), ``openai_translate`` (OpenAI <-> Anthropic shapes) and ``stream_cap`` (open calls per key). Cost rows are written by
+and usage), ``upstream_openai`` (the pass-through to Bedrock's OpenAI routes
+for open-weight and GPT models), ``openai_translate`` (OpenAI <-> Anthropic
+shapes) and ``stream_cap`` (open calls per key). Cost rows are written by
 ``apis.app_api.chat.api_key_costs``, shared with api-converse.
 """
 

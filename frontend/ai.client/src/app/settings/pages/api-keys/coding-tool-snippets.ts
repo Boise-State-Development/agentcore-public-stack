@@ -5,11 +5,15 @@
  * Anthropic-format clients append `/v1/messages` themselves, so they take the base
  * as it is; OpenAI-format clients and Continue take `<base>/v1`.
  *
+ * Claude Code takes Claude models only. Open-weight models (Kimi, GLM, Qwen) and GPT
+ * are served on `/v1/chat/completions` alone, so they appear in the OpenAI-format
+ * snippets (OpenCode, Cline's OpenAI Compatible provider).
+ *
  * Snippets never carry the user's key, only the `KEY_PLACEHOLDER`.
  */
 
 export type CodingToolId =
-  'claude-code' | 'anthropic-python' | 'cline' | 'continue' | 'openai-python';
+  'claude-code' | 'opencode' | 'anthropic-python' | 'cline' | 'continue' | 'openai-python';
 
 export interface CodingToolSnippet {
   id: CodingToolId;
@@ -30,6 +34,16 @@ export const MAIN_MODEL = 'us.anthropic.claude-sonnet-4-6';
  */
 export const BACKGROUND_MODEL = 'us.anthropic.claude-haiku-4-5-20251001-v1:0';
 
+/**
+ * Open-weight models for the OpenAI-format snippets: the ones the gateway's live
+ * check ran a coding task on. Any ID from "Available Models" works the same way.
+ */
+export const OPEN_MODELS: readonly { id: string; name: string }[] = [
+  { id: 'moonshotai.kimi-k2.5', name: 'Kimi K2.5' },
+  { id: 'zai.glm-4.7', name: 'GLM-4.7' },
+  { id: 'qwen.qwen3-coder-next', name: 'Qwen3 Coder Next' },
+];
+
 /** The base Anthropic-format tools take, `<apiBaseUrl>` with no trailing slash; they append `/v1` themselves. */
 export function anthropicBaseUrl(apiBaseUrl: string): string {
   return apiBaseUrl.replace(/\/+$/, '');
@@ -43,6 +57,9 @@ export function gatewayBaseUrl(apiBaseUrl: string): string {
 export function buildCodingToolSnippets(apiBaseUrl: string): CodingToolSnippet[] {
   const base = anthropicBaseUrl(apiBaseUrl);
   const v1 = gatewayBaseUrl(base);
+  const openCodeModels = OPEN_MODELS.map(
+    (m) => `        "${m.id}": { "name": "${m.name}", "tool_call": true }`,
+  ).join(',\n');
   return [
     {
       id: 'claude-code',
@@ -62,8 +79,32 @@ export CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1
 # to a model ID from Available Models:
 # export ANTHROPIC_DEFAULT_OPUS_MODEL="<Opus model ID>"
 # export ANTHROPIC_DEFAULT_SONNET_MODEL="${MAIN_MODEL}"
+# Claude Code works with Claude models only. For Kimi, GLM, Qwen or GPT,
+# use OpenCode or Cline's OpenAI Compatible provider.
 
 claude`,
+    },
+    {
+      id: 'opencode',
+      label: 'OpenCode',
+      caption: 'JSON (opencode.json in your project, or ~/.config/opencode/opencode.json)',
+      code: `{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "gateway": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Coding-tool gateway",
+      "options": {
+        "baseURL": "${v1}",
+        "apiKey": "${KEY_PLACEHOLDER}"
+      },
+      "models": {
+${openCodeModels}
+      }
+    }
+  },
+  "model": "gateway/${OPEN_MODELS[0].id}"
+}`,
     },
     {
       id: 'anthropic-python',
@@ -94,7 +135,13 @@ Anthropic API Key:     ${KEY_PLACEHOLDER}
 Use custom base URL:   on
 Base URL:              ${base}
 Model:                 pick the Claude model whose name matches one in Available Models
-                       (for example Claude Sonnet 4.6)`,
+                       (for example Claude Sonnet 4.6)
+
+For open models (Kimi, GLM, Qwen) and GPT:
+API Provider:          OpenAI Compatible
+Base URL:              ${v1}
+OpenAI Compatible API Key: ${KEY_PLACEHOLDER}
+Model ID:              a model ID from Available Models (for example ${OPEN_MODELS[0].id})`,
     },
     {
       id: 'continue',
@@ -118,7 +165,7 @@ client = OpenAI(
     api_key="${KEY_PLACEHOLDER}",
 )
 
-# model: any Claude model ID from your Available Models list.
+# model: any model ID from your Available Models list (Claude, Kimi, GLM, Qwen, GPT).
 stream = client.chat.completions.create(
     model="${MAIN_MODEL}",
     messages=[{"role": "user", "content": "Hello, what can you help me with?"}],

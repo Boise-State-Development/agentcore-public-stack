@@ -99,8 +99,12 @@ const FOCUS_RING =
           }
         </dl>
         <p class="mt-2 text-xs/5 text-gray-500 dark:text-gray-400">
-          Claude Code, the Anthropic SDK and Cline add
+          Claude Code, the Anthropic SDK and Cline's Anthropic provider add
           <code class="font-mono">/v1</code> themselves, so they take the first address.
+        </p>
+        <p class="mt-2 text-xs/5 text-gray-500 dark:text-gray-400" data-testid="claude-code-only">
+          Claude Code works with Claude models only. For open models (Kimi, GLM, Qwen) and GPT, use
+          an OpenAI-format tool such as OpenCode.
         </p>
         <span class="sr-only" aria-live="polite" data-testid="copy-status">{{
           copied() ? 'Copied' : ''
