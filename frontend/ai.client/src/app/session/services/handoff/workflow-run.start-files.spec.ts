@@ -142,6 +142,7 @@ describe('WorkflowRunService Start, and the composer’s files', () => {
               { uploadId: 'f1', filename: 'f1.pdf', mimeType: 'application/pdf', sizeBytes: 1, sessionId: 'src', status: 'ready', createdAt: '' },
               { uploadId: 'f2', filename: 'f2.pdf', mimeType: 'application/pdf', sizeBytes: 1, sessionId: 'src', status: 'ready', createdAt: '' },
             ],
+            readyUploadIds: signal<string[]>([]),
           },
         },
         { provide: MessageMapService, useValue: { getMessagesForSession: () => signal([]) } },

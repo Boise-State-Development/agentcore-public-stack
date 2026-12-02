@@ -22,7 +22,7 @@ import { HandoffNotificationService } from './handoff-notification.service';
 import { WorkflowRunStateService } from './workflow-run-state.service';
 import { CreateWorkflowRunResponse, RunDraft } from './workflow-run.models';
 import { WorkflowRunQueueService } from './workflow-run-queue.service';
-import { WorkflowRunService, canStart } from './workflow-run.service';
+import { WorkflowRunService, canStart, initialFileIds } from './workflow-run.service';
 
 /** A saved workflow's sheet in `WorkflowRunService` (workflow-designer.md §8.3, §10, §11, PR-D.2). */
 
@@ -129,10 +129,12 @@ describe('WorkflowRunService, for a saved workflow', () => {
   let state: WorkflowRunStateService;
   let http: HttpTestingController;
   let files: FileMetadata[];
+  const composerReady = signal<string[]>([]);
   const toastError = vi.fn();
 
   beforeEach(() => {
     files = [];
+    composerReady.set([]);
     toastError.mockClear();
     TestBed.configureTestingModule({
       providers: [
@@ -140,7 +142,7 @@ describe('WorkflowRunService, for a saved workflow', () => {
         provideHttpClientTesting(),
         { provide: ConfigService, useValue: { appApiUrl: () => API } },
         { provide: FEATURES, useValue: { handoffBrief: true, handoffs: true, workflowRuns: true, workflows: true } },
-        { provide: FileUploadService, useValue: { listSessionFiles: async () => files } },
+        { provide: FileUploadService, useValue: { listSessionFiles: async () => files, readyUploadIds: composerReady } },
         { provide: MessageMapService, useValue: { getMessagesForSession: () => signal([]) } },
         { provide: ChatRequestService, useValue: { buildHandoffBriefRequest: vi.fn(), submitHandoffRequest: vi.fn() } },
         { provide: ChatStateService, useValue: { isSessionLoading: () => false, viewedSessionId: () => 'src' } },
@@ -331,6 +333,76 @@ describe('WorkflowRunService, for a saved workflow', () => {
     service.setFileShared('src', 'f2', true);
     expect(state.reviewFor('src')?.fileIds).toEqual(['f2']);
     expect(canStart(state.reviewFor('src')!)).toBe(true);
+  });
+
+  async function openOneFileSheet(): Promise<void> {
+    const document = doc([savedStep('generalist', 'a1')], { files: 'one' });
+    const opened = service.open('src', draftFor(document));
+    http.expectOne(RUNS).flush(created([{ name: 'generalist', agentId: 'a1' }]));
+    await opened;
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+
+  const pdf = (uploadId: string): FileMetadata => ({
+    uploadId,
+    filename: `${uploadId}.pdf`,
+    mimeType: 'application/pdf',
+    sizeBytes: 1,
+    sessionId: 'src',
+    status: 'ready',
+    createdAt: '',
+  });
+
+  it('a workflow that takes one file ticks the conversation’s only file, so Start is ready', async () => {
+    files = [pdf('only')];
+    await openOneFileSheet();
+
+    expect(state.reviewFor('src')?.fileIds).toEqual(['only']);
+    expect(canStart(state.reviewFor('src')!)).toBe(true);
+  });
+
+  it('with two files and none recent, a one-file workflow leaves the choice to the user', async () => {
+    files = [pdf('f1'), pdf('f2')];
+    await openOneFileSheet();
+
+    expect(state.reviewFor('src')?.fileIds).toEqual([]);
+  });
+
+  it('a file waiting on the composer counts as recent, and Look again ticks it', async () => {
+    files = [pdf('old')];
+    await openOneFileSheet();
+    expect(state.reviewFor('src')?.fileIds).toEqual(['old']);
+
+    // The user unticks the old file, then attaches the proposal while the sheet is open.
+    service.setFileShared('src', 'old', false);
+    files = [pdf('old'), pdf('new')];
+    composerReady.set(['new']);
+    service.refreshFiles('src');
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(state.reviewFor('src')?.fileIds).toEqual(['new']);
+  });
+
+  it('Look again keeps a file the user ticked over a newer one', async () => {
+    files = [pdf('f1'), pdf('f2')];
+    await openOneFileSheet();
+    service.setFileShared('src', 'f1', true);
+
+    files = [pdf('f1'), pdf('f2'), pdf('f3')];
+    composerReady.set(['f3']);
+    service.refreshFiles('src');
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(state.reviewFor('src')?.fileIds).toEqual(['f1']);
+  });
+
+  it('initialFileIds: what was ticked, else recent, else the only file for a one-file workflow', () => {
+    const only: Parameters<typeof initialFileIds>[2] = [{ uploadId: 'x', filename: 'x.pdf', mimeType: 'application/pdf', sizeBytes: 1 }];
+    expect(initialFileIds(['k'], ['r'], only, 'one')).toEqual(['k']);
+    expect(initialFileIds([], ['r'], only, 'one')).toEqual(['r']);
+    expect(initialFileIds([], [], only, 'one')).toEqual(['x']);
+    expect(initialFileIds([], [], only, 'any')).toEqual([]);
+    expect(initialFileIds([], [], only, 'none')).toEqual([]);
   });
 
   it('a prompt step on a model the starter can’t use holds the sheet, named by its model, until it is removed', async () => {

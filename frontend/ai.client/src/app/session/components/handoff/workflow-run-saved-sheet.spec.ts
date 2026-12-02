@@ -3,6 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WorkflowDocument, WorkflowFilesRule } from '../../../services/workflows/workflow.models';
+import { FileUploadService } from '../../../services/file-upload/file-upload.service';
 import { ModelService } from '../../services/model/model.service';
 import { WorkflowRunStateService } from '../../services/handoff/workflow-run-state.service';
 import { RunReview, RunReviewStep } from '../../services/handoff/workflow-run.models';
@@ -108,6 +109,7 @@ describe('WorkflowRunSheetComponent, for a saved workflow', () => {
     markReviewed: vi.fn(),
     refreshFiles: vi.fn(),
   };
+  const composerReady = signal<string[]>([]);
 
   async function render(r: RunReview): Promise<void> {
     await TestBed.configureTestingModule({
@@ -115,6 +117,7 @@ describe('WorkflowRunSheetComponent, for a saved workflow', () => {
       providers: [
         { provide: WorkflowRunService, useValue: runs },
         { provide: ModelService, useClass: ModelServiceStub },
+        { provide: FileUploadService, useValue: { readyUploadIds: composerReady } },
       ],
     }).compileComponents();
     state = TestBed.inject(WorkflowRunStateService);
@@ -124,7 +127,10 @@ describe('WorkflowRunSheetComponent, for a saved workflow', () => {
     fixture.detectChanges();
   }
 
-  beforeEach(() => Object.values(runs).forEach((fn) => fn.mockClear()));
+  beforeEach(() => {
+    Object.values(runs).forEach((fn) => fn.mockClear());
+    composerReady.set([]);
+  });
   afterEach(() => TestBed.resetTestingModule());
 
   const el = (): HTMLElement => fixture.nativeElement as HTMLElement;
@@ -352,6 +358,33 @@ describe('WorkflowRunSheetComponent, for a saved workflow', () => {
     await render(review({ files: [] }, { files: 'one' }));
     buttons().find((b) => b.textContent?.trim() === 'look again')!.click();
     expect(runs.refreshFiles).toHaveBeenCalledWith('src');
+  });
+
+  it('a file attached while the sheet is open is listed as soon as its upload finishes, once', async () => {
+    const files = [{ uploadId: 'f1', filename: 'old.pdf', mimeType: 'application/pdf', sizeBytes: 10 }];
+    await render(review({ files }, { files: 'one' }));
+    expect(runs.refreshFiles).not.toHaveBeenCalled();
+
+    composerReady.set(['f1']);
+    fixture.detectChanges();
+    expect(runs.refreshFiles).not.toHaveBeenCalled();
+
+    composerReady.set(['f1', 'f2']);
+    fixture.detectChanges();
+    expect(runs.refreshFiles).toHaveBeenCalledTimes(1);
+    expect(runs.refreshFiles).toHaveBeenCalledWith('src');
+
+    // A listing that changes the review doesn't list again: only a new upload does.
+    state.updateReview('src', { files: [...files, { uploadId: 'f2', filename: 'new.pdf', mimeType: 'application/pdf', sizeBytes: 10 }] });
+    fixture.detectChanges();
+    expect(runs.refreshFiles).toHaveBeenCalledTimes(1);
+  });
+
+  it('a workflow that takes no files never lists them again on an upload', async () => {
+    await render(review({ files: [] }, { files: 'none' }));
+    composerReady.set(['f9']);
+    fixture.detectChanges();
+    expect(runs.refreshFiles).not.toHaveBeenCalled();
   });
 
   it('a workflow that takes no files lists none', async () => {
