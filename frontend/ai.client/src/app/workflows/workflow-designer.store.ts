@@ -214,10 +214,13 @@ export class WorkflowDesignerStore {
 
     // The sheet follows the draft. It needs a saved workflow to validate against, and an Agent
     // on every step, because the body names one per step.
-    // The skill's field sets, once per workflow, for the checklist step's picker.
+    // The skill's field sets, once per workflow, for the checklist step's picker. Only once the
+    // document is in: `open` sets the ref before it, while `isOwned` still holds the last value,
+    // and `/skills/mine/{id}` 404s for anyone the workflow is shared with.
     effect(() => {
       const skillId = this.ref()?.skillId ?? null;
       const owned = this.isOwned();
+      if (this.load() !== 'ready') return;
       if (!this.checklistStepsOn || !skillId || !owned || skillId === this.skillFieldSetsFor) return;
       untracked(() => void this.loadSkillFieldSets(skillId));
     });
@@ -500,9 +503,10 @@ export class WorkflowDesignerStore {
 
   /**
    * Add an Agent step to `stage` (0-based; one past the last starts a new stage) and select it.
-   * Returns its key, or null at the cap.
+   * Returns its key, or null at the cap or for someone who can't edit the workflow.
    */
   add(stage = 0): string | null {
+    if (!this.canEdit()) return null;
     const added = addStep(this.draft(), stage);
     if (!added) return null;
     this.draft.set(added.draft);
