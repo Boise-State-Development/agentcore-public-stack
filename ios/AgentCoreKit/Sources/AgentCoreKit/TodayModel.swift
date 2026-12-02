@@ -388,13 +388,22 @@ public final class TodayModel {
         card.targetSessionId.map { ChatModel(conversationId: $0, title: card.title, source: api) }
     }
 
-    /// After a full read, keep only what the replay hasn't caught up with: an
-    /// optimistic change while the row still reads as offered.
+    /// An answer was sent for a waiting task: its card shows Working at once, and
+    /// the follow loop reads where the task went from there.
+    public func answered(_ card: TaskCard) {
+        taskOverrides[card.handoffId] = TaskOverride(card: card.with(status: "running"), optimistic: true)
+    }
+
+    /// After a full read, keep only what the replay hasn't caught up with: the
+    /// user's own change while today's row still reads as it did when they acted
+    /// (offered, or waiting on them), and anything learned about a card from an
+    /// earlier day, whose replay is never read again.
     private func settleTaskOverrides() {
-        let replayed = earlierDays.flatMap(\.transcript.taskCards) + (chat?.transcript?.taskCards ?? [])
+        let today = chat?.transcript?.taskCards ?? []
         taskOverrides = taskOverrides.filter { id, override in
-            guard override.optimistic, let row = replayed.first(where: { $0.handoffId == id }) else { return false }
-            return row.state() == .offered
+            guard let row = today.first(where: { $0.handoffId == id }) else { return true }
+            guard override.optimistic else { return false }
+            return row.state() == .offered || row.state() == .waitingForYou
         }
     }
 
@@ -402,6 +411,7 @@ public final class TodayModel {
 
     private func open(_ thread: StandingThread) {
         earlierDays = []
+        taskOverrides = [:]
         canLoadEarlier = true
         loadEarlierFailed = false
         arrivedPostIds = []

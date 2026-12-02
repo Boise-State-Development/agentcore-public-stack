@@ -9,13 +9,16 @@ import SwiftUI
 struct TaskAnswerView: View {
     @State private var model: InboxReviewModel
     let card: TaskCard
+    /// Called once the answer has been sent, so the card can show Working.
+    let answered: () -> Void
     let openTask: () -> Void
     @State private var decided = 0
     @Environment(\.dismiss) private var dismiss
 
-    init(model: InboxReviewModel, card: TaskCard, openTask: @escaping () -> Void) {
+    init(model: InboxReviewModel, card: TaskCard, answered: @escaping () -> Void, openTask: @escaping () -> Void) {
         self._model = State(initialValue: model)
         self.card = card
+        self.answered = answered
         self.openTask = openTask
     }
 
@@ -28,10 +31,21 @@ struct TaskAnswerView: View {
         }
         .interactiveDismissDisabled(model.phase == .sending)
         .sensoryFeedback(.success, trigger: decided)
+        .onChange(of: wasSent) { _, sent in
+            if sent { answered() }
+        }
         .task {
             if model.phase == .loading {
                 await model.load()
             }
+        }
+    }
+
+    /// The answer has left: the task is carrying on, or has already ended.
+    private var wasSent: Bool {
+        switch model.phase {
+        case .following, .ended: true
+        default: false
         }
     }
 
@@ -384,23 +398,31 @@ private enum TaskAnswerPreview {
 }
 
 #Preview("Approve a reply") {
-    TaskAnswerView(model: TaskAnswerPreview.model(prompts: TaskAnswerPreview.approval), card: TaskAnswerPreview.card) {
+    TaskAnswerView(
+        model: TaskAnswerPreview.model(prompts: TaskAnswerPreview.approval), card: TaskAnswerPreview.card, answered: {}
+    ) {
     }
 }
 
 #Preview("Approve a reply, dark") {
-    TaskAnswerView(model: TaskAnswerPreview.model(prompts: TaskAnswerPreview.approval), card: TaskAnswerPreview.card) {
+    TaskAnswerView(
+        model: TaskAnswerPreview.model(prompts: TaskAnswerPreview.approval), card: TaskAnswerPreview.card, answered: {}
+    ) {
     }
     .preferredColorScheme(.dark)
 }
 
 #Preview("Approve a calendar change") {
-    TaskAnswerView(model: TaskAnswerPreview.model(prompts: TaskAnswerPreview.calendar), card: TaskAnswerPreview.card) {
+    TaskAnswerView(
+        model: TaskAnswerPreview.model(prompts: TaskAnswerPreview.calendar), card: TaskAnswerPreview.card, answered: {}
+    ) {
     }
 }
 
 #Preview("Answer a question, dark") {
-    TaskAnswerView(model: TaskAnswerPreview.model(prompts: TaskAnswerPreview.question), card: TaskAnswerPreview.card) {
+    TaskAnswerView(
+        model: TaskAnswerPreview.model(prompts: TaskAnswerPreview.question), card: TaskAnswerPreview.card, answered: {}
+    ) {
     }
     .preferredColorScheme(.dark)
 }
