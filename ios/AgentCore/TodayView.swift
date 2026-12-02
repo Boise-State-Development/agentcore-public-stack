@@ -20,6 +20,8 @@ struct TodayView: View {
     @State private var approving: TaskCard?
     /// The task card whose conversation is open.
     @State private var openTask: TaskCard?
+    /// A paused task being answered here, from its card's Answer.
+    @State private var answering: TaskWait?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -80,6 +82,20 @@ struct TodayView: View {
         .sheet(item: $approving) { card in
             RunTaskSheet(today: today, card: card, threadTitle: today.thread?.title)
         }
+        .sheet(
+            item: $answering,
+            onDismiss: {
+                Task {
+                    await inbox.refresh()
+                    await today.refresh()
+                }
+            }
+        ) { wait in
+            TaskAnswerView(model: inbox.review(wait.item), card: wait.card) {
+                answering = nil
+                openTask = wait.card
+            }
+        }
     }
 
     @ViewBuilder
@@ -93,7 +109,7 @@ struct TodayView: View {
                     cards: { today.taskCards(for: $0) },
                     approve: { approving = $0 },
                     notNow: { card in Task { await today.dismiss(card) } },
-                    open: { openTask = $0 }
+                    open: show(task:)
                 )
             )
             .id(chat.conversationId)
@@ -105,6 +121,22 @@ struct TodayView: View {
             )
         } else {
             ProgressView()
+        }
+    }
+
+    /// A task waiting on the user is answered here when the phone can answer
+    /// what it asks; any other task, or one it can't, opens its conversation.
+    private func show(task card: TaskCard) {
+        guard card.state() == .waitingForYou else {
+            openTask = card
+            return
+        }
+        Task {
+            if let wait = await inbox.wait(forTask: card) {
+                answering = wait
+            } else {
+                openTask = card
+            }
         }
     }
 

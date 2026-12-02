@@ -57,7 +57,8 @@ struct TaskCardView: View {
                     TaskStateLine(state: state, statusLine: card.statusLine)
                     Spacer(minLength: 0)
                     if card.targetSessionId != nil {
-                        Button("Open task") { actions.open(card) }
+                        // Answer opens what the task asks when the phone can answer it.
+                        Button(state == .waitingForYou ? "Answer" : "Open task") { actions.open(card) }
                             .font(.footnote.weight(.semibold))
                     }
                 }

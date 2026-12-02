@@ -59,6 +59,7 @@ ios/
 │   ├── MarkdownView.swift      Message markdown laid out: paragraphs, lists, quotes, code, tables.
 │   ├── InboxView.swift         The inbox: every row kind, the unread badge, Mark all read.
 │   ├── InboxReviewView.swift   Answer a waiting run: approvals, questions, forms; then how the run ended.
+│   ├── TaskAnswerView.swift    Answer a task card waiting on the user: what each approval would send, Approve / Decline.
 │   ├── PushCenter.swift        The app delegate and what iOS says about push: permission, the token, taps.
 │   ├── PreviewData.swift       Example data and a no-network transport for #Preview.
 │   ├── ProblemText.swift       SessionModel.Problem in words.
