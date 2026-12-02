@@ -175,6 +175,15 @@ export interface CreatedRunStep {
   /** `modelId`'s catalog input rate, USD per million tokens. */
   inputPricePerMillionTokens?: number;
   /**
+   * A prompt or checklist step: whether its calls put a cachePoint after the run's documents, so
+   * the first call of its kind on its model writes them to the cache and the rest read them.
+   * Absent on an Agent step.
+   */
+  cachesDocuments?: boolean;
+  /** `modelId`'s catalog cache rates on a prompt or checklist step; absent when the row has none. */
+  cacheWritePricePerMillionTokens?: number;
+  cacheReadPricePerMillionTokens?: number;
+  /**
    * The version a pinned step runs (workflow-designer §23.3), exactly its `HANDOFF#` row's: what
    * its first turn sends as `handoff_context.agentVersion`. Absent while unpinned.
    */
@@ -242,6 +251,10 @@ export interface RunReviewStep {
   removed: boolean;
   modelId?: string;
   inputPricePerMillionTokens?: number;
+  /** A prompt or checklist step's cache facts, as run create gave them, for the estimate. */
+  cachesDocuments?: boolean;
+  cacheWritePricePerMillionTokens?: number;
+  cacheReadPricePerMillionTokens?: number;
   /** A checklist step's field sets, each as the skill holds it now (§22.3). */
   fieldSets?: WorkflowFieldSetView[];
   /** A saved workflow's step (PR-D.2): its name in the file and its Agent as the starter sees it. */
@@ -313,6 +326,9 @@ export interface RunReview {
 export interface RunShareableFile extends ShareableFile {
   /** Model-neutral (`facts_tokens` with no model); `null` until prepared, and for a reference row. */
   estimatedTokens?: number | null;
+  /** What the estimate prices: the text, and a PDF's page images (`estimateFile`). */
+  textTokens?: number | null;
+  pageImageTokens?: number | null;
   pages?: number | null;
 }
 

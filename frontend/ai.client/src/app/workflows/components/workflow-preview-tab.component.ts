@@ -310,7 +310,7 @@ export class WorkflowPreviewTabComponent {
         ...(step.kind === 'checklist' ? checklistEstimate(step.agent.modelId ?? step.modelId, step.fieldSets) : {}),
       })),
       card: '',
-      fileTokens: [],
+      files: [],
     });
     return usd === null ? null : formatEstimateUsd(usd);
   });

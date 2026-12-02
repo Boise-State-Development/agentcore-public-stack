@@ -5,7 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import { ConfigService } from '../../../services/config.service';
 import { FileUploadService } from '../../../services/file-upload/file-upload.service';
 import { FEATURES } from '../../../services/features';
-import { STEP_BLOCKER_CODES, WorkflowFilesRule, WorkflowSheetBlocker } from '../../../services/workflows/workflow.models';
+import { STEP_BLOCKER_CODES, WorkflowFilesRule, WorkflowSheetBlocker, canEditWorkflow } from '../../../services/workflows/workflow.models';
 import { WorkflowsApiService, definitionOf } from '../../../services/workflows/workflows-api.service';
 import { ToastService } from '../../../services/toast/toast.service';
 import { ChatHttpService } from '../chat/chat-http.service';
@@ -176,6 +176,9 @@ export class WorkflowRunService {
             removed: false,
             modelId: step.modelId,
             inputPricePerMillionTokens: step.inputPricePerMillionTokens,
+            cachesDocuments: step.cachesDocuments,
+            cacheWritePricePerMillionTokens: step.cacheWritePricePerMillionTokens,
+            cacheReadPricePerMillionTokens: step.cacheReadPricePerMillionTokens,
             ...(step.kind === 'checklist' ? { fieldSets: step.fieldSets ?? [] } : {}),
             workflowStep: workflowStepFor(current.workflow, created.run.steps[index]?.stepName, created.run.steps[index]?.reads, pins),
           }),
@@ -194,12 +197,13 @@ export class WorkflowRunService {
   /**
    * Mark as reviewed (§10): the workflow's owner records the step Agent's current published
    * version in the file, so the sheet stops saying it changed. One `PUT /workflows/…`; the run
-   * already opened is unchanged. Only offered to the owner, and the server refuses anyone else.
+   * already opened is unchanged. Only offered to the owner and Can edit (§11.1), and the server
+   * refuses anyone else.
    */
   async markReviewed(sourceSessionId: string, stepName: string): Promise<void> {
     const review = this.state.reviewFor(sourceSessionId);
     const workflow = review?.workflow;
-    if (!review || !workflow?.document.workflow.isOwned || review.reviewingStep) return;
+    if (!review || !workflow || !canEditWorkflow(workflow.document.workflow) || review.reviewingStep) return;
     const view = workflow.document.workflow;
     const step = view.steps.find((candidate) => candidate.name === stepName);
     const version = step?.agent.publishedVersion;
@@ -246,7 +250,7 @@ export class WorkflowRunService {
     const step = view.steps.find((candidate) => candidate.name === stepName);
     const offer = step?.pin?.offerVersion;
     if (!step || offer === undefined || review.useVersions?.[stepName] === offer) return;
-    if (!view.isOwned) {
+    if (!canEditWorkflow(view)) {
       this.state.updateReview(sourceSessionId, { useVersions: { ...review.useVersions, [stepName]: offer } });
       await this.afterVersionChange(sourceSessionId);
       return;
@@ -424,11 +428,17 @@ export class WorkflowRunService {
     return this.handoff.previewPrompt(single);
   }
 
-  /** Close the sheet without starting: dismiss the run and give the request back to the composer. */
+  /**
+   * Close the sheet without starting: dismiss the run. A run of mentions gives its request back to
+   * the composer, which gave it up when the sheet opened. A saved workflow's request is the
+   * workflow's own text: the composer never held it, and handing it over would replace whatever
+   * the user has typed there and hold back a later run's merge, which waits for an empty composer.
+   */
   cancel(sourceSessionId: string): void {
     const review = this.state.reviewFor(sourceSessionId);
     if (!review) return;
     this.discard(sourceSessionId, review);
+    if (review.workflow) return;
     const text = review.request.trim();
     if (text) this.composerDraft.request(sourceSessionId, text);
   }
@@ -675,6 +685,8 @@ export class WorkflowRunService {
           sizeBytes: f.sizeBytes,
           linkedFrom: f.linkedFrom ?? null,
           estimatedTokens: f.estimatedTokens ?? null,
+          textTokens: f.textTokens ?? null,
+          pageImageTokens: f.pageImageTokens ?? null,
           pages: f.pages ?? null,
         }));
     } catch {

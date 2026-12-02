@@ -36,7 +36,7 @@ CAPTURES: Set[Site] = {
     ("apis/app_api/skills/service.py", "SkillCatalogService._create_from_bundle"),
     ("apis/shared/skills/user_service.py", "UserSkillService.create_my_skill"),
     ("apis/shared/skills/user_service.py", "UserSkillService.update_my_skill"),
-    ("apis/shared/skills/user_service.py", "UserSkillService.add_resource"),
+    ("apis/shared/skills/user_service.py", "UserSkillService._write_resource"),
     ("apis/shared/skills/user_service.py", "UserSkillService.delete_resource"),
     ("apis/shared/skills/user_service.py", "UserSkillService.import_bundle"),
     ("apis/shared/skills/user_service.py", "UserSkillService._create_from_bundle"),

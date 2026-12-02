@@ -22,6 +22,7 @@ import {
   heroCheckCircle,
   heroExclamationTriangle,
   heroPencilSquare,
+  heroShare,
   heroTrash,
 } from '@ng-icons/heroicons/outline';
 import { firstValueFrom } from 'rxjs';
@@ -37,6 +38,11 @@ import {
   WorkflowGraphComponent,
 } from './components/workflow-graph.component';
 import { WorkflowPreviewTabComponent } from './components/workflow-preview-tab.component';
+import {
+  ShareWorkflowDialogComponent,
+  ShareWorkflowDialogData,
+  ShareWorkflowDialogResult,
+} from './components/share-workflow-dialog.component';
 import { WorkflowStepTabComponent } from './components/workflow-step-tab.component';
 import { WorkflowTestRunPanelComponent } from './components/workflow-test-run-panel.component';
 import { DraftStep, stepReads } from './workflow-draft';
@@ -74,7 +80,7 @@ const START_META: Record<WorkflowFiles, string> = {
   ],
   providers: [
     WorkflowDesignerStore,
-    provideIcons({ heroArrowLeft, heroCheck, heroCheckCircle, heroExclamationTriangle, heroPencilSquare, heroTrash }),
+    provideIcons({ heroArrowLeft, heroCheck, heroCheckCircle, heroExclamationTriangle, heroPencilSquare, heroShare, heroTrash }),
   ],
   templateUrl: './workflow-designer.page.html',
 })
@@ -345,6 +351,33 @@ export class WorkflowDesignerPage {
     if (ref && wasNew) {
       this.location.replaceState(`/workflows/${encodeURIComponent(ref.skillId)}/${encodeURIComponent(ref.name)}`);
     }
+  }
+
+  /**
+   * Share (§11.1): the owner manages who can use or edit it; Can edit sees who has it. It needs a
+   * saved workflow, since a share is on the stored one.
+   */
+  protected async openShare(): Promise<void> {
+    const ref = this.store.ref();
+    const document = this.store.document();
+    if (!ref || !document) return;
+    const agentNames = [
+      ...new Set(
+        document.workflow.steps
+          .filter((step) => step.kind !== 'prompt' && step.kind !== 'checklist')
+          .map((step) => step.agent.name)
+          .filter((name): name is string => !!name),
+      ),
+    ];
+    const dialogRef = this.dialog.open<ShareWorkflowDialogResult>(ShareWorkflowDialogComponent, {
+      data: {
+        ref,
+        title: this.store.draft().title.trim() || document.workflow.title,
+        permission: this.store.permission(),
+        agentNames,
+      } satisfies ShareWorkflowDialogData,
+    });
+    await firstValueFrom(dialogRef.closed);
   }
 
   protected async confirmDelete(): Promise<void> {

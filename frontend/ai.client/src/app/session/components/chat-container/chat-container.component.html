@@ -193,6 +193,12 @@
         [class.sidenav-expanded]="!isSidenavCollapsed()"
       [class.artifact-pane-open]="artifactPanelOpen()">
         <div class="mx-auto px-4 max-w-[720px]">
+          <!-- A saved workflow started from an Agent's conversation with no turns yet opens its
+               run sheet here, above the composer, as the thread's footer does. Renders only while
+               one is open. Without it the run was created and nothing showed. -->
+          @if (sessionId(); as sid) {
+            <app-workflow-run-sheet [sessionId]="sid" [fitAbove]="true" />
+          }
           <app-chat-input
             [showAnnouncements]="showAnnouncements()"
           [announcementPlacement]="announcementPlacement()"
@@ -352,7 +358,7 @@
       </div>
     }
 
-    <div class="chat-messages-container full-page">
+    <div class="chat-messages-container full-page" [style.padding-bottom.px]="threadBottomReserve()">
       <div class="min-w-0">
         <app-message-list
           [messages]="messages()"
@@ -367,8 +373,10 @@
       </div>
     </div>
 
-    <!-- Chat input footer -->
+    <!-- Chat input footer. Measured (#threadFooter) so the thread above leaves room for all of
+         it, cards included. -->
     <div
+      #threadFooter
       class="chat-input-footer full-page compact"
       [class.sidenav-expanded]="!isSidenavCollapsed()"
       [class.artifact-pane-open]="artifactPanelOpen()">

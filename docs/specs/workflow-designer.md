@@ -15,6 +15,8 @@ file is the source, not the picture)
 - `docs/specs/agent-designer.md` and `agents/agent-form/`: the page layout this borrows (a design surface beside
   a live preview)
 - `docs/specs/multi-agent-patterns.md` §6.2 and §11: the long-term canvas, and the worked example used throughout
+- `docs/specs/workflow-script-steps.md`: a proposed fourth step kind, `script`, that runs one of the skill's own
+  scripts in the code sandbox with no model call (2026-12-01, not built)
 
 ---
 
@@ -81,6 +83,10 @@ a graph component, and a run that starts from a page other than a conversation w
 | **Result** | What comes back to the conversation that started it: which steps' results, as a card or as a merge with an instruction | A fixed card in the last column |
 
 The two fixed cards mean an empty workflow already has a shape: a start, an end, and one Add step between them.
+
+*2026-12-01: a fourth kind, `script`, is proposed in `docs/specs/workflow-script-steps.md`: a step that runs one
+`scripts/` file of the workflow's own skill in the code sandbox, reads other steps' whole results as files, and
+makes no model call. Nothing in this spec changes until that one is approved and built.*
 
 ### 3.2 Decision D1: a structured model on the wire, a skill reference file at rest
 
@@ -419,6 +425,42 @@ published version. The designer says so on that step.
 - **Export and import** travel with the skill. Agent ids do not survive a move to another deployment, so an
   imported workflow opens with those steps marked "Choose an Agent".
 
+### 11.1 Sharing with people: Can use and Can edit (built 2026-12-01)
+
+A workflow is shared person to person the way an Agent is, by email, at one of two permissions. Nothing new is
+flagged: it extends saved workflows and is gated by `WORKFLOWS_ENABLED`, which is still in development.
+
+| Permission | Wire | Can |
+|---|---|---|
+| Owner | `owner` | Everything below, plus add a workflow to the skill, delete it, and share it |
+| **Can edit** | `editor` | Open, preview and start it; save changes to its definition (the version check still applies); Mark as reviewed and Use version on the run sheet; see who it is shared with |
+| **Can use** | `viewer` | Open, preview (`?validate=true` writes nothing) and start it. A role grant on the skill is Can use too |
+
+- **The share is on the carrying skill**, a row beside it in the AppRoles table: `PK=SKILL#{skillId}`,
+  `SK=WFSHARE#{email}`, with `GSI4PK=WFSHARE#{email}` on the existing `SkillOwnerIndex` (its other partitions are
+  `OWNER#…`), so there is no new table, index or IAM. A designer-made carrier holds one workflow; a hand-built
+  skill with several shares them all. `apis/shared/workflows/sharing.py` owns the rows and the one rule,
+  `workflow_skill_permission`: owner, then (ACTIVE skills only) a person share, then a role grant. The sheet
+  (`readable_workflow_skill_with_permission`), run create, the list and the Runtime's checklist field-set reader
+  all call it.
+- **It never widens `resolve_accessible_skill_ids`.** A shared carrier reaches no skill picker,
+  `<available_skills>`, Agent palette or turn, so nothing here touches the turn path, TTFT or a cached prefix.
+- **A share counts only while its maker still owns the skill** (`ownerId` on the row), and `delete_my_skill`
+  deletes the skill's share rows. Skill ids are allocated from display names and can be reused, so a stale row
+  must never open someone else's new skill. A failed share read is no share.
+- **Can edit writes as the owner's write path** (`UserSkillService.add_resource_as_editor`): the same checks,
+  manifest, version history (with the editor as actor) and audit. It may only replace a `workflow.<name>.md`
+  that exists. Field-set files stay the owner's: an editor can reorder or remove a checklist step's sets, not
+  add one or open its editor.
+- **Routes**: `GET|POST|PATCH|DELETE /workflows/{skillId}/{name}/shares` (owner manages; Can edit may `GET`,
+  read-only; anyone else 404). A Can use save is 403, not 404, since they can see it. `GET /workflows` lists
+  shared workflows with `permission` and `sharedBy`; every document carries `workflow.permission`.
+- **The SPA**: Share in the designer's header (owner and Can edit) opens `ShareWorkflowDialogComponent`, which
+  saves each add, change and removal at once; Can use and Can edit badges in the header; the Workflows page's
+  second section is "Shared with you", each row marked Can use or Can edit and "shared by" its owner.
+- **Open question 3, partly answered.** The dialog names the workflow's Agents and says sharing doesn't share
+  them. A per-recipient check ("Pat can't use Fiscal reader") is not built.
+
 ## 12. Cost, the prompt cache and TTFT
 
 - **Nothing here runs before a first token.** Designing, previewing and saving happen outside any turn. A
@@ -515,6 +557,8 @@ Counts only, on rows and in EMF:
    step that records a version (§23.2).*
 3. **Sharing.** Should Share warn when a recipient cannot use a step's Agent? Does an Agent's owner see that it
    is used in someone's workflow (`workflow-runs.md` §17, question 4)?
+   *2026-12-01: Share is built (§11.1). The dialog names the Agents and says they aren't shared; the
+   per-recipient warning and the Agent owner's view are still open.*
 4. **A step the starter cannot run.** Block until it is removed (recommended), or drop it and run the rest as a
    Shared Project harness does? Once stages exist: does a step that read a removed step still run?
    *Answered 2026-11-20: block until it is removed. Once stages exist, a step that reads a removed step is
@@ -789,6 +833,7 @@ stages".
   `workflow.<name>.md` filename, never its content.
 - **No Share.** `resolve_accessible_skill_ids` never returns another user's skill, so a workflow can't be shared
   person to person today; "You can use" on the list is role grants only. Sharing is a later decision.
+  *2026-12-01: built as §11.1, Can use and Can edit, without widening `resolve_accessible_skill_ids`.*
 - **Measured before merge** (both themes, transitions off, against the canvas and against the strongest blob):
   card text 7.1–17.6:1, the warning line 4.73:1 at worst, the selected border 3.45:1 at worst. The app's focus
   ring, `primary-500` in both themes, is 1.67:1 on the dark canvas, so every workflows control adds
@@ -1229,7 +1274,8 @@ reads work as they do for Agent steps. The envelope is unchanged: 8 steps.
 - **Progress:** `stepState` reads a prompt row's own status.
 - **The run row** shows a prompt step without a link, with its answer in a block that opens.
 - **The sheet** labels it "Prompt · *model*" and estimates it at the catalog rate. The estimate stays an upper
-  bound: it does not count the cache read.
+  bound: it does not count the cache read. *Changed 2026-12-01 (workflow-runs §11):* it now prices one cache
+  write of the documents per model, then reads, as the Runtime sends them.
 - **The designer:** Add step offers Prompt. The Step tab gives a model picker (only models the user can use) and
   the instruction. The graph card names the model.
 
@@ -1625,7 +1671,9 @@ three verdict sets and ten budget values) on Haiku 5.5, the same step on Sonnet 
   - **The estimate** is one call per set. Each call pays the constant tool and frame (~850 tokens, D.7b's
     measurement) and its field list. The documents are counted in full on a model's first checklist call and at the
     cache-read rate (0.1×) on the rest, as D.7b measured: one write per (kind, model), then reads. Prompt steps keep
-    D.6c's upper bound.
+    D.6c's upper bound. *Changed 2026-12-01 (workflow-runs §11):* the first call pays the cache-write rate, not
+    the input rate, the rates are the catalog row's (a read is 0.05× on Sonnet 5.5 and Opus 5.5), and prompt
+    steps are priced the same way in their own group.
 - **The queue.** Checklist steps ride the prompt branch on the same `workflow_prompt` invocation, take no Agent slots,
   and keep D.6c's rules (one invocation in flight per run, the bounded `reads_pending` retries). Each settles from its
   frame, which carries `kind`. Its row is then read, and so is the run (`GET …/workflow-runs/{runId}`), from which
