@@ -45,11 +45,28 @@ describe('WorkflowsPage', () => {
     const el = await render();
 
     const headings = [...el.querySelectorAll('h2')].map((h) => h.textContent!.replace(/\s+/g, ' ').trim());
-    expect(headings).toEqual(['Yours 1', 'You can use 1']);
+    expect(headings).toEqual(['Yours 1', 'Shared with you 1']);
     const links = [...el.querySelectorAll<HTMLAnchorElement>('li a')];
     expect(links.map((a) => a.textContent!.trim())).toEqual(['My review', 'Granted review']);
     expect(links[0].getAttribute('href')).toBe('/workflows/S1/review');
     expect(el.textContent).toContain('4 steps · version 2');
+  });
+
+  it('marks each shared workflow Can use or Can edit, and names who shared it', async () => {
+    list.mockResolvedValue([
+      summary({ skillId: 'S1', title: 'Mine' }),
+      summary({ skillId: 'S2', title: 'Edit me', isOwned: false, permission: 'editor', sharedBy: 'Pat' }),
+      summary({ skillId: 'S3', title: 'Use me', isOwned: false, permission: 'viewer' }),
+      summary({ skillId: 'S4', title: 'Old server', isOwned: false }),
+    ]);
+    const el = await render();
+
+    const rows = [...el.querySelectorAll('li')].map((li) => li.textContent!.replace(/\s+/g, ' ').trim());
+    expect(rows[0]).not.toMatch(/Can (use|edit)/);
+    expect(rows[1]).toContain('shared by Pat');
+    expect(rows[1]).toContain('Can edit');
+    expect(rows[2]).toContain('Can use');
+    expect(rows[3]).toContain('Can use');
   });
 
   it('says why a workflow whose file no longer parses can’t be read', async () => {
@@ -58,7 +75,7 @@ describe('WorkflowsPage', () => {
     expect(el.textContent).toContain('Can’t be read: a step reads itself');
   });
 
-  it('offers New, from blank or the template, and no Share', async () => {
+  it('offers New, from blank or the template; Share lives in the designer', async () => {
     list.mockResolvedValue([]);
     const el = await render();
     const hrefs = [...el.querySelectorAll<HTMLAnchorElement>('a')].map((a) => a.getAttribute('href'));

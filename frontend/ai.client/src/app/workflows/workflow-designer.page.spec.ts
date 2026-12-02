@@ -198,9 +198,52 @@ describe('WorkflowDesignerPage', () => {
       expect(el.textContent).toContain('8 of 8 steps');
     });
 
-    it('offers no Share', async () => {
+  });
+
+  describe('sharing (§11.1)', () => {
+    function hasButton(name: RegExp): boolean {
+      return [...el.querySelectorAll('button')].some((b) => name.test((b.textContent ?? '').trim()));
+    }
+
+    it('offers Share, Delete and Save to the owner', async () => {
       await open({ skillId: 'SKL-1', name: 'proposal-review' });
-      expect([...el.querySelectorAll('button')].some((b) => /share/i.test(b.textContent ?? ''))).toBe(false);
+      expect(hasButton(/^Share$/)).toBe(true);
+      expect(hasButton(/^Delete$/)).toBe(true);
+      expect(hasButton(/^Save workflow$/)).toBe(true);
+      expect(el.querySelector('[data-testid="wf-permission-badge"]')).toBeNull();
+    });
+
+    it('lets Can edit save and see who has it, but never delete it', async () => {
+      service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: false, permission: 'editor' }) });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+
+      expect(hasButton(/^Share$/)).toBe(true);
+      expect(hasButton(/^Delete$/)).toBe(false);
+      expect(hasButton(/^Save workflow$/)).toBe(true);
+      expect(el.querySelector('[data-testid="wf-permission-badge"]')!.textContent!.trim()).toBe('Can edit');
+      expect((el.querySelector('#wf-title') as HTMLInputElement).readOnly).toBe(false);
+    });
+
+    it('opens a Can use workflow read-only, and says why it can’t be saved', async () => {
+      service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: false, permission: 'viewer' }) });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+
+      expect(hasButton(/^Share$/)).toBe(false);
+      expect(hasButton(/^Save workflow$/)).toBe(false);
+      expect(el.querySelector('[data-testid="wf-permission-badge"]')!.textContent!.trim()).toBe('Can use');
+      expect((el.querySelector('#wf-title') as HTMLInputElement).readOnly).toBe(true);
+      expect(el.textContent).toContain('Ask its owner for Can edit');
+    });
+
+    it('reads an older server’s document by ownership alone', async () => {
+      service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: false }) });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+      expect(hasButton(/^Save workflow$/)).toBe(false);
+    });
+
+    it('offers no Share before the workflow is saved', async () => {
+      await open({});
+      expect(hasButton(/^Share$/)).toBe(false);
     });
   });
 

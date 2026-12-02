@@ -11,14 +11,55 @@ export interface WorkflowRef {
 }
 
 /** One row of `GET /workflows`. `problem` is set, and the rest absent, when the file no longer parses. */
+/**
+ * What the caller may do with a workflow (§11.1): `owner` everything; `editor` (Can edit) also saves
+ * its definition; `viewer` (Can use, or a role grant) opens, previews and starts it. Sharing and
+ * deleting are the owner's.
+ */
+export type WorkflowPermission = 'owner' | 'editor' | 'viewer';
+
+/** A person share's permission: Can use (`viewer`) or Can edit (`editor`). */
+export type WorkflowSharePermission = 'viewer' | 'editor';
+
 export interface WorkflowSummary extends WorkflowRef {
   skillName: string;
   title?: string;
   version?: number;
   stepCount?: number;
   isOwned: boolean;
+  /** Absent from a server that predates sharing; read it with `permissionOf`. */
+  permission?: WorkflowPermission;
+  /** The owner's name, on a workflow a person shared with the caller. */
+  sharedBy?: string;
   designerMade: boolean;
   problem?: string;
+}
+
+export interface WorkflowShareEntry {
+  email: string;
+  permission: WorkflowSharePermission;
+}
+
+/** `GET|POST|PATCH|DELETE /workflows/{skillId}/{name}/shares`. */
+export interface WorkflowShares extends WorkflowRef {
+  sharedWith: WorkflowShareEntry[];
+  /** The caller owns it, so may add, change and remove people. */
+  canManage: boolean;
+}
+
+/** A workflow's permission for the caller, from the field or, on an older server, from `isOwned`. */
+export function permissionOf(view: { isOwned: boolean; permission?: WorkflowPermission }): WorkflowPermission {
+  return view.permission ?? (view.isOwned ? 'owner' : 'viewer');
+}
+
+/** Owner or Can edit: may save the workflow's definition. */
+export function canEditWorkflow(view: { isOwned: boolean; permission?: WorkflowPermission }): boolean {
+  return permissionOf(view) !== 'viewer';
+}
+
+/** How a permission reads in the UI. */
+export function permissionLabel(permission: WorkflowPermission): string {
+  return permission === 'owner' ? 'Owner' : permission === 'editor' ? 'Can edit' : 'Can use';
 }
 
 export interface WorkflowListResponse {
@@ -142,6 +183,7 @@ export interface WorkflowView extends WorkflowRef {
   result: WorkflowResultView;
   fingerprint: string;
   isOwned: boolean;
+  permission?: WorkflowPermission;
 }
 
 export type WorkflowSheetBlockerCode =

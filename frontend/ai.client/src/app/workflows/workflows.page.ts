@@ -6,6 +6,7 @@ import { heroChevronRight, heroExclamationTriangle, heroPlus, heroRectangleGroup
 
 import { PROPOSAL_REVIEW_TEMPLATE } from './workflow-draft';
 import { WorkflowSummary, designerLink } from './workflow.models';
+import { permissionLabel, permissionOf } from '../services/workflows/workflow.models';
 import { WorkflowsApiService } from '../services/workflows/workflows-api.service';
 
 interface ListRow {
@@ -13,12 +14,14 @@ interface ListRow {
   title: string;
   meta: string;
   link: string[];
+  /** "Can use" or "Can edit" on a workflow that isn't the caller's; null on their own. */
+  access: string | null;
 }
 
 /**
- * The Workflows page (docs/specs/workflow-designer.md §8.1, D5): your workflows first, then any
- * you can use that aren't yours. Today the second list comes only from role grants: a workflow is
- * a skill, and a skill isn't shared person to person, so this page has no Share.
+ * The Workflows page (docs/specs/workflow-designer.md §8.1, D5): your workflows first, then the ones
+ * shared with you, by a person (Can use or Can edit, §11.1) or through a role you have. Share lives
+ * in the designer's header.
  *
  * New starts a blank draft or the one template; nothing is stored until the designer saves.
  *
@@ -108,10 +111,12 @@ interface ListRow {
           @if (others().length) {
             <section aria-labelledby="wf-others" [class.mt-10]="yours().length > 0">
               <h2 id="wf-others" class="flex items-baseline gap-2 text-base/7 font-semibold text-gray-900 dark:text-white">
-                You can use
+                Shared with you
                 <span class="font-mono text-xs/5 font-normal text-gray-600 tabular-nums dark:text-gray-400">{{ others().length }}</span>
               </h2>
-              <p class="mt-0.5 text-sm/6 text-gray-600 dark:text-gray-400">Granted to a role you have. You can open and start these, not change them.</p>
+              <p class="mt-0.5 text-sm/6 text-gray-600 dark:text-gray-400">
+                Shared by a person or granted to a role you have. Can use opens and starts one; Can edit also changes it.
+              </p>
               <ul role="list" class="mt-1">
                 @for (row of others(); track row.summary.skillId + '/' + row.summary.name) {
                   <ng-container *ngTemplateOutlet="rowTpl; context: { $implicit: row }" />
@@ -141,6 +146,11 @@ interface ListRow {
             <p class="truncate text-xs/5 text-gray-600 dark:text-gray-400">{{ row.meta }}</p>
           }
         </div>
+        @if (row.access) {
+          <span class="relative z-10 shrink-0 rounded-2xl bg-gray-100 px-2.5 py-0.5 text-xs/5 font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-200">
+            {{ row.access }}
+          </span>
+        }
         <span class="relative z-10 hidden shrink-0 items-center gap-1 text-sm/6 font-medium text-primary-accessible sm:flex dark:text-primary-accessible-dark" aria-hidden="true">
           Open
           <ng-icon name="heroChevronRight" class="size-4" />
@@ -169,7 +179,15 @@ export class WorkflowsPage {
       const parts = [`${steps} ${steps === 1 ? 'step' : 'steps'}`];
       if (summary.version) parts.push(`version ${summary.version}`);
       if (!summary.designerMade) parts.push(`in the skill ${summary.skillName}`);
-      return { summary, title: summary.title || summary.name, meta: parts.join(' · '), link: designerLink(summary) };
+      if (summary.sharedBy) parts.push(`shared by ${summary.sharedBy}`);
+      const permission = permissionOf(summary);
+      return {
+        summary,
+        title: summary.title || summary.name,
+        meta: parts.join(' · '),
+        link: designerLink(summary),
+        access: permission === 'owner' ? null : permissionLabel(permission),
+      };
     }),
   );
 

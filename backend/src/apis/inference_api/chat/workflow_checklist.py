@@ -98,8 +98,9 @@ async def read_run_field_sets(user: Any, run: WorkflowRun, names: Sequence[str])
     """Each of ``names`` from the run's workflow skill, parsed; ``None`` for a set that is gone or unreadable.
 
     The skill is the run row's ``workflow.skillId``, the one create checked the sets against, and it
-    must still be one the caller can use: their own, or an active skill ``resolve_accessible_skill_ids``
-    reaches. The sets are read with D.7a's reader (``read_skill_field_sets``: the skill's manifest, one
+    must still be one the caller can use: their own, an active one shared with them (Can use or Can
+    edit), or an active skill ``resolve_accessible_skill_ids`` reaches
+    (``apis.shared.workflows.sharing.workflow_skill_permission``, the rule the sheet uses). The sets are read with D.7a's reader (``read_skill_field_sets``: the skill's manifest, one
     GET each, issued together). Never raises: a failure reads as every set missing.
     """
     found: Dict[str, Optional[FieldSet]] = {name: None for name in names}
@@ -107,20 +108,17 @@ async def read_run_field_sets(user: Any, run: WorkflowRun, names: Sequence[str])
     if source is None or not source.skill_id or not names:
         return found
     try:
-        from apis.shared.skills.access import resolve_accessible_skill_ids
-        from apis.shared.skills.models import SkillStatus
         from apis.shared.skills.repository import get_skill_catalog_repository
         from apis.shared.skills.resource_store import get_skill_resource_store
         from apis.shared.workflows.field_set_refs import read_skill_field_sets
+        from apis.shared.workflows.sharing import workflow_skill_permission
 
         skill = await get_skill_catalog_repository().get_skill(source.skill_id)
         if skill is None:
             return found
-        if skill.owner_id != user.user_id:
-            active = str(getattr(skill.status, "value", skill.status)) == SkillStatus.ACTIVE.value
-            if not active or source.skill_id not in set(await resolve_accessible_skill_ids(user)):
-                logger.info("workflow checklist: the run's skill is no longer the caller's to use")
-                return found
+        if await workflow_skill_permission(skill, user) is None:
+            logger.info("workflow checklist: the run's skill is no longer the caller's to use")
+            return found
         lookups = await read_skill_field_sets(skill.resources, list(names), read=get_skill_resource_store().get)
     except Exception:  # noqa: BLE001 - every set reads as missing; the step's answer says so
         logger.warning("workflow checklist: reading the run's field sets failed", exc_info=True)

@@ -40,6 +40,7 @@ import {
 import { ModelService } from '../../services/model/model.service';
 import { WorkflowGraphComponent } from '../../../workflows/components/workflow-graph.component';
 import { MAX_WORKFLOW_STEPS } from '../../../workflows/workflow.models';
+import { canEditWorkflow } from '../../../services/workflows/workflow.models';
 import { reviewGraph } from '../../services/handoff/workflow-run-graph';
 import { fieldSetsLabel, isModelStepKind, promptWorkerLabel, stepNameLabel } from '../../services/handoff/workflow-run-progress';
 
@@ -610,8 +611,11 @@ export class WorkflowRunSheetComponent {
     return r ? reviewGraph(r, (stepId) => names.get(stepId) ?? 'Your selected model') : null;
   });
 
-  /** Mark as reviewed is the workflow owner's: it rewrites the file (§10). */
-  protected readonly isOwner = computed(() => !!this.review()?.workflow?.document.workflow.isOwned);
+  /** Mark as reviewed is for whoever can edit the workflow (its owner, or Can edit): it rewrites the file (§10). */
+  protected readonly isOwner = computed(() => {
+    const view = this.review()?.workflow?.document.workflow;
+    return !!view && canEditWorkflow(view);
+  });
 
   protected readonly stepRows = computed<StepRow[]>(() => {
     const r = this.review();

@@ -7,7 +7,7 @@ about access and storage.
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -158,6 +158,12 @@ class WorkflowSummary(BaseModel):
     version: Optional[int] = None
     step_count: Optional[int] = Field(None, alias="stepCount")
     is_owned: bool = Field(..., alias="isOwned")
+    permission: Literal["owner", "editor", "viewer"] = Field(
+        "owner", description="owner; editor (shared, Can edit); viewer (shared Can use, or a role grant)"
+    )
+    shared_by: Optional[str] = Field(
+        None, alias="sharedBy", description="The owner's name, on a workflow shared with the caller by a person"
+    )
     designer_made: bool = Field(..., alias="designerMade", description="The skill is a workflow's carrier")
     problem: Optional[str] = Field(None, description="Why the stored file does not parse; the rest is then absent")
 
@@ -166,3 +172,57 @@ class WorkflowListResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     workflows: List[WorkflowSummary]
+
+
+# --- Sharing (workflow-designer §11.1) ---------------------------------------------------------------
+
+#: How many people one request may add, as an Agent's share dialog sends them.
+MAX_SHARE_EMAILS_PER_REQUEST = 50
+
+
+class ShareWorkflowRequest(BaseModel):
+    """``POST …/shares``: share with these people at one permission (an existing share takes it)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    emails: List[str] = Field(..., min_length=1, max_length=MAX_SHARE_EMAILS_PER_REQUEST)
+    permission: Literal["viewer", "editor"] = Field(
+        "viewer", description="viewer: Can use (open, preview, start). editor: Can edit (also save it)"
+    )
+
+
+class UpdateWorkflowShareRequest(BaseModel):
+    """``PATCH …/shares``: change one existing share's permission."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    email: str = Field(..., min_length=3, max_length=320)
+    permission: Literal["viewer", "editor"]
+
+
+class UnshareWorkflowRequest(BaseModel):
+    """``DELETE …/shares``: stop sharing with these people."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    emails: List[str] = Field(..., min_length=1, max_length=MAX_SHARE_EMAILS_PER_REQUEST)
+
+
+class WorkflowShareEntry(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    email: str
+    permission: Literal["viewer", "editor"]
+
+
+class WorkflowSharesResponse(BaseModel):
+    """Who a workflow's carrying skill is shared with. Every workflow in that skill shares alike."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    skill_id: str = Field(..., alias="skillId")
+    name: str
+    shared_with: List[WorkflowShareEntry] = Field(..., alias="sharedWith")
+    can_manage: bool = Field(
+        ..., alias="canManage", description="The caller owns it, so may add, change and remove shares"
+    )
