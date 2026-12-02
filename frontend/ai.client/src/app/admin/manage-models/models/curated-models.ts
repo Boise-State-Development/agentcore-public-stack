@@ -458,6 +458,71 @@ export const CURATED_BEDROCK_MODELS: CuratedModel[] = [
     },
   },
   {
+    key: 'ergo-1-0',
+    tagline: 'Amazon\'s open-weight reasoning model — 1M-token context at a low price.',
+    capabilities: ['Reasoning', 'Long context', 'Prompt caching'],
+    pricingTier: 'regional',
+    template: {
+      // No shared defaults helper fits: `claude4xDefaults()` names Anthropic
+      // and declares vision.
+      provider: 'bedrock',
+      responseStreamingSupported: true,
+      allowedAppRoles: [],
+      availableToRoles: [],
+      enabled: true,
+      isDefault: false,
+      // `us.` because dev's SCP denies every `global.*` profile. Prod has no
+      // SCP: `global.amazon.ergo-1.0` at $1.00 / $3.00 (cache read $0.03,
+      // write $1.25) is the cheaper id there. The card lists only those two
+      // profiles; there is no in-Region id.
+      modelId: 'us.amazon.ergo-1.0',
+      modelName: 'Ergo 1.0',
+      shortDescription: 'Low-cost reasoning over long context',
+      iconSlug: 'amazon',
+      providerName: 'Amazon',
+      // Card: text in, text out only.
+      inputModalities: ['TEXT'],
+      outputModalities: ['TEXT'],
+      // Card (model-card-amazon-ergo-1-0, launched 2026-12-01): 1M context,
+      // 128K (131,072) output, May 2026 cutoff.
+      maxInputTokens: 1_000_000,
+      maxOutputTokens: 131_072,
+      knowledgeCutoffDate: '2026-05-01',
+      // Converse, not Responses: Ergo answers on both, and a Converse tool
+      // loop that replays the reasoning block works (Kimi's does not), so the
+      // stock `bedrock` path needs nothing new. Smoked on dev 2026-12-02 at
+      // 14 PASS / 1 FAIL / 4 SKIP; the failure is the tool-loop guard ending
+      // `empty_final_call`, where Ergo repeats one calculator call.
+      //
+      // Caching is implicit on Converse: with no cachePoint, turn 1 writes the
+      // whole prefix and later turns read the growing history back. We send
+      // it no points (`bedrock_cache_points_supported` is Claude-only) and the
+      // measured stock cost matched placing them by hand over a 4-turn 18k
+      // prefix. `supportsCaching` stays on so the reported writes and reads
+      // are priced.
+      supportsCaching: true,
+      // US CRIS, Price List API `AmazonBedrock` offer file, usagetypes
+      // `USW2-amazon.ergo-1.0-mantle-*-standard`, 2026-12-02: $1.10 / $3.30,
+      // cache write (30-minute TTL) $1.375 (1.25x), cache read $0.033 —
+      // **0.03x** input, not the 0.1x default. The card's Global rates
+      // ($1.00 / $3.00 / $0.03 / $1.25) show the same ratios.
+      ...ratesWithDerivedCache(1.1, 3.3, 0.03),
+      // MEASURED on Converse against `us.amazon.ergo-1.0` in us-west-2,
+      // 2026-12-02: temperature and top_p 400 ("This model doesn't support
+      // the temperature field"), top_k 400s, and every effort or reasoning
+      // field (a bogus value included) is accepted and ignored, so none is
+      // declared. max_tokens 1 400s, 16 works, and 262,144 400s at the
+      // 131,072 limit. The card says to leave at least 8,192 because
+      // reasoning spends part of it; 32K leaves room for long answers, and a
+      // call bills only the tokens it writes.
+      supportedParams: {
+        params: {
+          max_tokens: { supported: true, min: 16, max: 131_072, default: 32_000 },
+        },
+      },
+    },
+  },
+  {
     key: 'nova-2-sonic',
     tagline: 'Amazon\'s speech-to-speech model — what voice mode runs on. Priced, not picked.',
     capabilities: ['Speech-to-speech', 'Polyglot voices', 'Tool use'],
