@@ -329,6 +329,15 @@ class Handoff(BaseModel):
         """A prompt or checklist step: model calls on the Runtime, with no Agent and no conversation."""
         return self.kind in MODEL_STEP_KINDS
 
+    @property
+    def is_task_run(self) -> bool:
+        """A standing thread's task card the user ran (chief-of-staff-thread.md §9.4).
+
+        Its target runs headlessly in the scheduled-runs worker, which writes a paused task's
+        answerable ``agent_needs_*`` row, so the Runtime writes no ``handoff_needs_input`` of its own.
+        """
+        return self.kind == "suggested" and bool(self.run_claimed_at)
+
     def effective_status(self, now: Optional[datetime] = None) -> EffectiveHandoffStatus:
         """The status as read: an ``open`` row past ``ABANDON_AFTER`` is ``abandoned``.
 

@@ -77,6 +77,10 @@ def notify_handoff_state(
     kind = HANDOFF_NOTIFICATION_KINDS.get(status)
     if kind is None or (status == "stopped" and stopped_reason in _SILENT_STOP_REASONS):
         return False
+    if status == "needs_input" and handoff.is_task_run:
+        # A task's wait already has its row: the worker's answerable ``agent_needs_*`` row
+        # (chief-of-staff-thread.md §9.4). A second row would be a second bell entry and push.
+        return False
     if not recipient_email:
         # A token with no email claim: the inbox is keyed by email, so there is nowhere to write.
         logger.info("Handoff %s notification skipped: no email for the user", kind)

@@ -522,3 +522,181 @@ async def test_an_unclaimed_card_never_runs(inbox, sessions_metadata_table, task
     calls = _stub(monkeypatch, _result(run_id="run-task1", session_id="headless-task0001"))
     assert (await worker.run_task(_task_payload(card, thread.current_session_id)))["result"] == "dropped"
     assert calls == []
+
+
+# ── ST.9: a paused task is answered like a paused run (§9.4) ─────────────
+
+TASK_SESSION = "headless-task0001"
+
+
+def _task_pause(table, *interrupts) -> None:
+    from tests.lambdas.test_scheduled_runs_needs_user import _pause
+
+    _pause(table, *interrupts, session_id=TASK_SESSION)
+
+
+def _clear_task_pause(table) -> None:
+    table.update_item(
+        Key={"PK": f"USER#{USER_ID}", "SK": f"S#{TASK_SESSION}"},
+        UpdateExpression="REMOVE pendingInterrupts, pausedTurn",
+    )
+
+
+async def _paused_task(monkeypatch, table):
+    """A ran task card whose first turn paused on one approval, and its inbox row."""
+    from apis.shared.handoff.store import HandoffStore
+
+    schedule = await _watcher()
+    await _offering_run(monkeypatch, schedule)
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    store = HandoffStore()
+    (card,) = store.list_for_session(USER_ID, thread.current_session_id)
+    store.claim_task_run(USER_ID, card.handoff_id, request=card.request, prompt_edited=False)
+    _stub(
+        monkeypatch,
+        _result(
+            "needs_user",
+            run_id="run-task1",
+            session_id=TASK_SESSION,
+            final_message="Drafted it.",
+            pending_interrupt_ids=[APPROVAL["interruptId"]],
+        ),
+        during=lambda: _task_pause(table, APPROVAL),
+    )
+    summary = await worker.run_task(_task_payload(card, thread.current_session_id))
+    return card, thread, summary
+
+
+def _resume_event(row, resume_run_id: str = "run-resume-task") -> dict:
+    """What app-api's respond does before its invoke (the claim), then the worker's event."""
+    from apis.shared.notifications.service import NotificationService
+    from apis.shared.scheduled_prompts.inbox_answer import stale_claim_before
+
+    claim = NotificationService().claim_resolution(
+        EMAIL, row["notificationId"], resume_run_id=resume_run_id, decision="approved",
+        stale_before=stale_claim_before(),
+    )
+    assert claim is not None
+    return {
+        "kind": "inbox_resume",
+        "userId": USER_ID,
+        "email": EMAIL,
+        "notificationId": row["notificationId"],
+        "resumeRunId": resume_run_id,
+        "sessionId": TASK_SESSION,
+        "scheduleId": row["payload"]["scheduleId"],
+        "responses": [{"interruptId": APPROVAL["interruptId"], "response": "approved"}],
+    }
+
+
+def _posts(thread) -> list:
+    return ThreadPostStore().list_for_session(session_id=thread.current_session_id, user_id=USER_ID)
+
+
+async def test_a_paused_task_leaves_a_row_the_inbox_can_answer(inbox, sessions_metadata_table, tasks_on, monkeypatch):
+    from apis.shared.notifications.models import Notification
+    from apis.shared.scheduled_prompts import inbox_answer
+
+    card, thread, summary = await _paused_task(monkeypatch, sessions_metadata_table)
+
+    assert summary["result"] == "needs_user" and summary["promptCount"] == 1
+    (row,) = _inbox("agent_needs_approval")
+    payload = row["payload"]
+    assert (payload["sessionId"], payload["scheduleId"], payload["runId"]) == (TASK_SESSION, "", "run-task1")
+    assert (payload["handoffId"], payload["threadSessionId"]) == (card.handoff_id, thread.current_session_id)
+    assert payload["label"] == "Draft a reply" and payload["answerable"] is True
+    assert [p["interruptId"] for p in payload["prompts"]] == [APPROVAL["interruptId"]]
+    # The respond route's own test for "a waiting run's row" accepts it.
+    notification = Notification.model_validate(row)
+    assert inbox_answer.is_needs_user(notification) and inbox_answer.row_session_id(notification) == TASK_SESSION
+    # The thread still gets its waiting card.
+    assert _posts(thread)[-1]["kind"] == "waiting"
+
+
+async def test_a_task_paused_on_nothing_live_leaves_no_row(inbox, sessions_metadata_table, tasks_on, monkeypatch):
+    from apis.shared.handoff.store import HandoffStore
+
+    schedule = await _watcher()
+    await _offering_run(monkeypatch, schedule)
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    store = HandoffStore()
+    (card,) = store.list_for_session(USER_ID, thread.current_session_id)
+    store.claim_task_run(USER_ID, card.handoff_id, request=card.request, prompt_edited=False)
+    # Answered in its conversation before the worker looked: no breadcrumbs left.
+    _stub(monkeypatch, _result("needs_user", run_id="run-task1", session_id=TASK_SESSION, pending_interrupt_ids=["x"]))
+    summary = await worker.run_task(_task_payload(card, thread.current_session_id))
+    assert summary["promptCount"] == 0
+    assert _inbox("agent_needs_approval") + _inbox("agent_needs_input") == []
+
+
+async def test_an_answered_task_posts_its_result_into_the_thread(
+    inbox, sessions_metadata_table, tasks_on, monkeypatch
+):
+    card, thread, _ = await _paused_task(monkeypatch, sessions_metadata_table)
+    (row,) = _inbox("agent_needs_approval")
+    event = _resume_event(row)
+    calls = _stub(
+        monkeypatch,
+        _result("completed", run_id="run-resume-task", session_id=TASK_SESSION, final_message="Sent the reply."),
+        create_session=False,
+        during=lambda: _clear_task_pause(sessions_metadata_table),
+    )
+
+    summary = await worker.run_inbox_resume(event)
+
+    assert (summary["row"], summary["outcome"]) == ("answered", "finished")
+    (call,) = calls
+    assert call["session_id"] == TASK_SESSION and call["trigger"] == "inbox_respond"
+    last = _posts(thread)[-1]
+    assert (last["kind"], last["text"], last["taskIds"]) == ("task_result", "Sent the reply.", [card.handoff_id])
+    assert (last["runId"], last["runSessionId"]) == ("run-resume-task", TASK_SESSION)
+
+
+async def test_a_task_that_pauses_again_keeps_its_card_on_the_new_row(
+    inbox, sessions_metadata_table, tasks_on, monkeypatch
+):
+    card, thread, _ = await _paused_task(monkeypatch, sessions_metadata_table)
+    (first,) = _inbox("agent_needs_approval")
+    event = _resume_event(first)
+    second = {**APPROVAL, "interruptId": "int-9", "toolName": "label_message"}
+
+    def pause_again():
+        _clear_task_pause(sessions_metadata_table)
+        _task_pause(sessions_metadata_table, second)
+
+    _stub(
+        monkeypatch,
+        _result("needs_user", run_id="run-resume-task", session_id=TASK_SESSION, pending_interrupt_ids=["int-9"]),
+        create_session=False,
+        during=pause_again,
+    )
+
+    summary = await worker.run_inbox_resume(event)
+
+    assert summary["outcome"] == "waiting_again"
+    rows = _inbox("agent_needs_approval")
+    (new,) = [r for r in rows if r["notificationId"] != first["notificationId"]]
+    assert (new["payload"]["handoffId"], new["payload"]["threadSessionId"]) == (
+        card.handoff_id,
+        thread.current_session_id,
+    )
+    assert new["payload"]["sessionId"] == TASK_SESSION and new["payload"]["runId"] == "run-task1"
+    assert _posts(thread)[-1]["kind"] == "waiting"
+
+
+async def test_a_resume_that_ran_nothing_posts_nothing(inbox, sessions_metadata_table, tasks_on, monkeypatch):
+    _, thread, _ = await _paused_task(monkeypatch, sessions_metadata_table)
+    (row,) = _inbox("agent_needs_approval")
+    before = len(_posts(thread))
+    event = _resume_event(row)
+    # The user is mid-turn in the task's conversation: the lease refused, nothing resumed.
+    _stub(
+        monkeypatch,
+        _result("error", run_id="run-resume-task", session_id=TASK_SESSION, http_status=409),
+        create_session=False,
+    )
+
+    summary = await worker.run_inbox_resume(event)
+
+    assert summary["row"] == "retry"
+    assert len(_posts(thread)) == before

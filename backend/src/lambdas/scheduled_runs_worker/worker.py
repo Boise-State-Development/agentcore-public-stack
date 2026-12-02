@@ -141,6 +141,7 @@ from apis.shared.scheduled_prompts.needs_user import (
     live_pending_prompts,
     needs_user_kind,
     needs_user_payload,
+    task_of,
 )
 from apis.shared.scheduled_prompts.resume_run import finish_resumed_run
 from apis.shared.scheduled_prompts.runs import ScheduleRunStatus, record_schedule_run
@@ -1296,6 +1297,22 @@ async def run_inbox_resume(payload: Dict[str, Any]) -> Dict[str, Any]:
     ):
         # The answered run's result posts like any other (chief-of-staff-thread.md §4.3).
         await _post_to_thread(schedule, result, kind="finding", text=result.final_message)
+    task = task_of(notification.payload)
+    if task is not None and summary.get("row") == "answered":
+        # An answered task posts what it did next into its thread, as its first run did (§9.5):
+        # its result, a waiting card for a second pause, or that it couldn't finish. A resume
+        # that ran nothing (given back, answered elsewhere, expired) posts nothing.
+        await _post_task_result(
+            {
+                **task,
+                "userId": user_id,
+                "email": email,
+                "runId": resume_run_id,
+                "targetSessionId": session_id,
+                "title": notification.payload.get("label") or "",
+            },
+            result,
+        )
     if schedule is not None and not schedule.project_id and proactive_runs_enabled():
         # The user chose to answer, so a resume is never refused for the budget, but its
         # cost counts toward the day and can be what reaches it (proactive-trust §4.2).
@@ -1313,7 +1330,7 @@ _TASK_NO_GRANT = "The task couldn't run: scheduled runs need turning on again. O
 def _task_post_text(result: RunResult) -> Tuple[str, str]:
     """A task run's post (chief-of-staff-thread.md §9.5): its kind and text."""
     said = (result.final_message or "").strip()
-    if result.status == "needs_user":
+    if result.status in ("needs_user", "oauth_required"):
         return "waiting", (f"{said}\n\n{_TASK_WAITING}" if said else _TASK_WAITING)
     if result.status == "completed":
         return "task_result", said or "Done."
@@ -1393,6 +1410,51 @@ async def _post_task_update(
         logger.warning(f"Task {payload['runId']}: could not post {kind} to the thread", exc_info=True)
 
 
+async def _notify_task_waiting(payload: Dict[str, Any], result: RunResult) -> int:
+    """A paused task's one ``agent_needs_*`` inbox row (chief-of-staff-thread.md §9.4). Never raises.
+
+    The same row a paused scheduled run leaves, so the task is answered the same way: from the
+    bell, or the phone's Today and inbox, through ``/notifications/{id}/respond``. It names no
+    schedule and carries the card and its thread, so the resume posts what the task did next.
+    The Runtime writes no ``handoff_needs_input`` row for a task, so this is the wait's only row.
+    Returns the prompts listed, ``0`` when nothing was written.
+    """
+    email = payload.get("email")
+    if not email:
+        logger.info(f"Task {payload['runId']}: no email for the user, so no inbox row")
+        return 0
+    session_id = result.session_id or payload["targetSessionId"]
+    try:
+        row = await _load_meta_row(session_id, payload["userId"])
+        prompts, expires_at = live_pending_prompts(row, result.pending_interrupt_ids)
+    except Exception:
+        logger.warning(f"Task {payload['runId']}: could not read its pause", exc_info=True)
+        return 0
+    if not prompts:
+        logger.info(f"Task {payload['runId']}: paused, but the pause is gone")
+        return 0
+    try:
+        written = await asyncio.to_thread(
+            _inbox_service().notify_own,
+            recipient_email=email,
+            kind=needs_user_kind(prompts),
+            payload=needs_user_payload(
+                schedule_id="",
+                run_id=result.run_id,
+                run_finished_at=result.finished_at or _now_iso(),
+                session_id=session_id,
+                label=str(payload.get("title") or "Task"),
+                expires_at=expires_at,
+                prompts=prompts,
+                task={"handoffId": payload["handoffId"], "threadSessionId": payload["threadSessionId"]},
+            ),
+        )
+    except Exception:
+        logger.warning(f"Task {payload['runId']}: could not write its inbox row", exc_info=True)
+        return 0
+    return len(prompts) if written is not None else 0
+
+
 async def run_task(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Run a task card the user approved (chief-of-staff-thread.md §9.4), then post its outcome.
 
@@ -1445,7 +1507,10 @@ async def run_task(payload: Dict[str, Any]) -> Dict[str, Any]:
         return {"runId": run_id, "result": "reauth_required"}
     await started_post
     await _post_task_result(payload, result)
-    return {"runId": run_id, "result": result.status, "sessionId": payload["targetSessionId"]}
+    summary: Dict[str, Any] = {"runId": run_id, "result": result.status, "sessionId": payload["targetSessionId"]}
+    if result.status == "needs_user":
+        summary["promptCount"] = await _notify_task_waiting(payload, result)
+    return summary
 
 
 def lambda_handler(event, context):

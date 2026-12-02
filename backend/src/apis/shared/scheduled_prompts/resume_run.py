@@ -36,7 +36,7 @@ from apis.shared.sessions.models import PendingInterrupt
 from apis.shared.timestamps import utc_now_iso
 
 from .models import ScheduledPrompt
-from .needs_user import live_pending_prompts, needs_user_kind, needs_user_payload, normalize_expiry
+from .needs_user import live_pending_prompts, needs_user_kind, needs_user_payload, normalize_expiry, task_of
 from .runs import record_schedule_run_answered_elsewhere, record_schedule_run_resume
 from .watch_run import decide_watch_outcome, next_watch_state
 from .watch_state import WatchState, clear_watch_pause, save_watch_state, set_watch_pause
@@ -157,7 +157,10 @@ def _notify_again(
     prompts: List[PendingInterrupt],
     expires_at: Optional[str],
 ) -> bool:
-    """A new needs-user row for the pause the resume ran into, pointing at the same run."""
+    """A new needs-user row for the pause the resume ran into, pointing at the same run.
+
+    A task's row keeps its card and thread, so the next answer posts into the thread too.
+    """
     payload = notification.payload
     return service.notify_own(
         recipient_email=email,
@@ -170,6 +173,7 @@ def _notify_again(
             label=_label(schedule, notification),
             expires_at=expires_at,
             prompts=prompts,
+            task=task_of(payload),
         ),
     ) is not None
 

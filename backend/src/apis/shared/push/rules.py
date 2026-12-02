@@ -113,9 +113,15 @@ def _epoch(value: Any) -> Optional[int]:
 
 
 def answerable_on_lock_screen(notification: Notification) -> bool:
-    """One tool approval the run can still take: the only prompt a notification action answers."""
+    """One tool approval the run can still take: the only prompt a notification action answers.
+
+    Never a standing thread's task (its row names a ``handoffId``): chief-of-staff-thread.md
+    §9.6 keeps tasks off the lock screen, so they are answered in the app.
+    """
     payload = notification.payload or {}
     if notification.kind != "agent_needs_approval" or payload.get("answerable") is not True:
+        return False
+    if payload.get("handoffId"):
         return False
     prompts = payload.get("prompts")
     return isinstance(prompts, list) and len(prompts) == 1
