@@ -18,7 +18,7 @@
               type="text"
               maxlength="200"
               [value]="store.draft().title"
-              [readOnly]="!store.isOwned()"
+              [readOnly]="!store.canEdit()"
               (input)="store.setTitle(titleOf($event))"
               class="block w-full max-w-md truncate rounded-2xl border border-transparent bg-transparent px-2 py-0.5 text-base/7 font-semibold text-gray-900 hover:border-gray-300 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:focus:ring-primary-accessible-dark dark:text-white dark:hover:border-gray-600"
             />
@@ -33,9 +33,31 @@
           }
         </div>
       </div>
-      @if (store.load() === 'ready' && store.isOwned()) {
+      @if (store.load() === 'ready' && !store.canEdit()) {
+        <p class="ml-auto rounded-2xl bg-gray-100 px-3 py-1 text-xs/5 font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-300" data-testid="wf-permission-badge">
+          Can use
+        </p>
+      }
+      @if (store.load() === 'ready' && store.canEdit()) {
         <div class="ml-auto flex items-center gap-2">
+          @if (!store.isOwned()) {
+            <span class="rounded-2xl bg-gray-100 px-3 py-1 text-xs/5 font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-300" data-testid="wf-permission-badge">
+              Can edit
+            </span>
+          }
           @if (store.ref()) {
+            <button
+              type="button"
+              (click)="openShare()"
+              [disabled]="!store.document()"
+              class="inline-flex items-center gap-1.5 rounded-2xl px-3 py-2 text-sm/6 font-medium text-gray-700 transition hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:outline-primary-accessible-dark dark:text-gray-300 dark:hover:bg-gray-800"
+              data-testid="wf-share"
+            >
+              <ng-icon name="heroShare" class="size-4" aria-hidden="true" />
+              Share
+            </button>
+          }
+          @if (store.ref() && store.isOwned()) {
             <button
               type="button"
               (click)="confirmDelete()"

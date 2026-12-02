@@ -5,7 +5,8 @@ Shared by ``/workflows`` (PR-D.1), which answers every read and write with this 
 and refuses while the sheet has a blocker. Both judge it the same way, so a workflow the
 Workflows page calls startable is one run create accepts.
 
-- **Access is the skill's** (:func:`readable_workflow_skill`): its owner, or anyone
+- **Access is the skill's** (:func:`readable_workflow_skill`): its owner, anyone it is shared
+  with (``apis.shared.workflows.sharing``: Can use or Can edit), or anyone
   ``resolve_accessible_skill_ids`` lets reach it. A skill nobody shared with the caller and one
   that does not exist read the same.
 - **Each Agent step is judged as the caller** (:func:`agent_views`), as a mention is, so sharing a
@@ -54,6 +55,7 @@ from apis.shared.skills.models import SkillDefinition, SkillResourceRef, SkillSt
 from apis.shared.skills.repository import get_skill_catalog_repository
 from apis.shared.skills.user_service import get_user_skill_service
 from apis.shared.workflows.field_set_refs import FieldSetLookup, read_skill_field_sets
+from apis.shared.workflows.sharing import WorkflowPermission, workflow_skill_permission
 from apis.shared.workflows.format import (
     RESULT_MERGE,
     Workflow,
@@ -257,6 +259,13 @@ class WorkflowView(BaseModel):
     result: ResultView
     fingerprint: str
     is_owned: bool = Field(..., alias="isOwned")
+    permission: WorkflowPermission = Field(
+        "owner",
+        description=(
+            "What the caller may do: owner (everything), editor (Can edit: save the definition) or "
+            "viewer (Can use: open, preview and start). Sharing and deleting are the owner's"
+        ),
+    )
 
 
 SheetBlockerCode = Literal[
@@ -319,18 +328,26 @@ def is_active_skill(skill: SkillDefinition) -> bool:
     return str(getattr(skill.status, "value", skill.status)) == SkillStatus.ACTIVE.value
 
 
-async def readable_workflow_skill(skill_id: str, user: User) -> SkillDefinition:
-    """A skill the caller owns, or one they can use (``resolve_accessible_skill_ids``).
+async def readable_workflow_skill_with_permission(
+    skill_id: str, user: User
+) -> Tuple[SkillDefinition, WorkflowPermission]:
+    """A skill the caller owns, one shared with them (Can use / Can edit), or one a role grants.
 
-    Raises :class:`WorkflowNotFound` otherwise. The skill's own ownership, visibility and grants
-    decide, so another user's private workflow and one that does not exist read the same.
+    Raises :class:`WorkflowNotFound` otherwise. The skill's own ownership, its person shares
+    (``apis.shared.workflows.sharing``) and role grants decide, so another user's private workflow
+    and one that does not exist read the same.
     """
     skill = await get_skill_catalog_repository().get_skill(skill_id)
-    if skill is not None and skill.owner_id == user.user_id:
-        return skill
-    if skill is not None and is_active_skill(skill) and skill_id in set(await resolve_accessible_skill_ids(user)):
-        return skill
-    raise WorkflowNotFound("Workflow not found")
+    permission = await workflow_skill_permission(skill, user, accessible=resolve_accessible_skill_ids)
+    if skill is None or permission is None:
+        raise WorkflowNotFound("Workflow not found")
+    return skill, permission
+
+
+async def readable_workflow_skill(skill_id: str, user: User) -> SkillDefinition:
+    """:func:`readable_workflow_skill_with_permission`, the skill alone."""
+    skill, _permission = await readable_workflow_skill_with_permission(skill_id, user)
+    return skill
 
 
 async def read_stored_workflow_text(skill: SkillDefinition, name: str) -> Tuple[SkillResourceRef, str]:
@@ -789,14 +806,21 @@ def without_steps(workflow: Workflow, removed: Iterable[str]) -> Tuple[Workflow,
 
 
 async def workflow_document(
-    skill: SkillDefinition, workflow: Workflow, user: User, *, written: Optional[bool] = None
+    skill: SkillDefinition,
+    workflow: Workflow,
+    user: User,
+    *,
+    written: Optional[bool] = None,
+    permission: Optional[WorkflowPermission] = None,
 ) -> WorkflowDocument:
     """The workflow with each step's worker as the caller sees it, and the sheet it would open."""
     agents, models, sets = await asyncio.gather(
         agent_views(workflow, user), model_views(workflow, user), field_set_views(skill, workflow)
     )
     pins = await pin_views(workflow, agents)
-    return document_from(skill, workflow, user, agents, models, sets, pins=pins, written=written)
+    return document_from(
+        skill, workflow, user, agents, models, sets, pins=pins, written=written, permission=permission
+    )
 
 
 def document_from(
@@ -809,11 +833,19 @@ def document_from(
     *,
     pins: Optional[Dict[str, PinView]] = None,
     written: Optional[bool] = None,
+    permission: Optional[WorkflowPermission] = None,
 ) -> WorkflowDocument:
     """:func:`workflow_document` from worker views already looked up.
 
     A pinned step runs its version for everyone, its owner included, so its ``runsDraft`` is false.
+    ``permission`` is the caller's, as :func:`readable_workflow_skill_with_permission` resolved it;
+    absent, the owner reads ``owner`` and anyone else ``viewer``, the narrowest grant that can read.
     """
+    owned = skill.owner_id == user.user_id
+    if owned:
+        permission = "owner"
+    elif permission is None or permission == "owner":
+        permission = "viewer"
     steps = []
     for step in workflow.steps:
         model: Optional[ModelView] = None
@@ -867,7 +899,8 @@ def document_from(
             instruction=workflow.result.instruction,
         ),
         fingerprint=workflow_fingerprint(workflow),
-        is_owned=skill.owner_id == user.user_id,
+        is_owned=owned,
+        permission=permission,
     )
     return WorkflowDocument(
         workflow=view, sheet=sheet_for(workflow, agents, models, field_sets, pins=pins), written=written
@@ -906,6 +939,7 @@ __all__ = [
     "prompt_model_view",
     "read_stored_workflow_text",
     "readable_workflow_skill",
+    "readable_workflow_skill_with_permission",
     "sheet_for",
     "step_calls",
     "step_changed",

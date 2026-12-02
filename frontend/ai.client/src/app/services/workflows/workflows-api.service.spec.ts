@@ -176,3 +176,50 @@ describe('WorkflowsApiService, the kept list', () => {
     await flushList([]);
   });
 });
+
+describe('WorkflowsApiService, sharing (§11.1)', () => {
+  let http: HttpTestingController;
+  let service: WorkflowsApiService;
+  const SHARES = { skillId: 'SKL-1', name: 'proposal-review', sharedWith: [{ email: 'pat@example.com', permission: 'editor' }], canManage: true };
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    TestBed.inject(ConfigService).appApiUrl.set('/api');
+    http = TestBed.inject(HttpTestingController);
+    service = TestBed.inject(WorkflowsApiService);
+  });
+
+  afterEach(() => http.verify());
+
+  it('reads, adds, changes and removes shares on the workflow’s own path, with no global toast', async () => {
+    const url = '/api/workflows/SKL-1/proposal-review/shares';
+
+    const listing = service.listShares(REF);
+    const list = http.expectOne(url);
+    expect(list.request.method).toBe('GET');
+    expect(list.request.context.get(SUPPRESS_ERROR_TOAST)).toBe(true);
+    list.flush(SHARES);
+    expect(await listing).toEqual(SHARES);
+
+    const adding = service.share(REF, ['pat@example.com'], 'editor');
+    const add = http.expectOne(url);
+    expect(add.request.method).toBe('POST');
+    expect(add.request.body).toEqual({ emails: ['pat@example.com'], permission: 'editor' });
+    add.flush(SHARES);
+    await adding;
+
+    const changing = service.updateShare(REF, 'pat@example.com', 'viewer');
+    const change = http.expectOne(url);
+    expect(change.request.method).toBe('PATCH');
+    expect(change.request.body).toEqual({ email: 'pat@example.com', permission: 'viewer' });
+    change.flush(SHARES);
+    await changing;
+
+    const removing = service.unshare(REF, ['pat@example.com']);
+    const remove = http.expectOne(url);
+    expect(remove.request.method).toBe('DELETE');
+    expect(remove.request.body).toEqual({ emails: ['pat@example.com'] });
+    remove.flush({ ...SHARES, sharedWith: [] });
+    expect((await removing).sharedWith).toEqual([]);
+  });
+});

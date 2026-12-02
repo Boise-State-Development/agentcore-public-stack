@@ -16,6 +16,10 @@ export type {
   WorkflowSheetBlocker,
   WorkflowStepPin,
   WorkflowStepView,
+  WorkflowPermission,
+  WorkflowShareEntry,
+  WorkflowSharePermission,
+  WorkflowShares,
   WorkflowSummary,
   WorkflowView,
 } from '../services/workflows/workflow.models';

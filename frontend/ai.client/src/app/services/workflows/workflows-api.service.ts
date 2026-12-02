@@ -4,7 +4,16 @@ import { firstValueFrom } from 'rxjs';
 
 import { SUPPRESS_ERROR_TOAST } from '../../auth/error.interceptor';
 import { ConfigService } from '../config.service';
-import { WorkflowDefinition, WorkflowDocument, WorkflowListResponse, WorkflowRef, WorkflowSummary, WorkflowView } from './workflow.models';
+import {
+  WorkflowDefinition,
+  WorkflowDocument,
+  WorkflowListResponse,
+  WorkflowRef,
+  WorkflowSharePermission,
+  WorkflowShares,
+  WorkflowSummary,
+  WorkflowView,
+} from './workflow.models';
 
 /** A `PUT` body made against a stored version: a save that finds another version stored is a 409. */
 export type WorkflowWrite = WorkflowDefinition & { expectedVersion?: number };
@@ -159,6 +168,28 @@ export class WorkflowsApiService {
     this.listChanged(ref);
   }
 
+  // ---- sharing (§11.1) ---------------------------------------------------------------------------
+
+  /** Who a workflow is shared with. Its owner and Can edit may read it; anyone else is 403. */
+  listShares(ref: WorkflowRef): Promise<WorkflowShares> {
+    return firstValueFrom(this.http.get<WorkflowShares>(this.sharesUrl(ref), { context: quiet() }));
+  }
+
+  /** Share with people at one permission; an address already shared moves to it. Owner only. */
+  share(ref: WorkflowRef, emails: string[], permission: WorkflowSharePermission): Promise<WorkflowShares> {
+    return firstValueFrom(this.http.post<WorkflowShares>(this.sharesUrl(ref), { emails, permission }, { context: quiet() }));
+  }
+
+  /** Change one person's permission. Owner only. */
+  updateShare(ref: WorkflowRef, email: string, permission: WorkflowSharePermission): Promise<WorkflowShares> {
+    return firstValueFrom(this.http.patch<WorkflowShares>(this.sharesUrl(ref), { email, permission }, { context: quiet() }));
+  }
+
+  /** Stop sharing with people. Owner only. */
+  unshare(ref: WorkflowRef, emails: string[]): Promise<WorkflowShares> {
+    return firstValueFrom(this.http.delete<WorkflowShares>(this.sharesUrl(ref), { body: { emails }, context: quiet() }));
+  }
+
   /** The backend's own message (`detail`), so a parser refusal reads as written. */
   messageFor(err: unknown, fallback: string): string {
     const detail = (err as { error?: { detail?: unknown } } | null)?.error?.detail;
@@ -184,6 +215,10 @@ export class WorkflowsApiService {
 
   private url(ref: WorkflowRef): string {
     return `${this.baseUrl()}/${encodeURIComponent(ref.skillId)}/${encodeURIComponent(ref.name)}`;
+  }
+
+  private sharesUrl(ref: WorkflowRef): string {
+    return `${this.url(ref)}/shares`;
   }
 
   private baseUrl(): string {

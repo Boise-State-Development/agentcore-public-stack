@@ -382,7 +382,7 @@ const FILE_CHOICES: { value: WorkflowFiles; label: string; hint: string }[] = [
                             }
                           </span>
                           <span class="flex shrink-0 items-center gap-1">
-                            @if (store.fieldSetAuthoringOn && editable() && skillId()) {
+                            @if (store.fieldSetAuthoringOn && ownsSkill() && skillId()) {
                               <!-- A new tab, so the draft stays as it is; Refresh the list reads the skill again. -->
                               <a
                                 [routerLink]="['/customize/skills', skillId(), 'field-sets', name]"
@@ -431,7 +431,13 @@ const FILE_CHOICES: { value: WorkflowFiles; label: string; hint: string }[] = [
                     </ol>
                   }
 
-                  @if (editable()) {
+                  @if (editable() && !ownsSkill()) {
+                    <p class="mt-3 text-xs/5 text-gray-600 dark:text-gray-400" data-testid="wf-skill-sets-owner-only">
+                      You can reorder or remove this step’s field sets. Only the workflow’s owner can add one, since
+                      they live in the owner’s skill.
+                    </p>
+                  }
+                  @if (ownsSkill()) {
                     <div class="mt-3" data-testid="wf-skill-sets">
                       @if (!skillId()) {
                         <p class="text-xs/5 text-gray-600 dark:text-gray-400">
@@ -797,7 +803,10 @@ export class WorkflowStepTabComponent {
   });
 
   protected readonly draft = this.store.draft;
-  protected readonly editable = this.store.isOwned;
+  /** Owner or Can edit: may change the definition. */
+  protected readonly editable = this.store.canEdit;
+  /** The field-set files live in the owner's skill, so only the owner adds sets or edits their files. */
+  protected readonly ownsSkill = this.store.isOwned;
 
   protected readonly kind = computed<'start' | 'result' | 'step'>(() => {
     const selected = this.store.selected();
