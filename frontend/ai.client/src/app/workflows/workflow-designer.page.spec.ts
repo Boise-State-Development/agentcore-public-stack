@@ -233,6 +233,8 @@ describe('WorkflowDesignerPage', () => {
       expect(el.querySelector('[data-testid="wf-permission-badge"]')!.textContent!.trim()).toBe('Can use');
       expect((el.querySelector('#wf-title') as HTMLInputElement).readOnly).toBe(true);
       expect(el.textContent).toContain('Ask its owner for Can edit');
+      // The canvas offers no way to change it either.
+      expect(el.querySelector('[aria-label="Add step to stage 1"]')).toBeNull();
     });
 
     it('reads an older server’s document by ownership alone', async () => {
@@ -832,6 +834,15 @@ describe('WorkflowDesignerPage', () => {
       expect(el.querySelector('#wf-kind-prompt')).not.toBeNull();
       expect(el.querySelector('#wf-kind-checklist')).toBeNull();
       expect(getSkill).not.toHaveBeenCalled();
+    });
+
+    it('reads no field sets for a workflow shared with the caller, which only its owner may list', async () => {
+      on({ checklistSteps: true });
+      for (const permission of ['viewer', 'editor'] as const) {
+        service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: false, permission }) });
+        await open({ skillId: 'SKL-1', name: 'proposal-review' });
+        expect(getSkill).not.toHaveBeenCalled();
+      }
     });
 
     it('Add step offers Checklist: a model, the skill’s sets in order, guidance, and the files it must read', async () => {

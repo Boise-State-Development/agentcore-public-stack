@@ -19,6 +19,7 @@ const CARD: GraphStepCard = { key: 'a', title: 'Generalist', meta: 'Agent', agen
         [stepCount]="1"
         [maxSteps]="8"
         [mode]="mode"
+        [editable]="editable"
         [label]="label"
       />
     }
@@ -27,6 +28,7 @@ const CARD: GraphStepCard = { key: 'a', title: 'Generalist', meta: 'Agent', agen
 class TwoGraphs {
   labels: (string | null)[] = [null, null];
   mode: 'design' | 'run' = 'design';
+  editable = true;
   stages: GraphStepCard[][] = [[CARD], [{ ...CARD, key: 'b', title: 'Summary' }]];
   readonly edges: GraphEdge[] = [['start', 'a'], ['a', 'b'], ['b', 'result']];
 }
@@ -80,5 +82,11 @@ describe('WorkflowGraphComponent', () => {
       'Graph of this run',
       'Test run canvas',
     ]);
+  });
+
+  it('offers Add step in design mode only to someone who can edit the workflow', () => {
+    const addButtons = (root: HTMLElement) => [...root.querySelectorAll('button')].filter((b) => b.textContent?.includes('Add step'));
+    expect(addButtons(render()).length).toBeGreaterThan(0);
+    expect(addButtons(render((host) => (host.editable = false)))).toEqual([]);
   });
 });
