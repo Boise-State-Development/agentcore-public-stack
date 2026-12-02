@@ -180,6 +180,19 @@ describe('WorkflowRunService, for a saved workflow', () => {
     expect(review.brief).toBeUndefined();
   });
 
+  it('cancel dismisses the run and leaves the composer alone: the request is the workflow’s, not a message it gave up', async () => {
+    const document = doc([savedStep('generalist', 'a1'), savedStep('colleague', 'a2')]);
+    const opened = service.open('src', draftFor(document));
+    http.expectOne(RUNS).flush(created([{ name: 'generalist', agentId: 'a1' }, { name: 'colleague', agentId: 'a2' }]));
+    await opened;
+    expect(state.reviewFor('src')?.request).toBe('Review this proposal');
+
+    service.cancel('src');
+    http.expectOne(`${RUNS}/run1/dismiss`).flush(null, { status: 204, statusText: 'No Content' });
+    expect(state.reviewFor('src')).toBeUndefined();
+    expect(TestBed.inject(ComposerDraftService).request).not.toHaveBeenCalled();
+  });
+
   it('a step the starter can’t run holds the sheet before the run exists, then creates it without that step and its readers', async () => {
     const document = doc(
       [

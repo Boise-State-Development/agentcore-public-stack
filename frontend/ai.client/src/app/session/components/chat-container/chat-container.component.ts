@@ -1,6 +1,7 @@
 import {
   Component,
   ChangeDetectionStrategy,
+  ElementRef,
   effect,
   inject,
   input,
@@ -47,6 +48,7 @@ import { SendBackSheetComponent } from '../handoff/send-back-sheet.component';
 import { WorkflowRunSheetComponent } from '../handoff/workflow-run-sheet.component';
 import { WorkflowRunStateService } from '../../services/handoff/workflow-run-state.service';
 import { showsInThread } from '../../services/handoff/workflow-run-progress';
+import { measureThreadReserve } from './thread-footer-reserve';
 
 /**
  * Configuration options for ChatContainerComponent.
@@ -119,6 +121,30 @@ export class ChatContainerComponent {
 
   /** The composer on screen. Every layout renders at most one. */
   private chatInput = viewChild(ChatInputComponent);
+
+  /** The thread's fixed footer in full-page mode: the composer and whatever waits above it. */
+  private readonly threadFooter = viewChild<ElementRef<HTMLElement>>('threadFooter');
+
+  /**
+   * Room the thread leaves under its last row, in px, while the footer needs more than the CSS
+   * default (result cards on the composer, or a tall draft); `null` leaves the default. Without
+   * it the footer covered the thread's tail, which is where a run's Merge now is.
+   */
+  protected readonly threadBottomReserve = signal<number | null>(null);
+
+  private readonly _reserveRoomForFooter = effect((onCleanup) => {
+    const footer = this.threadFooter()?.nativeElement;
+    if (!footer || typeof ResizeObserver === 'undefined') {
+      this.threadBottomReserve.set(null);
+      return;
+    }
+    const measure = () => this.threadBottomReserve.set(measureThreadReserve(footer));
+    // The footer's height changes whenever a card arrives or leaves and as the draft grows.
+    const observer = new ResizeObserver(measure);
+    observer.observe(footer);
+    measure();
+    onCleanup(() => observer.disconnect());
+  });
 
   private readonly chatState = inject(ChatStateService);
   private readonly modelService = inject(ModelService);

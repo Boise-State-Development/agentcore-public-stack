@@ -10,6 +10,7 @@ import { ListingState } from '../../../agents/models/store.model';
 import { MessageMapService } from '../../services/session/message-map.service';
 import { WorkflowRunStateService } from '../../services/handoff/workflow-run-state.service';
 import type { WorkflowRunView } from '../../services/handoff/workflow-run.models';
+import type { Assistant } from '../../../assistants/models/assistant.model';
 import { provideMarkdown } from 'ngx-markdown';
 
 /**
@@ -267,6 +268,62 @@ describe('ChatContainerComponent — a run in a conversation with no turns', () 
   it("never draws another conversation's run", () => {
     const fixture = render('other', [run('approved')]);
     expect(fixture.nativeElement.querySelector('app-message-list')).toBeNull();
+    fixture.destroy();
+  });
+});
+
+/**
+ * A saved workflow can be started from an Agent's conversation before its first turn (a file is
+ * attached, then + → Workflows). That layout drew no run sheet, so the run was created and the
+ * user saw nothing until they sent a message.
+ */
+describe('ChatContainerComponent — a run sheet in an Agent’s conversation with no turns', () => {
+  function render(assistant: Assistant | null) {
+    TestBed.resetTestingModule();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    TestBed.configureTestingModule({
+      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting(), provideMarkdown()],
+    });
+    TestBed.inject(WorkflowRunStateService).setReview('src', {
+      draft: { agents: [], request: 'Review the attached draft.' },
+      phase: 'error',
+      error: 'This workflow can’t start here.',
+      request: 'Review the attached draft.',
+      steps: [],
+      card: '',
+      cardRemoved: false,
+      fileIds: [],
+    });
+    const fixture = TestBed.createComponent(ChatContainerComponent);
+    fixture.componentRef.setInput('messages', []);
+    fixture.componentRef.setInput('sessionId', 'src');
+    fixture.componentRef.setInput('assistant', assistant);
+    fixture.detectChanges();
+    return fixture;
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('draws the open sheet above the composer, beside the Agent’s card', () => {
+    const fixture = render({ assistantId: 'ast-1', name: 'Quick Review' } as Assistant);
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('app-agent-launch-card')).not.toBeNull();
+    const sheet = el.querySelector('.chat-input-footer app-workflow-run-sheet');
+    expect(sheet).not.toBeNull();
+    expect(sheet?.textContent).toContain('This workflow can’t start here.');
+    expect(sheet?.nextElementSibling?.tagName).toBe('APP-CHAT-INPUT');
+    fixture.destroy();
+  });
+
+  it('still draws it with no Agent, in the greeting’s column', () => {
+    const fixture = render(null);
+    expect(fixture.nativeElement.querySelector('app-workflow-run-sheet')?.textContent).toContain('This workflow can’t start here.');
     fixture.destroy();
   });
 });
