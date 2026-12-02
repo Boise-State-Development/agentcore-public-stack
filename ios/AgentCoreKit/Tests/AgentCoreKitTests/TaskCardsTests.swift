@@ -291,6 +291,79 @@ struct TodayModelTaskCardsTests {
         #expect(model.taskCards.first { $0.handoffId == "h-1" }?.state() == .starting)
         #expect(model.taskChat(for: started)?.conversationId == "c-9")
     }
+
+    /// A string the stub reads, changeable mid-test.
+    private final class Shared: Sendable {
+        let value: Mutex<String>
+
+        init(_ value: String) {
+            self.value = Mutex(value)
+        }
+
+        var current: String { value.withLock { $0 } }
+
+        func set(_ next: String) {
+            value.withLock { $0 = next }
+        }
+    }
+
+    /// Today is `t-waiting` until `current` moves it on; the waiting card's row reads `cardStatus`.
+    private static func waitingDay(current: Shared, cardStatus: Shared) throws -> TodayModel {
+        let stub = StubTransport { request in
+            switch (request.httpMethod ?? "GET", request.path) {
+            case ("GET", "/api/threads"):
+                let day = current.current
+                return (200, #"[{"scope": "default", "title": "Chief of staff", "currentSessionId": "\#(day)"}]"#)
+            case ("GET", "/api/sessions/t-waiting/messages"):
+                return (200, TaskFixtures.waiting)
+            case ("GET", "/api/sessions/t-next/messages"):
+                return (200, #"{"messages": [], "threadPosts": [], "handoffs": []}"#)
+            case ("GET", "/api/sessions/t-waiting/handoffs/h-5"):
+                return (200, TaskFixtures.waitingCard(status: cardStatus.current))
+            default:
+                return (404, "{}")
+            }
+        }
+        let client = AgentCoreClient(server: try Fixtures.server, transport: stub)
+        return TodayModel(api: SignedInAPI(client: client, sealed: "sealed-value") {})
+    }
+
+    @Test("an answer shows Working at once, and a replay still reading Waiting doesn't undo it")
+    func answered() async throws {
+        let model = try Self.waitingDay(current: Shared("t-waiting"), cardStatus: Shared("needs_input"))
+        await model.refresh()
+        let card = try #require(model.taskCards.first { $0.handoffId == "h-5" })
+        #expect(card.state() == .waitingForYou)
+
+        model.answered(card)
+        #expect(model.taskCards.first { $0.handoffId == "h-5" }?.state() == .working)
+        #expect(model.hasTasksInFlight)
+        await model.refresh()
+        #expect(model.taskCards.first { $0.handoffId == "h-5" }?.state() == .working)
+    }
+
+    @Test("a card from an earlier day keeps what the app read since, across a refresh")
+    func earlierDayCard() async throws {
+        let current = Shared("t-waiting")
+        let status = Shared("needs_input")
+        let model = try Self.waitingDay(current: current, cardStatus: status)
+        await model.refresh()
+        let card = try #require(model.taskCards.first { $0.handoffId == "h-5" })
+        model.answered(card)
+
+        // The thread moves on to a new day; the card's day is kept but never read again.
+        current.set("t-next")
+        await model.refresh()
+        #expect(model.earlierDays.map(\.sessionId) == ["t-waiting"])
+        #expect(model.taskCards.first { $0.handoffId == "h-5" }?.state() == .working)
+
+        // The task finishes; following it reads the card's row, and a refresh keeps that.
+        status.set("done")
+        await model.refreshTasksInFlight()
+        #expect(model.taskCards.first { $0.handoffId == "h-5" }?.state() == .done)
+        await model.refresh()
+        #expect(model.taskCards.first { $0.handoffId == "h-5" }?.state() == .done)
+    }
 }
 
 enum TaskFixtures {
@@ -319,6 +392,25 @@ enum TaskFixtures {
           {"kind": "suggested", "title": "No id"}
          ]}
         """
+
+    static let waiting = """
+        {"messages": [],
+         "threadPosts": [
+          {"postId": "post-w", "postedAt": "2026-12-01T16:00:00Z", "kind": "waiting", "text": "Waiting for you.",
+           "taskIds": ["h-5"], "runSessionId": "c-5"}
+         ],
+         "handoffs": [
+          {"handoffId": "h-5", "sessionId": "t-waiting", "kind": "suggested", "status": "needs_input",
+           "title": "Check the duplicate entries", "runClaimedAt": "2026-12-01T15:55:00Z", "targetSessionId": "c-5"}
+         ]}
+        """
+
+    static func waitingCard(status: String) -> String {
+        """
+        {"handoffId": "h-5", "sessionId": "t-waiting", "kind": "suggested", "status": "\(status)",
+         "title": "Check the duplicate entries", "runClaimedAt": "2026-12-01T15:55:00Z", "targetSessionId": "c-5"}
+        """
+    }
 
     static func fullCard(status: String) -> String {
         """

@@ -115,7 +115,7 @@ import logging
 import os
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import AbstractSet, Any, Dict, FrozenSet, List, Optional, Tuple
 
 from apis.shared.harness import (
     CognitoRefreshBearerAuth,
@@ -1322,19 +1322,51 @@ async def run_inbox_resume(payload: Dict[str, Any]) -> Dict[str, Any]:
     return summary
 
 
-_TASK_WAITING = "Waiting for you: open the task to approve its next step."
+#: A paused task's waiting line, by what it asks. A pause of several kinds, or one whose
+#: prompts couldn't be read, gets the general line.
+_TASK_WAITING_BY_KIND = {
+    "tool_approval": "Waiting for you: open the task to approve its next step.",
+    "user_question": "Waiting for you: the task has a question. Open it to answer.",
+    "mcp_elicitation": "Waiting for you: the task needs a few details. Open it to fill them in.",
+    "browser_login": "Waiting for you: the task needs you to sign in to a site. Open it to do that.",
+}
+_TASK_WAITING = "Waiting for you: open the task to answer it."
+_TASK_WAITING_OAUTH = "Waiting for you: the task needs an account connected. Open it to connect it."
 _TASK_STOPPED = "The task couldn't finish. Open it to see where it stopped."
 _TASK_NO_GRANT = "The task couldn't run: scheduled runs need turning on again. Open Schedules to do that, then start it again."
 
 
-def _task_post_text(result: RunResult) -> Tuple[str, str]:
+def _task_waiting_line(status: str, prompt_kinds: AbstractSet[str]) -> str:
+    """What a paused task is waiting on, in the words of its one kind of prompt."""
+    if status == "oauth_required":
+        return _TASK_WAITING_OAUTH
+    if len(prompt_kinds) == 1:
+        return _TASK_WAITING_BY_KIND.get(next(iter(prompt_kinds)), _TASK_WAITING)
+    return _TASK_WAITING
+
+
+def _task_post_text(result: RunResult, prompt_kinds: AbstractSet[str] = frozenset()) -> Tuple[str, str]:
     """A task run's post (chief-of-staff-thread.md §9.5): its kind and text."""
     said = (result.final_message or "").strip()
     if result.status in ("needs_user", "oauth_required"):
-        return "waiting", (f"{said}\n\n{_TASK_WAITING}" if said else _TASK_WAITING)
+        waiting = _task_waiting_line(result.status, prompt_kinds)
+        return "waiting", (f"{said}\n\n{waiting}" if said else waiting)
     if result.status == "completed":
         return "task_result", said or "Done."
     return "task_result", _TASK_STOPPED
+
+
+async def _task_prompt_kinds(payload: Dict[str, Any], result: RunResult) -> FrozenSet[str]:
+    """The kinds of prompt a paused task is waiting on. Never raises; empty when unread."""
+    if result.status != "needs_user":
+        return frozenset()
+    try:
+        row = await _load_meta_row(result.session_id or payload["targetSessionId"], payload["userId"])
+        prompts, _ = live_pending_prompts(row, result.pending_interrupt_ids)
+    except Exception:
+        logger.warning(f"Task {result.run_id}: could not read what its pause asks", exc_info=True)
+        return frozenset()
+    return frozenset(p.kind for p in prompts)
 
 
 async def _post_task_started(payload: Dict[str, Any]) -> None:
@@ -1352,7 +1384,7 @@ async def _post_task_started(payload: Dict[str, Any]) -> None:
 
 async def _post_task_result(payload: Dict[str, Any], result: RunResult) -> None:
     """Post a task's outcome into the thread it came from (§9.5). Never raises."""
-    kind, text = _task_post_text(result)
+    kind, text = _task_post_text(result, await _task_prompt_kinds(payload, result))
     await _post_task_update(payload, kind=kind, text=text, run_id=result.run_id)
 
 

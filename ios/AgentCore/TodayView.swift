@@ -93,7 +93,10 @@ struct TodayView: View {
                 }
             }
         ) { wait in
-            TaskAnswerView(model: inbox.review(wait.item), card: wait.card) {
+            TaskAnswerView(
+                model: inbox.review(wait.item), card: wait.card,
+                answered: { today.answered(wait.card) }
+            ) {
                 answering = nil
                 openTask = wait.card
             }
