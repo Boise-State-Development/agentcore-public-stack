@@ -245,8 +245,9 @@ describe('WorkflowRunSheetComponent, for a saved workflow', () => {
     expect(text).toContain('Each prompt step is one model call, in the background. You stay here.');
     expect(text).not.toContain('Context from this conversation');
     // One lens over the file, the summary over nothing priced here: no card for either.
-    // 10,000 tokens × 1.4 (the tokenizer factor) at $1/M is $0.014, plus the two requests.
-    expect(text).toContain('About $0.01 to start, before any follow-up (estimate)');
+    // 10,000 tokens × 1.4 (the tokenizer factor), written to the cache at 1.25 × $1/M, is $0.0175,
+    // plus the two requests.
+    expect(text).toContain('About $0.02 for what the steps are sent (estimate). Their answers and any follow-up cost extra.');
   });
 
   it('leads a checklist step with its name, then "Checklist · {model} · {N} field sets", and prices one call per set (PR-D.7c)', async () => {
@@ -336,9 +337,15 @@ describe('WorkflowRunSheetComponent, for a saved workflow', () => {
     await render(review({ files, fileIds: [] }, { files: 'one' }));
     expect(el().textContent).toContain('This workflow takes exactly one file.');
     expect(start().disabled).toBe(true);
+    // No figure without the file: it is most of what the steps are sent, and a figure for the
+    // requests alone read a tenth of the bill on dev (2026-12-01).
+    expect(el().textContent).toContain('The cost estimate appears once a file is ticked');
+    expect(el().textContent).not.toContain('for what the steps are sent');
     state.updateReview('src', { fileIds: ['f1'] });
     fixture.detectChanges();
     expect(start().disabled).toBe(false);
+    expect(el().textContent).not.toContain('The cost estimate appears once a file is ticked');
+    expect(el().textContent).toContain('for what the steps are sent (estimate)');
   });
 
   it('a workflow that takes one file, in a conversation with none, says how to add it', async () => {

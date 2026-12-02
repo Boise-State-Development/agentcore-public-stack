@@ -25,7 +25,14 @@ import { PromptStepIconComponent } from '../../../workflows/components/prompt-st
 import { SpinnerComponent } from '../../../components/spinner/spinner.component';
 import { formatFileSize } from '../../services/handoff/handoff-prompt';
 import { MAX_SHARED_FILES } from '../../services/handoff/handoff.models';
-import { checklistEstimate, estimateRunInputUsd, formatEstimateUsd } from '../../services/handoff/workflow-run-estimate';
+import {
+  ESTIMATE_SCOPE,
+  checklistEstimate,
+  estimateFile,
+  estimateRunInputUsd,
+  formatEstimateUsd,
+  promptEstimate,
+} from '../../services/handoff/workflow-run-estimate';
 import { RunReviewStep, RunReviewWorkflowStep, RunShareableFile } from '../../services/handoff/workflow-run.models';
 import { WorkflowRunStateService } from '../../services/handoff/workflow-run-state.service';
 import {
@@ -703,13 +710,19 @@ export class WorkflowRunSheetComponent {
   });
 
   /**
-   * "About $0.90 to start, before any follow-up (estimate)": every kept step's first message, at
-   * its model's input rate and tokenizer. A step whose Agent names no model is priced on the
-   * send's model. Anything unpriced says so rather than show a wrong number.
+   * "About $0.90 for what the steps are sent (estimate). Their answers and any follow-up cost
+   * extra.": every kept step's input, at its model's rates and tokenizer (`workflow-run-estimate`).
+   * A step whose Agent names no model is priced on the send's model. Anything unpriced says so
+   * rather than show a wrong number, and so does a workflow that takes one file while none is
+   * ticked: the file is most of what its steps are sent, and a figure without it read ten times
+   * low on dev (2026-12-01).
    */
   protected readonly estimateLine = computed(() => {
     const r = this.review();
     if (!r) return '';
+    if (this.fileRule() === 'one' && r.fileIds.length === 0) {
+      return 'The cost estimate appears once a file is ticked: the file is most of what the steps are sent';
+    }
     const sendModel = this.models.selectedModel();
     const byId = new Map((r.files ?? []).map((file) => [file.uploadId, file]));
     const usd = estimateRunInputUsd({
@@ -720,16 +733,21 @@ export class WorkflowRunSheetComponent {
           : (sendModel?.inputPricePerMillionTokens ?? null),
         request: stepRequest(r, step),
         // A prompt step gets no card, and the files only when it reads them (§21.3). A checklist
-        // step makes one call per set, sharing its model's one cached copy of the files (§22.3).
-        ...(step.kind === 'prompt' ? { card: false, files: step.workflowStep?.readsFiles ?? true } : {}),
-        ...(step.kind === 'checklist' ? checklistEstimate(step.modelId, step.fieldSets) : {}),
+        // step makes one call per set (§22.3). Each kind's calls on one model share one cached
+        // copy of the files, unless run create says the model takes no cachePoint.
+        ...(step.kind === 'prompt'
+          ? promptEstimate(step.modelId, step.workflowStep?.readsFiles ?? true, step.cachesDocuments !== false)
+          : {}),
+        ...(step.kind === 'checklist' ? checklistEstimate(step.modelId, step.fieldSets, step.cachesDocuments !== false) : {}),
+        cacheWritePricePerMillionTokens: step.cacheWritePricePerMillionTokens ?? null,
+        cacheReadPricePerMillionTokens: step.cacheReadPricePerMillionTokens ?? null,
       })),
       card: r.cardRemoved ? '' : r.card,
-      fileTokens: r.fileIds.map((id) => byId.get(id)?.estimatedTokens ?? null),
+      files: r.fileIds.map((id) => estimateFile(byId.get(id))),
     });
     return usd === null
       ? 'Cost estimate unavailable: a model’s price or a file’s size isn’t known yet'
-      : `${formatEstimateUsd(usd)} to start, before any follow-up (estimate)`;
+      : `${formatEstimateUsd(usd)} ${ESTIMATE_SCOPE}`;
   });
 
   protected readonly startable = computed(() => {

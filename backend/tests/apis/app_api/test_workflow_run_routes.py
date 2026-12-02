@@ -1896,6 +1896,37 @@ def _add_set(skills, name: str, *types: str) -> None:
     ]
 
 
+def test_a_model_step_carries_its_cache_facts_for_the_estimate(make_client, stores, prompted):
+    """The sheet prices one cache write per model and kind, then reads, at the row's own rates."""
+    prompted.catalog[SONNET].cache_write_price_per_million_tokens = 4.125
+    prompted.catalog[SONNET].cache_read_price_per_million_tokens = 0.165
+
+    generalist, budget, summary = _start(make_client()).json()["steps"]
+
+    # An Agent step shares no cached prefix with another, so it says nothing.
+    assert not {"cachesDocuments", "cacheWritePricePerMillionTokens", "cacheReadPricePerMillionTokens"} & set(generalist)
+    assert (summary["cachesDocuments"], summary["cacheWritePricePerMillionTokens"], summary["cacheReadPricePerMillionTokens"]) == (
+        True, 4.125, 0.165,
+    )
+    # A row with no cache rates leaves them out: the sheet falls back to multiples of the input rate.
+    assert budget["cachesDocuments"] is True and "cacheWritePricePerMillionTokens" not in budget
+
+
+def test_a_model_that_takes_no_cache_point_says_so(prompted):
+    """The Runtime's own rule (``bedrock_cache_points_supported``): every call on it pays the documents in full."""
+    import asyncio
+
+    from apis.shared.workflows.sheet import prompt_model_view
+
+    prompted.add("us.amazon.nova-pro-v1:0", "Nova Pro", 0.8)
+    nova = asyncio.run(prompt_model_view("us.amazon.nova-pro-v1:0", ALICE))
+    sonnet = asyncio.run(prompt_model_view(SONNET, ALICE))
+
+    assert (nova.can_run, nova.caches_documents, sonnet.caches_documents) == (True, False, True)
+    # Never in the workflow document: only the run-create response carries them.
+    assert "cachesDocuments" not in sonnet.model_dump(by_alias=True)
+
+
 @pytest.fixture()
 def checklisted(skills, prompt_models, monkeypatch, table):
     """A saved workflow of an Agent step, a checklist step of two sets, and a prompt step that reads it."""

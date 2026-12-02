@@ -47,6 +47,7 @@ from apis.shared.feature_flags import (
     prompt_steps_enabled,
 )
 from apis.shared.handoff.runs import WORKFLOW_RUN_MIN_STEPS
+from apis.shared.models.cache_points import bedrock_cache_points_supported
 from apis.shared.models.retirement import resolve_effective_model
 from apis.shared.skills.access import resolve_accessible_skill_ids
 from apis.shared.skills.models import SkillDefinition, SkillResourceRef, SkillStatus
@@ -129,6 +130,12 @@ class ModelView(BaseModel):
         exclude=True,
         description="Whether the model takes the run's documents; never serialized (see model_for_step)",
     )
+    # For the run sheet's estimate, carried to the run-create response only (never serialized
+    # here): whether the Runtime puts a cachePoint after the documents for this model
+    # (``bedrock_cache_points_supported``, its own rule), and the row's cache rates.
+    caches_documents: bool = Field(False, exclude=True)
+    cache_write_price_per_million_tokens: Optional[float] = Field(None, exclude=True)
+    cache_read_price_per_million_tokens: Optional[float] = Field(None, exclude=True)
 
 
 def model_for_step(model: "ModelView", step: Any) -> "ModelView":
@@ -423,6 +430,12 @@ async def agent_views(workflow: Workflow, user: User) -> Dict[str, AgentView]:
     return views
 
 
+def _rate(record: Any, name: str) -> Optional[float]:
+    """A catalog row's optional rate as a float; ``None`` when the row has none."""
+    value = getattr(record, name, None) if record is not None else None
+    return float(value) if value is not None else None
+
+
 async def prompt_model_view(model_id: str, user: User) -> ModelView:
     """A prompt step's model **as the caller**: retirement first, then the shared access rule.
 
@@ -448,6 +461,9 @@ async def prompt_model_view(model_id: str, user: User) -> ModelView:
             input_price_per_million_tokens=(
                 float(record.input_price_per_million_tokens) if record is not None else None
             ),
+            caches_documents=bedrock_cache_points_supported(effective.model_id),
+            cache_write_price_per_million_tokens=_rate(record, "cache_write_price_per_million_tokens"),
+            cache_read_price_per_million_tokens=_rate(record, "cache_read_price_per_million_tokens"),
         )
         if effective.denied:
             return view.model_copy(update={"reason": "retired"})

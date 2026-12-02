@@ -337,7 +337,19 @@ The worked example, as a workflow:
 - **Every step is metered where it runs.** An Agent step's calls are its conversation's `C#` rows. The run row
   carries the step ids, so a run's cost is a sum the cost drill-down can already make.
 - **The estimate on the sheet** uses the catalog's rates and the files' token counts from their rows. It is an
-  estimate of input cost, and says so.
+  estimate of input cost, and says so: "About $1.14 for what the steps are sent (estimate). Their answers and any
+  follow-up cost extra." A document is priced as each model is billed for it (its text at the model's tokenizer
+  factor, plus 1,565 tokens a page for a native PDF; `GET /files` gives the two parts as `textTokens` and
+  `pageImageTokens`). Prompt and checklist calls are priced as the Runtime sends them: one cache write of the
+  documents per model and per kind, then cache reads, at the catalog row's own cache rates, which the run-create
+  response carries (`cachesDocuments`, `cacheWritePricePerMillionTokens`, `cacheReadPricePerMillionTokens`). A
+  workflow that takes exactly one file shows no figure until one is ticked.
+  *Corrected 2026-12-01:* a dev run of five prompt steps and 15 checklist calls over a 32-page PDF cost $2.13
+  ($1.14 of it input). The sheet said about $0.10 before the file was ticked, because it priced the steps'
+  instructions alone, and about $4.40 once it was, because it used the listing's `estimatedTokens` (a PDF's
+  images floored by bytes / 4: 148,667 for a document billed at 80,000), applied the tokenizer factor to the page
+  images, and charged every prompt step the documents in full. The same shape now reads $1.14
+  (`workflow-run-estimate.spec.ts`).
 
 ## 12. What happens to the handoffs spec
 
@@ -680,6 +692,8 @@ changes a tool spec or the system prompt.
       mirroring `tokenizer_costs.py`). `GET /files` gives one model-neutral count per file, so the factor is applied
       to the whole of it, page images included: a slight over-estimate on the newer tokenizer. A missing rate, a
       rate of 0 (the SPA's placeholder default model) or a file with no count says "Cost estimate unavailable".
+      *Superseded 2026-12-01 (§11):* the factor now applies to a file's text only, and its page images are added
+      as they are.
     - ⚠️ **After a reload, the card.** The run row keeps the approved `fileIds` but not the card as reviewed, and
       `handoff_context.text` is absolute (absent means "removed"). So the queue writes the approved envelope to
       local storage (`aps.workflowRun.<runId>`, 24 hours) until the last step has started, and "Not started" →
@@ -915,7 +929,8 @@ single-Agent sheet's code unchanged.
 │ ─────────────────────────────────────────────────────────────────── │
 │ ▸ One brief for all 4 · ~2k tokens      Preview · Edit · Remove     │
 │ ☑ proposal.pdf · 41 pages                                           │
-│ About $0.90 to start, before any follow-up (estimate)               │
+│ About $0.90 for what the steps are sent (estimate). Their answers   │
+│ and any follow-up cost extra.                                       │
 │                                        Cancel   [ Start 4 Agents ]  │
 └─────────────────────────────────────────────────────────────────────┘
 ```
@@ -930,8 +945,9 @@ single-Agent sheet's code unchanged.
   which still starts.
 - **The card, the files and Preview full prompt** are the single sheet's controls, unchanged. Preview asks which
   step's prompt to show, because the requests may differ.
-- **The estimate** is a `text-xs/5 text-gray-600 dark:text-gray-400` line that says "estimate" and "before any
-  follow-up". It updates as files are ticked.
+- **The estimate** is a `text-xs/5 text-gray-600 dark:text-gray-400` line that says "estimate" and what it leaves
+  out (the steps' answers and any follow-up). It updates as files are ticked, and a workflow that takes exactly
+  one file shows no figure until one is.
 - **One primary button**, "Start *N* Agents" (`bg-primary-accessible`), disabled while the brief writes, as Send
   is today. Cancel is the ghost button.
 - **The composer:** each mentioned Agent is the existing mention chip, repeated. A ninth mention is refused with a

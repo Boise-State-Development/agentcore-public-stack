@@ -47,31 +47,34 @@ describe('checklist step labels', () => {
 });
 
 describe('the checklist estimate', () => {
-  const doc = 10_000;
+  const file = { textTokens: 10_000, pageImageTokens: 0 };
+  // The text at the model's tokenizer factor.
+  const doc = 14_000;
 
-  it('counts the documents once per model, then at the cache-read rate, one call per set', () => {
+  it('writes the documents to the cache once per model, then reads them, one call per set', () => {
     const checklist = (fieldCounts: number[], model = 'us.anthropic.claude-haiku-5-5') => ({
       modelId: model,
       inputPricePerMillionTokens: 1,
       request: '',
       ...checklistEstimate(model, fieldCounts.map((fieldCount) => ({ fieldCount }))),
     });
-    const one = estimateRunInputUsd({ steps: [checklist([5])], card: 'card text', fileTokens: [doc] })!;
-    const four = estimateRunInputUsd({ steps: [checklist([5, 5, 5, 5])], card: 'card text', fileTokens: [doc] })!;
-    // No card; one full read of the documents, three cache reads, and four field lists with the frame.
-    const perCall = 850 + 5 * 40;
-    expect(one).toBeCloseTo(((doc + perCall) * 1.4) / 1_000_000, 10);
-    expect(four).toBeCloseTo(((doc + 3 * doc * 0.1 + 4 * perCall) * 1.4) / 1_000_000, 10);
+    const one = estimateRunInputUsd({ steps: [checklist([5])], card: 'card text', files: [file] })!;
+    const four = estimateRunInputUsd({ steps: [checklist([5, 5, 5, 5])], card: 'card text', files: [file] })!;
+    // No card; one cache write of the documents (1.25x), three cache reads (0.1x), and four field
+    // lists with the frame.
+    const perCall = (850 + 5 * 40) * 1.4;
+    expect(one).toBeCloseTo((doc * 1.25 + perCall) / 1_000_000, 10);
+    expect(four).toBeCloseTo((doc * 1.25 + 3 * doc * 0.1 + 4 * perCall) / 1_000_000, 10);
     // Two checklist steps on one model share the one write; on another model they don't.
-    const sameModel = estimateRunInputUsd({ steps: [checklist([5]), checklist([5])], card: '', fileTokens: [doc] })!;
-    const otherModel = estimateRunInputUsd({ steps: [checklist([5]), checklist([5], 'us.other')], card: '', fileTokens: [doc] })!;
+    const sameModel = estimateRunInputUsd({ steps: [checklist([5]), checklist([5])], card: '', files: [file] })!;
+    const otherModel = estimateRunInputUsd({ steps: [checklist([5]), checklist([5], 'us.other')], card: '', files: [file] })!;
     expect(sameModel).toBeLessThan(otherModel);
     expect(otherModel).toBeCloseTo(2 * one, 10);
   });
 
   it('is unavailable until every file is sized, as for a prompt step', () => {
     const steps = [{ modelId: 'm', inputPricePerMillionTokens: 1, request: '', ...checklistEstimate('m', [{ fieldCount: 3 }]) }];
-    expect(estimateRunInputUsd({ steps, card: '', fileTokens: [null] })).toBeNull();
+    expect(estimateRunInputUsd({ steps, card: '', files: [null] })).toBeNull();
   });
 });
 
