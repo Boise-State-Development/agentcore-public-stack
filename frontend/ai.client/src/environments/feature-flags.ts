@@ -350,8 +350,9 @@ export interface FeatureFlags {
    * "Post to my thread" choice, and the user's ongoing threads in the sidebar.
    * Backend: STANDING_THREADS_ENABLED (app-api and the scheduled-runs worker;
    * `/threads` 404s and `postToThread` is refused while off), true only while
-   * PROACTIVE_RUNS_ENABLED is. In development: `false` everywhere until the
-   * `development` GitHub environment sets CDK_STANDING_THREADS_ENABLED=true.
+   * PROACTIVE_RUNS_ENABLED is. In development: `true` only in
+   * environment.development.ts, where the `development` GitHub environment sets
+   * CDK_STANDING_THREADS_ENABLED=true.
    */
   standingThreads: boolean;
 
