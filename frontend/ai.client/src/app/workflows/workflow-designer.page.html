@@ -149,6 +149,7 @@
           [stepCount]="store.stepCount()"
           [maxSteps]="maxSteps"
           [mode]="graphMode()"
+          [editable]="store.canEdit()"
           [status]="graphStatus()"
           [finished]="graphFinished()"
           (selectNode)="selectNode($event)"

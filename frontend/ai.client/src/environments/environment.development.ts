@@ -69,8 +69,8 @@ export const environment = {
         mcpElicitation: true,
         // CDK_PROACTIVE_RUNS_ENABLED is on in the `development` GitHub environment.
         proactiveRuns: true,
-        // Off until CDK_STANDING_THREADS_ENABLED is on in the `development` GitHub environment.
-        standingThreads: false,
+        // CDK_STANDING_THREADS_ENABLED is on in the `development` GitHub environment (set 2026-12-01).
+        standingThreads: true,
         // CDK_PUSH_NOTIFICATIONS_ENABLED is on in the `development` GitHub environment.
         pushNotifications: true,
         // CDK_API_KEY_GATEWAY_ENABLED is on in the `development` GitHub environment.

@@ -298,7 +298,7 @@ export function fitScale(graph: { width: number; height: number }, canvas: { wid
                   </li>
                 }
               </ul>
-              @if (mode() === 'design') {
+              @if (mode() === 'design' && editable()) {
                 <button
                   type="button"
                   [attr.data-node-id]="addNodeId(s)"
@@ -321,7 +321,7 @@ export function fitScale(graph: { width: number; height: number }, canvas: { wid
           }
 
           <!-- The next stage: not a stage yet, only a way to start one (§4.1). -->
-          @if (mode() === 'design' && stepCount() > 0) {
+          @if (mode() === 'design' && editable() && stepCount() > 0) {
             <section class="relative md:w-60" role="group" [attr.aria-labelledby]="ids.next">
               <h2 [id]="ids.next" class="mb-1.5 text-xs/5 font-medium text-gray-600 dark:text-gray-300">Stage {{ stages().length + 1 }}</h2>
               <!-- Frosted like a card, so a connector passing behind it to Result stays behind it. -->
@@ -444,6 +444,8 @@ export class WorkflowGraphComponent {
   }
   /** `run` draws a run's status on the graph (§7 D4); `design` is the editable canvas. */
   readonly mode = input<GraphMode>('design');
+  /** Design mode only: false hides Add step, for someone who can open the workflow but not change it. */
+  readonly editable = input(true);
   /** Run mode: each step card's status, by step key. */
   readonly status = input<ReadonlyMap<string, GraphStepStatus>>(new Map());
   /** Run mode: the nodes that have finished. A connector leaving one is drawn in the brand colour. */
