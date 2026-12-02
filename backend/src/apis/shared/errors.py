@@ -34,6 +34,10 @@ class ErrorCode(str, Enum):
     MODEL_ERROR = "model_error"
     STREAM_ERROR = "stream_error"
     MAX_TOKENS = "max_tokens"
+    # The turn kept calling tools without converging and the tool-loop guard
+    # ended it (agents/main_agent/session/hooks/tool_loop_guard.py). The
+    # history is intact, so a follow-up continues from where it stopped.
+    TOOL_LOOP_LIMIT = "tool_loop_limit"
 
 
 class ErrorDetail(BaseModel):
