@@ -407,11 +407,11 @@ class TestRefusals:
 # ---------------------------------------------------------------------------
 
 
-def test_models_lists_open_and_gpt_rows_but_not_the_ones_without_tools(oa):
+def test_models_lists_open_and_gpt_rows(oa):
+    """GPT-6.1 Sol too: no tools on Chat Completions, but /v1/responses serves it."""
     client = TestClient(make_app(), raise_server_exceptions=False)
     ids = [m["id"] for m in client.get("/v1/models", headers={"x-api-key": API_KEY}).json()["data"]]
-    assert {K25, K3, GPT54, GPT56} <= set(ids)
-    assert GPT61 not in ids
+    assert {K25, K3, GPT54, GPT56, GPT61} <= set(ids)
 
 
 def test_messages_refuses_an_open_model_and_names_chat_completions(oa):

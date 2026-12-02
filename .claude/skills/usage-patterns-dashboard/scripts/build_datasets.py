@@ -44,17 +44,17 @@ RULES_VERSION = "2026-11-30.1"
 Feat = Dict[str, Any]
 
 #: The /v1 gateway's routes, as cost rows name them (apiSurface).
-CODING_TOOL_SURFACES = ("v1-messages", "v1-chat-completions")
+CODING_TOOL_SURFACES = ("v1-messages", "v1-chat-completions", "v1-responses")
 
 PATTERNS: List[Tuple[str, str, str, str, Callable[[Feat], bool]]] = [
     # (id, label, definition, engineering lever, rule)
     # Both run under the key's api-converse-<key> pseudo-session; the C# row's
-    # apiSurface says which route served the call (v1-messages or
-    # v1-chat-completions: the coding-tool gateway; api-converse or absent: a
+    # apiSurface says which route served the call (v1-messages,
+    # v1-chat-completions or v1-responses: the coding-tool gateway; api-converse or absent: a
     # script). A key used by both counts as
     # a coding tool.
     ("CODING_TOOL", "Coding tool",
-     "API-key traffic from a coding tool through the /v1 gateway (rows with apiSurface v1-messages or v1-chat-completions).",
+     "API-key traffic from a coding tool through the /v1 gateway (rows with apiSurface v1-messages, v1-chat-completions or v1-responses).",
      "Pin a cheap background model (ANTHROPIC_DEFAULT_HAIKU_MODEL) and keep prompt caching on; each tool round trip is one call.",
      lambda f: f["api"] and f["coding_tool"]),
     ("API_PIPELINE", "API pipeline",

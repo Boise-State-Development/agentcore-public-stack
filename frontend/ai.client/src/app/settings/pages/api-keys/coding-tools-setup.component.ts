@@ -104,7 +104,7 @@ const FOCUS_RING =
         </p>
         <p class="mt-2 text-xs/5 text-gray-500 dark:text-gray-400" data-testid="claude-code-only">
           Claude Code works with Claude models only. For open models (Kimi, GLM, Qwen) and GPT, use
-          an OpenAI-format tool such as OpenCode.
+          an OpenAI-format tool such as OpenCode. Codex works with GPT and Kimi K3 models only.
         </p>
         <span class="sr-only" aria-live="polite" data-testid="copy-status">{{
           copied() ? 'Copied' : ''
