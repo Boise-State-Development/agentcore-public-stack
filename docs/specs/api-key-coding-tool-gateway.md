@@ -448,6 +448,7 @@ The body goes up as the client sent it, with these changes only:
 | `stream: true` and `stream_options.include_usage: true`, always | a stream carries no usage without it, so the call could not be priced |
 | `temperature` / `top_p` dropped when the row lists them unsupported | Kimi K3 accepts only `top_p: 0.95` |
 | GPT: `max_tokens` renamed `max_completion_tokens` | GPT-5.6 and GPT-6 answer 400 "Unsupported parameter: 'max_tokens'" |
+| GPT: top-level camelCase keys dropped | GPT-5.6 and GPT-6 answer 400 "Unknown parameter" to any field they do not know, and OpenCode's `@ai-sdk/openai-compatible` provider sends the AI SDK's own `reasoningSummary` to every GPT-5 model (live check r8). Every Chat Completions parameter is snake_case. |
 | GPT: a tool call refused with "Function tools with reasoning_effort are not supported" is retried once with `reasoning_effort: "none"`, and later tool calls to that model send `"none"` up front | GPT-5.6 and GPT-6 take function tools on Chat Completions only with reasoning off. The refusal comes before any generation, so the retry bills nothing twice. Reasoning with tools on those models needs `/v1/responses` (§9). |
 
 The reply comes back as it is, chunk for chunk, including the models' own
