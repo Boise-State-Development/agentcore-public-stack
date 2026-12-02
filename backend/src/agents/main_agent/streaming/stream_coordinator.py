@@ -39,6 +39,7 @@ from apis.shared.observability.emf import emit_model_read_timeout
 from apis.shared.sessions.ledger_rollups import TURN_OUTCOMES
 from agents.main_agent.session.hooks.declined_answer import DECLINED_NOTICE
 from agents.main_agent.session.hooks.declined_answer import needs_notice as needs_declined_notice
+from agents.main_agent.session.hooks.tool_loop_guard import ToolLoopStop
 
 from .history_count import HistoryCount, count_created_before
 from .stream_processor import process_agent_stream
@@ -1067,6 +1068,17 @@ class StreamCoordinator:
                 # interrupt flavor, so any extractor's resume path can rebuild
                 # the agent shape after a refresh / cache eviction.
                 if event.get("type") == "done":
+                    # The tool-loop guard ended this turn. Strands appended its
+                    # notice as the final assistant message without streaming
+                    # it, so stream it here as that message, then say why
+                    # (tool_loop_guard.py). The model calls before it are
+                    # metered on the normal success path below.
+                    tool_loop_stop = self._tool_loop_stop(main_agent_wrapper, agent)
+                    if tool_loop_stop is not None:
+                        if per_message_metadata:
+                            per_message_metadata[-1]["tool_loop_stop"] = tool_loop_stop.reason
+                        for sse in self._tool_loop_stop_events(tool_loop_stop, session_id):
+                            yield sse
                     # Last chance for a summary still in flight to reach the
                     # live view. Bounded wait; a straggler past it is left to
                     # its own persistence and shows up on reload instead.
@@ -2220,10 +2232,61 @@ class StreamCoordinator:
         if interrupt_state is not None and getattr(interrupt_state, "activated", False) is True:
             return "paused", False
         final_call = per_message_metadata[-1] if per_message_metadata else None
+        # The tool-loop guard ended it: a turn that never converged is an
+        # error, not an empty answer (its final call asked for tools).
+        if final_call is not None and final_call.get("tool_loop_stop"):
+            return "error", False
         # A call the provider declined is not the empty-answer defect: the
         # user saw the declined notice, and the model chose not to answer.
         empty = final_call is not None and not final_call.get("has_text") and not final_call.get("declined")
         return "completed", empty
+
+    @staticmethod
+    def _tool_loop_stop(main_agent_wrapper: Any, agent: Any) -> Optional[ToolLoopStop]:
+        """The guard's stop for this turn, if it ended it.
+
+        Only when the notice is really the conversation's last message: the
+        guard can also set ``end_turn`` on a batch that then paused on an
+        interrupt, where Strands returns before reading it.
+        """
+        hook = getattr(main_agent_wrapper, "tool_loop_guard_hook", None)
+        stop = getattr(hook, "stopped", None)
+        if not isinstance(stop, ToolLoopStop):
+            return None
+        messages = getattr(agent, "messages", None) or []
+        last = messages[-1] if messages else None
+        if not isinstance(last, dict) or last.get("role") != "assistant":
+            return None
+        texts = [b.get("text") for b in last.get("content") or () if isinstance(b, dict)]
+        if texts != [stop.notice]:
+            return None
+        return stop
+
+    @staticmethod
+    def _tool_loop_stop_events(stop: ToolLoopStop, session_id: Optional[str]) -> List[str]:
+        """The notice as an assistant message, then a ``tool_loop_limit`` stream_error.
+
+        The same frames as the conversational error arm, with the stop reason
+        Strands recorded (``end_turn``), because the notice is persisted as an
+        ordinary message and a reload shows it as one.
+        """
+        metadata: Dict[str, Any] = stop.metadata()
+        if session_id:
+            metadata["session_id"] = session_id
+        error_event = ConversationalErrorEvent(
+            code=ErrorCode.TOOL_LOOP_LIMIT,
+            message=stop.notice,
+            recoverable=True,
+            metadata=metadata,
+        )
+        return [
+            'event: message_start\ndata: {"role": "assistant"}\n\n',
+            'event: content_block_start\ndata: {"contentBlockIndex": 0, "type": "text"}\n\n',
+            f"event: content_block_delta\ndata: {json.dumps({'contentBlockIndex': 0, 'type': 'text', 'text': stop.notice})}\n\n",
+            'event: content_block_stop\ndata: {"contentBlockIndex": 0}\n\n',
+            'event: message_stop\ndata: {"stopReason": "end_turn"}\n\n',
+            error_event.to_sse_format(),
+        ]
 
     @staticmethod
     def _new_call_slot(call_index: int) -> Dict[str, Any]:
@@ -4575,6 +4638,11 @@ class StreamCoordinator:
                     turn_pasted_chars=turn_pasted_chars if is_last else None,
                     turn_outcome=outcome,
                     empty_answer=empty_answer and is_last,
+                    tool_loop_stop=(
+                        per_message_metadata[idx].get("tool_loop_stop")
+                        if is_last and idx < len(per_message_metadata)
+                        else None
+                    ),
                     tool_calls=(
                         tool_census_hook.tally_for_call(hook_index)
                         if tool_census_hook is not None else None
@@ -4769,6 +4837,7 @@ class StreamCoordinator:
         turn_outcome: Optional[str] = None,
         empty_answer: bool = False,
         call_attributes: Optional[Dict[str, Any]] = None,
+        tool_loop_stop: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         Store message-level metadata (token usage, latency, model info, citations)
@@ -4801,6 +4870,9 @@ class StreamCoordinator:
             empty_answer: Recorded as ``emptyAnswer: true`` — the turn
                 completed and its final call streamed no text. Set by the
                 caller on the turn's last row only.
+            tool_loop_stop: Recorded as ``toolLoopStop`` (``tool_rounds`` or
+                ``repeated_call``) when the tool-loop guard ended the turn. Set
+                by the caller on the turn's last row only.
 
         Returns the row's derived cache observability (``cacheStatus`` …), or None
         when no row was written.
@@ -5007,6 +5079,8 @@ class StreamCoordinator:
                     metadata_kwargs["outcome"] = turn_outcome
                 if empty_answer:
                     metadata_kwargs["emptyAnswer"] = True
+                if tool_loop_stop:
+                    metadata_kwargs["toolLoopStop"] = tool_loop_stop
 
                 # Which Agent ran this turn (#756), as another extra field. An
                 # `@`-mention swaps the Agent for one turn, which genuinely re-writes

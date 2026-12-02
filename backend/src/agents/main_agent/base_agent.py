@@ -17,6 +17,7 @@ from agents.main_agent.session.hooks import (
     AnalyzeSandboxHook,
     ContextLedgerHook,
     ToolCensusHook,
+    ToolLoopGuardHook,
     DisplayTextHook,
     SteeringHook,
     StopHook,
@@ -473,6 +474,15 @@ class BaseAgent(ABC):
         # COST_DIAGNOSTICS_ENABLED=false.
         self.tool_census_hook = ToolCensusHook()
         hooks.append(self.tool_census_hook)
+
+        # Ends a turn whose model keeps calling tools without converging: at
+        # 200 tool rounds, or at 10 rounds in a row that repeat the previous
+        # round exactly. Strands chains cycles by recursion, so an unbounded
+        # loop otherwise runs (and bills) until "maximum recursion depth
+        # exceeded" at about 316. Held on the wrapper so the stream coordinator
+        # can stream its notice and a `tool_loop_limit` stream_error. No I/O.
+        self.tool_loop_guard_hook = ToolLoopGuardHook()
+        hooks.append(self.tool_loop_guard_hook)
 
         # A call the provider declined (stop reason content_filtered or
         # guardrail_intervened, no text) gets a platform notice in its message
