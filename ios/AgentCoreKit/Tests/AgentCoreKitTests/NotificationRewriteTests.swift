@@ -164,16 +164,17 @@ struct NotificationRewriteTests {
         #expect(await Self.enricher(transport, session: (try Fixtures.server, "s")).text(for: Self.push) == nil)
     }
 
-    @Test("No answer before the deadline keeps the text, and the read is cancelled")
+    // The hanging read never ends on its own, so the deadline wins however long a loaded CI
+    // simulator takes to schedule it (it has stalled this test for over 100 seconds). A
+    // cancelled read is the deadline winning; the time limit only stops a broken deadline
+    // from hanging the run.
+    @Test("No answer before the deadline keeps the text, and the read is cancelled", .timeLimit(.minutes(10)))
     func deadline() async throws {
         let transport = HangingTransport()
         let text = await Self.enricher(transport, session: (try Fixtures.server, "s"), deadline: .milliseconds(50))
             .text(for: Self.push)
 
         #expect(text == nil)
-        // The hanging read only ends on its own after a minute, and then it isn't cancelled:
-        // a cancelled read is the deadline winning. No wall-clock bound, which a loaded
-        // CI simulator breaks.
         #expect(transport.wasCancelled)
     }
 
@@ -192,19 +193,20 @@ struct NotificationRewriteTests {
     }
 }
 
-/// A server that never answers until its request is cancelled.
+/// A server that never answers: its request ends only when it is cancelled.
 final class HangingTransport: HTTPTransport {
     private let cancelled = Mutex(false)
 
     var wasCancelled: Bool { cancelled.withLock { $0 } }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        do {
-            try await Task.sleep(for: .seconds(60))
-        } catch {
-            cancelled.withLock { $0 = true }
-            throw error
+        while true {
+            do {
+                try await Task.sleep(for: .seconds(3_600))
+            } catch {
+                cancelled.withLock { $0 = true }
+                throw error
+            }
         }
-        throw URLError(.timedOut)
     }
 }
