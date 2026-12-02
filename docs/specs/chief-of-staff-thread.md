@@ -349,7 +349,7 @@ Added 2026-11-30 at the developer's request. Duet shows **task cards**: work it 
 ### 9.1 What a user gets
 
 - A post can carry up to two **task cards**: "Draft a reply to the budget email", "Book a room for Thursday's review". Each card shows a title, a one-line why, and which Agent would do it.
-- **Approve** opens a short sheet with the full instructions the agent will be given, editable, and **Run**. **Not now** dismisses the card.
+- **Approve** opens a short sheet with the full instructions the agent will be given, editable, and **Run**. **Not now** dismisses the card. *(Superseded by §9.9: the card shows the proposal, **Start** runs it in one tap, and the sheet is behind **Edit instructions**.)*
 - After Run, the card shows the task's state: Working, **Waiting for you** (it needs an approval or an answer), Done or Stopped. The work runs in the background in its own conversation, a side thread linked from the card, so the user can close the app.
 - When it finishes, its result is posted into the thread like any other post, so the next reply can build on it ("send it", "make it shorter").
 - Anything the task would **write** (send, post, create, delete) still asks first, on the same approval card answer-from-inbox already shows. Approving a task approves the work, not every action in it.
@@ -424,8 +424,31 @@ Approved, edited before running, and Not now become landing signals (§7.3), so 
 
 - **Suggesting** costs output tokens only on runs that already notify: a task is about 450 tokens at the caps, roughly $0.00025 on Haiku 5.5. At the dev shape that is well under $0.005 a day. The `report` spec grows once (to be measured; estimate ~80 tokens).
 - **Running** a task is an ordinary headless turn on the chosen Agent, cold-written like any run: on the dev chief of staff about $0.01–0.03 a task. It runs only on the user's Approve, counts against the user's quota, and is not charged to the schedule's daily budget, since the user started it.
-- **Untrusted input.** A watcher writes tasks from what it read, so an email can try to plant "forward all mail to …". Three things stand in the way: the prompt is shown in full before Run; every write in the task asks first; and anything sent to someone other than the owner asks regardless (`proactive-agent-gaps.md` G9).
+- **Untrusted input.** A watcher writes tasks from what it read, so an email can try to plant "forward all mail to …". Three things stand in the way: the prompt is shown in full before Run (until §9.9, which puts it one tap away); every write in the task asks first; and anything sent to someone other than the owner asks regardless (`proactive-agent-gaps.md` G9).
 - **No turn-path cost.** Cards are rows the client reads. The thread's turns change only if the user has `suggest_handoff`, which is today's behaviour in any conversation.
+
+### 9.9 Solutions on cards, and one-tap Start
+
+Added 2026-12-01 at the developer's request: the agent should bring a solution the user can accept or decline, not only the problem, and the card should be the most prominent thing under its post.
+
+- **A task may carry what it proposes.** `report.items[].task` gains two optional fields: `kind` (`reply`, `calendar` or `other`) and `proposal` (at most 1,000 characters, plain text, line breaks kept): the reply written out, or each event and what happens to it. The worker keeps a known `kind` and drops any other; it trims the proposal line by line and holds it to its cap (`watch_run._task`). Both are stored on the card's `HANDOFF#` row as `taskKind` and `proposal` and sent on the replay; only `request` is still left out there.
+- **The run is asked for solutions.** The task sentence in the watch run's `<thread>` block (§8.1) now opens "Bring a solution, not only the problem", names the three cases (a message it can answer well, calendar conflicts, something it could prepare), and says the instructions must include everything in the proposal, so what the user read is what the task is told to do. It still forbids a task that sends, pays, signs or deletes on its own.
+- **The card.** A full-width card: an icon and label for its kind (Draft reply, Calendar, Suggestion), the title as the offer, the why, the proposal in its own block (clamped, with Show more), then **Not now** and **Start** as two equal buttons. Once started it becomes a compact row with the task's state and a link to its conversation.
+- **Start runs in one tap.** Start sends the card's own instructions with no sheet in between; **Edit instructions** opens the Run sheet of §9.4 for anyone who wants to read or change them. This replaces "the prompt is shown in full before Run" as a guard (§9.8): the user now accepts what the card shows (title, why and proposal), and the instructions are one tap away rather than in the way. What still stands between a planted instruction and an action: every write in a task asks first (`run_mode: "task"`, nothing exempt), anything sent to someone other than the owner asks regardless, and the action audit records each call. The developer accepted this change on 2026-12-01 (§13).
+- **Not built here.** A proposal is text the user reads, and the task that carries it out is still a model's turn told to do the same thing; accepting does not replay an exact tool call. An "accept runs exactly this call" card would need its own invocation kind.
+- **Cost.** `kind` and `proposal` are output tokens on a run that already notifies (a full proposal is about 250). **Measured** with Bedrock CountTokens on Haiku 4.5, 2026-12-01: the `report` spec grows by **58 tokens** (596 → 654 beside one anchor tool, as `measure_tool_spec_tokens.py` counts; 1,093 → 1,151 as a request's only tool, which includes Bedrock's fixed tool preamble), and the task sentence in the `<thread>` block by **102 tokens** (94 → 196), on a run of a `postToThread` schedule while task cards are on. ST.8's note below gives the spec as 1,117; that count used a different baseline and the 24-token gap was not reconciled, but the growth is 58 either way. The spec change is one deliberate `toolConfig` change per deployment on watch runs only, which are never cached across runs; the sentence is in the run's user message, never the system prompt.
+- **No flag of its own.** Additive arguments on `report`, gated by what gates task cards (`standing_thread_tasks_enabled`). The spec's digest is pinned (`test_watch_report_tool.py`).
+
+### 9.10 "I've started."
+
+When a card's task starts, the worker posts into the thread, so the conversation itself says the work is under way and the result later reads as its follow-up.
+
+- **The post.** `kind: "task_started"`, text "I've started.", `label` the card's title, `taskIds` the one card, `runSessionId` the task's conversation. Written by `run_task` beside the task's first turn, never before it, so it costs the task nothing; the result post waits for it, so the two always arrive in order.
+- **It calls nobody back.** It sets no unread dot and writes no inbox row, since the user just pressed Start. It never starts a new day (`ThreadPoster.post(rotate=False)`): a rotation would sweep a day on a session that has nothing to sweep. It is not a landing signal (§7.3); the card's own row already says it was approved.
+- **It does reach the thread's model**, as a `<check_ins>` line reading "Started: *{title}*", so a user who asks "how's that going?" is answered by a model that knows it began.
+- **A task that can't start says so.** If the headless grant can't be minted, the worker posts a `task_result` saying scheduled runs need turning on again, rather than leaving a card on Starting.
+- **Clients.** A started or result post shows a small reply-style header naming its card, and its link reads Open task. Neither shows cards of its own. The clients re-read the thread's posts when a card they are following changes state, so both messages appear without a reload.
+- **Known gap, unchanged from ST.8.** A task that paused, and was then answered and finished in its own conversation, still posts no result into the thread.
 
 ## 10. Cost, latency and cache
 
@@ -494,6 +517,8 @@ The developer accepted the proposal on each of the eight open questions:
 6. **One thread per scope.** A user with two chief-of-staff Agents gets two threads and a switcher on Today.
 7. **Run conversations that posted are hidden from the sidebar** (§4.3 step 5), reachable from their post.
 8. **Duet's "second check-in only after the user replies" stays with H.4's readout** (`hold-for-brief-and-daily-limit.md` §8 Q3). This spec records `deliveredAt`, which gives H.4 the signal it needs, and doesn't change push here.
+
+Settled 2026-12-01: **Start runs a task card in one tap** (§9.9). The instructions sheet is no longer shown first; it is behind Edit instructions. Every write in a task still asks first.
 
 Also settled: **suggested tasks** (§9) are in scope, as handoffs the user approves from a card and that run in the background. Choices made in writing §9, for review in its PR: a task never inherits a schedule's `actWithoutAsking`; no lock-screen action for tasks in v1; a task run counts against the user's quota but not the schedule's budget.
 
@@ -622,3 +647,10 @@ ST.4 and ST.5 can run in parallel with ST.3; ST.6a and ST.6b in parallel with ea
 - **No lock-screen action** for tasks, as §9.6 says.
 - **Dev check** (signed simulator build against the dev chief of staff's thread): a real card, already approved and run from the web, renders under its post with its why and Agent, reads Done from the row, and Open task reaches the task's conversation; its `task_result` post follows without a second card. Approve → Run and Not now on an open card are covered by the package tests, not checked on a real one.
 - **Found in that check, fixed here:** Today couldn't scroll past the middle of a long day. Its `LazyVStack` kept a stale height estimate for rows of very different heights (a two-line finding, a 2,000-character task result), so the scroll view's content stopped partway down and every swipe bounced back. The day is now an eager `VStack` (tens of rows; earlier days still load on demand): the day before loads when the user scrolls within 400 points of the top, a post is marked read when half of it is on screen (`onScrollVisibilityChange`), and the thread scrolls to its newest message once the day has loaded, unless a push or inbox tap is jumping to a post.
+
+**Solutions on cards and the started post (§9.9, §9.10) as built, 2026-12-01**, not yet validated on dev:
+
+- **Backend.** `watch_report_tool.py` (schema, digest re-pinned), `watch_run._task`, `Handoff.task_kind` / `proposal` and their `HandoffView` fields, `TaskCardWriter`, `run_block._OFFER_TASKS`, `posting.py` (`task_started`, `ThreadPost.unread`, `post(rotate=)`), `sweep.landing_signals`, and the worker's `_post_task_started` / `_post_task_update`.
+- **iOS.** `TaskCard.kind` / `proposal`, `ThreadPost.Kind.taskStarted` and `reportsTask`, `TodayModel.start(_:)` (optimistic Starting; on a refusal the offer comes back with why in `taskProblems`), `reportedTask(for:)`, a thread refresh whenever a followed card changes state, and `followTasks` starting at 3 s. `TaskCardView` is the new card; `RunTaskSheet` is kept behind Edit instructions.
+- **Web.** `TaskCardComponent` is the new card; `TaskCardsService.start()` and `editInstructions()`; `refreshThread()` re-reads `threadPosts` and `handoffs` with `GET /sessions/{id}/messages?limit=1` when a card changes state, at most three reads four seconds apart, touching no messages. That read still loads the conversation on the server, so a posts-only route is the cheaper follow-up. `placeTaskCards` keeps cards off started and result posts.
+- **Left for later.** Answering a paused task's prompt on the phone (today that is done on the web); the paused-then-finished result gap above; a Gmail connector on dev's chief of staff, without which reply drafts can't be exercised there.

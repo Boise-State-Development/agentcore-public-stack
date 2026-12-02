@@ -69,7 +69,7 @@ import { ThreadPostComponent } from '../../../threads/components/thread-post.com
 import { TaskCardComponent } from '../../../threads/components/task-card.component';
 import { ThreadPostsStateService } from '../../../threads/thread-posts-state.service';
 import { ThreadPost, ThreadView } from '../../../threads/thread.models';
-import { TimelineMark, burstLabels, dayLabel, placePosts, quoteLine } from '../../../threads/thread-timeline';
+import { TimelineMark, burstLabels, dayLabel, placePosts, placeTaskCards, quoteLine } from '../../../threads/thread-timeline';
 
 /**
  * One renderable unit inside a turn: the user's message, or an uninterrupted
@@ -325,35 +325,16 @@ export class MessageListComponent {
 
   /**
    * Task cards (chief-of-staff-thread.md §9.6): the handoff rows a post lists in `taskIds`, drawn
-   * under that post and nowhere else. A card shows under the first post that lists it, so a
-   * `task_result` post naming its card doesn't draw it twice.
+   * under the post that offered them and nowhere else (`placeTaskCards`). Every listed row,
+   * whichever post names it, stays out of the suggestion chips and the handoff rows.
    */
   private readonly taskCardIds = computed<ReadonlySet<string>>(
     () => new Set(this.threadPosts().flatMap(post => post.taskIds ?? [])),
   );
 
   private readonly taskCardsByPost = computed<ReadonlyMap<string, HandoffView[]>>(() => {
-    const ids = this.taskCardIds();
-    const map = new Map<string, HandoffView[]>();
-    if (ids.size === 0) return map;
-    const rows = new Map(
-      this.handoffState
-        .rowsFor(this.sessionId())
-        .filter(row => ids.has(row.handoffId))
-        .map(row => [row.handoffId, row]),
-    );
-    const placed = new Set<string>();
-    for (const post of this.threadPosts()) {
-      const cards: HandoffView[] = [];
-      for (const id of post.taskIds ?? []) {
-        const row = rows.get(id);
-        if (!row || placed.has(id)) continue;
-        placed.add(id);
-        cards.push(row);
-      }
-      if (cards.length) map.set(post.postId, cards);
-    }
-    return map;
+    if (this.taskCardIds().size === 0) return new Map();
+    return placeTaskCards(this.threadPosts(), this.handoffState.rowsFor(this.sessionId()));
   });
 
   protected taskCardsFor(postId: string): readonly HandoffView[] {

@@ -166,8 +166,9 @@ describe('MessageListComponent — standing thread', () => {
     TestBed.inject(ThreadPostsStateService).hydrate(SESSION, [
       POSTS[0],
       { ...POSTS[1], taskIds: ['task-1', 'not-loaded'] },
-      // A task result names its card too; the card isn't drawn twice.
-      { postId: 'p-result', postedAt: '2026-12-01T19:00:00Z', label: 'Task', kind: 'task_result', text: 'Asked them.', items: [], taskIds: ['task-1'] },
+      // A task's started and result messages name its card too; the card isn't drawn again.
+      { postId: 'p-started', postedAt: '2026-12-01T18:30:00Z', label: 'Ask Facilities to hold the old room', kind: 'task_started', text: "I've started.", items: [], taskIds: ['task-1'], runSessionId: 'side-1' },
+      { postId: 'p-result', postedAt: '2026-12-01T19:00:00Z', label: 'Ask Facilities to hold the old room', kind: 'task_result', text: 'Asked them.', items: [], taskIds: ['task-1'], runSessionId: 'side-1' },
     ]);
     TestBed.inject(HandoffStateService).upsertRow(card);
 
@@ -178,6 +179,12 @@ describe('MessageListComponent — standing thread', () => {
     // It follows the post that offered it.
     expect(cards[0].previousElementSibling?.tagName.toLowerCase()).toBe('app-thread-post');
     expect(cards[0].previousElementSibling?.querySelector('article')?.id).toBe('post-p-late');
+    // The task's own messages follow as replies to it, each with a way to open the task.
+    for (const id of ['post-p-started', 'post-p-result']) {
+      const message = el.querySelector(`#${id}`) as HTMLElement;
+      expect(message.querySelector('[data-task-reference]')?.textContent).toContain('Ask Facilities to hold the old room');
+      expect(message.closest('app-thread-post')?.nextElementSibling?.tagName.toLowerCase()).not.toBe('app-task-card');
+    }
     expect(el.querySelector('app-handoff-suggestion-chip')).toBeNull();
     expect(el.querySelector('app-handoff-row')).toBeNull();
   });

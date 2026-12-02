@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { HandoffView } from '../session/services/handoff/handoff.models';
-import { taskCardInFlight, taskCardState, taskCardStateLine } from './task-card';
+import {
+  TASK_PROPOSAL_MAX_CHARS,
+  taskCardInFlight,
+  taskCardState,
+  taskCardStateLine,
+  taskKind,
+  taskKindLabel,
+  taskPostExpected,
+  taskProposal,
+  taskProposalLabel,
+  taskProposalLooksLong,
+} from './task-card';
 
 function card(extra: Partial<HandoffView> = {}): HandoffView {
   return {
@@ -51,5 +62,55 @@ describe('taskCardState', () => {
     expect(taskCardStateLine('expired')).toBe('Expired');
     expect(['starting', 'working'].every(s => taskCardInFlight(s as never))).toBe(true);
     expect(['open', 'waiting', 'done', 'stopped', 'expired'].some(s => taskCardInFlight(s as never))).toBe(false);
+  });
+});
+
+describe('what a card offers', () => {
+  it('reads the kind leniently: absent or unknown is other', () => {
+    expect(taskKind(card({ taskKind: 'reply' }))).toBe('reply');
+    expect(taskKind(card({ taskKind: 'calendar' }))).toBe('calendar');
+    expect(taskKind(card({ taskKind: 'other' }))).toBe('other');
+    expect(taskKind(card({ taskKind: 'payment' }))).toBe('other');
+    expect(taskKind(card())).toBe('other');
+    expect(['reply', 'calendar', 'other'].map(kind => taskKindLabel(kind as never))).toEqual(['Draft reply', 'Calendar', 'Suggestion']);
+    expect(['reply', 'calendar', 'other'].map(kind => taskProposalLabel(kind as never))).toEqual(['The draft', 'The changes', 'The plan']);
+  });
+
+  it('keeps a proposal as plain text with its line breaks, trimmed and cut to the cap', () => {
+    expect(taskProposal(card())).toBe('');
+    expect(taskProposal(card({ proposal: 7 as never }))).toBe('');
+    expect(taskProposal(card({ proposal: '  Hi Dana,\r\n\r\n**Thanks**\n ' }))).toBe('Hi Dana,\n\n**Thanks**');
+    const cut = taskProposal(card({ proposal: 'x'.repeat(1500) }));
+    expect(cut.length).toBe(TASK_PROPOSAL_MAX_CHARS);
+    expect(cut.endsWith('…')).toBe(true);
+  });
+
+  it('judges a proposal long by its lines or its length', () => {
+    expect(taskProposalLooksLong('One line.')).toBe(false);
+    expect(taskProposalLooksLong('a\nb\nc\nd\ne\nf')).toBe(false);
+    expect(taskProposalLooksLong('a\nb\nc\nd\ne\nf\ng')).toBe(true);
+    expect(taskProposalLooksLong('x'.repeat(400))).toBe(true);
+  });
+});
+
+describe('taskPostExpected', () => {
+  it("expects the started message once the task's first turn took the card", () => {
+    expect(taskPostExpected('starting', 'working')).toBe('task_started');
+  });
+
+  it('expects the result once a moving card finishes, however it ended', () => {
+    expect(taskPostExpected('working', 'done')).toBe('task_result');
+    expect(taskPostExpected('working', 'stopped')).toBe('task_result');
+    expect(taskPostExpected('starting', 'done')).toBe('task_result');
+    expect(taskPostExpected('working', 'waiting')).toBe('any');
+  });
+
+  it('expects nothing from a card that was not moving, did not change, or went back to its offer', () => {
+    expect(taskPostExpected('open', 'starting')).toBeNull();
+    expect(taskPostExpected('starting', 'open')).toBeNull();
+    expect(taskPostExpected('working', 'working')).toBeNull();
+    expect(taskPostExpected('waiting', 'done')).toBeNull();
+    expect(taskPostExpected('done', 'done')).toBeNull();
+    expect(taskPostExpected('starting', 'expired')).toBeNull();
   });
 });

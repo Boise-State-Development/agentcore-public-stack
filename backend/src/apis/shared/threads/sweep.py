@@ -322,6 +322,9 @@ def landing_signals(
     zone = _zone(timezone_name)
     out: List[LandingSignal] = []
     for post in posts:
+        if post.get("kind") == "task_started":
+            # Not something the user was shown to act on: the card's own signal says they ran it.
+            continue
         rows = by_run.get(str(post.get("runId") or ""), [])
         said: List[str] = []
         for row in rows:

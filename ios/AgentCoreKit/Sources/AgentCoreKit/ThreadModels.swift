@@ -77,6 +77,8 @@ public struct ThreadPost: Sendable, Equatable, Identifiable, Decodable {
         case brief
         /// A run waiting on the user: one "Waiting for you" line per prompt.
         case waiting
+        /// "I've started.": a task card's run began (§9.10). Names its card in `taskIds`.
+        case taskStarted
         case taskResult
         /// A kind this build doesn't know, shown as a finding.
         case other(String)
@@ -86,6 +88,7 @@ public struct ThreadPost: Sendable, Equatable, Identifiable, Decodable {
             case "finding": self = .finding
             case "brief": self = .brief
             case "waiting": self = .waiting
+            case "task_started": self = .taskStarted
             case "task_result": self = .taskResult
             default: self = .other(wireValue)
             }
@@ -147,8 +150,12 @@ public struct ThreadPost: Sendable, Equatable, Identifiable, Decodable {
     public let items: [Item]
     /// When the user's next message carried it to the model.
     public let deliveredAt: Date?
-    /// The task cards this post offers (§9.3), or, on a `task_result`, the card it reports.
+    /// The task cards this post offers (§9.3), or, on a `task_started` or
+    /// `task_result`, the card it reports.
     public let taskIds: [String]
+
+    /// Whether the post is about a task's run, not an offer: it names its card and draws none.
+    public var reportsTask: Bool { kind == .taskStarted || kind == .taskResult }
 
     public var id: String { postId }
 

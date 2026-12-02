@@ -1,12 +1,18 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
-import { heroArrowUturnLeft, heroHandThumbDown, heroHandThumbUp, heroMagnifyingGlass } from '@ng-icons/heroicons/outline';
+import {
+  heroArrowTopRightOnSquare,
+  heroArrowUturnLeft,
+  heroHandThumbDown,
+  heroHandThumbUp,
+  heroMagnifyingGlass,
+} from '@ng-icons/heroicons/outline';
 import { heroHandThumbDownSolid, heroHandThumbUpSolid } from '@ng-icons/heroicons/solid';
 import { ItemFeedback } from '../../services/notifications/notification.model';
 import { NotificationsService } from '../../services/notifications/notifications.service';
 import { StreamingTextComponent } from '../../session/components/message-list/components/streaming-text.component';
-import { ThreadPost } from '../thread.models';
+import { ThreadPost, isTaskUpdatePost } from '../thread.models';
 import { postBubbles } from '../thread-timeline';
 
 /** A horizontal drag this far on a touch screen replies to the post. */
@@ -18,6 +24,11 @@ const SWIPE_REPLY_PX = 56;
  * Not useful (the item's inbox rows), **How I found this** (the run's own conversation) and
  * Reply, which quotes the post's first line into the composer. A brief's parts are one burst of
  * bubbles under one label. A swipe right on a touch screen replies too, like a messages app.
+ *
+ * A task's own messages (`task_started`, `task_result`, §9.5) read as replies to the task: a
+ * one-line reference to it above the bubble (the card's title, linking the task's conversation)
+ * in place of the label, and **Open task** where a finding has How I found this. A started
+ * message takes no Useful / Not useful: there is nothing in it to rate.
  */
 @Component({
   selector: 'app-thread-post',
@@ -25,6 +36,7 @@ const SWIPE_REPLY_PX = 56;
   imports: [NgIcon, RouterLink, StreamingTextComponent],
   viewProviders: [
     provideIcons({
+      heroArrowTopRightOnSquare,
       heroArrowUturnLeft,
       heroHandThumbDown,
       heroHandThumbUp,
@@ -37,7 +49,7 @@ const SWIPE_REPLY_PX = 56;
   template: `
     <article
       class="group flex max-w-[85%] flex-col items-start gap-1 sm:max-w-[75%]"
-      [attr.aria-label]="'Message from ' + (post().label || 'your agent')"
+      [attr.aria-label]="ariaLabel()"
       [attr.id]="'post-' + post().postId"
       [style.transform]="swipeOffset() ? 'translateX(' + swipeOffset() + 'px)' : null"
       (pointerdown)="onPointerDown($event)"
@@ -45,7 +57,25 @@ const SWIPE_REPLY_PX = 56;
       (pointerup)="onPointerEnd()"
       (pointercancel)="onPointerCancel()"
     >
-      @if (post().label) {
+      @if (taskUpdate()) {
+        @if (post().runSessionId; as run) {
+          <a
+            data-task-reference
+            [routerLink]="['/s', run]"
+            [attr.aria-label]="'About the task: ' + taskTitle()"
+            class="flex max-w-full items-center gap-1 rounded-md pl-3 text-xs/5 font-medium text-gray-600 underline-offset-2 hover:text-gray-900 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-gray-400 dark:hover:text-white"
+          >
+            <ng-icon name="heroArrowUturnLeft" class="size-3.5 shrink-0" aria-hidden="true" />
+            <span class="min-w-0 truncate">{{ taskTitle() }}</span>
+          </a>
+        } @else {
+          <p data-task-reference class="flex max-w-full items-center gap-1 pl-3 text-xs/5 font-medium text-gray-600 dark:text-gray-400">
+            <ng-icon name="heroArrowUturnLeft" class="size-3.5 shrink-0" aria-hidden="true" />
+            <span class="sr-only">About the task: </span>
+            <span class="min-w-0 truncate">{{ taskTitle() }}</span>
+          </p>
+        }
+      } @else if (post().label) {
         <span class="pl-3 text-xs/5 font-medium text-gray-600 dark:text-gray-400">{{ post().label }}</span>
       }
       @if (post().kind === 'waiting') {
@@ -119,8 +149,13 @@ const SWIPE_REPLY_PX = 56;
             [routerLink]="['/s', post().runSessionId]"
             class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:hover:bg-white/5 dark:hover:text-white"
           >
-            <ng-icon name="heroMagnifyingGlass" class="size-3.5" aria-hidden="true" />
-            How I found this
+            @if (taskUpdate()) {
+              <ng-icon name="heroArrowTopRightOnSquare" class="size-3.5" aria-hidden="true" />
+              Open task
+            } @else {
+              <ng-icon name="heroMagnifyingGlass" class="size-3.5" aria-hidden="true" />
+              How I found this
+            }
           </a>
         }
         @if (failed()) {
@@ -138,9 +173,21 @@ export class ThreadPostComponent {
   readonly replyTo = output<ThreadPost>();
 
   protected readonly bubbles = computed(() => postBubbles(this.post()));
-  /** The inbox rows Useful / Not useful marks: one per item the run reported. */
-  protected readonly feedbackIds = computed(() =>
-    this.post().items.map(item => item.notificationId).filter((id): id is string => !!id),
+  /** A task's started or finished message, shown as a reply to the task. */
+  protected readonly taskUpdate = computed(() => isTaskUpdatePost(this.post()));
+  /** The task's name: a task message's label is its card's title. */
+  protected readonly taskTitle = computed(() => this.post().label || 'Your task');
+  protected readonly ariaLabel = computed(() => {
+    const post = this.post();
+    if (post.kind === 'task_started') return `Task started: ${this.taskTitle()}`;
+    if (post.kind === 'task_result') return `Task update: ${this.taskTitle()}`;
+    return `Message from ${post.label || 'your agent'}`;
+  });
+  /** The inbox rows Useful / Not useful marks: one per item the run reported. None on a started message. */
+  protected readonly feedbackIds = computed<string[]>(() =>
+    this.post().kind === 'task_started'
+      ? []
+      : this.post().items.map(item => item.notificationId).filter((id): id is string => !!id),
   );
 
   /** What the user said here, else what the bell's copy of the first row says. */

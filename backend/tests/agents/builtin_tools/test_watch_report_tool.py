@@ -33,7 +33,7 @@ def test_the_spec_is_pinned():
     spec = make_watch_report_tool().tool_spec
     digest = hashlib.sha256(json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     assert spec["name"] == "report"
-    assert digest == "b6182b6320f93fc2ab542d147a8e923d7708ab98907b209557a2c532dc4ed12d"
+    assert digest == "7909a1393c5029da4b7e246ba84fc8208ce6ed945ae2bdb770f8a997a5c1669e"
 
 
 def test_every_instance_has_the_same_spec():
@@ -90,6 +90,15 @@ def test_an_item_may_offer_a_task():
     assert task["required"] == ["title", "prompt"]
     assert task["properties"]["prompt"]["maxLength"] == 1500
     assert item["required"] == ["key", "title"]
+
+
+def test_a_task_may_carry_its_kind_and_proposal():
+    # §9.9: the solution itself, for the card. Optional, so a run that names neither is unchanged.
+    item = make_watch_report_tool().tool_spec["inputSchema"]["json"]["properties"]["items"]["items"]
+    task = item["properties"]["task"]
+    assert task["properties"]["kind"]["enum"] == ["reply", "calendar", "other"]
+    assert task["properties"]["proposal"]["maxLength"] == 1000
+    assert task["required"] == ["title", "prompt"]
 
 
 def test_the_tool_is_in_no_catalog_set():

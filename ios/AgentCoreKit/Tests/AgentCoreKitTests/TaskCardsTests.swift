@@ -213,6 +213,44 @@ struct TodayModelTaskCardsTests {
         #expect(model.taskCards(for: posts[1]).isEmpty)
     }
 
+    @Test("a started or finished post names the card it reports, and shows no card of its own")
+    func reportedTask() async throws {
+        let (model, _) = try Self.today()
+        await model.refresh()
+        let posts = model.posts
+        #expect(posts[2].kind == .taskStarted)
+        #expect(posts[2].reportsTask && posts[1].reportsTask && !posts[0].reportsTask)
+        #expect(model.taskCards(for: posts[2]).isEmpty)
+        #expect(model.reportedTask(for: posts[2])?.handoffId == "h-2")
+        #expect(model.reportedTask(for: posts[1])?.handoffId == "h-3")
+        #expect(model.reportedTask(for: posts[0]) == nil)
+    }
+
+    @Test("a card carries its kind and the proposal the user reads; an unknown kind is a suggestion")
+    func proposal() async throws {
+        let (model, _) = try Self.today()
+        await model.refresh()
+        let card = try #require(model.taskCards.first { $0.handoffId == "h-1" })
+        #expect(card.kind == .reply)
+        #expect(card.proposal == "Hi Sam,\n\nThe numbers are attached.")
+        let plain = try #require(model.taskCards.first { $0.handoffId == "h-2" })
+        #expect(plain.kind == .other)
+        #expect(plain.proposal == nil)
+    }
+
+    @Test("Start runs the card as it was offered, in one step")
+    func start() async throws {
+        let (model, stub) = try Self.today()
+        await model.refresh()
+        let card = try #require(model.taskCards.first { $0.handoffId == "h-1" })
+        #expect(await model.start(card))
+        #expect(model.taskCards.first { $0.handoffId == "h-1" }?.state() == .starting)
+        #expect(model.taskProblems.isEmpty)
+        let run = try #require(stub.requests.first { $0.path.hasSuffix("/run") })
+        let body = try #require(run.httpBody)
+        #expect(try JSONSerialization.jsonObject(with: body) as? [String: String] == ["agentId": "a-1"])
+    }
+
     @Test("Not now hides the card at once, and brings it back if the server refuses")
     func dismiss() async throws {
         let status = DismissStatus(500)
@@ -262,12 +300,15 @@ enum TaskFixtures {
           {"postId": "post-1", "postedAt": "2026-12-01T15:00:00Z", "kind": "finding", "text": "Two things.",
            "taskIds": ["h-1", "h-2", "h-9", ""]},
           {"postId": "post-2", "postedAt": "2026-12-01T16:00:00Z", "kind": "task_result", "text": "Here's the draft.",
-           "taskIds": ["h-3"]}
+           "taskIds": ["h-3"]},
+          {"postId": "post-3", "postedAt": "2026-12-01T16:05:00Z", "kind": "task_started", "text": "I've started.",
+           "label": "Book a room", "taskIds": ["h-2"]}
          ],
          "handoffs": [
           {"handoffId": "h-1", "sessionId": "t-today", "kind": "suggested", "status": "open",
            "title": "Draft a reply to the budget email", "tldr": "The office asked for numbers by Friday.",
            "agentHint": "Writing helper", "agentId": "", "agentName": "", "request": "",
+           "taskKind": "reply", "proposal": "Hi Sam,\\n\\nThe numbers are attached.",
            "expiresAt": "2099-12-08T15:00:00Z", "origin": {"scheduleId": "s-1"}, "somethingNew": true},
           {"handoffId": "h-2", "sessionId": "t-today", "kind": "suggested", "status": "running",
            "title": "Book a room", "runClaimedAt": "2026-12-01T15:05:00Z", "promptEdited": true,

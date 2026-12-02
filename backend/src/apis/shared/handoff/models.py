@@ -264,6 +264,16 @@ class Handoff(BaseModel):
     prompt_edited: Optional[bool] = Field(
         None, alias="promptEdited", description="Whether the user edited a task card's prompt before Run"
     )
+    task_kind: Optional[str] = Field(
+        None, alias="taskKind", description="What a task card proposes: reply, calendar or other (§9.9)"
+    )
+    proposal: Optional[str] = Field(
+        None,
+        description=(
+            "A task card's solution as the user reads it (§9.9): a reply's text, the calendar changes. "
+            "Plain text written by a watch run from what it read; display only, never the instructions"
+        ),
+    )
     # A step of a workflow run (docs/specs/workflow-runs.md §3.1, §9). A row with no ``runId`` is
     # a handoff of its own, exactly as before; a step row is a ``mention`` accepted the same way.
     run_id: Optional[str] = Field(None, alias="runId", description="The WFRUN# run this row is a step of")
@@ -400,6 +410,12 @@ class HandoffView(BaseModel):
         None, alias="runClaimedAt", description="Run was pressed; the card is starting until its target turn accepts it"
     )
     prompt_edited: Optional[bool] = Field(None, alias="promptEdited", description="The prompt was edited before Run")
+    task_kind: Optional[str] = Field(
+        None, alias="taskKind", description="What the card proposes: reply, calendar or other; absent reads as other"
+    )
+    proposal: Optional[str] = Field(
+        None, description="The card's solution as the user reads it, plain text; clients never render it as markup"
+    )
 
     @classmethod
     def from_row(cls, row: Handoff) -> "HandoffView":
@@ -434,6 +450,8 @@ class HandoffView(BaseModel):
             expires_at=row.expires_at,
             run_claimed_at=row.run_claimed_at,
             prompt_edited=row.prompt_edited,
+            task_kind=row.task_kind,
+            proposal=row.proposal,
         )
 
 

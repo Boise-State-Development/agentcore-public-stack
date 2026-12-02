@@ -1305,7 +1305,7 @@ class MessagesListResponse(BaseModel):
     thread_posts: List[Dict[str, Any]] = Field(
         default_factory=list,
         alias="threadPosts",
-        description="Posts a watch run made into this conversation when it is a standing thread's day session (chief-of-staff-thread.md §4.5), oldest first: {postId, postedAt, scheduleId, runId, runSessionId, label, kind, text, parts?, items, deliveredAt?}. `kind` is `finding`, `brief`, `waiting` or `task_result`; `parts` splits a brief into bubbles; `runSessionId` is the run's own conversation (\"How I found this\"). Clients place each by `postedAt` as a message from the agent. A delivered post is also in the next user message as a `<check_ins>` block, which clients strip from the bubble. Empty while STANDING_THREADS_ENABLED is off. Returned only on the first page.",
+        description="Posts a watch run made into this conversation when it is a standing thread's day session (chief-of-staff-thread.md §4.5), oldest first: {postId, postedAt, scheduleId, runId, runSessionId, label, kind, text, parts?, items, deliveredAt?}. `kind` is `finding`, `brief`, `waiting`, `task_started` or `task_result` (the last two name their task card in `taskIds` and carry its title as `label`); `parts` splits a brief into bubbles; `runSessionId` is the run's own conversation (\"How I found this\"). Clients place each by `postedAt` as a message from the agent. A delivered post is also in the next user message as a `<check_ins>` block, which clients strip from the bubble. Empty while STANDING_THREADS_ENABLED is off. Returned only on the first page.",
     )
     from_archive: bool = Field(
         False,

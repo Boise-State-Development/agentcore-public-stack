@@ -1324,6 +1324,7 @@ async def run_inbox_resume(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 _TASK_WAITING = "Waiting for you: open the task to approve its next step."
 _TASK_STOPPED = "The task couldn't finish. Open it to see where it stopped."
+_TASK_NO_GRANT = "The task couldn't run: scheduled runs need turning on again. Open Schedules to do that, then start it again."
 
 
 def _task_post_text(result: RunResult) -> Tuple[str, str]:
@@ -1336,17 +1337,38 @@ def _task_post_text(result: RunResult) -> Tuple[str, str]:
     return "task_result", _TASK_STOPPED
 
 
+async def _post_task_started(payload: Dict[str, Any]) -> None:
+    """Say in the thread that the task has started (§9.10). Never raises.
+
+    Posted once the card is marked started, beside the run, so the user sees it while the task
+    works. It names its card and sets no unread dot: the user pressed Start a moment ago.
+    """
+    from apis.shared.threads.posting import TASK_STARTED_TEXT
+
+    await _post_task_update(
+        payload, kind="task_started", text=TASK_STARTED_TEXT, run_id=payload["runId"], unread=False, rotate=False
+    )
+
+
 async def _post_task_result(payload: Dict[str, Any], result: RunResult) -> None:
-    """Post a task's outcome into the thread it came from (§9.5). Never raises.
+    """Post a task's outcome into the thread it came from (§9.5). Never raises."""
+    kind, text = _task_post_text(result)
+    await _post_task_update(payload, kind=kind, text=text, run_id=result.run_id)
+
+
+async def _post_task_update(
+    payload: Dict[str, Any], *, kind: str, text: str, run_id: str, unread: bool = True, rotate: bool = True
+) -> None:
+    """Post about a task card's run into the thread the card came from. Never raises.
 
     The thread is the one the card's session belongs to (``threadScope`` on its row), bound as
-    that session is, so a reply runs where the thread runs.
+    that session is, so a reply runs where the thread runs. ``rotate=False`` never starts a new
+    day (and so never sweeps): the task's own session isn't there to sweep on until it has run.
     """
     from apis.shared.threads import ThreadRepository
     from apis.shared.threads.posting import ThreadPost, ThreadPoster
 
     user_id = payload["userId"]
-    kind, text = _task_post_text(result)
     try:
         row = await _load_meta_row(payload["threadSessionId"], user_id) or {}
         scope = row.get("threadScope")
@@ -1358,12 +1380,13 @@ async def _post_task_result(payload: Dict[str, Any], result: RunResult) -> None:
         thread = await asyncio.to_thread(ThreadRepository()._get, user_id, scope)
         post = ThreadPost(
             schedule_id="",
-            run_id=result.run_id,
+            run_id=run_id,
             run_session_id=payload["targetSessionId"],
             label=str(payload.get("title") or "Task"),
             kind=kind,  # type: ignore[arg-type]
             text=text,
             task_ids=[payload["handoffId"]],
+            unread=unread,
         )
         sweeper = _thread_sweeper(
             None,
@@ -1380,10 +1403,11 @@ async def _post_task_result(payload: Dict[str, Any], result: RunResult) -> None:
             title=(thread.title if thread is not None else "") or str(payload.get("title") or ""),
             preferences=binding,
             post=post,
+            rotate=rotate,
         )
         logger.info(f"Task {payload['runId']}: posted {kind} {posted.post_id} to its thread")
     except Exception:
-        logger.warning(f"Task {payload['runId']}: could not post its outcome to the thread", exc_info=True)
+        logger.warning(f"Task {payload['runId']}: could not post {kind} to the thread", exc_info=True)
 
 
 async def _notify_task_waiting(payload: Dict[str, Any], result: RunResult) -> int:
@@ -1451,6 +1475,9 @@ async def run_task(payload: Dict[str, Any]) -> Dict[str, Any]:
     if not await asyncio.to_thread(HandoffStore().mark_task_started, user_id, handoff_id, run_id):
         logger.info(f"Task {run_id}: already started, or no longer claimed; dropping the event")
         return {"runId": run_id, "result": "dropped"}
+    # Beside the run, never ahead of it: the task doesn't wait on the thread's writes. It is
+    # awaited before the outcome is posted, so "I've started." always comes first.
+    started_post = asyncio.create_task(_post_task_started(payload))
     try:
         result = await run_agent_headless(
             user_id=user_id,
@@ -1474,7 +1501,11 @@ async def run_task(payload: Dict[str, Any]) -> Dict[str, Any]:
             )
         except Exception:
             logger.warning(f"Task {run_id}: could not end its audit row", exc_info=True)
+        await started_post
+        # The thread already says it started, so it also says it stopped.
+        await _post_task_update(payload, kind="task_result", text=_TASK_NO_GRANT, run_id=run_id)
         return {"runId": run_id, "result": "reauth_required"}
+    await started_post
     await _post_task_result(payload, result)
     summary: Dict[str, Any] = {"runId": run_id, "result": result.status, "sessionId": payload["targetSessionId"]}
     if result.status == "needs_user":

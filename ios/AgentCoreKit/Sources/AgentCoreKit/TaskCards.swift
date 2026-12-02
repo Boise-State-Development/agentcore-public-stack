@@ -10,7 +10,7 @@ import Foundation
 public struct TaskCard: Sendable, Hashable, Identifiable, Decodable {
     /// What the card shows, derived from the row (§9.1, ST.8 as built).
     public enum State: Sendable, Hashable {
-        /// Waiting for the user: Approve or Not now.
+        /// Waiting for the user: Start or Not now.
         case offered
         /// Run was accepted and the task hasn't started yet.
         case starting
@@ -26,11 +26,29 @@ public struct TaskCard: Sendable, Hashable, Identifiable, Decodable {
         /// A status this build doesn't know; its status line is shown as is.
         case other(String)
 
-        /// Whether the card's buttons are Approve / Not now.
+        /// Whether the card's buttons are Start / Not now.
         public var isOffered: Bool { self == .offered }
 
         /// Whether the task is still moving, so the card is worth reading again soon.
         public var isInFlight: Bool { self == .starting || self == .working }
+    }
+
+    /// What the card proposes (§9.9), for its icon and label.
+    public enum Kind: Sendable, Hashable {
+        /// A reply, written out for the user to accept.
+        case reply
+        /// Changes to the user's calendar: declines, moves, holds.
+        case calendar
+        /// Anything else, and any kind this build doesn't know.
+        case other
+
+        init(wireValue: String?) {
+            switch wireValue {
+            case "reply": self = .reply
+            case "calendar": self = .calendar
+            default: self = .other
+            }
+        }
     }
 
     public let handoffId: String
@@ -39,6 +57,10 @@ public struct TaskCard: Sendable, Hashable, Identifiable, Decodable {
     public let title: String
     /// Why it's offered: one line.
     public let tldr: String?
+    public let kind: Kind
+    /// The solution as the user reads it: a reply's text, the calendar changes.
+    /// Written by a watch run from what it read, so it is drawn as plain text only.
+    public let proposal: String?
     /// The Agent as the watcher named it, unresolved.
     public let agentHint: String?
     /// The Agent that runs it, once Run picked one.
@@ -65,6 +87,8 @@ public struct TaskCard: Sendable, Hashable, Identifiable, Decodable {
         sessionId: String,
         title: String,
         tldr: String? = nil,
+        kind: Kind = .other,
+        proposal: String? = nil,
         agentHint: String? = nil,
         agentName: String? = nil,
         agentId: String? = nil,
@@ -81,6 +105,8 @@ public struct TaskCard: Sendable, Hashable, Identifiable, Decodable {
         self.sessionId = sessionId
         self.title = title
         self.tldr = tldr
+        self.kind = kind
+        self.proposal = proposal
         self.agentHint = agentHint
         self.agentName = agentName
         self.agentId = agentId
@@ -105,6 +131,8 @@ public struct TaskCard: Sendable, Hashable, Identifiable, Decodable {
         self.sessionId = container.lenient(String.self, forKey: .sessionId) ?? ""
         self.title = Self.text(container.lenient(String.self, forKey: .title)) ?? ""
         self.tldr = Self.text(container.lenient(String.self, forKey: .tldr))
+        self.kind = Kind(wireValue: container.lenient(String.self, forKey: .taskKind))
+        self.proposal = Self.text(container.lenient(String.self, forKey: .proposal))
         self.agentHint = Self.text(container.lenient(String.self, forKey: .agentHint))
         self.agentName = Self.text(container.lenient(String.self, forKey: .agentName))
         self.agentId = Self.text(container.lenient(String.self, forKey: .agentId))
@@ -124,6 +152,8 @@ public struct TaskCard: Sendable, Hashable, Identifiable, Decodable {
         case kind
         case title
         case tldr
+        case taskKind
+        case proposal
         case agentHint
         case agentName
         case agentId
@@ -164,7 +194,8 @@ public struct TaskCard: Sendable, Hashable, Identifiable, Decodable {
     /// The same card, set to a state the user just caused, until the server says otherwise.
     func with(status: String, runClaimedAt: Date? = nil, targetSessionId: String? = nil) -> TaskCard {
         TaskCard(
-            handoffId: handoffId, sessionId: sessionId, title: title, tldr: tldr, agentHint: agentHint,
+            handoffId: handoffId, sessionId: sessionId, title: title, tldr: tldr, kind: kind,
+            proposal: proposal, agentHint: agentHint,
             agentName: agentName, agentId: agentId, status: status, statusLine: statusLine,
             targetSessionId: targetSessionId ?? self.targetSessionId, request: request, createdAt: createdAt,
             expiresAt: expiresAt, runClaimedAt: runClaimedAt ?? self.runClaimedAt, promptEdited: promptEdited)

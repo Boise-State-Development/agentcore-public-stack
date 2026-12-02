@@ -1,4 +1,5 @@
-import { ThreadPost } from './thread.models';
+import { HandoffView } from '../session/services/handoff/handoff.models';
+import { ThreadPost, isTaskUpdatePost } from './thread.models';
 
 /**
  * Where a standing thread's posts go among its turns, and the timestamps a messages layout shows
@@ -50,6 +51,30 @@ export function placePosts(posts: readonly ThreadPost[], turns: readonly Timelin
       list.push(post);
       placed.after.set(owner, list);
     }
+  }
+  return placed;
+}
+
+/**
+ * Task cards under their posts (§9.6): each row a post lists in `taskIds`, under the first post
+ * that offers it and nowhere else. A task's own messages (`task_started`, `task_result`) name
+ * their card and draw none, so a card shows once, where it was offered. A row the session
+ * doesn't hold (the card is on another day's session) isn't drawn.
+ */
+export function placeTaskCards(posts: readonly ThreadPost[], rows: readonly HandoffView[]): Map<string, HandoffView[]> {
+  const placed = new Map<string, HandoffView[]>();
+  const byId = new Map(rows.map(row => [row.handoffId, row]));
+  const drawn = new Set<string>();
+  for (const post of posts) {
+    if (isTaskUpdatePost(post)) continue;
+    const cards: HandoffView[] = [];
+    for (const id of post.taskIds ?? []) {
+      const row = byId.get(id);
+      if (!row || drawn.has(id)) continue;
+      drawn.add(id);
+      cards.push(row);
+    }
+    if (cards.length) placed.set(post.postId, cards);
   }
   return placed;
 }
