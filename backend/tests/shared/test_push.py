@@ -134,6 +134,8 @@ def test_the_push_expires_with_the_pause():
     [
         {**APPROVAL, "answerable": False},
         {**APPROVAL, "prompts": APPROVAL["prompts"] * 2},
+        # A standing thread's task is answered in the app, never the lock screen (§9.6).
+        {**APPROVAL, "handoffId": "h-1", "threadSessionId": "thread-day-1"},
     ],
 )
 def test_no_action_category_unless_the_lock_screen_can_answer_it(payload):

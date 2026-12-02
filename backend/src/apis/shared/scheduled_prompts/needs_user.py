@@ -38,6 +38,9 @@ USER_PROMPT_KINDS = frozenset({"tool_approval", "user_question", "mcp_elicitatio
 #: What the inbox reads as a row's pause: the user's prompts, plus an OAuth consent, which a
 #: resume can run into (§3.6) and which only the conversation can answer.
 INBOX_PROMPT_KINDS = USER_PROMPT_KINDS | {"oauth"}
+#: What a standing thread's task adds to its row (chief-of-staff-thread.md §9.4): the card, and
+#: the thread session it sits on. Ids only, like the rest of the row.
+TASK_ROW_KEYS = ("handoffId", "threadSessionId")
 #: Kinds the inbox's review dialog can answer. A browser sign-in is that
 #: conversation's live view, so its row offers Open conversation only.
 ANSWERABLE_KINDS = frozenset({"tool_approval", "user_question", "mcp_elicitation"})
@@ -183,8 +186,14 @@ def needs_user_payload(
     label: Optional[str],
     expires_at: Optional[str],
     prompts: List[PendingInterrupt],
+    task: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """The inbox row's payload (§3.3). ``runFinishedAt`` names the history row a resume updates."""
+    """The inbox row's payload (§3.3). ``runFinishedAt`` names the history row a resume updates.
+
+    A standing thread's task (chief-of-staff-thread.md §9.4) has no schedule: ``schedule_id`` is
+    ``""``, and ``task`` carries its :data:`TASK_ROW_KEYS`, so the resume can post the task's
+    outcome into the thread and a second pause keeps them.
+    """
     listed = prompts[:MAX_INBOX_PROMPTS]
     answerable = len(prompts) <= MAX_INBOX_PROMPTS and all(p.kind in ANSWERABLE_KINDS for p in prompts)
     payload: Dict[str, Any] = {
@@ -198,4 +207,18 @@ def needs_user_payload(
     }
     if expires_at:
         payload["expiresAt"] = expires_at
+    for key in TASK_ROW_KEYS:
+        value = (task or {}).get(key)
+        if isinstance(value, str) and value:
+            payload[key] = value
     return payload
+
+
+def task_of(payload: Optional[Dict[str, Any]]) -> Optional[Dict[str, str]]:
+    """A task row's :data:`TASK_ROW_KEYS`, or ``None`` for a scheduled run's row."""
+    if not isinstance(payload, dict):
+        return None
+    task = {key: payload.get(key) for key in TASK_ROW_KEYS}
+    if not all(isinstance(value, str) and value for value in task.values()):
+        return None
+    return task  # type: ignore[return-value]
