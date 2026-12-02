@@ -81,8 +81,10 @@ public final class TodayModel {
     /// Task cards as the user just changed them or as last read one by one,
     /// over the thread's replay until the next full read (`TaskOverride`).
     private var taskOverrides: [String: TaskOverride] = [:]
-    /// Mentionable Agents, read once for the first Run sheet.
+    /// Mentionable Agents, read once for the first Start or Run sheet.
     private var agents: [MentionableAgent]?
+    /// Why a card's Start didn't take, shown on the card until the next try.
+    public private(set) var taskProblems: [String: TaskRunProblem] = [:]
 
     public init(api: SignedInAPI) {
         self.api = api
@@ -259,12 +261,18 @@ public final class TodayModel {
     }
 
     /// The cards a post offers, in its order, without the ones the user waved off.
-    /// A `task_result` post names the card it reports, which is shown on its offer.
+    /// A post about a task's run names the card it reports, which is shown on its offer.
     public func taskCards(for post: ThreadPost, now: Date = .now) -> [TaskCard] {
-        guard post.kind != .taskResult else { return [] }
+        guard !post.reportsTask else { return [] }
         let cards = taskCards
         return post.taskIds.compactMap { id in cards.first { $0.handoffId == id } }
             .filter { $0.state(now: now) != .dismissed }
+    }
+
+    /// The card a `task_started` or `task_result` post is about, when its day is loaded.
+    public func reportedTask(for post: ThreadPost) -> TaskCard? {
+        guard post.reportsTask, let id = post.taskIds.first else { return nil }
+        return taskCards.first { $0.handoffId == id }
     }
 
     /// A task is starting or working, so its card is worth reading again soon.
@@ -304,33 +312,74 @@ public final class TodayModel {
         let started = try await api.runTaskCard(
             draft.card.handoffId, in: draft.card.sessionId, agentId: draft.agent?.agentId,
             prompt: draft.promptToSend(edited))
+        taskProblems[draft.card.handoffId] = nil
         taskOverrides[draft.card.handoffId] = TaskOverride(
             card: draft.card.with(status: "open", runClaimedAt: .now, targetSessionId: started.targetSessionId),
             optimistic: true)
     }
 
-    /// Read again each card whose task is still moving; once one has finished,
-    /// read the thread too, for the result's post.
+    /// Start, in one tap (§9.9): the card as it was offered, on the Agent its hint
+    /// names or the thread's own. It shows Starting at once; a refusal puts the
+    /// offer back with why, in `taskProblems`.
+    /// - Returns: Whether the task was started.
+    @discardableResult
+    public func start(_ card: TaskCard) async -> Bool {
+        let previous = taskOverrides[card.handoffId]
+        taskProblems[card.handoffId] = nil
+        taskOverrides[card.handoffId] = TaskOverride(
+            card: card.with(status: "open", runClaimedAt: .now), optimistic: true)
+        do throws(TaskRunProblem) {
+            let draft: TaskRunDraft
+            do {
+                draft = try await self.draft(for: card)
+            } catch {
+                throw Self.problem(reading: error)
+            }
+            try await run(draft, prompt: draft.prompt)
+            return true
+        } catch {
+            taskOverrides[card.handoffId] = previous
+            taskProblems[card.handoffId] = error
+            return false
+        }
+    }
+
+    /// Read again each card whose task is still moving. Once one has moved on
+    /// (started working, paused or finished), read the thread too: its
+    /// "I've started." and its result are posts.
     public func refreshTasksInFlight() async {
-        var finished = false
+        var moved = false
         for card in taskCards where card.state().isInFlight {
             guard let fresh = try? await api.taskCard(card.handoffId, in: card.sessionId) else { continue }
             // A row that still shows `open` hasn't caught up with this Run yet.
             if fresh.status == "open" && fresh.runClaimedAt == nil { continue }
+            moved = moved || fresh.state() != card.state()
             taskOverrides[card.handoffId] = TaskOverride(card: fresh, optimistic: false)
-            finished = finished || !fresh.state().isInFlight
         }
-        if finished {
+        if moved {
             await refresh()
         }
     }
 
-    /// Follow moving tasks while the caller lives: every `interval`, until none is moving.
-    public func followTasks(every interval: Duration = .seconds(10)) async {
+    /// Follow moving tasks while the caller lives, until none is moving: soon at
+    /// first (a task just started says so within seconds), easing out to every `interval`.
+    public func followTasks(first: Duration = .seconds(3), every interval: Duration = .seconds(10)) async {
+        var wait = min(first, interval)
         while hasTasksInFlight, !Task.isCancelled {
-            try? await Task.sleep(for: interval)
+            try? await Task.sleep(for: wait)
             guard !Task.isCancelled else { return }
             await refreshTasksInFlight()
+            wait = min(interval, wait + .seconds(2))
+        }
+    }
+
+    /// Why a card couldn't be read for Start, in the Run route's terms.
+    private static func problem(reading error: AgentCoreClientError) -> TaskRunProblem {
+        switch error {
+        case .unreachable: .unreachable
+        case .unauthorized: .signedOut
+        case .notSupported, .rejected: .unavailable
+        default: .failed
         }
     }
 

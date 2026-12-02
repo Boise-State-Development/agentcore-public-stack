@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { HandoffView } from '../session/services/handoff/handoff.models';
 import { ThreadPost } from './thread.models';
-import { burstLabels, dayLabel, firstLine, placePosts, postBubbles, quoteLine } from './thread-timeline';
+import { burstLabels, dayLabel, firstLine, placePosts, placeTaskCards, postBubbles, quoteLine } from './thread-timeline';
 
 function post(postId: string, postedAt: string, extra: Partial<ThreadPost> = {}): ThreadPost {
   return { postId, postedAt, label: 'Watcher', kind: 'finding', text: 'The budget email needs you.', items: [], ...extra };
@@ -30,6 +31,51 @@ describe('placePosts', () => {
   it('treats a turn with no time yet (just sent) as now', () => {
     const placed = placePosts([post('a', '2026-12-01T14:00:00Z')], [{ key: 'live', at: undefined }], Date.parse('2026-12-01T20:00:00Z'));
     expect(placed.before.map(p => p.postId)).toEqual(['a']);
+  });
+});
+
+describe('placeTaskCards', () => {
+  function row(handoffId: string): HandoffView {
+    return {
+      handoffId,
+      sessionId: 'day-1',
+      kind: 'suggested',
+      status: 'open',
+      agentId: '',
+      agentName: '',
+      request: '',
+      sourceMessageIndex: -1,
+      excerptTokens: 0,
+      createdAt: '2026-12-01T14:00:00Z',
+      updatedAt: '2026-12-01T14:00:00Z',
+    };
+  }
+
+  it('draws each card once, under the post that offered it, in the order the post lists them', () => {
+    const placed = placeTaskCards(
+      [
+        post('offer', '2026-12-01T14:00:00Z', { taskIds: ['t2', 't1', 'not-loaded'] }),
+        post('again', '2026-12-01T15:00:00Z', { taskIds: ['t1'] }),
+        post('plain', '2026-12-01T16:00:00Z'),
+      ],
+      [row('t1'), row('t2'), row('unlisted')],
+    );
+    expect([...placed.keys()]).toEqual(['offer']);
+    expect(placed.get('offer')?.map(card => card.handoffId)).toEqual(['t2', 't1']);
+  });
+
+  it("draws no card under a task's started or result message, even when the offer is on another day", () => {
+    const started = post('started', '2026-12-01T15:00:00Z', { kind: 'task_started', taskIds: ['t1'] });
+    const result = post('result', '2026-12-01T15:05:00Z', { kind: 'task_result', taskIds: ['t1'] });
+    const offer = post('offer', '2026-12-01T14:00:00Z', { taskIds: ['t1'] });
+
+    const withOffer = placeTaskCards([offer, started, result], [row('t1')]);
+    expect([...withOffer.keys()]).toEqual(['offer']);
+
+    // The offering post is on yesterday's session, but the row is somehow held here.
+    expect(placeTaskCards([started, result], [row('t1')]).size).toBe(0);
+    // A task message sorted ahead of the offer still doesn't take the card.
+    expect([...placeTaskCards([started, offer, result], [row('t1')]).keys()]).toEqual(['offer']);
   });
 });
 

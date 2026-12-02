@@ -29,6 +29,11 @@ Design notes
   ``report``'s gate gates them too. The worker normalises ``source`` (``watch_feedback``) and
   keeps a suggestion only on a run whose prompt offered it, and only for the user to accept;
   nothing applies it on its own. Measured on Haiku 4.5 CountTokens: 416 → 505 tokens (+89).
+* **``items[].task.kind`` and ``.proposal``** (chief-of-staff-thread.md §9.9): what kind of
+  solution a task card offers, and the solution itself as the user reads it on the card (a
+  reply's text, the calendar changes), so a card is something to accept or decline rather than
+  a description of work. Optional and additive, so ``report``'s gate gates them; the worker
+  trims them and keeps them only while task cards are on.
 """
 
 from __future__ import annotations
@@ -56,6 +61,9 @@ MAX_TASK_TITLE_CHARS = 60
 MAX_TASK_WHY_CHARS = 200
 MAX_TASK_PROMPT_CHARS = 1500
 MAX_TASK_AGENT_CHARS = 120
+MAX_TASK_PROPOSAL_CHARS = 1000
+#: What a task card proposes (§9.9): a drafted reply, calendar changes, or anything else.
+TASK_KINDS = ("reply", "calendar", "other")
 
 _DESCRIPTION = (
     "You are on an unattended watcher run: nobody is reading this conversation. When you have "
@@ -95,6 +103,12 @@ _INPUT_SCHEMA: Dict[str, Any] = {
                                 "why": {"type": "string", "maxLength": MAX_TASK_WHY_CHARS},
                                 "prompt": {"type": "string", "maxLength": MAX_TASK_PROMPT_CHARS},
                                 "agent": {"type": "string", "maxLength": MAX_TASK_AGENT_CHARS},
+                                "kind": {"type": "string", "enum": list(TASK_KINDS)},
+                                "proposal": {
+                                    "type": "string",
+                                    "maxLength": MAX_TASK_PROPOSAL_CHARS,
+                                    "description": "What you propose, in full, as the user will read it",
+                                },
                             },
                             "required": ["title", "prompt"],
                         },

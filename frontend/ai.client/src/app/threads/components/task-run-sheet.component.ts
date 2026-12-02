@@ -8,10 +8,11 @@ import { TaskCardsService } from '../task-cards.service';
 let nextId = 0;
 
 /**
- * A task card's Run sheet (chief-of-staff-thread.md §9.1, §9.4), above the thread's composer where
- * the handoff review sheet sits, in its shape: the instructions the Agent will be given, in full
- * and editable, then **Run** in place of Send. The task runs in the background in its own
- * conversation, and anything it would send or change asks first. Esc cancels.
+ * A task card's Run sheet (chief-of-staff-thread.md §9.1, §9.4), opened by the card's **Edit
+ * instructions**. It sits above the thread's composer where the handoff review sheet sits, in its
+ * shape: the instructions the Agent will be given, in full and editable, then **Run** in place of
+ * Send. The task runs in the background in its own conversation, and anything it would send or
+ * change asks first. Esc cancels.
  */
 @Component({
   selector: 'app-task-run-sheet',
@@ -110,7 +111,7 @@ export class TaskRunSheetComponent {
   private readonly panel = viewChild<ElementRef<HTMLElement>>('panel');
 
   constructor() {
-    // Move focus to the sheet when it opens, so a keyboard user lands on what Approve opened.
+    // Move focus to the sheet when it opens, so a keyboard user lands on what Edit instructions opened.
     let focusedFor: string | null = null;
     effect(() => {
       const id = this.sheet()?.card.handoffId ?? null;
