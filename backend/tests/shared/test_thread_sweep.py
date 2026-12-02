@@ -157,6 +157,12 @@ def test_landing_signals_say_what_the_user_did_before_what_they_saw():
     assert signals[0].date == "Mon Nov 30" and signals[0].title == "r-useful line"
 
 
+def test_a_started_post_is_not_a_landing_signal():
+    # "I've started." isn't a finding the user saw and ignored; the card's own signal covers it.
+    posts = [_posted("r-task", kind="task_started", label="Draft a reply", text="I've started."), _posted("r-none")]
+    assert [s.signal for s in landing_signals(posts, [], TZ)] == ["not opened"]
+
+
 def test_a_day_with_nothing_from_the_user_and_no_posts_is_not_swept():
     assert not should_sweep([SweepLine(who="assistant", text="hi")], [])
     assert should_sweep([SweepLine(who="user", text="hi")], [])

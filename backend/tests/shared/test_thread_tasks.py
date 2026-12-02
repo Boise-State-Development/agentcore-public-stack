@@ -24,6 +24,7 @@ from apis.shared.threads.tasks import (
     OPEN_TASKS_MAX,
     TASK_EXPIRY_DAYS,
     TaskCardWriter,
+    TaskOffer,
     card_landing_signal,
     choose_offers,
 )
@@ -46,6 +47,51 @@ def test_an_items_task_is_held_to_its_caps_or_dropped():
     assert len(items[0].task["prompt"]) == 1500 and len(items[0].task["title"]) == 60
     assert items[0].task["agent"] == "Mail helper"
     assert items[1].task is None and items[2].task is None
+
+
+def test_a_task_keeps_its_kind_and_its_proposals_line_breaks():
+    draft = "Hi Dan,\n\n\n\nThe name is   Example Hall.\nThanks,  Sam  "
+    items = _items(
+        [
+            {"key": "a", "title": "A", "task": {**TASK, "kind": "reply", "proposal": draft}},
+            {"key": "b", "title": "B", "task": {**TASK, "kind": "wire_money", "proposal": "x" * 1500}},
+            {"key": "c", "title": "C", "task": {**TASK, "proposal": "   "}},
+        ],
+        "Watcher",
+    )
+    assert items[0].task["kind"] == "reply"
+    assert items[0].task["proposal"] == "Hi Dan,\n\nThe name is Example Hall.\nThanks, Sam"
+    # An unknown kind is dropped, never passed on; the proposal is held to its cap.
+    assert "kind" not in items[1].task and len(items[1].task["proposal"]) == 1000
+    assert "proposal" not in items[2].task
+
+
+@pytest.mark.asyncio
+async def test_a_card_carries_the_proposal_to_the_client(sessions_metadata_table, monkeypatch):
+    from apis.shared.handoff.models import HandoffView
+    from apis.shared.handoff.replay import load_handoff_replay
+
+    monkeypatch.setenv("HANDOFFS_ENABLED", "true")
+    task = {**TASK, "kind": "calendar", "proposal": "Decline: Security review, Mon 10:00"}
+    repo = ThreadRepository()
+    _thread(repo)
+    writer = TaskCardWriter(repo, now=NOW)
+    (handoff_id,) = writer.write(
+        user_id=USER,
+        scope=SCOPE,
+        thread_session_id="s-day",
+        schedule_id="sch-1",
+        run_id="run-1",
+        offers=[TaskOffer(handoff_id="hof-p1", item_key="k1", task=task)],
+    )
+    row = writer.store.get(USER, handoff_id)
+    assert (row.task_kind, row.proposal) == ("calendar", task["proposal"])
+    view = HandoffView.from_row(row).model_dump(by_alias=True)
+    assert (view["taskKind"], view["proposal"]) == ("calendar", task["proposal"])
+    # The replay blanks an unrun card's instructions, never what the card shows.
+    (replayed,), _ = await load_handoff_replay("s-day", USER, None, store=writer.store)
+    assert replayed["request"] == "" and replayed["proposal"] == task["proposal"]
+    assert replayed["taskKind"] == "calendar"
 
 
 def _item(key: str, task=TASK) -> WatchItem:
@@ -148,9 +194,17 @@ def test_what_the_user_did_with_a_card_reaches_the_sweep(sessions_metadata_table
 
 
 def test_the_thread_block_invites_tasks_only_while_they_are_on():
-    assert "add a task" not in render_thread_block(None, brief=False, timezone_name="UTC")
+    assert "as a task" not in render_thread_block(None, brief=False, timezone_name="UTC")
     text = render_thread_block(None, brief=False, timezone_name="UTC", tasks=True)
-    assert "add a task" in text and "never a task that sends, pays, signs or deletes" in text
+    assert "as a task" in text and "never a task that sends, pays, signs or deletes" in text
+
+
+def test_the_invitation_asks_for_a_solution_the_user_can_accept():
+    # §9.9: the run brings the reply or the calendar changes, not a description of the problem.
+    text = render_thread_block(None, brief=True, timezone_name="UTC", tasks=True)
+    assert "Bring a solution, not only the problem" in text
+    assert "the reply's full text" in text and "each event and what happens to it" in text
+    assert "must include everything in the proposal" in text
 
 
 @pytest.mark.parametrize(

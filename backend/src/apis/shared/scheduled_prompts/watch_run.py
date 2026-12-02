@@ -29,6 +29,7 @@ guesses. The worker passes the time in; this module still reads no clock.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -86,8 +87,8 @@ class WatchItem:
     urgency: str = DEFAULT_URGENCY
     #: Where it came from, normalised (``watch_feedback.normalize_source``); ``(none)`` if unusable.
     source: str = "(none)"
-    #: A task card this item offers (chief-of-staff-thread.md §9.3): ``{title, why, prompt, agent?}``,
-    #: held to the ``report`` caps. Only a run that posts to a thread with task cards on uses it.
+    #: A task card this item offers (chief-of-staff-thread.md §9.3, §9.9):
+    #: ``{title, why, prompt, agent?, kind?, proposal?}``, held to the ``report`` caps. Only a run that posts to a thread with task cards on uses it.
     task: Optional[Dict[str, str]] = None
 
 
@@ -96,6 +97,9 @@ TASK_TITLE_MAX_CHARS = 60
 TASK_WHY_MAX_CHARS = 200
 TASK_PROMPT_MAX_CHARS = 1500
 TASK_AGENT_MAX_CHARS = 120
+TASK_PROPOSAL_MAX_CHARS = 1000
+#: What a card proposes (§9.9). An unknown kind is dropped, and a client draws the card as ``other``.
+TASK_KINDS = ("reply", "calendar", "other")
 
 
 def _task(raw: Any) -> Optional[Dict[str, str]]:
@@ -113,6 +117,14 @@ def _task(raw: Any) -> Optional[Dict[str, str]]:
     agent = " ".join(str(raw.get("agent") or "").split())[:TASK_AGENT_MAX_CHARS]
     if agent:
         task["agent"] = agent
+    kind = raw.get("kind")
+    if kind in TASK_KINDS:
+        task["kind"] = kind
+    # The proposal keeps its line breaks: a reply's paragraphs, one event a line.
+    proposal = "\n".join(" ".join(line.split()) for line in str(raw.get("proposal") or "").splitlines())
+    proposal = re.sub(r"\n{3,}", "\n\n", proposal).strip()[:TASK_PROPOSAL_MAX_CHARS].rstrip()
+    if proposal:
+        task["proposal"] = proposal
     return task
 
 

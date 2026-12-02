@@ -1,7 +1,8 @@
 """Task cards in a standing thread (``docs/specs/chief-of-staff-thread.md`` §9; ST.8).
 
 A watch run that posts to a thread may offer work it could do next: an item of its ``report``
-carries a ``task`` (``{title, why, prompt, agent?}``). The scheduled-runs worker turns at most
+carries a ``task`` (``{title, why, prompt, agent?, kind?, proposal?}``; §9.9 for the last two: the
+solution itself, shown on the card for the user to accept or decline). The scheduled-runs worker turns at most
 :data:`TASKS_PER_RUN` of them into **cards**: ordinary ``kind: "suggested"`` ``HANDOFF#`` rows on
 the thread's day session, with ``origin`` naming the run and item, listed on the post as
 ``taskIds``. A card is the existing handoff suggestion: **Not now** is its Dismiss, and **Run**
@@ -137,6 +138,8 @@ class TaskCardWriter:
                 title=offer.task["title"],
                 tldr=offer.task.get("why"),
                 agent_hint=offer.task.get("agent"),
+                task_kind=offer.task.get("kind"),
+                proposal=offer.task.get("proposal"),
                 origin={"scheduleId": schedule_id, "runId": run_id, "itemKey": offer.item_key},
                 expires_at=expires_at,
                 created_at=at,

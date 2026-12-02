@@ -63,7 +63,10 @@ SEED_TAIL_TEXT_MAX_CHARS = 600
 _RETRIES = 4
 _ROW_WAIT_SECONDS = 0.25
 
-PostKind = Literal["finding", "brief", "waiting", "task_result"]
+PostKind = Literal["finding", "brief", "waiting", "task_started", "task_result"]
+
+#: What a ``task_started`` post says (§9.10). Its label is the card's title.
+TASK_STARTED_TEXT = "I've started."
 
 #: Blocks the platform adds to a user's message; never part of what the user wrote.
 _BLOCK_RE = re.compile(
@@ -137,8 +140,11 @@ class ThreadPost:
     text: str
     items: List[Dict[str, str]] = field(default_factory=list)
     #: The task cards this post carries (§9.3): ``HANDOFF#`` ids on the same session, or, on a
-    #: ``task_result`` post, the card whose run it reports.
+    #: ``task_started`` or ``task_result`` post, the card whose run it reports.
     task_ids: List[str] = field(default_factory=list)
+    #: Whether the post sets the thread's unread dot. ``False`` for a ``task_started`` post: the
+    #: user pressed Start a moment ago, in the thread, so there is nothing new to call them back to.
+    unread: bool = True
     post_id: str = field(default_factory=lambda: f"post-{uuid.uuid4().hex[:16]}")
     posted_at: str = field(default_factory=lambda: _iso(_now()))
 
@@ -155,6 +161,9 @@ class ThreadPost:
         return split_parts(self.text) if self.kind == "brief" else []
 
     def title_line(self) -> str:
+        if self.kind == "task_started":
+            # The pointer's ``recent`` line, read by later watch runs: name the task, not "I've started."
+            return f"Started: {self.label}"
         if self.items:
             return first_line(self.items[0].get("title", "")) or first_line(self.text)
         return first_line(self.text)
@@ -407,12 +416,18 @@ class ThreadPoster:
         title: Union[str, Callable[[], str]],
         preferences: Dict[str, Any],
         post: ThreadPost,
+        rotate: bool = True,
     ) -> PostResult:
         """Post into the thread for ``scope``, creating or rotating it first. Raises on a failed write.
 
         ``preferences`` is the binding a new day's session is created with (an Agent's or
         project's), so a reply from any client runs where the thread runs. ``title`` may be a
         callable, called only when a thread or a day session is created.
+
+        ``rotate=False`` posts into the current day session even when the local day has moved
+        on, as the user's own early message does (§6.1). A ``task_started`` post uses it: a
+        rotation sweeps the closed day on a finished run's warm session, and that task's run has
+        only just begun. The next post rotates as usual.
         """
         if callable(title):
             resolve = title
@@ -440,7 +455,7 @@ class ThreadPoster:
                 self._create_day_session(user_id, thread, name, preferences, now, seed=None, pending=[])
         else:
             today = local_day(now, thread.timezone or timezone_name)
-            if today > thread.day:
+            if rotate and today > thread.day:
                 thread, rotated = self._rotate(user_id, thread, today, preferences, now)
 
         session_id = thread.current_session_id
@@ -512,13 +527,17 @@ class ThreadPoster:
                 continue
             rev = int(row.get("pendingPostsRev") or 0)
             entries = collapse_pending([*(row.get("pendingPosts") or []), post.pending_entry()])
+            values: Dict[str, Any] = {":p": entries, ":next": rev + 1, ":rev": rev, ":zero": 0}
+            if post.unread:
+                values[":t"] = True
             try:
                 self.table.update_item(
                     Key=self._row_key(user_id, session_id),
-                    UpdateExpression="SET pendingPosts = :p, pendingPostsRev = :next, unread = :t",
+                    UpdateExpression="SET pendingPosts = :p, pendingPostsRev = :next"
+                    + (", unread = :t" if post.unread else ""),
                     ConditionExpression="attribute_exists(PK) AND "
                     "(pendingPostsRev = :rev OR (attribute_not_exists(pendingPostsRev) AND :rev = :zero))",
-                    ExpressionAttributeValues={":p": entries, ":next": rev + 1, ":rev": rev, ":zero": 0, ":t": True},
+                    ExpressionAttributeValues=values,
                 )
                 return True
             except Exception as e:
@@ -698,6 +717,7 @@ def mark_thread_run(user_id: str, run_session_id: str, scope: str, post_id: str,
 __all__ = [
     "POST_SK_PREFIX",
     "PENDING_FULL_MAX",
+    "TASK_STARTED_TEXT",
     "PENDING_MAX",
     "PostResult",
     "ThreadPost",

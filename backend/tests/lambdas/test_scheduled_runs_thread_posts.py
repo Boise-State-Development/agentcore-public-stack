@@ -426,13 +426,72 @@ async def test_an_approved_task_runs_once_and_posts_its_result(inbox, sessions_m
     assert call["audit_started"] is True and call["mark_unread"] is False
 
     posts = ThreadPostStore().list_for_session(session_id=thread.current_session_id, user_id=USER_ID)
-    result = posts[-1]
+    # §9.10: the thread says the task started, then how it ended, each naming its card.
+    started, result = posts[-2:]
+    assert (started["kind"], started["text"], started["taskIds"]) == ("task_started", "I've started.", [card.handoff_id])
+    assert (started["label"], started["runSessionId"]) == ("Draft a reply", "headless-task0001")
+    assert started["postedAt"] <= result["postedAt"]
     assert (result["kind"], result["text"], result["taskIds"]) == ("task_result", "Here's the draft: …", [card.handoff_id])
     assert result["runSessionId"] == "headless-task0001"
 
     # A retried event never runs it again.
     assert (await worker.run_task(payload))["result"] == "dropped"
     assert len(calls) == 1
+
+
+async def test_the_started_post_calls_nobody_back_and_never_starts_a_new_day(
+    inbox, sessions_metadata_table, tasks_on, monkeypatch
+):
+    from apis.shared.handoff.store import HandoffStore
+    from apis.shared.sessions.metadata import set_session_unread
+
+    schedule = await _watcher()
+    await _offering_run(monkeypatch, schedule)
+    repo = ThreadRepository()
+    thread = repo._get(USER_ID, DEFAULT_SCOPE)
+    day_session = thread.current_session_id
+    store = HandoffStore()
+    (card,) = store.list_for_session(USER_ID, day_session)
+    store.claim_task_run(USER_ID, card.handoff_id, request=card.request, prompt_edited=False)
+    # The user has read the thread, and the card is from a day that has since ended.
+    await set_session_unread(day_session, USER_ID, False)
+    repo.table.update_item(
+        Key=repo.key(USER_ID, DEFAULT_SCOPE),
+        UpdateExpression="SET #day = :d",
+        ExpressionAttributeNames={"#day": "day"},
+        ExpressionAttributeValues={":d": "2000-01-01"},
+    )
+
+    await worker._post_task_started(_task_payload(card, day_session))
+
+    assert repo._get(USER_ID, DEFAULT_SCOPE).current_session_id == day_session
+    last = ThreadPostStore().list_for_session(session_id=day_session, user_id=USER_ID)[-1]
+    assert last["kind"] == "task_started"
+    row = repo.table.get_item(Key={"PK": f"USER#{USER_ID}", "SK": f"S#{day_session}"})["Item"]
+    assert not row.get("unread")
+    # The thread's own model hears about it in the user's next message, and later runs by name.
+    assert row["pendingPosts"][-1]["text"] == "I've started." and row["pendingPosts"][-1]["label"] == "Draft a reply"
+    assert repo._get(USER_ID, DEFAULT_SCOPE).recent[-1].text == "Started: Draft a reply"
+
+
+async def test_a_task_that_cannot_mint_says_so_in_the_thread(inbox, sessions_metadata_table, tasks_on, monkeypatch):
+    from apis.shared.handoff.store import HandoffStore
+
+    schedule = await _watcher()
+    await _offering_run(monkeypatch, schedule)
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    store = HandoffStore()
+    (card,) = store.list_for_session(USER_ID, thread.current_session_id)
+    store.claim_task_run(USER_ID, card.handoff_id, request=card.request, prompt_edited=False)
+
+    async def refuse(**_kwargs):
+        raise worker.HeadlessAuthError("no grant")
+
+    monkeypatch.setattr(worker, "run_agent_headless", refuse)
+    assert (await worker.run_task(_task_payload(card, thread.current_session_id)))["result"] == "reauth_required"
+    started, ended = ThreadPostStore().list_for_session(session_id=thread.current_session_id, user_id=USER_ID)[-2:]
+    assert (started["kind"], ended["kind"]) == ("task_started", "task_result")
+    assert "couldn't run" in ended["text"]
 
 
 async def test_a_task_that_pauses_posts_a_waiting_card(inbox, sessions_metadata_table, tasks_on, monkeypatch):
