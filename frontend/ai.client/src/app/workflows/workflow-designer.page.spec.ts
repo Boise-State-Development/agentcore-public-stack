@@ -364,6 +364,34 @@ describe('WorkflowDesignerPage', () => {
       });
     });
 
+    it('picks the Agent the workflow runs in, saves it, and names a saved one this user hasn’t pinned', async () => {
+      service.read.mockResolvedValue({
+        ok: true,
+        document: doc({ agentId: 'AST-other', agent: { ...AGENT_VIEW, name: 'Someone’s reviewer' } }),
+      });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+      button('Result').click();
+      await settle();
+
+      const runsIn = el.querySelector<HTMLSelectElement>('#wf-runs-in')!;
+      expect(runsIn.value).toBe('AST-other');
+      expect([...runsIn.options].map((o) => o.textContent!.trim())).toEqual([
+        'Whatever conversation starts it',
+        'Someone’s reviewer',
+        '🧭 Generalist',
+        '💵 Fiscal reader',
+        '🤝 Colleague',
+      ]);
+
+      runsIn.value = 'AST-col';
+      runsIn.dispatchEvent(new Event('change'));
+      await settle();
+      service.write.mockResolvedValue({ ok: true, document: doc({ version: 4, agentId: 'AST-col' }, true) });
+      button('Save workflow').click();
+      await settle();
+      expect((service.write.mock.calls[0][1] as WorkflowWrite).agentId).toBe('AST-col');
+    });
+
     it('shows the server’s message when it refuses a save', async () => {
       await open({ skillId: 'SKL-1', name: 'proposal-review' });
       const title = el.querySelector<HTMLInputElement>('#wf-title')!;

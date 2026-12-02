@@ -414,12 +414,13 @@ published version. The designer says so on that step.
 ## 11. Access, sharing and what happens when a step is unavailable
 
 - **Who can start a workflow:** anyone who can use the skill that carries it. Nothing new is checked.
-- **Each Agent step is checked as the starter**, as a mention is. Sharing a workflow does not share its Agents.
+- **Each Agent step is checked as the starter**, as a mention is. A workflow share alone does not share its
+  Agents; the owner's Share dialog offers to (§11.2).
 - **A step the starter cannot run** is shown on the sheet with the reason, and Start is off until they remove it
   or get access. This is the Agent Designer's block-on-missing rule (D5 there), with the sheet's existing Remove
   as the way forward. Whether a removed step's readers should still run is open question 4.
-- **The Share dialog** is the skill's. It should also say when the people being added cannot use one of the
-  steps' Agents. That needs a per-recipient check and is open question 3.
+- **The Share dialog** is the skill's. It lists every Agent the workflow uses, says who on the list can't use
+  each one yet, and shares the owner's own with them (§11.2).
 - **Shared Projects:** a run cannot start in a project in step 1 (`workflow-runs.md` §19). The designer does not
   change that.
 - **Export and import** travel with the skill. Agent ids do not survive a move to another deployment, so an
@@ -459,7 +460,52 @@ flagged: it extends saved workflows and is gated by `WORKFLOWS_ENABLED`, which i
   saves each add, change and removal at once; Can use and Can edit badges in the header; the Workflows page's
   second section is "Shared with you", each row marked Can use or Can edit and "shared by" its owner.
 - **Open question 3, partly answered.** The dialog names the workflow's Agents and says sharing doesn't share
-  them. A per-recipient check ("Pat can't use Fiscal reader") is not built.
+  them. A per-recipient check ("Pat can't use Fiscal reader") is not built. *Superseded by §11.2.*
+
+### 11.2 A shared workflow carries what it needs (built 2026-12-02)
+
+Phil's direction (2026-12-02): "If a workflow is shared we need to make sure all of the related items are also
+shared with the user so they can run it." Two gaps stood in the way. A merged result runs on whatever Agent the
+starter's conversation has, and the file did not say which, so a share could not know the Agent existed (COEN
+NSF Quick Review is seven prompt and checklist steps whose merge needs its Agent's skill and `run_code`). And a
+workflow share deliberately shares no Agent, because an Agent has its own owner and sharing it also exposes the
+owner-authored skills bound to it.
+
+- **The workflow names its Agent.** An optional `agent: <id>` frontmatter line (`Workflow.agent_id`, `agentId` on
+  the wire) is the Agent the run's conversation uses. It records no version: the conversation runs the Agent as
+  any conversation with it does, so the pin rules of §23 do not apply to it. Absent, nothing changes. It joins the
+  fingerprint only when set, so every existing file keeps its digest. The designer picks it on the Result tab
+  (**Runs in**), from the Agents the user can `@`-mention, keeping a saved one they haven't pinned.
+  `Workflow.agent_ids` lists every Agent a workflow uses: its own, then each Agent step's, once each.
+- **Starting it opens in that Agent's conversation**, wherever it starts (`WorkflowStartService`): a new
+  conversation is that Agent's; a staged one with no turns is given to it, row and URL, so attached files stay;
+  a conversation with turns that belongs to another Agent, or none, is left alone and a new one opens in the
+  workflow's Agent, with a toast saying why. Run create does not check the source conversation's Agent: the SPA is
+  the only client that starts a workflow.
+- **A starter who can't use it is blocked** (`workflow_agent_unavailable`, before any step's blocker), by the same
+  `agent_views` lookup as the steps, so run create refuses what the sheet does. No step removal clears it.
+- **The Share dialog lists every Agent the workflow uses** (`GET …/shares` → `agents`, owner only,
+  `app_api/workflows/agent_shares.py`): its part (runs in it, or which steps), whether the owner can share it,
+  who on the list can't use it yet (`missing`), and the owner-authored skills sharing it exposes
+  (`skills_exposed_by_sharing`, the Agent dialog's own disclosure). The owner's own Agents are ticked; adding
+  people sends `agentIds`, and those Agents are shared at Can use with everyone the workflow is then shared
+  with, before the workflow share is written, so a refused id writes nothing. **Share with them**
+  (`POST …/shares/agents`) does the same for people already on the list.
+- **What sharing an Agent writes.** Only the workflow owner's own Agents, read with `get_assistant(id, owner)`,
+  the ownership check every Agent share write uses; a project's harness never. Only people with no share row get
+  one, at `viewer`, so a Can edit share stays. A PUBLIC Agent needs nothing. A PRIVATE one is widened to SHARED
+  first, as the Agent's own dialog does when someone is added, because a viewer row on a PRIVATE Agent grants
+  nothing (`get_assistant_with_access_check`). Widening also lets in anyone with an old viewer row, exactly as
+  that dialog does.
+- **Someone else's Agent** is listed as `not_yours`, "Ask its owner to share it with these people". The workflow
+  owner never learns who else that Agent is shared with.
+- **Unsharing the workflow unshares no Agent.** The Agent may be shared for its own sake, and its dialog is where
+  that is decided.
+- **Models and tools are role grants** and cannot be shared person to person. The sheet already blocks a prompt
+  or checklist step whose model the starter can't run; an Agent's own model and tools are judged on its turn,
+  as for any conversation with it.
+- **Cost:** none on a turn. The dialog's read is one Agent read and one share query per Agent, issued together, for
+  at most nine Agents.
 
 ## 12. Cost, the prompt cache and TTFT
 
@@ -559,6 +605,8 @@ Counts only, on rows and in EMF:
    is used in someone's workflow (`workflow-runs.md` §17, question 4)?
    *2026-12-01: Share is built (§11.1). The dialog names the Agents and says they aren't shared; the
    per-recipient warning and the Agent owner's view are still open.*
+   *2026-12-02: the warning is built per Agent, from the workflow's side (§11.2): who on the list can't use each
+   of the owner's Agents, and Share with them. The Agent owner's view is still open.*
 4. **A step the starter cannot run.** Block until it is removed (recommended), or drop it and run the rest as a
    Shared Project harness does? Once stages exist: does a step that read a removed step still run?
    *Answered 2026-11-20: block until it is removed. Once stages exist, a step that reads a removed step is
@@ -566,6 +614,8 @@ Counts only, on rows and in EMF:
 5. **The flag when finished.** Fold into `WORKFLOW_RUNS_ENABLED` (recommended), or keep as a feature switch.
 6. **Who writes the merge.** Always the source conversation's model, or may the Result card name an Agent
    (`workflow-runs.md` §17, question 6)? The Result card is where that choice would sit.
+   *Answered 2026-12-02: the workflow names the Agent it runs in (`agent:`, §11.2), picked on the Result tab, and
+   the run opens in that Agent's conversation, so the merge is that Agent's turn.*
 7. **Templates beyond the one sample.** Where they are kept, and whether workflows get a marketplace listing of
    their own or ride the skill's.
 8. **Test conversations.** Nested under their source like any run, or grouped and cleared separately?

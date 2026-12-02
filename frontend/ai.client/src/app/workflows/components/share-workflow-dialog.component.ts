@@ -10,6 +10,7 @@ import { UserApiService } from '../../users/services/user-api.service';
 import { UserSearchResult } from '../../assistants/models/assistant.model';
 import { WorkflowsApiService } from '../../services/workflows/workflows-api.service';
 import {
+  WorkflowAgentShare,
   WorkflowPermission,
   WorkflowRef,
   WorkflowShareEntry,
@@ -25,7 +26,10 @@ export interface ShareWorkflowDialogData {
   title: string;
   /** The caller's permission: the owner manages shares, Can edit sees them read-only. */
   permission: WorkflowPermission;
-  /** The names of the workflow's Agent steps, to say that sharing doesn't share them. */
+  /**
+   * The names of the workflow's Agents, for the note Can edit reads (and an older server's owner):
+   * the owner's own dialog lists them from the server instead (§11.2).
+   */
   agentNames: string[];
 }
 
@@ -41,8 +45,12 @@ export type ShareWorkflowDialogResult = void;
  * workflow's skill, so a hand-built skill with several workflows shares them all; the designer's own
  * skill holds one.
  *
- * Sharing a workflow shares none of its Agents. Each person's steps are judged as them, so the dialog
- * names the Agents and says so beside the list that does the granting.
+ * A workflow share alone shares none of its Agents, and someone who can't use one can't run it
+ * (§11.2). So the owner's dialog lists every Agent the workflow uses, from the server: each of the
+ * owner's own Agents is ticked, and shared at Can use with the people added in the same request; one
+ * that someone on the list can't use yet offers Share with them. An Agent someone else owns is named
+ * with whom to ask. Sharing an Agent also lets people use the owner's skills bound to it, so the row
+ * says which. Can edit sees the list read-only, with a note naming the Agents.
  */
 @Component({
   selector: 'app-share-workflow-dialog',
@@ -217,7 +225,7 @@ export type ShareWorkflowDialogResult = void;
           </ul>
         }
 
-        @if (data.agentNames.length) {
+        @if (!agents().length && data.agentNames.length) {
           <p class="mt-3 flex items-start gap-2 text-xs/5 text-gray-600 dark:text-gray-400" data-testid="wf-share-agents-note">
             <ng-icon name="heroInformationCircle" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <span>
@@ -227,6 +235,64 @@ export type ShareWorkflowDialogResult = void;
           </p>
         }
       </section>
+
+      @if (canManage() && agents().length) {
+        <section class="mt-6" aria-labelledby="wf-share-agents-heading" data-testid="wf-share-agents">
+          <h3 id="wf-share-agents-heading" class="text-sm/6 font-semibold text-gray-900 dark:text-white">Agents it uses</h3>
+          <p class="mt-1 text-xs/5 text-gray-600 dark:text-gray-400">
+            People need each of these to run the workflow. Ticked Agents are shared with people you add, at Can use.
+          </p>
+          <ul class="mt-2 divide-y divide-gray-200 rounded-2xl border border-gray-200 dark:divide-gray-700 dark:border-gray-700">
+            @for (agent of agents(); track agent.agentId) {
+              <li class="flex items-start gap-3 px-4 py-3">
+                @if (agent.canShare) {
+                  <input
+                    type="checkbox"
+                    [id]="'wf-share-agent-' + $index"
+                    [checked]="ticked().has(agent.agentId)"
+                    [disabled]="busy()"
+                    (change)="toggle(agent.agentId, $any($event.target).checked)"
+                    class="mt-1 size-4 shrink-0 rounded-sm border-gray-300 text-primary-accessible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:opacity-60 dark:border-gray-600 dark:bg-gray-900"
+                  />
+                } @else {
+                  <span class="mt-1 size-4 shrink-0" aria-hidden="true"></span>
+                }
+                <div class="min-w-0 flex-1">
+                  @if (agent.canShare) {
+                    <label [for]="'wf-share-agent-' + $index" class="block truncate text-sm/6 font-medium text-gray-900 dark:text-white">
+                      @if (agent.emoji) {<span aria-hidden="true">{{ agent.emoji }} </span>}{{ agent.name || 'Untitled Agent' }}
+                    </label>
+                  } @else {
+                    <p class="truncate text-sm/6 font-medium text-gray-900 dark:text-white">
+                      @if (agent.emoji) {<span aria-hidden="true">{{ agent.emoji }} </span>}{{ agent.name || 'An Agent you can’t open' }}
+                    </p>
+                  }
+                  <p class="text-xs/5 text-gray-600 dark:text-gray-400">{{ roleOf(agent) }}</p>
+                  <p class="text-xs/5" [class]="agent.missing.length || !agent.canShare ? 'text-state-warning-800 dark:text-state-warning-300' : 'text-gray-600 dark:text-gray-400'">
+                    {{ statusOf(agent) }}
+                  </p>
+                  @if (agent.canShare && agent.skills.length) {
+                    <p class="text-xs/5 text-gray-600 dark:text-gray-400">
+                      Sharing it also lets people use your {{ agent.skills.length === 1 ? 'skill' : 'skills' }} {{ agent.skills.join(', ') }}.
+                    </p>
+                  }
+                </div>
+                @if (agent.canShare && agent.missing.length) {
+                  <button
+                    type="button"
+                    (click)="shareAgent(agent)"
+                    [disabled]="busy()"
+                    [attr.aria-label]="'Share ' + (agent.name || 'this Agent') + ' with ' + peopleCount(agent.missing.length)"
+                    class="shrink-0 rounded-2xl border border-gray-300 bg-white px-3 py-1 text-xs/5 font-semibold text-gray-900 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:opacity-60 dark:border-gray-600 dark:bg-gray-900 dark:text-white dark:hover:bg-gray-800"
+                  >
+                    Share with them
+                  </button>
+                }
+              </li>
+            }
+          </ul>
+        </section>
+      }
 
       @if (error(); as message) {
         <p role="alert" class="mt-4 rounded-2xl border border-state-danger-200 bg-state-danger-50 px-4 py-2 text-sm/6 text-state-danger-800 dark:border-state-danger-800/60 dark:bg-state-danger-900/20 dark:text-state-danger-300">
@@ -267,6 +333,12 @@ export class ShareWorkflowDialogComponent {
   protected readonly announcement = signal('');
 
   protected readonly agentList = computed(() => this.data.agentNames.join(', '));
+
+  /** Every Agent the workflow uses, as the server lists them for its owner (§11.2). */
+  protected readonly agents = signal<WorkflowAgentShare[]>([]);
+  /** The owner's own Agents to share with people added; all of them until the owner unticks one. */
+  protected readonly ticked = signal<ReadonlySet<string>>(new Set());
+  private agentsSeen = false;
 
   /** Addresses typed into the field, comma-separated runs included; all of them must parse. */
   protected readonly typedEmails = computed(() => {
@@ -317,12 +389,57 @@ export class ShareWorkflowDialogComponent {
   protected async add(emails: string[]): Promise<void> {
     const permission = this.newPermission();
     const label = permission === 'editor' ? 'Can edit' : 'Can use';
-    const done = await this.apply(() => this.workflows.share(this.data.ref, emails, permission), 'People couldn’t be added. Try again.');
+    const agentIds = this.agents()
+      .filter((agent) => agent.canShare && this.ticked().has(agent.agentId))
+      .map((agent) => agent.agentId);
+    const done = await this.apply(
+      () => this.workflows.share(this.data.ref, emails, permission, agentIds),
+      'People couldn’t be added. Try again.',
+    );
     if (!done) return;
     this.query.set('');
     this.queries.next('');
     this.results.set([]);
-    this.announcement.set(`${emails.length === 1 ? emails[0] : emails.length + ' people'} added with ${label}.`);
+    const agents = agentIds.length ? `, and ${agentIds.length === 1 ? 'its Agent' : 'its Agents'} shared with them` : '';
+    this.announcement.set(`${emails.length === 1 ? emails[0] : emails.length + ' people'} added with ${label}${agents}.`);
+  }
+
+  protected toggle(agentId: string, on: boolean): void {
+    this.ticked.update((current) => {
+      const next = new Set(current);
+      if (on) next.add(agentId);
+      else next.delete(agentId);
+      return next;
+    });
+  }
+
+  /** Share one of the owner's Agents with everyone the workflow is already shared with. */
+  protected async shareAgent(agent: WorkflowAgentShare): Promise<void> {
+    const count = agent.missing.length;
+    const done = await this.apply(
+      () => this.workflows.shareAgents(this.data.ref, [agent.agentId]),
+      'That Agent couldn’t be shared. Try again.',
+    );
+    if (done) this.announcement.set(`${agent.name || 'The Agent'} shared with ${this.peopleCount(count)}.`);
+  }
+
+  protected roleOf(agent: WorkflowAgentShare): string {
+    const steps = agent.steps.length ? `${agent.steps.length === 1 ? 'Step' : 'Steps'} ${agent.steps.join(', ')}` : '';
+    if (agent.runsIn) return steps ? `The workflow runs in it. ${steps}` : 'The workflow runs in it';
+    return steps;
+  }
+
+  protected statusOf(agent: WorkflowAgentShare): string {
+    if (agent.reason === 'not_yours') return 'Someone else’s Agent. Ask its owner to share it with these people.';
+    if (agent.reason === 'project') return 'A project’s Agent. Only the project’s members can use it.';
+    if (agent.reason === 'unavailable') return 'You can’t open this Agent, so it can’t be shared from here.';
+    if (agent.missing.length) return `${this.peopleCount(agent.missing.length)} here can’t use it yet.`;
+    if (agent.visibility === 'PUBLIC') return 'Everyone can use it.';
+    return this.shares().length ? 'Everyone here can use it.' : 'Yours. Shared with people you add while ticked.';
+  }
+
+  protected peopleCount(count: number): string {
+    return count === 1 ? '1 person' : `${count} people`;
   }
 
   protected async setPermission(entry: WorkflowShareEntry, permission: WorkflowSharePermission): Promise<void> {
@@ -381,5 +498,12 @@ export class ShareWorkflowDialogComponent {
   private adopt(shares: WorkflowShares): void {
     this.shares.set(shares.sharedWith);
     this.canManage.set(shares.canManage);
+    const agents = shares.agents ?? [];
+    this.agents.set(agents);
+    if (!this.agentsSeen && agents.length) {
+      // Ticked by default, once: an owner's untick survives every redraw after.
+      this.agentsSeen = true;
+      this.ticked.set(new Set(agents.filter((agent) => agent.canShare).map((agent) => agent.agentId)));
+    }
   }
 }

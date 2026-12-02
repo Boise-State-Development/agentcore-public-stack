@@ -16,6 +16,7 @@ THE GRAMMAR
     version: 3                      (a positive integer; the server moves it on a change)
     files: one                      (none | one | any; any when absent)
     result: card                    (card | merge; card when absent)
+    agent: AST-789                  (optional: the Agent the run's conversation uses)
     ---
 
     Prose here is kept, and nothing reads it.
@@ -70,6 +71,11 @@ THE GRAMMAR
   the table and before the first section is kept as prose.
 - **``## Result``** opens with an optional ``Reads:`` line naming steps; the rest is
   the instruction. Without one, the result takes every step.
+- **``agent:``** names the Agent the run's conversation uses (§11.2): starting the
+  workflow opens it in that Agent's conversation, so a merged result is that
+  Agent's turn, with its skills and tools. It records no version: the
+  conversation runs the Agent as any conversation with it does. Absent, the run
+  stays in whatever conversation it was started from.
 - **A checklist step's ``## Step:`` section** is required and opens with a
   ``Field sets:`` line: one or more field-set names, comma-separated, in the
   order the step runs them. The rest of the section is guidance, appended to
@@ -257,9 +263,20 @@ class Workflow:
     request: Optional[str] = None
     steps: Tuple[WorkflowStep, ...] = ()
     result: WorkflowResult = dataclass_field(default_factory=WorkflowResult)
+    #: The Agent the run's conversation uses (§11.2); ``None`` for whatever conversation starts it.
+    agent_id: Optional[str] = None
 
     def step(self, name: str) -> Optional[WorkflowStep]:
         return next((s for s in self.steps if s.name == name), None)
+
+    @property
+    def agent_ids(self) -> Tuple[str, ...]:
+        """Every Agent the workflow uses: its own (``agent:``) first, then each Agent step's, once each."""
+        ids: List[str] = [self.agent_id] if self.agent_id else []
+        for step in self.steps:
+            if not step.is_model_step and step.agent_id and step.agent_id not in ids:
+                ids.append(step.agent_id)
+        return tuple(ids)
 
     @property
     def result_steps(self) -> Tuple[str, ...]:
@@ -399,6 +416,8 @@ def check_envelope(workflow: Workflow) -> None:
             f"workflow '{name}': result must be one of {', '.join(RESULT_MODES)}, "
             f"not {workflow.result.mode!r}"
         )
+    if workflow.agent_id is not None and not _AGENT_ID_RE.match(workflow.agent_id):
+        raise WorkflowError(f"workflow '{name}': {workflow.agent_id!r} is not an Agent id")
     _check_request(workflow.request, what="the request", name=name)
     _check_request(workflow.result.instruction, what="the result's instruction", name=name)
 
@@ -648,7 +667,7 @@ def _check_acyclic(workflow: Workflow) -> None:
 # Parsing
 # ---------------------------------------------------------------------------
 
-_WORKFLOW_KEYS = frozenset({"title", "version", "files", "result"})
+_WORKFLOW_KEYS = frozenset({"title", "version", "files", "result", "agent"})
 
 #: Column headers, mapped to what they set. Matched case-insensitively.
 _COLUMN_ALIASES: Dict[str, str] = {
@@ -932,6 +951,7 @@ def read_workflow_file(text: str, *, name: str) -> Tuple[Workflow, WorkflowLayou
             reads=result_reads,
             instruction=instruction,
         ),
+        agent_id=(meta.get("agent") or "").strip().strip("`") or None,
     )
     check_envelope(workflow)
     layout = WorkflowLayout(
@@ -984,7 +1004,7 @@ def serialize_workflow(workflow: Workflow, *, layout: Optional[WorkflowLayout] =
 
     One fixed shape, so two saves of one definition are byte-identical: the
     frontmatter (``title``, ``version``, then ``files`` and ``result`` when they
-    are not the default, then the layout's other lines), the preamble, the table
+    are not the default, ``agent`` when there is one, then the layout's other lines), the preamble, the table
     with canonical columns then any unread ones, the postscript, then
     ``## Request``, each ``## Step:`` in table order, and ``## Result``.
 
@@ -1029,6 +1049,8 @@ def serialize_workflow(workflow: Workflow, *, layout: Optional[WorkflowLayout] =
         lines.append(f"files: {workflow.files}")
     if workflow.result.mode != RESULT_CARD:
         lines.append(f"result: {workflow.result.mode}")
+    if workflow.agent_id:
+        lines.append(f"agent: {workflow.agent_id}")
     lines.extend([*frontmatter, "---", ""])
     if preamble:
         lines.extend([preamble, ""])
@@ -1142,6 +1164,7 @@ def normalized(workflow: Workflow) -> Workflow:
             ),
             instruction=text(workflow.result.instruction),
         ),
+        agent_id=text(workflow.agent_id),
     )
 
 
@@ -1187,6 +1210,9 @@ def workflow_fingerprint(workflow: Workflow) -> str:
         ],
         "result": [w.result.mode, list(w.result.reads) if w.result.reads is not None else None, w.result.instruction],
     }
+    if w.agent_id:
+        # Only when set, so a file with no Agent keeps the digest it always had.
+        payload["agent"] = w.agent_id
     encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
 
