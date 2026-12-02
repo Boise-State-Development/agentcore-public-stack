@@ -18,9 +18,11 @@ format, so this is a pass-through, not a translator:
   ``[DONE]`` (Mantle sends none).
 
 Wire quirks handled here, each measured live (spike Q2, Q3 and "GPT models"):
-GPT-5.6 and GPT-6 refuse ``max_tokens``, and refuse function tools unless
-``reasoning_effort`` is ``"none"``; GPT-6.1/6.2 Sol cannot use tools on Chat
-Completions at all; Kimi K3 repeats its usage inside the finishing choice.
+GPT-5.6 and GPT-6 refuse ``max_tokens``, refuse function tools unless
+``reasoning_effort`` is ``"none"``, and refuse any parameter they do not know
+(OpenCode sends the AI SDK's ``reasoningSummary`` to every GPT-5 model, live
+check r8); GPT-6.1/6.2 Sol cannot use tools on Chat Completions at all; Kimi
+K3 repeats its usage inside the finishing choice.
 """
 
 import json
@@ -67,6 +69,11 @@ _no_reasoning_with_tools: set = set()
 
 _GPT_ID = re.compile(r"^(?:[a-z-]+\.)?openai\.gpt-(?!oss)")
 
+#: A top-level key with an upper-case letter. Every Chat Completions parameter
+#: is snake_case, so such a key is a client's own option leaking into the body
+#: (the AI SDK's ``reasoningSummary``, ``textVerbosity``).
+_CAMEL_CASE = re.compile(r"[A-Z]")
+
 _STREAM_ERROR_MESSAGE = "The model stream was interrupted."
 
 
@@ -99,8 +106,10 @@ def upstream_body(body: Dict[str, Any], call: ApiKeyCall) -> Dict[str, Any]:
 
     ``model`` is the catalog id; always streamed with ``include_usage``;
     ``temperature``/``top_p`` dropped where the row says unsupported; GPT's
-    ``max_tokens`` renamed ``max_completion_tokens``; and ``reasoning_effort``
-    set to ``"none"`` on a tool call to a model known to need it.
+    ``max_tokens`` renamed ``max_completion_tokens`` and its camelCase keys
+    dropped (GPT-5.6 and GPT-6 answer 400 "Unknown parameter"); and
+    ``reasoning_effort`` set to ``"none"`` on a tool call to a model known to
+    need it.
     """
     options = body.get("stream_options")
     out = {
@@ -110,9 +119,15 @@ def upstream_body(body: Dict[str, Any], call: ApiKeyCall) -> Dict[str, Any]:
         "stream_options": {**(options if isinstance(options, dict) else {}), "include_usage": True},
     }
     drop_unsupported_sampling(out, getattr(call.record, "supported_params", None))
-    if is_gpt(call.model_id) and "max_tokens" in out:
-        cap = out.pop("max_tokens")
-        out.setdefault("max_completion_tokens", cap)
+    if is_gpt(call.model_id):
+        dropped = sorted(key for key in out if _CAMEL_CASE.search(key))
+        for key in dropped:
+            del out[key]
+        if dropped:
+            logger.info("v1/chat/completions dropped non-OpenAI fields for %s: %s", call.model_id, ",".join(dropped)[:200])
+        if "max_tokens" in out:
+            cap = out.pop("max_tokens")
+            out.setdefault("max_completion_tokens", cap)
     if out.get("tools") and call.model_id in _no_reasoning_with_tools:
         out["reasoning_effort"] = "none"
     return out

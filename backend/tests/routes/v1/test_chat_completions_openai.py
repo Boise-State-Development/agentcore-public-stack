@@ -166,6 +166,20 @@ class TestUpstreamRequest:
         sent = _sent(oa)
         assert "max_tokens" not in sent and sent["max_completion_tokens"] == 300
 
+    def test_gpt_drops_the_ai_sdk_camel_case_options_opencode_sends(self, oa):
+        """Live check r8: OpenCode sends ``reasoningSummary`` to every GPT-5
+        model, and GPT-5.6 answers 400 "Unknown parameter"."""
+        oa.upstream.chunks = text_stream()
+        body = {"model": GPT56, "messages": MESSAGES, "stream": True, "reasoningSummary": "auto", "verbosity": "low"}
+        _post(body)
+        sent = _sent(oa)
+        assert "reasoningSummary" not in sent and sent["verbosity"] == "low"
+
+    def test_open_models_keep_unknown_fields(self, oa):
+        oa.upstream.chunks = text_stream()
+        _post({"model": K25, "messages": MESSAGES, "stream": True, "reasoningSummary": "auto"})
+        assert _sent(oa)["reasoningSummary"] == "auto"
+
     def test_open_models_keep_max_tokens(self, oa):
         oa.upstream.chunks = text_stream()
         _post({"model": K25, "messages": MESSAGES, "max_tokens": 300, "stream": True})
