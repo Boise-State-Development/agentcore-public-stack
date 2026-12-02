@@ -37,6 +37,7 @@ import {
   resultSteps,
   sameDraft,
   setResult,
+  setWorkflowAgent,
   stagesOf,
   stepReads,
   templateDraft,
@@ -625,6 +626,26 @@ export class WorkflowDesignerStore {
   setResultMode(mode: WorkflowResultMode): void {
     this.draft.set(setResult(this.draft(), { mode }));
   }
+
+  /** The Agent the run's conversation uses (§11.2), or none. */
+  setWorkflowAgent(agentId: string | null): void {
+    if (!this.canEdit()) return;
+    this.draft.set(setWorkflowAgent(this.draft(), agentId));
+  }
+
+  /**
+   * The Agents the workflow can run in: the ones this user can @-mention, plus the saved one when
+   * it isn't among them (an editor may not have it pinned), named as the server last read it.
+   */
+  readonly workflowAgentChoices = computed(() => {
+    const choices = this.agents().map((agent) => ({ agentId: agent.agentId, name: agent.name, emoji: agent.emoji }));
+    const current = this.draft().agentId;
+    if (current && !choices.some((choice) => choice.agentId === current)) {
+      const seen = this.document()?.workflow.agentId === current ? this.document()?.workflow.agent : undefined;
+      choices.unshift({ agentId: current, name: seen?.name || 'An Agent you can’t open', emoji: seen?.emoji });
+    }
+    return choices;
+  });
 
   setResultInstruction(instruction: string): void {
     this.draft.set(setResult(this.draft(), { instruction }));

@@ -64,6 +64,8 @@ export interface WorkflowDraft {
   request: string;
   steps: DraftStep[];
   result: { mode: WorkflowResultMode; reads: string[] | null; instruction: string | null };
+  /** The Agent the run's conversation uses (§11.2); null for whatever conversation starts it. */
+  agentId: string | null;
 }
 
 let keySeq = 0;
@@ -73,7 +75,14 @@ function nextKey(): string {
 }
 
 export function blankDraft(title = 'Untitled workflow'): WorkflowDraft {
-  return { title, files: 'any', request: '', steps: [], result: { mode: 'card', reads: null, instruction: null } };
+  return {
+    title,
+    files: 'any',
+    request: '',
+    steps: [],
+    result: { mode: 'card', reads: null, instruction: null },
+    agentId: null,
+  };
 }
 
 /** The one template (§8.2): the worked example's shape, four reviewers and a result, no Agents yet. */
@@ -99,6 +108,7 @@ export function templateDraft(template: string): WorkflowDraft | null {
     request: 'Review this proposal against the solicitation.',
     steps: [step('generalist'), step('colleague'), step('emotional_outsider'), step('fiscal_outsider')],
     result: { mode: 'card', reads: null, instruction: null },
+    agentId: null,
   };
 }
 
@@ -129,6 +139,7 @@ export function draftFrom(view: WorkflowView): WorkflowDraft {
       reads: view.result.reads ? [...view.result.reads] : null,
       instruction: view.result.instruction ?? null,
     },
+    agentId: view.agentId ?? null,
   };
 }
 
@@ -202,6 +213,7 @@ export function toWrite(
       reads: draft.result.reads,
       instruction: draft.result.instruction?.trim() ? draft.result.instruction : null,
     },
+    agentId: draft.agentId,
   };
   if (expectedVersion !== undefined) body.expectedVersion = expectedVersion;
   return body;
@@ -225,6 +237,7 @@ export function sameDraft(a: WorkflowDraft, b: WorkflowDraft): boolean {
       fieldSets: s.kind === 'checklist' ? [...s.fieldSets] : [],
     })),
     result: { mode: d.result.mode, reads: d.result.reads, instruction: d.result.instruction?.trim() || null },
+    agentId: d.agentId,
   });
   return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
 }
@@ -386,6 +399,11 @@ export function setResult(
   patch: Partial<Pick<WorkflowDraft['result'], 'mode' | 'instruction'>>,
 ): WorkflowDraft {
   return { ...draft, result: { ...draft.result, ...patch } };
+}
+
+/** Set the Agent the run's conversation uses (§11.2), or none. */
+export function setWorkflowAgent(draft: WorkflowDraft, agentId: string | null): WorkflowDraft {
+  return { ...draft, agentId: agentId || null };
 }
 
 /** Remove a step, and every read of it (other steps' and the result's). */

@@ -127,6 +127,28 @@ const FILE_CHOICES: { value: WorkflowFiles; label: string; hint: string }[] = [
             <h2 id="wf-step-heading" class="text-base/7 font-semibold text-gray-900 dark:text-white">Result</h2>
             <p class="text-xs/5 text-gray-600 dark:text-gray-400">What comes back to the conversation that started the run.</p>
           </div>
+          <div>
+            <label for="wf-runs-in" class="block text-sm/6 font-medium text-gray-700 dark:text-gray-300">Runs in</label>
+            <select
+              id="wf-runs-in"
+              [value]="draft().agentId ?? ''"
+              [disabled]="!editable()"
+              (change)="store.setWorkflowAgent(textOf($event) || null)"
+              aria-describedby="wf-runs-in-help"
+              class="mt-1 block w-full rounded-2xl border border-gray-300 bg-white px-3 py-2 text-sm/6 text-gray-900 focus:border-primary-500 focus:ring-2 focus:ring-primary-500 focus:outline-none disabled:opacity-60 dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:focus:ring-primary-accessible-dark"
+            >
+              <option value="">Whatever conversation starts it</option>
+              @for (agent of store.workflowAgentChoices(); track agent.agentId) {
+                <option [value]="agent.agentId" [selected]="agent.agentId === draft().agentId">
+                  {{ agent.emoji ? agent.emoji + ' ' : '' }}{{ agent.name }}
+                </option>
+              }
+            </select>
+            <p id="wf-runs-in-help" class="mt-1 text-xs/5 text-gray-600 dark:text-gray-400">
+              Starting it opens a conversation with this Agent, so a merge is that Agent’s answer, with its skills and tools.
+              Sharing the workflow offers to share the Agent too.
+            </p>
+          </div>
           <fieldset>
             <legend class="text-sm/6 font-medium text-gray-700 dark:text-gray-300">How it comes back</legend>
             <div class="mt-2 space-y-2">

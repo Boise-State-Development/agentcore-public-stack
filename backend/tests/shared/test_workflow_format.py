@@ -526,3 +526,47 @@ class TestChecklistFieldSetRefs:
             assert fs.field_set_name_for(f"field-set.{bad}.md") is None
             with pytest.raises(WorkflowError):
                 parse_workflow(_checklist_file(f"Field sets: {bad}\n"), name="review")
+
+
+class TestTheWorkflowsAgent:
+    """``agent:``: the Agent the run's conversation uses (§11.2)."""
+
+    def test_it_reads_writes_and_reads_back(self):
+        text = FULL.replace("result: merge\n", "result: merge\nagent: AST-9\n")
+        workflow, layout = read_workflow_file(text, name="proposal-review")
+
+        assert workflow.agent_id == "AST-9"
+        # It is a field, not a kept frontmatter line.
+        assert layout.frontmatter == ("owner-note: kept as written",)
+        written = serialize_workflow(workflow, layout=layout)
+        assert "result: merge\nagent: AST-9\nowner-note: kept as written\n" in written
+        assert parse_workflow(written, name="proposal-review") == workflow
+
+    def test_absent_is_none_and_writes_no_line(self):
+        workflow = parse_workflow(FULL, name="proposal-review")
+        assert workflow.agent_id is None
+        assert "agent:" not in serialize_workflow(workflow)
+
+    def test_a_file_without_one_keeps_its_fingerprint(self):
+        workflow = parse_workflow(FULL, name="proposal-review")
+        assert workflow_fingerprint(workflow) == "2eba911c9973a3c9"
+        assert workflow_fingerprint(replace(workflow, agent_id="AST-9")) != "2eba911c9973a3c9"
+
+    def test_it_is_part_of_the_definition(self):
+        workflow = parse_workflow(FULL, name="proposal-review")
+        assert not same_definition(workflow, replace(workflow, agent_id="AST-9"))
+        assert same_definition(workflow, replace(workflow, agent_id="  "))
+
+    def test_a_bad_id_is_refused(self):
+        _refused(_file("| a | agent | AST-1 | request |\n| b | agent | AST-2 | request |\n", front="title: T\nagent: a b\n"), "not an Agent id")
+
+    def test_agent_ids_lists_its_own_first_then_each_steps_once(self):
+        workflow = parse_workflow(
+            _file(
+                "| a | agent | AST-2 | request |\n| b | prompt | us.model-a | request |\n| c | agent | AST-1 | request |\n",
+                front="title: T\nagent: AST-1\n",
+            ),
+            name="review",
+        )
+        assert workflow.agent_ids == ("AST-1", "AST-2")
+        assert replace(workflow, agent_id=None).agent_ids == ("AST-2", "AST-1")

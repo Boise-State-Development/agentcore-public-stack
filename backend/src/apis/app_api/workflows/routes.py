@@ -7,7 +7,9 @@
                                           ``expectedVersion`` is 409 with the current document
     DELETE /workflows/{skillId}/{name}    the file, and its carrying skill when that held nothing else
     GET    /workflows/{skillId}/{name}/shares   who it is shared with (owner and Can edit)
-    POST   /workflows/{skillId}/{name}/shares   share with people, Can use or Can edit (owner)
+    POST   /workflows/{skillId}/{name}/shares   share with people, Can use or Can edit, and the
+                                                ticked Agents with them (owner)
+    POST   /workflows/{skillId}/{name}/shares/agents   share Agents with everyone it is shared with (owner)
     PATCH  /workflows/{skillId}/{name}/shares   change one person's permission (owner)
     DELETE /workflows/{skillId}/{name}/shares   stop sharing with people (owner)
 
@@ -17,7 +19,9 @@ skill. **Can use** (``viewer``, and every role grant) reads, previews and starts
 (``editor``) also saves an existing workflow's definition; adding a workflow to the skill, deleting
 one, and sharing are the owner's. A share is on the carrying skill, so every workflow in it shares
 alike (a designer-made carrier holds one). Each Agent step is checked **as the caller**, as a
-mention is, so sharing a workflow never shares its Agents (§11).
+mention is, so a workflow share alone never shares its Agents (§11). The owner's share dialog lists
+the Agents the workflow uses and shares the owner's own with its people when asked (§11.2,
+``agent_shares``).
 
 All 404 to a signed-in user while ``WORKFLOWS_ENABLED`` is off, and 401 unauthenticated
 regardless: each handler declares ``get_current_user_from_session`` and checks the flag after it.
@@ -102,8 +106,10 @@ from apis.shared.workflows.sheet import (
     workflow_ref,
 )
 
+from .agent_shares import AgentShareRefused, share_workflow_agents, workflow_agent_shares
 from .models import (
     CreateWorkflowRequest,
+    ShareWorkflowAgentsRequest,
     ShareWorkflowRequest,
     UnshareWorkflowRequest,
     UpdateWorkflowShareRequest,
@@ -762,16 +768,51 @@ async def _owned_workflow_skill(skill_id: str, name: str, user: User) -> SkillDe
     return skill
 
 
-async def _shares_response(skill: SkillDefinition, name: str, *, can_manage: bool) -> WorkflowSharesResponse:
-    shares = await get_workflow_share_store().list_for_skill(skill.skill_id)
+async def _parsed_workflow(skill: SkillDefinition, name: str) -> Optional[Workflow]:
+    """The stored workflow, or ``None`` when its file can't be read or parsed."""
+    try:
+        _ref, markdown = await read_stored_workflow_text(skill, name)
+        return read_workflow_file(markdown, name=name)[0]
+    except (WorkflowNotFound, WorkflowUnreadable, WorkflowError):
+        return None
+
+
+async def _people(skill: SkillDefinition) -> List[WorkflowShare]:
+    return [s for s in await get_workflow_share_store().list_for_skill(skill.skill_id) if share_counts_for(s, skill)]
+
+
+async def _shares_response(
+    skill: SkillDefinition, name: str, *, can_manage: bool, user: User
+) -> WorkflowSharesResponse:
+    shares = await _people(skill)
+    agents = []
+    if can_manage:
+        workflow = await _parsed_workflow(skill, name)
+        if workflow is not None:
+            agents = await workflow_agent_shares(workflow, user, [s.email for s in shares])
     return WorkflowSharesResponse(
         skill_id=skill.skill_id,
         name=name,
-        shared_with=[
-            WorkflowShareEntry(email=s.email, permission=s.permission) for s in shares if share_counts_for(s, skill)
-        ],
+        shared_with=[WorkflowShareEntry(email=s.email, permission=s.permission) for s in shares],
         can_manage=can_manage,
+        agents=agents,
     )
+
+
+async def _share_agents(skill: SkillDefinition, name: str, agent_ids: List[str], people: List[str], user: User) -> None:
+    """Share the workflow's own Agents named in ``agent_ids`` with ``people``. 422 for one that can't be."""
+    if not agent_ids:
+        return
+    workflow = await _parsed_workflow(skill, name)
+    if workflow is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="This workflow's file can't be read, so its Agents can't be shared from here",
+        )
+    try:
+        await share_workflow_agents(workflow, user, agent_ids, people)
+    except AgentShareRefused as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
 
 
 @router.get(
@@ -792,7 +833,7 @@ async def list_workflow_shares(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
     if permission not in EDIT_PERMISSIONS:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only its owner and editors can see who has this workflow")
-    return await _shares_response(skill, name, can_manage=permission == "owner")
+    return await _shares_response(skill, name, can_manage=permission == "owner", user=user)
 
 
 @router.post(
@@ -808,8 +849,10 @@ async def share_workflow(
 ) -> WorkflowSharesResponse:
     """Share with people at Can use (``viewer``) or Can edit (``editor``). Owner only.
 
-    An address already shared is moved to the requested permission. Sharing a workflow shares none
-    of its Agents: each recipient's steps are judged as them when they open or start it.
+    An address already shared is moved to the requested permission. ``agentIds`` names the
+    workflow's own Agents, owned by the caller, to share at Can use with everyone the workflow is
+    then shared with (§11.2); they are shared first, so a refused id writes nothing. An Agent not
+    named stays as it is: each recipient's steps are judged as them when they open or start it.
     """
     _require_workflows()
     name = _name(name)
@@ -824,12 +867,40 @@ async def share_workflow(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"A workflow can be shared with at most {MAX_SHARES_PER_WORKFLOW} people",
         )
+    people = [s.email for s in await _people(skill)]
+    await _share_agents(skill, name, body.agent_ids, list(dict.fromkeys([*people, *emails])), user)
     await store.put_many(skill.skill_id, emails, body.permission, owner=user)
     logger.info(
         "Shared a saved workflow",
         extra={"event": "workflow_shared", "skill_id": skill.skill_id, "count": len(emails), "permission": body.permission},
     )
-    return await _shares_response(skill, name, can_manage=True)
+    return await _shares_response(skill, name, can_manage=True, user=user)
+
+
+@router.post(
+    "/{skill_id}/{name}/shares/agents",
+    response_model=WorkflowSharesResponse,
+    response_model_by_alias=True,
+)
+async def share_workflow_agents_route(
+    skill_id: str,
+    name: str,
+    body: ShareWorkflowAgentsRequest,
+    user: User = Depends(get_current_user_from_session),
+) -> WorkflowSharesResponse:
+    """Share the workflow's own Agents at Can use with everyone it is already shared with (§11.2). Owner only.
+
+    For a workflow shared before its Agents were: the dialog's "Share with them" on an Agent that
+    someone can't use. 422 for an Agent the workflow doesn't use or the caller doesn't own.
+    """
+    _require_workflows()
+    name = _name(name)
+    skill = await _owned_workflow_skill(skill_id, name, user)
+    people = [s.email for s in await _people(skill)]
+    if not people:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="This workflow isn't shared with anyone yet")
+    await _share_agents(skill, name, body.agent_ids, people, user)
+    return await _shares_response(skill, name, can_manage=True, user=user)
 
 
 @router.patch(
@@ -853,7 +924,7 @@ async def update_workflow_share(
         "Changed a workflow share",
         extra={"event": "workflow_share_changed", "skill_id": skill.skill_id, "permission": body.permission},
     )
-    return await _shares_response(skill, name, can_manage=True)
+    return await _shares_response(skill, name, can_manage=True, user=user)
 
 
 @router.delete(
@@ -876,4 +947,4 @@ async def unshare_workflow(
         "Unshared a saved workflow",
         extra={"event": "workflow_unshared", "skill_id": skill.skill_id, "count": len(body.emails)},
     )
-    return await _shares_response(skill, name, can_manage=True)
+    return await _shares_response(skill, name, can_manage=True, user=user)

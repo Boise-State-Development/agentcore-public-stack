@@ -10,7 +10,9 @@ Workflows page calls startable is one run create accepts.
   ``resolve_accessible_skill_ids`` lets reach it. A skill nobody shared with the caller and one
   that does not exist read the same.
 - **Each Agent step is judged as the caller** (:func:`agent_views`), as a mention is, so sharing a
-  workflow shares none of its Agents.
+  workflow shares none of its Agents by itself; the share dialog offers them (§11.2).
+- **The workflow's own Agent** (``agent:``, §11.2) is judged the same way: a starter who can't use
+  it is blocked (``workflow_agent_unavailable``), since the run would open in its conversation.
 - **Each prompt step's model is judged as the caller** (:func:`model_views`, workflow-designer
   §21.3): it needs a catalog row and the shared model-access rule, after retirement.
 - **The sheet's blockers** are step 1's engine limits (:func:`sheet_for`), plus a prompt step
@@ -257,6 +259,10 @@ class WorkflowView(BaseModel):
     request: Optional[str] = None
     steps: List[StepView]
     result: ResultView
+    agent_id: Optional[str] = Field(
+        None, alias="agentId", description="The Agent the run's conversation uses (§11.2); absent for none"
+    )
+    agent: Optional[AgentView] = Field(None, description="That Agent as the caller sees it")
     fingerprint: str
     is_owned: bool = Field(..., alias="isOwned")
     permission: WorkflowPermission = Field(
@@ -277,6 +283,7 @@ SheetBlockerCode = Literal[
     "checklist_steps_off",
     "field_set_unavailable",
     "agent_version_unavailable",
+    "workflow_agent_unavailable",
 ]
 
 
@@ -407,8 +414,9 @@ async def agent_views(workflow: Workflow, user: User) -> Dict[str, AgentView]:
     """Each Agent step's Agent, looked up **as the caller** (one read each, issued together).
 
     A prompt step has no Agent, so its model id is never looked up as one (:func:`model_views`).
+    The workflow's own Agent (``agent:``) is looked up with them, once, even when it is also a step's.
     """
-    agent_ids = sorted({step.agent_id for step in workflow.steps if not step.is_model_step})
+    agent_ids = sorted(set(workflow.agent_ids))
 
     async def one(agent_id: str) -> Tuple[str, Optional[Any]]:
         try:
@@ -674,8 +682,20 @@ def sheet_for(
 
     A pinned Agent step (§23) blocks while its pin (``pins``, by step name, from :func:`pin_views`)
     is refused, with ``agent_version_unavailable``. ``pins`` is empty while pinning is off.
+
+    The workflow's own Agent (§11.2) blocks first, with ``workflow_agent_unavailable``, while the
+    caller can't use it: the run opens in that Agent's conversation, and a merged result is its turn.
     """
     blockers: List[SheetBlocker] = []
+    if workflow.agent_id:
+        home = agents.get(workflow.agent_id)
+        if home is None or not home.can_run:
+            blockers.append(
+                SheetBlocker(
+                    code="workflow_agent_unavailable",
+                    message="You can't use the Agent this workflow runs in. Ask its owner to share it with you",
+                )
+            )
     seen: Dict[str, str] = {}
     prompts_on = prompt_steps_enabled() if prompt_steps is None else prompt_steps
     checklists_on = checklist_steps_enabled() if checklist_steps is None else checklist_steps
@@ -898,6 +918,8 @@ def document_from(
             steps=list(workflow.result_steps),
             instruction=workflow.result.instruction,
         ),
+        agent_id=workflow.agent_id,
+        agent=agents.get(workflow.agent_id) if workflow.agent_id else None,
         fingerprint=workflow_fingerprint(workflow),
         is_owned=owned,
         permission=permission,

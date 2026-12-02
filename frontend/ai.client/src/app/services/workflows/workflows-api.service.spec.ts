@@ -222,4 +222,22 @@ describe('WorkflowsApiService, sharing (§11.1)', () => {
     remove.flush({ ...SHARES, sharedWith: [] });
     expect((await removing).sharedWith).toEqual([]);
   });
+
+  it('sends the ticked Agents with the people, and shares Agents with everyone on its own path', async () => {
+    const url = '/api/workflows/SKL-1/proposal-review/shares';
+
+    const adding = service.share(REF, ['pat@example.com'], 'viewer', ['AST-1']);
+    const add = http.expectOne(url);
+    expect(add.request.body).toEqual({ emails: ['pat@example.com'], permission: 'viewer', agentIds: ['AST-1'] });
+    add.flush(SHARES);
+    await adding;
+
+    const backfilling = service.shareAgents(REF, ['AST-1']);
+    const backfill = http.expectOne(`${url}/agents`);
+    expect(backfill.request.method).toBe('POST');
+    expect(backfill.request.body).toEqual({ agentIds: ['AST-1'] });
+    expect(backfill.request.context.get(SUPPRESS_ERROR_TOAST)).toBe(true);
+    backfill.flush(SHARES);
+    await backfilling;
+  });
 });
