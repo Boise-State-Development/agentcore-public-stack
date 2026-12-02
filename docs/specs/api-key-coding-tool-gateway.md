@@ -5,7 +5,8 @@
 guard, #2591), PR-2 (`/v1/messages`, `/v1/models`, #2592), PR-3
 (`count_tokens`, #2593), PR-5 (the SPA tab, #2594). PR-4
 (`/v1/chat/completions`, Claude) and PR-7 (its open-weight and GPT
-pass-through) are §5.7 as built.
+pass-through) are §5.7 as built. PR-8 (`/v1/responses` for Codex, GPT and
+Kimi K3) is §5.11 as built.
 **Date:** 2026-11-19
 **Targets branch:** `develop`
 **Related:** `backend/src/apis/app_api/chat/converse_routes.py` (the one API-key
@@ -26,6 +27,7 @@ already use, authenticated by the API keys users mint today:
 | `POST /v1/messages/count_tokens` | Anthropic Messages | Claude Code (`/context`); optional |
 | `GET /v1/models` | both | model pickers in every client above |
 | `POST /v1/chat/completions` | OpenAI Chat Completions | the `openai` SDKs, Jupyter/RStudio notebooks, Continue, Cline, Cursor (custom key), most other tools |
+| `POST /v1/responses` | OpenAI Responses (GPT and Kimi K3 only, added in PR-8) | Codex CLI, the `openai` SDKs' `responses` API |
 
 A user points a tool at `https://<host>/api` (Anthropic clients) or
 `https://<host>/api/v1` (OpenAI clients) with their platform API key. Every
@@ -389,11 +391,13 @@ allow, via `filter_accessible_models` (which delegates to
 `grants_model_access`), and drops non-chat models. It also drops every model
 no `/v1` route serves. Served means Bedrock Claude (both routes) or an
 enabled `provider: mantle` / `bedrock-responses` row that
-`/v1/chat/completions` passes through (§5.7), minus the rows in
-`upstream_openai.NOT_SERVED_ON_CHAT_COMPLETIONS`. A Bedrock Nova or Llama row
-is still refused as `model_not_served`. The list is one list for both
-formats, so Claude Code shows the open and GPT models too, and `/v1/messages`
-refuses them with a message naming `/v1/chat/completions`. Each entry carries both
+`/v1/chat/completions` passes through (§5.7, minus the rows in
+`upstream_openai.NOT_SERVED_ON_CHAT_COMPLETIONS`) or `/v1/responses` passes
+through (§5.11: GPT and Kimi K3, GPT-6.1/6.2 Sol included). A Bedrock Nova or
+Llama row is still refused as `model_not_served`. The list is one list for
+every format, so a client can be shown a model its route refuses: Claude Code
+shows the open and GPT models, and `/v1/messages` refuses them with a message
+naming the route that serves each. Each entry carries both
 formats' fields, since clients of both read `data[].id` and ignore the rest:
 
 ```json
@@ -449,7 +453,7 @@ The body goes up as the client sent it, with these changes only:
 | `temperature` / `top_p` dropped when the row lists them unsupported | Kimi K3 accepts only `top_p: 0.95` |
 | GPT: `max_tokens` renamed `max_completion_tokens` | GPT-5.6 and GPT-6 answer 400 "Unsupported parameter: 'max_tokens'" |
 | GPT: top-level camelCase keys dropped | GPT-5.6 and GPT-6 answer 400 "Unknown parameter" to any field they do not know, and OpenCode's `@ai-sdk/openai-compatible` provider sends the AI SDK's own `reasoningSummary` to every GPT-5 model (live check r8). Every Chat Completions parameter is snake_case. |
-| GPT: a tool call refused with "Function tools with reasoning_effort are not supported" is retried once with `reasoning_effort: "none"`, and later tool calls to that model send `"none"` up front | GPT-5.6 and GPT-6 take function tools on Chat Completions only with reasoning off. The refusal comes before any generation, so the retry bills nothing twice. Reasoning with tools on those models needs `/v1/responses` (§9). |
+| GPT: a tool call refused with "Function tools with reasoning_effort are not supported" is retried once with `reasoning_effort: "none"`, and later tool calls to that model send `"none"` up front | GPT-5.6 and GPT-6 take function tools on Chat Completions only with reasoning off. The refusal comes before any generation, so the retry bills nothing twice. Reasoning with tools on those models needs `/v1/responses` (§5.11). |
 
 The reply comes back as it is, chunk for chunk, including the models' own
 tool-call ids and `reasoning_content` / `reasoning` deltas (D5 is about Claude
@@ -475,7 +479,8 @@ GPT on Chat Completions **does cache**: on all nine dev GPT rows a second turn
 over a 4.6k-token prefix read it all from cache, and the rows price both
 buckets. GPT-6.1 Sol and GPT-6.2 Sol refuse function tools on Chat
 Completions whatever the effort, so they are in
-`NOT_SERVED_ON_CHAT_COMPLETIONS` and get 400 `model_not_served`. A newly
+`NOT_SERVED_ON_CHAT_COMPLETIONS` and get 400 `model_not_served`, whose
+message points at `/v1/responses` (§5.11), where they do call tools. A newly
 enabled OpenAI-surface row is served at once; probe its tool round trip first
 and add it there if it fails.
 
@@ -632,6 +637,83 @@ Claude Code otherwise runs its background tasks on the main model.
 Each user has one key (D6), so the tab tells them to use that same key in
 every tool, and that creating a new key revokes the old one everywhere.
 
+The Codex snippet is a `~/.codex/config.toml` provider block
+(`base_url = "https://<host>/api/v1"`, `wire_api = "responses"`, the key from
+an `env_key` variable). Nothing else was needed live: Codex 0.173 made no
+websocket attempt and no `GET /models` call against a custom provider, and its
+auto-compaction is an ordinary `POST /v1/responses` (§5.11).
+
+### 5.11 `POST /v1/responses` (PR-8)
+
+The OpenAI Responses API, for Codex CLI: Codex 0.173 refuses
+`wire_api = "chat"`, so it cannot use `/v1/chat/completions` at all. A
+pass-through to Bedrock's own Responses route (`v1/responses.py`, plumbing
+shared with §5.7 in `upstream_openai.py`), served only for rows where
+`upstream_openai.serves_responses` holds: **GPT and Kimi K3** (K3.1 too) on
+`provider: mantle` or `bedrock-responses`. That is an allow-list, unlike
+§5.7's deny-list, because every other open-weight model on Bedrock refuses the
+Responses API. **GPT-6.1 Sol and GPT-6.2 Sol call tools here**, though not on
+Chat Completions: a Codex coding task passed on both (live check r9), so they
+are served and `/v1/models` lists them. Claude is refused 400
+`model_not_served` with a message naming `/v1/messages`; an open model that
+lacks Responses gets one naming `/v1/chat/completions`. The same guard runs
+first (key, rate limit, quota with no tier = 403, retirement, RBAC, open-call
+cap).
+
+Hosts: `provider: bedrock-responses` goes to bedrock-runtime's
+`/openai/v1/responses`, `provider: mantle` to the model's Mantle base path
+(`/openai/v1` for GPT) plus `/responses`.
+
+The body goes up as the client sent it, with these changes only (all measured
+on dev Bedrock, 2026-12-02):
+
+| Change | Why |
+| --- | --- |
+| `model` is the catalog id | as on every route |
+| `stream: true`, always | for keepalives and usage, as on the other routes |
+| `store: false`, always | Bedrock stores a response by default (`store` omitted reads back as `true`, and `GET /responses/{id}` returns it), under the platform's account. Any caller holding that id could then continue it with `previous_response_id`. Codex already sends `store: false` and the whole conversation in `input`. |
+| `previous_response_id` or `conversation` set: 400 before the guard | they name stored state, and nothing is stored |
+| Kimi: `web_search*` tools dropped (types logged by name) | Codex sends a `web_search` tool by default; Kimi answers 400 "Tool type 'web_search' is not supported". GPT accepts it, so GPT keeps it. |
+| `temperature` / `top_p` dropped when the row lists them unsupported | as §5.7 |
+
+Everything else passes untouched, including what the SDK types do not show:
+`include: ["reasoning.encrypted_content"]` and the `reasoning` items Codex
+sends back, `client_metadata`, `prompt_cache_key`, `namespace` tools and
+`function_call` / `function_call_output` items. Codex's own headers
+(`session-id`, `x-codex-*`, `originator`) are not forwarded. Bedrock refuses
+`local_shell`, `image_generation` and `code_interpreter` tools and
+`background: true` with its own 400, which is relayed.
+
+**Reply.** A stream is relayed byte for byte: bedrock-runtime sends
+data-only frames and ends with `data: [DONE]`; Mantle sends `event:` lines
+and no `[DONE]`. Each is relayed as sent, plus a `: ping` comment after 15 s
+of upstream silence. A stream that stops before `response.completed`,
+`response.incomplete` or `response.failed`, and any frame naming an ARN,
+ends in a gateway `response.failed` event instead. A non-streamed request is
+streamed upstream and answered with the terminal event's `response` object
+(an incomplete response is a 200 with `status: "incomplete"`) behind `\n`
+keepalives, as §5.8 describes; `response.failed` becomes an OpenAI error body.
+
+**Usage.** `response.usage` on the terminal event: `input_tokens` includes
+`input_tokens_details.cached_tokens` and `cache_write_tokens`, so the §5.7
+tracker's rules apply with Responses field names. The `C#` row carries
+`apiSurface: "v1-responses"`; prefix fingerprints hash `tools`,
+`instructions` and `input`. Caching works through Codex on every served row:
+Codex sends a per-session `prompt_cache_key`, the first call writes ~10k
+tokens and later calls read them (Kimi K3 too, which needed explicit cache
+options on the web path).
+
+**Codex compaction.** With a custom provider, Codex compacts with an ordinary
+`POST /v1/responses` (`request_kind: compaction` in its own metadata), not
+OpenAI's `/responses/compact`, so it needs no extra route.
+
+Fixtures from live check r9, replayed by `tests/routes/v1/test_responses.py`:
+`codex_responses_request_turn3.json` (a real Codex body, long strings cut),
+`bedrock_runtime_gpt55_responses_tool_stream.sse`,
+`bedrock_runtime_kimi_k3_responses_stream.sse` and
+`mantle_gpt54_responses_stream.sse` (every frame kept; only the
+`response.tools` echo trimmed).
+
 ## 6. Plan
 
 | PR | Content | Size |
@@ -642,6 +724,7 @@ every tool, and that creating a new key revokes the old one everywhere.
 | PR-3 | `/v1/messages/count_tokens`. | 0.5 day |
 | PR-4 | `/v1/chat/completions`: OpenAI → Anthropic translation, **Claude only** (§5.7). | 3–4 days |
 | PR-7 | `/v1/chat/completions` pass-through for open-weight and GPT rows (`upstream_openai.py`), `/v1/models` lists them (§5.6, §5.7). | 1 PR |
+| PR-8 | `/v1/responses` pass-through for GPT and Kimi K3 (`v1/responses.py`), for Codex CLI, and a Codex snippet on the SPA tab (§5.10, §5.11). | 1 PR |
 | PR-5 | SPA tab and user docs. | 1 day |
 | PR-6 | Folded into PR-2. | — |
 
@@ -694,12 +777,14 @@ Cline and the `anthropic` SDK work, so it can ship to dev on its own.
 
 ## 9. Out of scope and alternatives rejected
 
-- **`/v1/responses`** (OpenAI Responses API, used by Codex CLI). Not needed
-  for GPT caching, which works on Chat Completions (§5.7). It would give
-  GPT-5.6 and GPT-6 tool calls with reasoning on, and serve GPT-6.1/6.2 Sol.
-  It would not reach the open-weight models: on Bedrock only Kimi K3/K3.1,
-  gpt-oss and the GPT rows answer Responses. A follow-up; it reuses the guard
-  and the pass-through plumbing.
+- **Claude on `/v1/responses`.** Claude Code covers Claude on
+  `/v1/messages`, and Codex is the only Responses client in scope. A Claude
+  model there is a 400 naming `/v1/messages` (§5.11). Serving it would need a
+  Responses-to-Anthropic translator.
+- **Open-weight models other than Kimi K3 on `/v1/responses`.** Bedrock
+  refuses the Responses API for them ("does not support the '/v1/responses'
+  API"); they stay on `/v1/chat/completions`. gpt-oss answers Responses on
+  Mantle but has no catalog row.
 - **Open-weight and GPT models in Claude Code.** Claude Code speaks only
   Anthropic Messages, and Bedrock's Anthropic route refuses these models
   (Mantle's `/anthropic/v1/messages` answers "does not support"). Serving them

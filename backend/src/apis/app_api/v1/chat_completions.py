@@ -285,7 +285,10 @@ def _json_bytes(value: Dict[str, Any]) -> bytes:
 
 def _not_served_message(call: ApiKeyCall) -> str:
     if call.model_id in upstream_openai.NOT_SERVED_ON_CHAT_COMPLETIONS:
-        return f"Model {call.model_id} is not served on /v1/chat/completions: it cannot call tools " "over Chat Completions"
+        return (
+            f"Model {call.model_id} is not served on /v1/chat/completions: it cannot call tools "
+            "over Chat Completions; call it on /v1/responses (for example from Codex)"
+        )
     return f"Model {call.model_id} is not served on /v1/chat/completions"
 
 
@@ -310,7 +313,7 @@ async def _run_passthrough(call: ApiKeyCall, body: Dict[str, Any], release_place
             release_place()
 
     try:
-        result = await upstream_openai.call_chat_completions(call, payload, usage=usage, ping_interval=PING_INTERVAL_SECONDS, on_close=on_close)
+        result = await upstream_openai.call_openai_route(call, payload, usage=usage, ping_interval=PING_INTERVAL_SECONDS, on_close=on_close)
     except GatewayFailure as failure:
         release_place()
         kind = "gateway_error" if failure.status_code == 500 else "upstream_error"

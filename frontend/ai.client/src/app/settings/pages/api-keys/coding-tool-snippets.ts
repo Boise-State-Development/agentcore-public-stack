@@ -6,14 +6,15 @@
  * as it is; OpenAI-format clients and Continue take `<base>/v1`.
  *
  * Claude Code takes Claude models only. Open-weight models (Kimi, GLM, Qwen) and GPT
- * are served on `/v1/chat/completions` alone, so they appear in the OpenAI-format
- * snippets (OpenCode, Cline's OpenAI Compatible provider).
+ * are served on `/v1/chat/completions`, so they appear in the OpenAI-format
+ * snippets (OpenCode, Cline's OpenAI Compatible provider). Codex speaks only the
+ * Responses API, which `/v1/responses` serves for GPT and Kimi K3, not Claude.
  *
  * Snippets never carry the user's key, only the `KEY_PLACEHOLDER`.
  */
 
 export type CodingToolId =
-  'claude-code' | 'opencode' | 'anthropic-python' | 'cline' | 'continue' | 'openai-python';
+  'claude-code' | 'opencode' | 'codex' | 'anthropic-python' | 'cline' | 'continue' | 'openai-python';
 
 export interface CodingToolSnippet {
   id: CodingToolId;
@@ -43,6 +44,12 @@ export const OPEN_MODELS: readonly { id: string; name: string }[] = [
   { id: 'zai.glm-4.7', name: 'GLM-4.7' },
   { id: 'qwen.qwen3-coder-next', name: 'Qwen3 Coder Next' },
 ];
+
+/**
+ * Codex's model: a GPT model it ran a coding task on in the gateway's live check.
+ * Any GPT or Kimi K3 model ID from "Available Models" works the same way.
+ */
+export const CODEX_MODEL = 'us.openai.gpt-5.5';
 
 /** The base Anthropic-format tools take, `<apiBaseUrl>` with no trailing slash; they append `/v1` themselves. */
 export function anthropicBaseUrl(apiBaseUrl: string): string {
@@ -80,7 +87,7 @@ export CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1
 # export ANTHROPIC_DEFAULT_OPUS_MODEL="<Opus model ID>"
 # export ANTHROPIC_DEFAULT_SONNET_MODEL="${MAIN_MODEL}"
 # Claude Code works with Claude models only. For Kimi, GLM, Qwen or GPT,
-# use OpenCode or Cline's OpenAI Compatible provider.
+# use OpenCode, Codex or Cline's OpenAI Compatible provider.
 
 claude`,
     },
@@ -105,6 +112,24 @@ ${openCodeModels}
   },
   "model": "gateway/${OPEN_MODELS[0].id}"
 }`,
+    },
+    {
+      id: 'codex',
+      label: 'Codex',
+      caption: 'TOML (~/.codex/config.toml)',
+      code: `# Codex works with GPT and Kimi K3 models (any of their IDs from
+# Available Models). For Claude, use Claude Code.
+model = "${CODEX_MODEL}"
+model_provider = "gateway"
+
+[model_providers.gateway]
+name = "Coding-tool gateway"
+base_url = "${v1}"
+env_key = "GATEWAY_API_KEY"
+wire_api = "responses"
+
+# Then, in your shell profile:
+# export GATEWAY_API_KEY="${KEY_PLACEHOLDER}"`,
     },
     {
       id: 'anthropic-python',

@@ -7,10 +7,11 @@ with a 3 s timeout and follows no redirect, so the path is declared without a
 trailing slash and the whole catalog is returned on one page.
 
 Only models a ``/v1`` route serves are listed: Bedrock Claude (both routes),
-and the open-weight and GPT rows ``/v1/chat/completions`` passes through
-(``upstream_openai.serves_chat_completions``). It is one list for both
-formats, so Claude Code shows those too; ``/v1/messages`` refuses them as
-``model_not_served`` with a message naming ``/v1/chat/completions``.
+the open-weight and GPT rows ``/v1/chat/completions`` passes through
+(``upstream_openai.serves_chat_completions``), and the GPT and Kimi K3 rows
+``/v1/responses`` passes through (``serves_responses``). It is one list for
+every format, so a client can be shown a model its own route refuses; each
+route's ``model_not_served`` message names the route that serves it.
 """
 
 import logging
@@ -27,7 +28,7 @@ from apis.shared.models.models import ManagedModel, ModelStatus
 from .common import api_key_from_headers, v1_rate_limit
 from .errors import anthropic_error, render_refusal_anthropic
 from .messages import anthropic_aliases
-from .upstream_openai import serves_chat_completions
+from .upstream_openai import serves_chat_completions, serves_responses
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +54,7 @@ def _served(model: ManagedModel) -> bool:
     provider = (model.provider or "bedrock").lower()
     if provider == "bedrock":
         return bool(anthropic_aliases(model.model_id))
-    return serves_chat_completions(model.model_id, provider)
+    return serves_chat_completions(model.model_id, provider) or serves_responses(model.model_id, provider)
 
 
 def _listable(model: ManagedModel) -> bool:

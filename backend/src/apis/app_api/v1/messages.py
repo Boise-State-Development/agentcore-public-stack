@@ -40,6 +40,7 @@ from apis.shared.observability import fingerprint_canonical_json
 from . import stream_cap
 from .common import api_key_from_headers, v1_rate_limit
 from .errors import anthropic_error, refusal, render_refusal_anthropic
+from .upstream_openai import serves_chat_completions
 from .upstream_anthropic import (
     JSON_STREAM_HEADERS,
     PING,
@@ -151,9 +152,10 @@ def _is_bedrock_claude(call: ApiKeyCall) -> bool:
 def _not_served_message(call: ApiKeyCall) -> str:
     """Why ``/v1/messages`` refuses a model, naming the route that serves it, if any."""
     if call.is_openai_surface:
+        route = "/v1/chat/completions" if serves_chat_completions(call.model_id, call.provider) else "/v1/responses"
         return (
             f"Model {call.model_id} is not served on /v1/messages, which serves Claude only; "
-            "call it on /v1/chat/completions with an OpenAI-compatible client"
+            f"call it on {route} with an OpenAI-compatible client"
         )
     return f"Model {call.model_id} is not served on /v1/messages; use a Claude model"
 

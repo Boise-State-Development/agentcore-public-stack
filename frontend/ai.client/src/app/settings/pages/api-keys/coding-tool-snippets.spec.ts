@@ -2,6 +2,7 @@ import {
   anthropicBaseUrl,
   BACKGROUND_MODEL,
   buildCodingToolSnippets,
+  CODEX_MODEL,
   gatewayBaseUrl,
   KEY_PLACEHOLDER,
   OPEN_MODELS,
@@ -84,6 +85,20 @@ describe('coding tool snippets', () => {
     const code = byId('cline').code;
     expect(code).toContain('API Provider:          OpenAI Compatible');
     expect(code).toContain(`Base URL:              ${base}/v1\n`);
+  });
+
+  it('gives Codex a Responses provider on /v1 with its key from an env var', () => {
+    // Codex 0.173 speaks only the Responses API (wire_api = "chat" is gone).
+    const code = byId('codex').code;
+    expect(code).toMatch(/^model_provider = "gateway"$/m);
+    expect(code).toMatch(/^\[model_providers\.gateway\]$/m);
+    expect(code).toContain(`base_url = "${base}/v1"\n`);
+    expect(code).toMatch(/^wire_api = "responses"$/m);
+    expect(code).toMatch(/^env_key = "GATEWAY_API_KEY"$/m);
+    expect(code).toContain(`model = "${CODEX_MODEL}"`);
+    expect(CODEX_MODEL).toMatch(/openai\.gpt-/);
+    // The key is never in the TOML itself, only in the shell line.
+    expect(code).toMatch(new RegExp(`^# export GATEWAY_API_KEY="${KEY_PLACEHOLDER}"$`, 'm'));
   });
 
   it('says Claude Code stays Claude-only', () => {

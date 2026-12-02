@@ -55,7 +55,8 @@ logger = logging.getLogger(__name__)
 #: on Chat Completions whatever ``reasoning_effort`` says ("'none' is not
 #: supported with this model"), so a coding tool cannot use them. Measured in
 #: dev on 2026-12-02. A new row is served as soon as it is enabled; probe its
-#: tool round trip first and add it here if it fails.
+#: tool round trip first and add it here if it fails. Both call tools on
+#: ``/v1/responses``, which serves them.
 NOT_SERVED_ON_CHAT_COMPLETIONS = frozenset({"us.openai.gpt-6.1-sol", "us.openai.gpt-6.2-sol"})
 
 #: Bedrock's wording when a model takes function tools only with
@@ -87,8 +88,31 @@ def is_gpt(model_id: str) -> bool:
     return bool(_GPT_ID.match(model_id))
 
 
-def chat_completions_url(call: ApiKeyCall) -> tuple[str, str]:
-    """``(url, region)`` for the call's row; the token is signed for that region."""
+#: The Kimi K3 family (K3, K3.1) after any inference-profile prefix.
+_KIMI_K3_ID = re.compile(r"^(?:[a-z-]+\.)?moonshotai\.kimi-k3(?:[.-]|$)")
+
+
+def is_kimi_k3(model_id: str) -> bool:
+    return bool(_KIMI_K3_ID.match(model_id))
+
+
+def serves_responses(model_id: str, provider: Optional[str]) -> bool:
+    """A row ``/v1/responses`` passes through: GPT or Kimi K3 on an OpenAI-surface provider.
+
+    An allow-list, unlike Chat Completions' deny-list: every other open-weight
+    model on Bedrock refuses the Responses API ("does not support the
+    '/v1/responses' API", open-models spike Q1). GPT-6.1 and GPT-6.2 Sol call
+    tools here, though not on Chat Completions (live check r9).
+    """
+    return (provider or "").lower() in OPENAI_SURFACE_PROVIDERS and (is_gpt(model_id) or is_kimi_k3(model_id))
+
+
+CHAT_COMPLETIONS_PATH = "/chat/completions"
+RESPONSES_PATH = "/responses"
+
+
+def openai_route_url(call: ApiKeyCall, path: str = CHAT_COMPLETIONS_PATH) -> tuple[str, str]:
+    """``(url, region)`` for the call's row and route; the token is signed for that region."""
     from apis.shared.bedrock.bearer_token import get_mantle_base_url
     from apis.shared.models.bedrock_responses import get_bedrock_runtime_openai_base_url
     from apis.shared.models.mantle import mantle_base_path
@@ -98,7 +122,7 @@ def chat_completions_url(call: ApiKeyCall) -> tuple[str, str]:
         base = get_mantle_base_url(aws_region, mantle_base_path(call.model_id))
     else:
         base = get_bedrock_runtime_openai_base_url(aws_region)
-    return base + "/chat/completions", aws_region
+    return base + path, aws_region
 
 
 def upstream_body(body: Dict[str, Any], call: ApiKeyCall) -> Dict[str, Any]:
@@ -202,6 +226,10 @@ class OpenAIUsageTracker:
 
     long_ttl_write_tokens: Optional[int] = None
 
+    #: The usage object's input, output and input-details field names
+    #: (Chat Completions'; the Responses tracker names its own).
+    USAGE_FIELDS = ("prompt_tokens", "completion_tokens", "prompt_tokens_details")
+
     def __init__(self, *, cache_read_priced: bool, cache_write_priced: bool, request_bytes: int) -> None:
         self.usage: Optional[Dict[str, Any]] = None
         self.content_deltas = 0
@@ -260,12 +288,13 @@ class OpenAIUsageTracker:
         def num(value: Any) -> int:
             return int(value) if isinstance(value, (int, float)) else 0
 
-        details = self.usage.get("prompt_tokens_details")
+        input_field, output_field, details_field = self.USAGE_FIELDS
+        details = self.usage.get(details_field)
         details = details if isinstance(details, dict) else {}
         usage = normalize_usage(
             {
-                "inputTokens": num(self.usage.get("prompt_tokens")),
-                "outputTokens": num(self.usage.get("completion_tokens")),
+                "inputTokens": num(self.usage.get(input_field)),
+                "outputTokens": num(self.usage.get(output_field)),
                 "cacheReadInputTokens": num(details.get("cached_tokens")) if self._cache_read_priced else 0,
                 "cacheWriteInputTokens": num(details.get("cache_write_tokens")) if self._cache_write_priced else 0,
             },
@@ -402,22 +431,25 @@ class ChunkFolder:
 # ---------------------------------------------------------------------------
 
 
-async def call_chat_completions(
+async def call_openai_route(
     call: ApiKeyCall,
     payload: Dict[str, Any],
     *,
     usage: OpenAIUsageTracker,
     ping_interval: float,
     on_close: Callable[[OpenAIUsageTracker], Awaitable[None]],
+    path: str = CHAT_COMPLETIONS_PATH,
+    error_frame: Callable[[str], bytes] = _stream_error_frame,
 ) -> Union[UpstreamOk, UpstreamError]:
-    """POST ``payload`` (already ``upstream_body``) to the row's Chat Completions URL.
+    """POST ``payload`` (already shaped for upstream) to the row's OpenAI route at ``path``.
 
-    A 400 saying function tools need ``reasoning_effort: "none"`` is retried
-    once with it (that refusal comes before any generation, so the retry bills
-    nothing twice) and remembered for the model. Raises ``GatewayFailure``
-    when no call could be made.
+    On Chat Completions, a 400 saying function tools need ``reasoning_effort:
+    "none"`` is retried once with it (that refusal comes before any
+    generation, so the retry bills nothing twice) and remembered for the
+    model. ``error_frame`` is what the stream yields if its read fails.
+    Raises ``GatewayFailure`` when no call could be made.
     """
-    url, aws_region = chat_completions_url(call)
+    url, aws_region = openai_route_url(call, path)
     try:
         token = await upstream_anthropic.mint_bearer_token(aws_region)
     except Exception as exc:
@@ -435,7 +467,7 @@ async def call_chat_completions(
             raise GatewayFailure(502, "The model service could not be reached.") from exc
 
         if response.status_code < 400:
-            stream = FrameStream(response, ping_interval=ping_interval, on_close=on_close, usage=usage, error_frame=_stream_error_frame)
+            stream = FrameStream(response, ping_interval=ping_interval, on_close=on_close, usage=usage, error_frame=error_frame)
             return UpstreamOk(response.status_code, stream=stream)
 
         try:
@@ -445,7 +477,7 @@ async def call_chat_completions(
             raise GatewayFailure(502, "The model service response was interrupted.") from exc
         finally:
             await response.aclose()
-        if attempt == 1 and _wants_no_reasoning_retry(response.status_code, body, payload):
+        if attempt == 1 and path == CHAT_COMPLETIONS_PATH and _wants_no_reasoning_retry(response.status_code, body, payload):
             logger.info("v1/chat/completions: %s takes tools only without reasoning; retrying with none", call.model_id)
             _no_reasoning_with_tools.add(call.model_id)
             payload = {**payload, "reasoning_effort": "none"}
