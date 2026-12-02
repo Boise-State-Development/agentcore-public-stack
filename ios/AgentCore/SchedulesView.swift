@@ -217,6 +217,10 @@ struct ScheduleRow: View {
                     .foregroundStyle(.secondary)
                 status
                     .font(.footnote)
+                if let last = schedule.lastRunAt {
+                    lastRun(last)
+                        .font(.footnote)
+                }
                 if let spend = ScheduleWording.spend(of: schedule, today: ScheduleWording.localDay(of: schedule)) {
                     Text(spend)
                         .font(.footnote)
@@ -235,6 +239,13 @@ struct ScheduleRow: View {
         }
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
+    }
+
+    private func lastRun(_ date: Date) -> some View {
+        let when = date.formatted(.relative(presentation: .named))
+        let failed = ["failed", "error"].contains(schedule.lastRunStatus?.lowercased() ?? "")
+        return Text(failed ? "Last run failed \(when)" : "Last ran \(when)")
+            .foregroundStyle(failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
     }
 
     @ViewBuilder
