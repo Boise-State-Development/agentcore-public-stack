@@ -16,8 +16,10 @@ struct TodayView: View {
     @State private var path: [String] = []
     @State private var reviewing: InboxItem?
     @State private var showingAccount = false
-    /// The task card whose Run sheet is open.
-    @State private var approving: TaskCard?
+    /// The task card whose Run sheet is open, to read or edit its instructions.
+    @State private var editing: TaskCard?
+    /// Bumped when a Start was accepted, for the haptic.
+    @State private var tasksStarted = 0
     /// The task card whose conversation is open.
     @State private var openTask: TaskCard?
     @Environment(\.scenePhase) private var scenePhase
@@ -77,9 +79,10 @@ struct TodayView: View {
                 session: session, user: user, showsDone: true,
                 notifications: AccountNotifications(model: pushModel, center: push))
         }
-        .sheet(item: $approving) { card in
+        .sheet(item: $editing) { card in
             RunTaskSheet(today: today, card: card, threadTitle: today.thread?.title)
         }
+        .sensoryFeedback(.success, trigger: tasksStarted)
     }
 
     @ViewBuilder
@@ -91,9 +94,16 @@ struct TodayView: View {
                 showRun: { path.append($0) },
                 tasks: TaskCardActions(
                     cards: { today.taskCards(for: $0) },
-                    approve: { approving = $0 },
+                    reported: { today.reportedTask(for: $0) },
+                    start: { card in
+                        Task {
+                            if await today.start(card) { tasksStarted += 1 }
+                        }
+                    },
+                    edit: { editing = $0 },
                     notNow: { card in Task { await today.dismiss(card) } },
-                    open: { openTask = $0 }
+                    open: { openTask = $0 },
+                    problem: { today.taskProblems[$0.handoffId] }
                 )
             )
             .id(chat.conversationId)
@@ -365,7 +375,8 @@ struct BurstView: View {
                 case .post(let post):
                     PostView(
                         post: post, inbox: inbox, isHighlighted: highlighted == entry.id,
-                        reply: { reply(post) }, showRun: showRun
+                        reply: { reply(post) }, showRun: showRun,
+                        openTask: tasks.reported(post).map { card in { tasks.open(card) } }
                     )
                     .id(entry.id)
                     .transition(
@@ -393,6 +404,8 @@ struct PostView: View {
     let isHighlighted: Bool
     let reply: () -> Void
     let showRun: (String) -> Void
+    /// Open the task a "started" or result post is about, when its card is loaded.
+    var openTask: (() -> Void)?
     @State private var swipe: CGFloat = 0
 
     private var feedback: InboxItem.Feedback? { inbox.feedback(forPost: post.postId) }
@@ -401,10 +414,20 @@ struct PostView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             if let label = post.label {
-                Label(label, systemImage: post.kind == .waiting ? "hourglass" : "sparkles")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 12)
+                if post.reportsTask {
+                    // Like a reply to the task's card: which task this message is about.
+                    Label(label, systemImage: "arrow.turn.down.right")
+                        .lineLimit(1)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 12)
+                        .accessibilityLabel(Text("About the task: \(label)"))
+                } else {
+                    Label(label, systemImage: post.kind == .waiting ? "hourglass" : "sparkles")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 12)
+                }
             }
             ForEach(Array(post.bubbles.enumerated()), id: \.offset) { index, text in
                 AgentBubble(tapback: index == post.bubbles.count - 1 ? feedback : nil) {
@@ -416,9 +439,9 @@ struct PostView: View {
             }
             if let runSessionId = post.runSessionId {
                 Button {
-                    showRun(runSessionId)
+                    if let openTask { openTask() } else { showRun(runSessionId) }
                 } label: {
-                    Text("How I found this")
+                    Text(post.reportsTask ? "Open task" : "How I found this")
                         .font(.caption.weight(.medium))
                 }
                 .padding(.leading, 12)

@@ -60,8 +60,28 @@ enum PreviewData {
     /// A card in each state the Today tab draws.
     static let taskCards = [
         TaskCard(
-            handoffId: "h-1", sessionId: "t-today", title: "Draft a reply to the budget email",
-            tldr: "The office asked for numbers by Friday.", agentHint: "Writing helper"),
+            handoffId: "h-1", sessionId: "t-today", title: "Decline the two meetings you'll miss?",
+            tldr: "Your time off now runs through Tuesday, and you're still down for both.", kind: .calendar,
+            proposal: """
+                Decline: Security review, Mon 10:00
+                Decline: Planning session, Tue 14:00
+                Each with a note that you're out and will catch up Wednesday.
+                """),
+        TaskCard(
+            handoffId: "h-5", sessionId: "t-today", title: "Send this reply about the budget numbers?",
+            tldr: "The office asked for numbers by Friday, and last month's are in the shared sheet.", kind: .reply,
+            proposal: """
+                Hi Sam,
+
+                Here are the numbers you asked for. Travel came in at 4,200 and supplies at 1,150, both \
+                under plan. I've put the full sheet in the shared folder.
+
+                Let me know if you need the breakdown by month.
+                """,
+            agentHint: "Writing helper"),
+        TaskCard(
+            handoffId: "h-6", sessionId: "t-today", title: "Draft the report answers",
+            tldr: "They're due on the 18th and you're out the week before."),
         TaskCard(
             handoffId: "h-2", sessionId: "t-today", title: "Book a room for Thursday's review", status: "running",
             targetSessionId: "c-9"),
