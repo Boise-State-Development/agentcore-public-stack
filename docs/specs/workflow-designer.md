@@ -15,6 +15,8 @@ file is the source, not the picture)
 - `docs/specs/agent-designer.md` and `agents/agent-form/`: the page layout this borrows (a design surface beside
   a live preview)
 - `docs/specs/multi-agent-patterns.md` §6.2 and §11: the long-term canvas, and the worked example used throughout
+- `docs/specs/workflow-script-steps.md`: a proposed fourth step kind, `script`, that runs one of the skill's own
+  scripts in the code sandbox with no model call (2026-12-01, not built)
 
 ---
 
@@ -81,6 +83,10 @@ a graph component, and a run that starts from a page other than a conversation w
 | **Result** | What comes back to the conversation that started it: which steps' results, as a card or as a merge with an instruction | A fixed card in the last column |
 
 The two fixed cards mean an empty workflow already has a shape: a start, an end, and one Add step between them.
+
+*2026-12-01: a fourth kind, `script`, is proposed in `docs/specs/workflow-script-steps.md`: a step that runs one
+`scripts/` file of the workflow's own skill in the code sandbox, reads other steps' whole results as files, and
+makes no model call. Nothing in this spec changes until that one is approved and built.*
 
 ### 3.2 Decision D1: a structured model on the wire, a skill reference file at rest
 
