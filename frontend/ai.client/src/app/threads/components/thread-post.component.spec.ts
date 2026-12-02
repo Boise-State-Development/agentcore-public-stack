@@ -127,4 +127,73 @@ describe('ThreadPostComponent', () => {
     expect([...el.querySelectorAll('a')].map(a => a.textContent?.trim())).toEqual(['Review']);
     expect(button(el, 'Useful')).toBeUndefined();
   });
+
+  describe("a task's own messages", () => {
+    const STARTED: ThreadPost = {
+      postId: 'p-started',
+      postedAt: '2026-12-01T15:00:00Z',
+      label: 'Reply to Finance with the cost-center code?',
+      kind: 'task_started',
+      text: "I've started.",
+      items: [],
+      taskIds: ['h1'],
+      runSessionId: 'side-1',
+    };
+    const links = (el: HTMLElement) => [...el.querySelectorAll('a')].map(a => [a.textContent?.trim(), a.getAttribute('href')]);
+
+    it('shows a started message as a reply to the task: its title above the bubble, linking the task', () => {
+      const el = render(STARTED).nativeElement as HTMLElement;
+      expect(el.querySelector('article')?.getAttribute('aria-label')).toBe('Task started: Reply to Finance with the cost-center code?');
+      const reference = el.querySelector('[data-task-reference]') as HTMLAnchorElement;
+      expect(reference.tagName).toBe('A');
+      expect(reference.getAttribute('href')).toBe('/s/side-1');
+      expect(reference.textContent?.trim()).toBe('Reply to Finance with the cost-center code?');
+      expect(reference.getAttribute('aria-label')).toBe('About the task: Reply to Finance with the cost-center code?');
+      expect(reference.querySelector('.truncate')).not.toBeNull();
+      // The reference comes before the bubble, and stands in for the plain label.
+      expect(reference.compareDocumentPosition(el.querySelector('app-streaming-text')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(el.querySelector('article > span')).toBeNull();
+      expect(el.querySelectorAll('app-streaming-text')).toHaveLength(1);
+      // Its link is to the task, not to a run that found something.
+      expect(links(el)).toContainEqual(['Open task', '/s/side-1']);
+      expect(el.textContent).not.toContain('How I found this');
+    });
+
+    it('takes no Useful or Not useful on a started message, even if it carried inbox rows', () => {
+      const el = render({ ...STARTED, items: [{ title: 'Budget email', notificationId: 'n-1' }] }).nativeElement as HTMLElement;
+      expect(button(el, 'Useful')).toBeUndefined();
+      expect(button(el, 'Not useful')).toBeUndefined();
+      expect(button(el, 'Reply')).toBeDefined();
+    });
+
+    it('shows a result the same way, and it can be rated when it has inbox rows', () => {
+      const el = render({
+        ...STARTED,
+        postId: 'p-result',
+        kind: 'task_result',
+        text: 'Here is the draft.',
+        items: [{ title: 'Draft ready', notificationId: 'n-1' }],
+      }).nativeElement as HTMLElement;
+      expect(el.querySelector('article')?.getAttribute('aria-label')).toBe('Task update: Reply to Finance with the cost-center code?');
+      expect(el.querySelector('[data-task-reference]')?.getAttribute('href')).toBe('/s/side-1');
+      expect(links(el)).toContainEqual(['Open task', '/s/side-1']);
+      expect(el.textContent).not.toContain('How I found this');
+      expect(button(el, 'Useful')).toBeDefined();
+    });
+
+    it('names the task without a link when the post has no conversation to open', () => {
+      const el = render({ ...STARTED, runSessionId: undefined }).nativeElement as HTMLElement;
+      const reference = el.querySelector('[data-task-reference]') as HTMLElement;
+      expect(reference.tagName).toBe('P');
+      expect(reference.textContent).toContain('Reply to Finance with the cost-center code?');
+      expect(el.querySelector('a')).toBeNull();
+    });
+
+    it('renders a kind it does not know as a finding', () => {
+      const el = render({ ...STARTED, kind: 'task_paused' }).nativeElement as HTMLElement;
+      expect(el.querySelector('[data-task-reference]')).toBeNull();
+      expect(el.querySelector('article')?.getAttribute('aria-label')).toBe('Message from Reply to Finance with the cost-center code?');
+      expect(links(el)).toContainEqual(['How I found this', '/s/side-1']);
+    });
+  });
 });

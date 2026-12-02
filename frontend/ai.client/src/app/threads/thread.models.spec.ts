@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeThreadNotes, normalizeThreadPosts } from './thread.models';
+import { isTaskUpdatePost, normalizeThreadNotes, normalizeThreadPosts } from './thread.models';
 import { withQuote } from '../session/services/session/composer-draft.service';
 
 describe('normalizeThreadPosts', () => {
@@ -15,6 +15,22 @@ describe('normalizeThreadPosts', () => {
     expect(posts[0]).toMatchObject({ kind: 'finding', label: '', items: [] });
     expect(posts[1].items).toEqual([{ title: 'X', notificationId: 'n' }]);
     expect(normalizeThreadPosts(undefined)).toEqual([]);
+  });
+
+  it("reads a task's started and result messages, each naming its card and its conversation", () => {
+    const posts = normalizeThreadPosts([
+      { postId: 's', postedAt: '2026-12-01T15:00:00Z', label: 'Reply to Finance?', kind: 'task_started', text: "I've started.", taskIds: ['h1', 3, ''], runSessionId: 'side-1' },
+      { postId: 'r', postedAt: '2026-12-01T15:05:00Z', label: 'Reply to Finance?', kind: 'task_result', text: 'Sent.', taskIds: ['h1'], runSessionId: 'side-1' },
+    ]);
+    expect(posts[0]).toMatchObject({ kind: 'task_started', label: 'Reply to Finance?', text: "I've started.", taskIds: ['h1'], runSessionId: 'side-1', items: [] });
+    expect(posts.map(isTaskUpdatePost)).toEqual([true, true]);
+  });
+
+  it('keeps a kind it does not know, which is not a task message and renders as a finding', () => {
+    const [post] = normalizeThreadPosts([{ postId: 'x', postedAt: '2026-12-01T15:00:00Z', kind: 'task_paused', text: 'Later.' }]);
+    expect(post.kind).toBe('task_paused');
+    expect(isTaskUpdatePost(post)).toBe(false);
+    expect(isTaskUpdatePost({ kind: 'finding' })).toBe(false);
   });
 });
 

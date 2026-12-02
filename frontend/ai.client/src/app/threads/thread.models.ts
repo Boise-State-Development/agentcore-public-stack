@@ -29,7 +29,12 @@ export interface ThreadSummary {
 
 export const DEFAULT_THREAD_SCOPE = 'default';
 
-export type ThreadPostKind = 'finding' | 'brief' | 'waiting' | 'task_result';
+/**
+ * `task_started` and `task_result` are a task's own messages (§9.5): "I've started." and what it
+ * ended with, each naming its card in `taskIds` and the task's conversation in `runSessionId`,
+ * with the card's title as `label`. A kind this build doesn't know renders as a finding.
+ */
+export type ThreadPostKind = 'finding' | 'brief' | 'waiting' | 'task_started' | 'task_result';
 
 /** One item a watcher reported (`report`), as a chip under its post. */
 export interface ThreadPostItem {
@@ -59,9 +64,14 @@ export interface ThreadPost {
   deliveredAt?: string;
   /**
    * Task cards this post offers (§9.3): ids of `kind: "suggested"` handoff rows on the same
-   * session. A `task_result` post names the card it reports.
+   * session. A `task_started` or `task_result` post names the card it is about, and draws none.
    */
   taskIds?: string[];
+}
+
+/** A task's own message about a card, started or finished: shown as a reply to it, with no card under it. */
+export function isTaskUpdatePost(post: Pick<ThreadPost, 'kind'>): boolean {
+  return post.kind === 'task_started' || post.kind === 'task_result';
 }
 
 /** The thread's notes (§7.1): five sections of dated lines. */
