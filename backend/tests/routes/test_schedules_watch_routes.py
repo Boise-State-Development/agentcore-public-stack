@@ -401,3 +401,48 @@ class TestWatchRoutes:
 
         assert response.status_code == 204
         clear.assert_called_once_with(USER_ID, SCHEDULE_ID)
+
+
+# ---------------------------------------------------------------------------
+# features on the list: what a client built without the flags may offer (iOS)
+# ---------------------------------------------------------------------------
+
+
+class TestListFeatures:
+    def _list(self, monkeypatch, *, proactive, threads):
+        client = _client(monkeypatch, proactive=proactive)
+        if threads is None:
+            monkeypatch.delenv("STANDING_THREADS_ENABLED", raising=False)
+        else:
+            monkeypatch.setenv("STANDING_THREADS_ENABLED", threads)
+        monkeypatch.delenv("SCHEDULE_DEFAULT_MAX_COST_PER_DAY", raising=False)
+        monkeypatch.setattr(schedules_routes, "list_scheduled_prompts", AsyncMock(return_value=[]))
+        response = client.get("/schedules")
+        assert response.status_code == 200
+        return response.json()["features"]
+
+    @pytest.mark.parametrize("proactive", [None, "", "false"])
+    def test_off_offers_nothing(self, monkeypatch, proactive):
+        assert self._list(monkeypatch, proactive=proactive, threads="true") == {
+            "watch": False,
+            "postToThread": False,
+            "defaultMaxCostPerDay": None,
+        }
+
+    def test_watch_without_threads(self, monkeypatch):
+        assert self._list(monkeypatch, proactive="true", threads=None) == {
+            "watch": True,
+            "postToThread": False,
+            "defaultMaxCostPerDay": 0.5,
+        }
+
+    def test_watch_with_threads(self, monkeypatch):
+        features = self._list(monkeypatch, proactive="true", threads="true")
+        assert features["watch"] is True
+        assert features["postToThread"] is True
+
+    def test_the_deployment_default_budget(self, monkeypatch):
+        client = _client(monkeypatch, proactive="true")
+        monkeypatch.setenv("SCHEDULE_DEFAULT_MAX_COST_PER_DAY", "1.25")
+        monkeypatch.setattr(schedules_routes, "list_scheduled_prompts", AsyncMock(return_value=[]))
+        assert client.get("/schedules").json()["features"]["defaultMaxCostPerDay"] == 1.25
