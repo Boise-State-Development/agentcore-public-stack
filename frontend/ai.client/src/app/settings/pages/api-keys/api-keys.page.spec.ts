@@ -63,8 +63,9 @@ describe('ApiKeysPage "Use with coding tools" tab', () => {
       'https://ai.example.edu/api/v1',
     );
     // Claude Code is the first tool; its base URL is the page's base.
-    expect(el.querySelector('[data-testid="coding-tool-snippet"]')!.textContent).toContain(
-      'export ANTHROPIC_BASE_URL="https://ai.example.edu/api"',
+    const panel = el.querySelector('#coding-tool-panel')!;
+    expect(panel.querySelector('[data-testid="coding-tool-snippet"]')!.textContent).toContain(
+      '"ANTHROPIC_BASE_URL": "https://ai.example.edu/api"',
     );
     // The D6, expiry and Haiku notes are on the tab.
     expect(el.textContent).toContain('Use the same key in every tool.');
@@ -81,7 +82,9 @@ describe('ApiKeysPage "Use with coding tools" tab', () => {
     expect(tab.textContent!.trim()).toBe('OpenAI SDK');
     tab.click();
     fixture.detectChanges();
-    const code = el.querySelector('[data-testid="coding-tool-snippet"]')!.textContent!;
+    const code = el.querySelector(
+      '#coding-tool-panel [data-testid="coding-tool-snippet"]',
+    )!.textContent!;
     expect(code).toContain('from openai import OpenAI');
     expect(code).toContain('base_url="https://ai.example.edu/api/v1"');
   });
