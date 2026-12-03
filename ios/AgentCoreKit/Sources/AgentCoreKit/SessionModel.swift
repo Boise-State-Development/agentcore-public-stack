@@ -46,7 +46,7 @@ public final class SessionModel {
     private let serverStore: any ServerStore
     private let sessionStore: any SessionStore
     private let makeClient: @Sendable (ServerConfiguration) -> AgentCoreClient
-    private let redirect: NativeRedirect
+    let redirect: NativeRedirect
     private let device: DeviceDescription
 
     public init(

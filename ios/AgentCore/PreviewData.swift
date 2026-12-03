@@ -48,6 +48,27 @@ enum PreviewData {
         return TodayModel(api: SignedInAPI(client: client, sealed: "preview") {})
     }
 
+    /// Connectors with Drive and Calendar connected.
+    @MainActor
+    static func connectors() -> ConnectorsModel {
+        let client = AgentCoreClient(
+            server: server, transport: PreviewTransport(sessions: sessions, messages: messages))
+        return ConnectorsModel(
+            api: SignedInAPI(client: client, sealed: "preview") {},
+            consent: ConnectorConsentCallback(
+                redirect: NativeRedirect(bundleIdentifier: "org.example.agentcore.preview")))
+    }
+
+    static let connectorList = """
+        {"connectors": [
+          {"provider_id": "google-drive", "display_name": "Google Drive", "provider_type": "google"},
+          {"provider_id": "google-gmail", "display_name": "Gmail", "provider_type": "google"},
+          {"provider_id": "google-calendar", "display_name": "Google Calendar", "provider_type": "google"},
+          {"provider_id": "slack", "display_name": "Slack", "provider_type": "slack"},
+          {"provider_id": "github", "display_name": "GitHub", "provider_type": "github"}
+        ]}
+        """
+
     static let threadPost = ThreadPost(
         postId: "post-1", postedAt: .now.addingTimeInterval(-3_600), runSessionId: "headless-3",
         label: "Grant watch", kind: .finding,
@@ -305,7 +326,12 @@ private struct PreviewTransport: HTTPTransport {
         let url = request.url ?? URL(filePath: "/")
         let path = url.path()
         let body =
-            if path.hasSuffix("/threads") {
+            if path.hasSuffix("/connectors/") {
+                PreviewData.connectorList
+            } else if path.hasSuffix("/status") {
+                path.contains("google-drive") || path.contains("google-calendar")
+                    ? #"{"connected": true}"# : #"{"connected": false}"#
+            } else if path.hasSuffix("/threads") {
                 PreviewData.threads
             } else if path.hasSuffix("/messages") {
                 messages

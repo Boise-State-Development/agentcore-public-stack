@@ -24,6 +24,8 @@ struct TodayView: View {
     @State private var openTask: TaskCard?
     /// A paused task being answered here, from its card's Answer.
     @State private var answering: TaskWait?
+    /// The access screen the sparkle opens: what the agent can reach.
+    @State private var access: ConnectorsModel?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -35,7 +37,7 @@ struct TodayView: View {
                     // The thread's mark in the middle, no title text: the
                     // thread is the whole screen, so the header stays out of it.
                     ToolbarItem(placement: .principal) {
-                        ThreadMark(today: today)
+                        ThreadMark(today: today) { access = session.makeConnectors() }
                     }
                     AccountButton(showingAccount: $showingAccount, user: user)
                 }
@@ -96,6 +98,11 @@ struct TodayView: View {
             TaskAnswerView(model: inbox.review(wait.item), card: wait.card) {
                 answering = nil
                 openTask = wait.card
+            }
+        }
+        .sheet(isPresented: Binding(get: { access != nil }, set: { if !$0 { access = nil } })) {
+            if let access {
+                ConnectorsView(model: access, name: ThreadMark.title(of: today))
             }
         }
         .sensoryFeedback(.success, trigger: tasksStarted)
@@ -161,26 +168,33 @@ struct TodayView: View {
     }
 }
 
-/// The header's middle: a mark for the thread, on glass. With more than one
-/// thread (two chief-of-staff Agents, say) it opens the switcher.
+/// The header's middle: a mark for the thread, on glass. A tap opens what the
+/// thread's agent can reach (`ConnectorsView`). With more than one thread (two
+/// chief-of-staff Agents, say) it opens the switcher, which offers the same.
 struct ThreadMark: View {
     let today: TodayModel
+    let openAccess: () -> Void
 
     var body: some View {
         if today.threads.count > 1 {
-            ThreadSwitcher(today: today) {
+            ThreadSwitcher(today: today, openAccess: openAccess) {
                 mark
             }
             .accessibilityLabel(Text("Switch thread, \(title)"))
         } else {
-            mark
-                .accessibilityElement()
-                .accessibilityLabel(Text(title))
-                .accessibilityAddTraits(.isHeader)
+            Button(action: openAccess) {
+                mark
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(title))
+            .accessibilityHint(Text("Shows the accounts it can reach"))
         }
     }
 
-    private var title: String {
+    private var title: String { Self.title(of: today) }
+
+    /// The thread's name, or "Thread" while it has none.
+    static func title(of today: TodayModel) -> String {
         let title = today.thread?.title ?? ""
         return title.isEmpty ? String(localized: "Thread") : title
     }
@@ -202,10 +216,12 @@ struct ThreadMark: View {
 /// With more than one thread (two chief-of-staff Agents, say), switch between them.
 struct ThreadSwitcher<Mark: View>: View {
     let today: TodayModel
+    let openAccess: () -> Void
     @ViewBuilder let label: Mark
 
     var body: some View {
         Menu {
+            Button("Connected accounts", systemImage: "link", action: openAccess)
             Picker(
                 "Thread",
                 selection: Binding(
