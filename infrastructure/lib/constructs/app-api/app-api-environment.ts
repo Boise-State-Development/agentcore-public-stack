@@ -472,6 +472,9 @@ export function buildAppApiEnvironment(
     // built here and numbers paragraphs the way the Runtime's document_read
     // does, so this must match the Runtime's copy.
     WORD_TRACKED_CHANGES_ENABLED: config.wordTrackedChanges.enabled ? 'true' : 'false',
+    // Connecting a connector turns on its tools (default on). app-api only:
+    // complete-consent is the one place it happens.
+    CONNECTOR_TOOL_AUTOENABLE_ENABLED: config.connectorToolAutoenable.enabled ? 'true' : 'false',
     // Large document attachments (default on). app-api only:
     // complete_upload enqueues a reference-class upload for preparation. The
     // Runtime reads a prepared file by its row and needs no copy.

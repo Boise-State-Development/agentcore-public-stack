@@ -49,6 +49,30 @@ def _make_user(user_id: str) -> User:
     )
 
 
+class _FakeToolCatalog:
+    """Stands in for `ToolCatalogService` on the consent path."""
+
+    def __init__(self, enabled=None, error=None):
+        self.enabled = list(enabled or [])
+        self.error = error
+        self.calls = []
+
+    async def enable_connector_tools(self, user, provider_id):
+        self.calls.append((user.user_id, provider_id))
+        if self.error:
+            raise self.error
+        return self.enabled
+
+
+@pytest.fixture(autouse=True)
+def tool_catalog(monkeypatch):
+    """Every consent in this file turns tools on through a fake catalog, so
+    no test reaches DynamoDB. Tests that care replace it."""
+    catalog = _FakeToolCatalog()
+    monkeypatch.setattr(routes, "get_tool_catalog_service", lambda: catalog)
+    return catalog
+
+
 @pytest.fixture
 def app_for_user():
     """Build a minimal FastAPI app with the connectors router mounted and
@@ -85,7 +109,7 @@ class TestCompleteConsent:
         )
 
         assert response.status_code == 200
-        assert response.json() == {"ok": True}
+        assert response.json() == {"ok": True, "enabled_tool_ids": []}
         mock_client.complete_resource_token_auth.assert_called_once_with(
             userIdentifier={"userId": "alice"},
             sessionUri="uri-abc",
@@ -551,4 +575,83 @@ class TestCompleteConsentResumesSchedules:
         response = self._consent(app_for_user, monkeypatch, resume)
 
         assert response.status_code == 200
-        assert response.json() == {"ok": True}
+        assert response.json() == {"ok": True, "enabled_tool_ids": []}
+
+
+class TestCompleteConsentTurnsOnConnectorTools:
+    """Connecting turns on the connector's tools (`enable_connector_tools`).
+
+    The rule itself is tested against the real catalog service in
+    `tools/test_connector_tool_autoenable.py`; these check the route calls it
+    for the caller and the provider, returns what it turned on, and never
+    fails a consent over it.
+    """
+
+    def _consent(self, app_for_user, monkeypatch, provider_id="google"):
+        monkeypatch.setattr(routes, "_agentcore_control_client", lambda: MagicMock())
+        app = app_for_user("alice")
+        app.dependency_overrides[get_disconnect_repository] = lambda: _FakeDisconnectRepo()
+        body = {"session_uri": "uri-abc"}
+        if provider_id:
+            body["provider_id"] = provider_id
+        return TestClient(app).post("/connectors/complete-consent", json=body)
+
+    def test_returns_the_tools_it_turned_on(self, app_for_user, monkeypatch, tool_catalog):
+        tool_catalog.enabled = ["gmail", "calendar"]
+
+        response = self._consent(app_for_user, monkeypatch)
+
+        assert response.status_code == 200
+        assert response.json() == {"ok": True, "enabled_tool_ids": ["gmail", "calendar"]}
+        assert tool_catalog.calls == [("alice", "google")]
+
+    def test_a_failure_never_fails_the_consent(self, app_for_user, monkeypatch, tool_catalog):
+        tool_catalog.error = RuntimeError("ddb down")
+
+        response = self._consent(app_for_user, monkeypatch)
+
+        assert response.status_code == 200
+        assert response.json() == {"ok": True, "enabled_tool_ids": []}
+
+    def test_no_provider_id_turns_nothing_on(self, app_for_user, monkeypatch, tool_catalog):
+        response = self._consent(app_for_user, monkeypatch, provider_id=None)
+
+        assert response.status_code == 200
+        assert tool_catalog.calls == []
+
+    def test_the_kill_switch_turns_nothing_on(self, app_for_user, monkeypatch, tool_catalog):
+        monkeypatch.setenv("CONNECTOR_TOOL_AUTOENABLE_ENABLED", "false")
+        tool_catalog.enabled = ["gmail"]
+
+        response = self._consent(app_for_user, monkeypatch)
+
+        assert response.json()["enabled_tool_ids"] == []
+        assert tool_catalog.calls == []
+
+    def test_a_failed_consent_turns_nothing_on(self, app_for_user, monkeypatch, tool_catalog):
+        mock_client = MagicMock()
+        mock_client.complete_resource_token_auth.side_effect = RuntimeError("agentcore down")
+        monkeypatch.setattr(routes, "_agentcore_control_client", lambda: mock_client)
+
+        response = TestClient(app_for_user("alice")).post(
+            "/connectors/complete-consent",
+            json={"session_uri": "uri-abc", "provider_id": "google"},
+        )
+
+        assert response.status_code == 502
+        assert tool_catalog.calls == []
+
+    def test_initiate_consent_when_already_connected_turns_nothing_on(
+        self, app_with_deps, tool_catalog
+    ):
+        """Already connected is not a transition: the user's tools stay as they are."""
+        app, _identity, _ = app_with_deps(
+            "alice",
+            provider=_make_provider(),
+            identity_result=TokenResult(access_token="vault-token"),
+        )
+
+        response = TestClient(app).post("/connectors/google/initiate-consent")
+
+        assert response.json()["connected"] is True
+        assert tool_catalog.calls == []

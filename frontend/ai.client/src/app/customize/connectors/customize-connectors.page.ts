@@ -7,6 +7,7 @@ import {
   effect,
 } from '@angular/core';
 import { Dialog } from '@angular/cdk/dialog';
+import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
@@ -17,11 +18,18 @@ import {
   heroCheckCircle,
   heroArrowPath,
   heroExclamationTriangle,
+  heroLockClosed,
 } from '@ng-icons/heroicons/outline';
 import { UserConnectorsService } from '../../settings/connectors/services/user-connectors.service';
 import { OAuthConsentService } from '../../services/oauth-consent/oauth-consent.service';
 import { UserConnector } from '../../settings/connectors/models/user-connector.model';
 import { ToastService } from '../../services/toast/toast.service';
+import { ToolService } from '../../services/tool/tool.service';
+import {
+  ConnectorToolSummary,
+  summarizeConnectorTools,
+  toolsForConnector,
+} from '../../services/tool/connector-tools';
 import {
   ConfirmationDialogComponent,
   ConfirmationDialogData,
@@ -40,7 +48,7 @@ type ConnectState =
 @Component({
   selector: 'app-customize-connectors',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NgIcon, SpinnerComponent, CustomizeTabsComponent],
+  imports: [NgIcon, RouterLink, SpinnerComponent, CustomizeTabsComponent],
   providers: [
     provideIcons({
       heroLink,
@@ -50,6 +58,7 @@ type ConnectState =
       heroCheckCircle,
       heroArrowPath,
       heroExclamationTriangle,
+      heroLockClosed,
     }),
   ],
   template: `
@@ -101,8 +110,9 @@ type ConnectState =
         <ul class="flex flex-col gap-3">
           @for (connector of connectors(); track connector.providerId) {
             <li
-              class="flex items-center justify-between gap-4 rounded-2xl border border-gray-200 bg-white p-4 transition-colors hover:border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:hover:border-gray-600"
+              class="rounded-2xl border border-gray-200 bg-white p-4 transition-colors hover:border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:hover:border-gray-600"
             >
+              <div class="flex items-center justify-between gap-4">
               <div class="flex items-center gap-3">
                 @if (connector.iconData) {
                   <div class="flex size-10 shrink-0 items-center justify-center rounded-md bg-gray-50 dark:bg-gray-900">
@@ -190,6 +200,61 @@ type ConnectState =
                   }
                 </div>
               }
+              </div>
+
+              @let tools = toolSummaries().get(connector.providerId);
+              @if (tools) {
+                <div class="mt-3 border-t border-gray-100 pt-3 dark:border-gray-700">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <p class="text-xs/5 text-gray-600 dark:text-gray-400">
+                      {{ tools.onCount }} of {{ tools.tools.length }}
+                      {{ tools.tools.length === 1 ? 'tool' : 'tools' }} on
+                    </p>
+                    <a
+                      routerLink="/customize/tools"
+                      class="text-xs/5 font-medium text-primary-accessible hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-accessible-dark"
+                    >
+                      Manage in Tools
+                    </a>
+                  </div>
+                  <ul class="mt-2 flex flex-wrap gap-1.5" [attr.aria-label]="'Tools that use ' + connector.displayName">
+                    @for (tool of tools.tools; track tool.toolId) {
+                      <li
+                        class="inline-flex items-center gap-1.5 rounded-sm px-2 py-0.5 text-xs/5"
+                        [class]="tool.on
+                          ? 'bg-state-success-50 text-state-success-700 dark:bg-state-success-900/30 dark:text-state-success-300'
+                          : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'"
+                      >
+                        @if (tool.alwaysOn) {
+                          <ng-icon name="heroLockClosed" class="size-3.5" aria-hidden="true" />
+                        }
+                        {{ tool.displayName }}
+                        <span class="sr-only">
+                          {{ tool.alwaysOn ? '(always on, set by your organization)' : tool.on ? '(on)' : '(off)' }}
+                        </span>
+                      </li>
+                    }
+                  </ul>
+                  @if (state === 'connected' && tools.canTurnOn) {
+                    <div class="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-state-warning-50 px-3 py-2 dark:bg-state-warning-900/20">
+                      <p class="text-xs/5 text-state-warning-800 dark:text-state-warning-200">
+                        Connected, but none of its tools are on, so the agent can't use {{ connector.displayName }}.
+                      </p>
+                      <button
+                        type="button"
+                        (click)="turnOnTools(connector)"
+                        [disabled]="turningOn().has(connector.providerId)"
+                        class="inline-flex items-center gap-1.5 rounded-2xl bg-primary-accessible px-3 py-1 text-xs/5 font-semibold text-white shadow-xs transition hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        @if (turningOn().has(connector.providerId)) {
+                          <app-spinner size="sm" variant="on-solid" label="Turning on tools" />
+                        }
+                        Turn on
+                      </button>
+                    </div>
+                  }
+                </div>
+              }
             </li>
           }
         </ul>
@@ -203,6 +268,7 @@ export class CustomizeConnectorsPage {
   private readonly consentService = inject(OAuthConsentService);
   private readonly toast = inject(ToastService);
   private readonly dialog = inject(Dialog);
+  private readonly toolService = inject(ToolService);
 
   protected readonly resource = this.connectorsService.connectorsResource;
 
@@ -212,8 +278,26 @@ export class CustomizeConnectorsPage {
 
   private readonly states = signal<Map<string, ConnectState>>(new Map());
 
+  /**
+   * Each connector's tools, from the same `GET /tools/` list the chat sends
+   * from, so what this page says is on is what the next turn gets. A
+   * connector no tool needs has no entry.
+   */
+  protected readonly toolSummaries = computed<Map<string, ConnectorToolSummary>>(() => {
+    const all = this.toolService.tools();
+    const summaries = new Map<string, ConnectorToolSummary>();
+    for (const connector of this.connectors()) {
+      const tools = toolsForConnector(all, connector.providerId);
+      if (tools.length > 0) summaries.set(connector.providerId, summarizeConnectorTools(tools));
+    }
+    return summaries;
+  });
+
+  protected readonly turningOn = signal<Set<string>>(new Set());
+
   constructor() {
     this.connectorsService.ensureLoaded();
+    void this.toolService.ensureLoaded();
 
     // Flip a provider to `connected` when the /oauth-complete landing page
     // postMessages success. This is the same signal the chat-input banner
@@ -223,6 +307,13 @@ export class CustomizeConnectorsPage {
       if (!completion || !completion.providerId) return;
       if (completion.status === 'success') {
         this.setState(completion.providerId, 'connected');
+        const turnedOn = completion.enabledToolIds?.length ?? 0;
+        if (turnedOn > 0) {
+          this.toast.success(
+            `${this.displayNameFor(completion.providerId)} connected. ` +
+              `Turned on ${turnedOn} ${turnedOn === 1 ? 'tool that uses' : 'tools that use'} it.`,
+          );
+        }
       } else {
         this.setState(completion.providerId, 'error');
       }
@@ -354,6 +445,28 @@ export class CustomizeConnectorsPage {
       this.setState(providerId, 'error');
       const detail = (err as { error?: { detail?: string }; message?: string })?.error?.detail;
       this.toast.error(detail ?? 'Could not start the consent flow.');
+    }
+  }
+
+  protected async turnOnTools(connector: UserConnector): Promise<void> {
+    const id = connector.providerId;
+    this.turningOn.update((s) => new Set(s).add(id));
+    try {
+      const ids = await this.toolService.turnOnConnectorTools(id);
+      if (ids.length > 0) {
+        this.toast.success(
+          `Turned on ${ids.length} ${ids.length === 1 ? 'tool' : 'tools'} for ${connector.displayName}.`,
+        );
+      }
+    } catch (err: unknown) {
+      console.error('Turning on connector tools failed', err);
+      this.toast.error(`Couldn't turn on ${connector.displayName}'s tools.`);
+    } finally {
+      this.turningOn.update((s) => {
+        const next = new Set(s);
+        next.delete(id);
+        return next;
+      });
     }
   }
 

@@ -15,6 +15,7 @@ import {
 } from '@ng-icons/heroicons/outline';
 import { SessionService } from '../auth/session.service';
 import { ConfigService } from '../services/config.service';
+import { ToolService } from '../services/tool/tool.service';
 
 /**
  * Landing page for AgentCore Identity's 3-legged OAuth flow.
@@ -40,6 +41,8 @@ export interface OAuthCompleteMessage {
   status: CompleteState;
   providerId: string | null;
   error: string | null;
+  /** Tools the backend turned on because this connector was connected. */
+  enabledToolIds?: string[];
 }
 
 @Component({
@@ -62,6 +65,11 @@ export interface OAuthCompleteMessage {
               Authorization complete.
             }
           </p>
+          @if (enabledToolCount() > 0) {
+            <p class="subtitle">
+              Turned on {{ enabledToolCount() }} {{ enabledToolCount() === 1 ? 'tool that uses' : 'tools that use' }} it.
+            </p>
+          }
           <p class="hint">{{ dismissHint() }}</p>
         </section>
       } @else {
@@ -165,6 +173,7 @@ export class OAuthCompletePage implements OnInit, OnDestroy {
   private readonly router = inject(Router);
   private readonly sessionService = inject(SessionService);
   private readonly config = inject(ConfigService);
+  private readonly toolService = inject(ToolService);
 
   private redirectTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -172,6 +181,9 @@ export class OAuthCompletePage implements OnInit, OnDestroy {
   readonly providerId = signal<string | null>(null);
   readonly sessionUri = signal<string | null>(null);
   readonly errorMessage = signal<string>('Authorization was denied or did not complete.');
+  /** Tools `complete-consent` turned on for this connector. */
+  readonly enabledToolIds = signal<string[]>([]);
+  readonly enabledToolCount = computed(() => this.enabledToolIds().length);
   private readonly isPopup = signal<boolean>(false);
   private readonly finalizing = signal<boolean>(false);
 
@@ -249,6 +261,12 @@ export class OAuthCompletePage implements OnInit, OnDestroy {
           if (inPopup) {
             this.notifyOpenerAndClose();
           } else {
+            // Same tab: this app instance loaded its tools at bootstrap,
+            // before consent finished, so re-read them for the chat it
+            // returns to. A popup's opener does this itself on the message.
+            if (this.enabledToolCount() > 0) {
+              void this.toolService.reload().catch(() => undefined);
+            }
             this.redirectTimer = setTimeout(() => this.router.navigate(['/']), 2000);
           }
         });
@@ -287,6 +305,10 @@ export class OAuthCompletePage implements OnInit, OnDestroy {
       const text = await response.text().catch(() => '');
       throw new Error(`HTTP ${response.status}: ${text || response.statusText}`);
     }
+    // Consent is done once the response is OK; the body only adds which
+    // tools came on, so an unreadable one is not a failure.
+    const body: unknown = await response.json().catch(() => null);
+    this.enabledToolIds.set(readEnabledToolIds(body));
   }
 
   ngOnDestroy(): void {
@@ -314,6 +336,7 @@ export class OAuthCompletePage implements OnInit, OnDestroy {
       status: this.state(),
       providerId: this.providerId(),
       error: this.state() === 'error' ? this.errorMessage() : null,
+      enabledToolIds: this.enabledToolIds(),
     };
 
     // Primary channel: BroadcastChannel. Survives the Cross-Origin-Opener-Policy
@@ -365,4 +388,13 @@ export class OAuthCompletePage implements OnInit, OnDestroy {
         return 'Authorization did not complete. Try again.';
     }
   }
+}
+
+/** `complete-consent`'s `enabled_tool_ids`, or none when absent or malformed. */
+function readEnabledToolIds(body: unknown): string[] {
+  if (!body || typeof body !== 'object') {
+    return [];
+  }
+  const ids = (body as { enabled_tool_ids?: unknown }).enabled_tool_ids;
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
 }

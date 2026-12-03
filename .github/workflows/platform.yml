@@ -451,6 +451,11 @@ jobs:
       # `CDK_WORD_TRACKED_CHANGES_ENABLED` variable to "false" in an environment
       # to turn it off there. Sets the flag on both app-api and the Runtime.
       CDK_WORD_TRACKED_CHANGES_ENABLED: ${{ vars.CDK_WORD_TRACKED_CHANGES_ENABLED }}
+      # Connecting a connector turns on its tools when none of them are on.
+      # Default ON with a kill switch: unset (empty string) means on; set the
+      # `CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED` variable to "false" in an
+      # environment to turn it off there. Sets the flag on app-api only.
+      CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED: ${{ vars.CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED }}
       # Assistant KB full-context mode: an assistant whose whole knowledge base
       # fits 50,000 tokens gets it in the system prompt instead of retrieved
       # chunks. Opt-in while in development: set the
