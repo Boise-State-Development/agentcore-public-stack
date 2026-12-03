@@ -254,18 +254,24 @@ const CARD = 'rounded-sm border border-gray-200 bg-white p-5 dark:border-gray-70
           Each tool speaks one of three formats, and the format decides the models.
         </p>
         <div class="mt-3 overflow-x-auto rounded-sm border border-gray-200 dark:border-gray-700">
-          <table class="min-w-full text-left text-sm/6" data-testid="gateway-routes">
-            <thead class="bg-gray-50 text-xs/5 text-gray-500 dark:bg-gray-900 dark:text-gray-400">
+          <table class="block min-w-full text-left text-sm/6 sm:table" data-testid="gateway-routes">
+            <!-- Below sm each row stacks, so three columns are not squeezed onto a phone. -->
+            <thead
+              class="hidden bg-gray-50 text-xs/5 text-gray-500 sm:table-header-group dark:bg-gray-900 dark:text-gray-400"
+            >
               <tr>
                 <th scope="col" class="px-3 py-2 font-medium">Format</th>
                 <th scope="col" class="px-3 py-2 font-medium">Models</th>
                 <th scope="col" class="px-3 py-2 font-medium">Used by</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+            <tbody class="block divide-y divide-gray-200 sm:table-row-group dark:divide-gray-700">
               @for (route of routes; track route.path) {
-                <tr>
-                  <th scope="row" class="px-3 py-2 align-top font-normal">
+                <tr class="block py-2 sm:table-row sm:py-0">
+                  <th
+                    scope="row"
+                    class="block px-3 py-1 align-top font-normal sm:table-cell sm:py-2"
+                  >
                     <span class="block font-medium text-gray-900 dark:text-white">{{
                       route.format
                     }}</span>
@@ -273,11 +279,15 @@ const CARD = 'rounded-sm border border-gray-200 bg-white p-5 dark:border-gray-70
                       route.path
                     }}</code>
                   </th>
-                  <td class="px-3 py-2 align-top text-gray-700 dark:text-gray-300">
-                    {{ route.models }}
+                  <td
+                    class="block px-3 py-1 align-top text-gray-700 sm:table-cell sm:py-2 dark:text-gray-300"
+                  >
+                    <span class="font-medium sm:hidden">Models: </span>{{ route.models }}
                   </td>
-                  <td class="px-3 py-2 align-top text-gray-700 dark:text-gray-300">
-                    {{ route.tools }}
+                  <td
+                    class="block px-3 py-1 align-top text-gray-700 sm:table-cell sm:py-2 dark:text-gray-300"
+                  >
+                    <span class="font-medium sm:hidden">Used by: </span>{{ route.tools }}
                   </td>
                 </tr>
               }
