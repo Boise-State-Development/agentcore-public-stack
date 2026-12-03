@@ -75,6 +75,7 @@ struct InboxReviewView: View {
                     Task { await model.load() }
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(.accentFill)
             }
         }
     }
@@ -107,6 +108,7 @@ struct InboxReviewView: View {
         } actions: {
             Button("Open conversation", action: openConversation)
                 .buttonStyle(.borderedProminent)
+                .tint(.accentFill)
         }
     }
 
@@ -159,7 +161,7 @@ struct PromptsForm: View {
             if let problem = model.sendProblem {
                 Section {
                     LoadProblemText(problem: problem)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(.statusDanger)
                 }
             }
         }
@@ -296,7 +298,7 @@ struct FormSection: View {
                         }
                         if let problem = problems[field.name] {
                             FieldProblemText(problem: problem)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(.statusDanger)
                         }
                     }
                 }

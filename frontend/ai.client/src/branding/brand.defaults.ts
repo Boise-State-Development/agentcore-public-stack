@@ -154,6 +154,12 @@ export const DEFAULT_COLORS: BrandColors = Object.freeze({
 export const DEFAULT_PAGE_TITLE = 'AgentCore';
 
 /**
+ * Default name under the iOS app's icon on the home screen
+ * (`CFBundleDisplayName`). The product's name, not an institution's.
+ */
+export const DEFAULT_NATIVE_APP_NAME = 'AgentCore';
+
+/**
  * Default surface anchors — the hex round-trips of Tailwind's own
  * gray-50, gray-900, and white, so a clean checkout's derived neutral
  * ramp (see generate-surface-theme.ts) is byte-identical to

@@ -80,6 +80,14 @@ export interface BrandConfig {
   colors: BrandColors;
   /** Browser page title (Requirement 7.1). */
   pageTitle: string;
+  /**
+   * The iOS app's name under its icon on the home screen and in Settings
+   * (`CFBundleDisplayName`). Written into `ios/Config/Branding.xcconfig` by
+   * `scripts/branding/generate-ios-assets.ts`. 1-30 characters of letters,
+   * digits, spaces and `. ' & + -`; iOS shortens anything past about 12 on
+   * the home screen. Optional: omit it and the Default_Branding name applies.
+   */
+  nativeAppName?: string;
   /** Light/dark page background and raised-surface anchors (see `BrandSurfaces`). */
   surfaces: BrandSurfaces;
 }

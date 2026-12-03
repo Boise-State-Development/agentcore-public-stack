@@ -43,7 +43,7 @@ struct ServerView: View {
                     .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty || session.isBusy)
                 }
             }
-            .navigationTitle("AgentCore")
+            .navigationTitle(AppInfo.displayName)
             .onAppear { focused = true }
         }
     }

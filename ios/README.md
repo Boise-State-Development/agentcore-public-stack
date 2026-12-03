@@ -195,12 +195,35 @@ The project file carries **no build settings**. Everything is in `Config/`:
 | `NotificationService.xcconfig` | The extension target's settings, layered over the project's | yes |
 | `NotificationService-Info.plist` / `.entitlements` | The extension point, the same two keys, and the shared Keychain group | yes |
 | `Version.xcconfig` | `MARKETING_VERSION`, generated from the repo-root `VERSION` by `scripts/common/sync-version.sh` | yes, do not edit |
+| `Branding.xcconfig` | `AGENTCORE_DISPLAY_NAME`, the name under the icon, generated from the web's `brand.config.ts` (see Branding) | yes, do not edit |
 | `Local.xcconfig` | `DEVELOPMENT_TEAM` and a real `PRODUCT_BUNDLE_IDENTIFIER` | **no** (copy from `Local.xcconfig.example`) |
 
 The committed bundle id is a placeholder so an unsigned simulator build works
 on a fresh clone. Building for a device or for distribution needs
 `Local.xcconfig`. Never commit a team id, a real bundle id, a provisioning
 profile or an App Store Connect key.
+
+## Branding
+
+The app takes its look from the web app's branding, so a fork rebrands both
+in one place: `frontend/ai.client/src/branding/brand.config.ts`, the two logo
+files and `public/favicon-source.png`. Running `npm run prebuild` (or `npm
+start`) in `frontend/ai.client` writes the app's accent colour (from
+`colors.primary`), its logo, its app icon (with the dark and tinted icons) and
+the name under the icon (`nativeAppName`) into `AgentCore/Assets.xcassets` and
+`Config/Branding.xcconfig`. Commit them: the app builds from what is in the
+tree, with nothing but Xcode, and a frontend test fails in CI when they no
+longer match `brand.config.ts`.
+
+Don't edit those generated files by hand. The full guide, including what
+deliberately stays iOS (SF Pro, system backgrounds and materials, Apple's
+status colours), is section 8 of `frontend/ai.client/src/branding/README.md`.
+
+In code, use `.tint` / `.accentColor` for brand-coloured text and icons,
+`.accentFill` for anything filled with the brand under white text (put
+`.tint(.accentFill)` on a `.borderedProminent` button), and `.statusDanger`,
+`.statusWarning`, `.statusSuccess` (`AgentCore/Theme.swift`) for status, never
+a literal colour.
 
 ## Conventions
 
