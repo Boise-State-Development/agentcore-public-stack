@@ -318,6 +318,57 @@ public struct AgentCoreClient: Sendable {
         _ = try await send(request(path: "auth/devices/current/push", method: "DELETE", session: session))
     }
 
+    // MARK: - Connectors
+
+    /// `GET /connectors/`: the connectors an admin enabled for the user's roles.
+    public func connectors(session: String) async throws(AgentCoreClientError) -> [Connector] {
+        let (data, _) = try await send(request(components: ["connectors"], session: session, trailingSlash: true))
+        return try decode(ConnectorList.self, from: data).connectors
+    }
+
+    /// `GET /connectors/{id}/status`: whether the user has a usable grant. A read
+    /// with no side effects. The callback header is the one consent would use,
+    /// which app-api needs to ask AgentCore at all.
+    public func connectorStatus(
+        session: String, providerId: String, callbackURL: String
+    ) async throws(AgentCoreClientError) -> Bool {
+        var request = request(components: ["connectors", providerId, "status"], session: session)
+        request.setValue(callbackURL, forHTTPHeaderField: "OAuth2CallbackUrl")
+        let (data, _) = try await send(request)
+        return try decode(ConsentStart.self, from: data).connected
+    }
+
+    /// `POST /connectors/{id}/initiate-consent`: already connected, or the
+    /// provider's consent URL, which ends on `callbackURL`.
+    func initiateConsent(
+        session: String, providerId: String, callbackURL: String
+    ) async throws(AgentCoreClientError) -> ConsentStart {
+        var request = request(
+            components: ["connectors", providerId, "initiate-consent"], method: "POST", session: session)
+        request.setValue(callbackURL, forHTTPHeaderField: "OAuth2CallbackUrl")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("{}".utf8)
+        let (data, _) = try await send(request)
+        return try decode(ConsentStart.self, from: data)
+    }
+
+    /// `POST /connectors/complete-consent`: redeem the redirect's `session_id`
+    /// for this user, which puts the grant in the vault.
+    public func completeConsent(
+        session: String, sessionURI: String, providerId: String
+    ) async throws(AgentCoreClientError) {
+        var request = request(components: ["connectors", "complete-consent"], method: "POST", session: session)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encode(CompleteConsentRequest(sessionUri: sessionURI, providerId: providerId))
+        _ = try await send(request)
+    }
+
+    /// `DELETE /connectors/{id}/connection`: the next use asks for consent again.
+    public func disconnectConnector(session: String, providerId: String) async throws(AgentCoreClientError) {
+        _ = try await send(
+            request(components: ["connectors", providerId, "connection"], method: "DELETE", session: session))
+    }
+
     // MARK: - Chat
 
     /// `GET /tools/`: the ids of the tools the user has on, in the server's order.
@@ -655,6 +706,11 @@ private struct RespondRequest: Encodable {
     }
 
     let responses: [Answer]
+}
+
+private struct CompleteConsentRequest: Encodable {
+    let sessionUri: String
+    let providerId: String
 }
 
 private struct PushRegistrationRequest: Encodable {

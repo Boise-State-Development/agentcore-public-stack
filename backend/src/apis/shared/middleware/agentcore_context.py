@@ -55,18 +55,68 @@ def _allowed_callback_origins() -> frozenset[str]:
     return frozenset(o.strip().rstrip("/") for o in raw.split(",") if o.strip())
 
 
+# The native app's consent callback is `<app scheme>://oauth-complete`
+# (docs/specs/native-app-auth.md D9, native connector consent).
+_NATIVE_CALLBACK_HOST = "oauth-complete"
+
+
+def _allowed_native_callback_schemes() -> frozenset[str]:
+    """Custom URL schemes a native app may receive a consent callback on.
+
+    Derived from `NATIVE_AUTH_REDIRECT_URIS`, the deployment's allowlist of
+    native sign-in redirects, so a deployment that allows its app to sign in
+    also allows it to finish a connector's consent, and one that doesn't
+    allows neither. Only custom schemes count: an `http(s)` entry (the local
+    loopback readout's) never widens the web origin allowlist above. Read at
+    request time so tests can monkeypatch the env var.
+    """
+    raw = os.environ.get("NATIVE_AUTH_REDIRECT_URIS", "")
+    schemes = set()
+    for entry in raw.split(","):
+        try:
+            scheme = urlparse(entry.strip()).scheme.lower()
+        except ValueError:
+            continue
+        if scheme and scheme not in ("http", "https"):
+            schemes.add(scheme)
+    return frozenset(schemes)
+
+
+def _is_safe_native_callback_url(parsed) -> bool:
+    """True iff `parsed` is exactly `<allowlisted app scheme>://oauth-complete`.
+
+    What reaches this URL is AgentCore's redirect after the provider's
+    consent: `session_id` (the flow's `request_uri`) and `provider_id`, never
+    the authorization code, which the provider sends to AgentCore's own
+    callback. `POST /connectors/complete-consent` redeems the `session_id`
+    only for the user who started the flow (AgentCore binds it to the
+    `userIdentifier`), so an app that captured the scheme would hold nothing
+    it could use. `ASWebAuthenticationSession` also hands the callback to the
+    app that opened it.
+    """
+    if parsed.scheme.lower() not in _allowed_native_callback_schemes():
+        return False
+    if parsed.netloc != _NATIVE_CALLBACK_HOST or parsed.path not in ("", "/"):
+        return False
+    return not (parsed.query or parsed.fragment or parsed.params)
+
+
 def _is_safe_callback_url(url: str) -> bool:
     """Return True iff `url` is an allowlisted `/oauth-complete` URL.
 
     The header is client-supplied (see `user-connectors.service.ts`), so an
     authenticated user can otherwise pivot the OAuth redirect to an
     attacker-controlled origin and capture the authorization code on consent.
+    The one other shape allowed is the native app's own scheme
+    (`_is_safe_native_callback_url`).
     """
     try:
         parsed = urlparse(url)
     except ValueError:
         return False
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if parsed.scheme not in ("http", "https"):
+        return _is_safe_native_callback_url(parsed)
+    if not parsed.netloc:
         return False
     if parsed.path != _ALLOWED_CALLBACK_PATH:
         return False
@@ -91,8 +141,10 @@ class AgentCoreContextMiddleware(BaseHTTPMiddleware):
             else:
                 logger.warning(
                     "Rejected OAuth2CallbackUrl header: not in CORS_ORIGINS "
-                    "allowlist or path != %s",
+                    "allowlist with path %s, nor a native app's "
+                    "<scheme>://%s",
                     _ALLOWED_CALLBACK_PATH,
+                    _NATIVE_CALLBACK_HOST,
                 )
 
         session_id = request.headers.get(HEADER_SESSION_ID)

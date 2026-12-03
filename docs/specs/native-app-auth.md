@@ -145,6 +145,21 @@ The first draft sealed `extras.t = "device"` and had each transport reject the o
 
 A separate `NATIVE_AUTH_ENABLED` boolean would protect nothing. The header transport is already on for every deployment, and the login exit cannot work until a deployment supplies its own app's scheme, so "on with an empty list" is not a state worth having. One value answers both "do you want a mobile client?" and "which one?". It is deployment configuration, documented in the docs-site's `configuration/environment-variables.md`, and it does not retire.
 
+### D9 — Native connector consent
+
+The app connects a connector (an OAuth provider an admin enabled) from the access screen behind the Today tab's sparkle. On the web, consent ends on the SPA's `/oauth-complete`, which finishes it with `POST /connectors/complete-consent` using the browser's cookie. The phone has no cookie in the consent sheet, so it finishes the consent itself:
+
+1. `POST /connectors/{id}/initiate-consent` with `OAuth2CallbackUrl: <app scheme>://oauth-complete` and the `BFF` header.
+2. The `authorization_url` opens in `ASWebAuthenticationSession` on Safari's cookies (so a provider the user is already signed in to doesn't ask again), with the app's scheme as the callback.
+3. AgentCore redirects to `<app scheme>://oauth-complete?provider_id=…&session_id=…`, which the sheet hands back to the app.
+4. `POST /connectors/complete-consent` with that `session_id` and the connector's id, over the `BFF` header (exempt from CSRF).
+
+`AgentCoreContextMiddleware` accepts that callback only as exactly `<scheme>://oauth-complete`, with no path, query or fragment, where `<scheme>` is the scheme of a custom-scheme entry in `NATIVE_AUTH_REDIRECT_URIS`. So the allowlist stays the one switch (D7): a deployment that lets its app sign in also lets it connect, and an `http(s)` entry never widens the web origin allowlist. Nothing secret travels on the redirect. The provider sends its authorization code to AgentCore's own callback, and the `session_id` is redeemed only for the user who started the flow (AgentCore binds it to the `userIdentifier`), so an app that captured the scheme holds nothing it can use.
+
+Status (`GET /connectors/{id}/status`) and Disconnect (`DELETE /connectors/{id}/connection`) are the web's routes unchanged. The access screen groups connectors by what they reach (Files and docs, Mail, Calendar, Team chat, More connections), read from each connector's type and name in the app (`Connector.categories`), since the catalog has no category field. Connections are the user's, so the screen says they work with every agent the user runs.
+
+Pausing a turn on `oauth_required` and resuming it after consent from the phone is still to come; the access screen is where the user connects an account today.
+
 ### Alternatives considered
 
 | Option | Why not |
@@ -211,7 +226,7 @@ This is smaller than the first draft's PR 1 by the middleware branch, the CSRF c
 
 **What the app builds next** is outside this spec: a read-only list of the user's conversations and their messages (plain JSON, no SSE), then sending a turn with streaming.
 
-**Follow-ups, not scheduled:** a dedicated confidential app client with longer refresh validity; the native lifetime policy for the terminal; universal-link redirect; MDM managed configuration for the server URL; native MCP OAuth consent.
+**Follow-ups, not scheduled:** a dedicated confidential app client with longer refresh validity; the native lifetime policy for the terminal; universal-link redirect; MDM managed configuration for the server URL; resuming a turn paused on `oauth_required` from the phone (connecting from the access screen shipped as D9).
 
 ## Testing
 

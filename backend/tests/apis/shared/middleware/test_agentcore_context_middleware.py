@@ -187,3 +187,57 @@ class TestAgentCoreContextMiddleware:
         ctx.set_request_context.assert_called_once_with(
             request_id="", session_id="sess-1"
         )
+
+
+class TestNativeConsentCallback:
+    """The native app's `<scheme>://oauth-complete`, allowed by its sign-in allowlist."""
+
+    NATIVE_URIS = "edu.example.agentcore://auth/callback,http://127.0.0.1/callback"
+
+    def _sent(self, client: TestClient, url: str):
+        with patch(
+            "apis.shared.middleware.agentcore_context.BedrockAgentCoreContext"
+        ) as ctx:
+            client.get("/echo", headers={HEADER_OAUTH2_CALLBACK_URL: url})
+        return ctx.set_oauth2_callback_url
+
+    def test_copies_the_app_scheme_callback(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com")
+        monkeypatch.setenv("NATIVE_AUTH_REDIRECT_URIS", self.NATIVE_URIS)
+
+        setter = self._sent(client, "edu.example.agentcore://oauth-complete")
+
+        setter.assert_called_once_with("edu.example.agentcore://oauth-complete")
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            # A scheme no native redirect names.
+            "com.attacker.app://oauth-complete",
+            # The right scheme, another host or path.
+            "edu.example.agentcore://auth/callback",
+            "edu.example.agentcore://oauth-complete/extra",
+            # A query or fragment the redirect could be pivoted with.
+            "edu.example.agentcore://oauth-complete?next=https://evil.example.com",
+            "edu.example.agentcore://oauth-complete#frag",
+            # The loopback entry's http scheme never widens the web allowlist.
+            "http://127.0.0.1/oauth-complete",
+        ],
+    )
+    def test_rejects_anything_else(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, url: str
+    ) -> None:
+        monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com")
+        monkeypatch.setenv("NATIVE_AUTH_REDIRECT_URIS", self.NATIVE_URIS)
+
+        self._sent(client, url).assert_not_called()
+
+    def test_rejects_the_app_scheme_while_native_sign_in_is_off(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com")
+        monkeypatch.setenv("NATIVE_AUTH_REDIRECT_URIS", "")
+
+        self._sent(client, "edu.example.agentcore://oauth-complete").assert_not_called()
