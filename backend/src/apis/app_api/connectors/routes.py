@@ -29,7 +29,8 @@ from functools import lru_cache
 from typing import List, Optional
 
 import boto3
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from apis.app_api.tools.service import get_tool_catalog_service
@@ -50,6 +51,10 @@ from apis.shared.oauth.connector_access import (
     connector_visible_to_user,
 )
 from apis.shared.oauth.models import OAuthProvider, OAuthProviderType
+from apis.shared.oauth.native_consent import (
+    allowed_native_callback_schemes,
+    app_callback_url,
+)
 from apis.shared.oauth.provider_repository import (
     OAuthProviderRepository,
     get_provider_repository,
@@ -122,6 +127,36 @@ async def list_connectors(
             )
             for p in visible
         ]
+    )
+
+
+# ---------------------------------------------------------------------------
+# Native app consent forward
+# ---------------------------------------------------------------------------
+
+
+@router.get("/native-callback/{scheme}", include_in_schema=False)
+async def native_consent_callback(scheme: str, request: Request) -> RedirectResponse:
+    """Forward AgentCore's consent redirect to the native app.
+
+    AgentCore refuses an app's own scheme as a return URL, so the app sends
+    this route's public URL instead and the redirect lands here with
+    `session_id` (or `error`). It goes on, query unchanged, to
+    `<scheme>://oauth-complete`, which the app's web authentication sheet
+    catches (docs/specs/native-app-auth.md D9).
+
+    No session dependency: the sheet arrives with whatever cookies Safari
+    holds, often none, and nothing here reads or writes the user's state.
+    The `session_id` is redeemed only by `complete-consent`, for the user who
+    started the flow. A scheme outside `NATIVE_AUTH_REDIRECT_URIS` is 404, so
+    the forward can't be aimed at another app.
+    """
+    if scheme not in allowed_native_callback_schemes():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
+    return RedirectResponse(
+        app_callback_url(scheme, request.url.query),
+        status_code=status.HTTP_302_FOUND,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
     )
 
 

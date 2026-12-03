@@ -56,7 +56,7 @@ enum PreviewData {
         return ConnectorsModel(
             api: SignedInAPI(client: client, sealed: "preview") {},
             consent: ConnectorConsentCallback(
-                redirect: NativeRedirect(bundleIdentifier: "org.example.agentcore.preview")))
+                server: server, redirect: NativeRedirect(bundleIdentifier: "org.example.agentcore.preview")))
     }
 
     static let connectorList = """

@@ -72,6 +72,11 @@ def _sanitize_prefix(raw: str | None) -> str:
     return prefix
 
 
+def forwarded_prefix(request_headers: Headers) -> str:
+    """The path prefix the proxy stripped from this request, normalised."""
+    return _sanitize_prefix(request_headers.get(FORWARDED_PREFIX_HEADER))
+
+
 def rewrite_location(location: str, request_headers: Headers) -> str | None:
     """Return the rewritten `Location`, or `None` to leave it alone.
 
