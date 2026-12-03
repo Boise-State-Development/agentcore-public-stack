@@ -47,6 +47,9 @@ DEVELOPMENT_TEAM = <your team id>
 PRODUCT_BUNDLE_IDENTIFIER = <your bundle id>
 ```
 
+The app's name, icon, logo and colors don't go here: they come from the same
+config file as the web app's (see [Branding](/agentcore-public-stack/configuration/branding/)).
+
 The app embeds a **notification service extension** whose bundle id is yours
 plus `.NotificationService`. With automatic signing, Xcode registers that App ID
 the first time it builds with your team (`-allowProvisioningUpdates` on the
