@@ -65,6 +65,8 @@ public final class ChatModel {
 
     private let source: SignedInAPI
     private var selection: TurnSelection?
+    /// `source.toolChanges.version` when `selection` was read.
+    private var selectionToolsVersion = 0
     private var streamTask: Task<Void, Never>?
     /// Bumped by each send and Stop, so a turn that was replaced can't write.
     private var generation = 0
@@ -295,9 +297,14 @@ public final class ChatModel {
     }
 
     /// The user's tools and skills, and the conversation's own model, Agent and
-    /// mode. Read once per screen, as the web app reads them once per page.
+    /// mode. Read once per screen, as the web app reads them once per page, and
+    /// again only after the user changed their tools on another screen of this
+    /// sign-in (`ToolChanges`): connecting a connector that turned tools on, a
+    /// toggle, Turn on. The tool list is in the cached prompt prefix, so it must
+    /// change when the user acts and never on its own.
     private func selection(for conversationId: String?) async throws(AgentCoreClientError) -> TurnSelection {
-        if let selection { return selection }
+        let toolsVersion = source.toolChanges.version
+        if let selection, selectionToolsVersion == toolsVersion { return selection }
         let tools = try await source.call { client, sealed throws(AgentCoreClientError) in
             try await client.enabledTools(session: sealed)
         }
@@ -322,6 +329,7 @@ public final class ChatModel {
             selectedPromptId: settings.selectedPromptId
         )
         self.selection = selection
+        selectionToolsVersion = toolsVersion
         return selection
     }
 

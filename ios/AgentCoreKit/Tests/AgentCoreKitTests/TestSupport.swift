@@ -117,3 +117,12 @@ extension URLRequest {
         return object as? [String: String] ?? [:]
     }
 }
+
+/// A flag a test's stub server and its steps can share.
+final class Flag: Sendable {
+    private let value = Mutex(false)
+
+    var isSet: Bool { value.withLock { $0 } }
+
+    func set() { value.withLock { $0 = true } }
+}

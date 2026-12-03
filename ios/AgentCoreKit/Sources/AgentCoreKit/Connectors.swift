@@ -116,8 +116,21 @@ public enum ConnectorProblem: Error, Sendable, Equatable {
     case declined(name: String)
     case failed(name: String)
     case disconnectFailed(name: String)
+    /// A tool's on/off, or Turn on, didn't save.
+    case toolsNotSaved
     /// No answer from the server.
     case unreachable
+}
+
+/// Connecting a connector turned on this many of its tools.
+public struct ToolsTurnedOn: Sendable, Equatable {
+    public let name: String
+    public let count: Int
+
+    public init(name: String, count: Int) {
+        self.name = name
+        self.count = count
+    }
 }
 
 /// The consent callback the app receives at the end of a connector's consent
@@ -205,7 +218,7 @@ extension SignedInAPI {
         }
     }
 
-    func completeConsent(sessionURI: String, providerId: String) async throws(AgentCoreClientError) {
+    func completeConsent(sessionURI: String, providerId: String) async throws(AgentCoreClientError) -> [String] {
         try await call { client, sealed throws(AgentCoreClientError) in
             try await client.completeConsent(session: sealed, sessionURI: sessionURI, providerId: providerId)
         }
@@ -237,6 +250,13 @@ public final class ConnectorsModel {
     public private(set) var working: Set<String> = []
     /// The last Connect or Disconnect that didn't finish, for an alert.
     public var actionProblem: ConnectorProblem?
+    /// Every tool the user can reach (`GET /tools/`), so each connector can show
+    /// the tools that need it and the rest show as needing no account.
+    public private(set) var tools: [UserTool] = []
+    /// Tools whose on/off is being saved.
+    public private(set) var savingTools: Set<String> = []
+    /// The last connect that turned tools on, to say so. The view clears it.
+    public var turnedOn: ToolsTurnedOn?
     private var states: [String: ConnectionState] = [:]
 
     let api: SignedInAPI
@@ -278,6 +298,61 @@ public final class ConnectorsModel {
         return connectors.filter { $0.displayName.localizedStandardContains(trimmed) }
     }
 
+    /// The tools that need this connector, in the server's order.
+    public func tools(for connector: Connector) -> [UserTool] {
+        tools.filter { $0.requiresOauthProvider == connector.providerId }
+    }
+
+    /// How many of a connector's tools are on, and whether Turn on applies.
+    public func toolSummary(for connector: Connector) -> ConnectorToolSummary {
+        ConnectorToolSummary(tools: tools(for: connector))
+    }
+
+    /// The tools that need no account.
+    public var toolsWithoutConnector: [UserTool] {
+        tools.filter { $0.requiresOauthProvider == nil }
+    }
+
+    /// Switch a whole tool on or off. A pinned tool can't change, and a
+    /// retiring one can be turned off but not on.
+    public func setTool(_ tool: UserTool, on: Bool) async {
+        guard !tool.alwaysOn, on != tool.isEnabled, !(on && tool.isRetiring) else { return }
+        await save(ToolSelection.toggle(tool, on: on), for: [tool.toolId])
+    }
+
+    /// Turn on a connected connector's tools when none of them are on, by the
+    /// rule connecting applies. For a connector connected before connecting did
+    /// this, or while every one of its tools was off.
+    public func turnOnTools(for connector: Connector) async {
+        let connectorTools = tools(for: connector)
+        let prefs = ToolSelection.turnOn(connectorTools)
+        guard !prefs.isEmpty else { return }
+        await save(prefs, for: connectorTools.filter(\.canTurnOn).map(\.toolId))
+    }
+
+    private func save(_ preferences: [String: Bool], for toolIds: [String]) async {
+        guard savingTools.isDisjoint(with: toolIds) else { return }
+        savingTools.formUnion(toolIds)
+        defer { savingTools.subtract(toolIds) }
+        do {
+            try await api.saveToolPreferences(preferences)
+        } catch {
+            actionProblem = error == .unreachable ? .unreachable : .toolsNotSaved
+            return
+        }
+        api.toolChanges.bump()
+        await loadTools()
+    }
+
+    /// Re-read the tools. A failed read keeps the list shown.
+    private func loadTools() async {
+        do {
+            tools = try await api.userTools()
+        } catch {
+            logger.info("Couldn't read the tools")
+        }
+    }
+
     /// Read the list, then every connector's status at once.
     public func refresh() async {
         let list: [Connector]
@@ -295,6 +370,8 @@ public final class ConnectorsModel {
         }
         problem = nil
         hasLoaded = true
+
+        await loadTools()
 
         isReadingStatus = true
         defer { isReadingStatus = false }
@@ -367,12 +444,20 @@ public final class ConnectorsModel {
             return
         }
 
+        let enabled: [String]
         do {
-            try await api.completeConsent(sessionURI: sessionURI, providerId: id)
+            enabled = try await api.completeConsent(sessionURI: sessionURI, providerId: id)
             states[id] = .connected
         } catch {
             actionProblem = error == .unreachable ? .unreachable : .failed(name: connector.displayName)
+            return
         }
+        // Connecting turned the connector's tools on server-side (none were on).
+        // Tell open conversations to re-read before their next send, and show it.
+        guard !enabled.isEmpty else { return }
+        api.toolChanges.bump()
+        turnedOn = ToolsTurnedOn(name: connector.displayName, count: enabled.count)
+        await loadTools()
     }
 
     /// Stop agents using this connector until the user connects it again. The

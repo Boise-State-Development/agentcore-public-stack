@@ -93,6 +93,30 @@ struct ChatModelTests {
         #expect(body["selected_prompt_id"] as? String == "concise")
     }
 
+    @Test("the tools are read once per conversation, and again only after the user changes them")
+    func toolsReReadAfterAChange() async throws {
+        let stub = Self.server()
+        let client = AgentCoreClient(server: try Fixtures.server, transport: stub)
+        let source = SignedInAPI(client: client, sealed: "sealed-value") {}
+        let model = ChatModel(conversationId: "c-3", source: source, reloadDelay: .milliseconds(1))
+        await model.load()
+        let toolReads = { stub.requests.filter { $0.path == "/api/tools/" }.count }
+
+        for (message, expectedReads) in [("One", 1), ("Two", 1)] {
+            model.draft = message
+            model.send()
+            await Self.settle { !model.isAnswering && model.live == nil }
+            #expect(toolReads() == expectedReads)
+        }
+
+        // A toggle or a connect elsewhere in the app.
+        source.toolChanges.bump()
+        model.draft = "Three"
+        model.send()
+        await Self.settle { !model.isAnswering && model.live == nil }
+        #expect(toolReads() == 2)
+    }
+
     @Test("a watcher's run opens on its answer, and a reply continues that conversation")
     func watchRunReply() async throws {
         let stub = Self.server(transcripts: (ChatFixtures.watchRunBefore, ChatFixtures.watchRunAfter))

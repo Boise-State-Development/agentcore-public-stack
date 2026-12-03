@@ -76,32 +76,6 @@ public struct TurnSelection: Sendable, Equatable {
     }
 }
 
-/// `GET /tools/`: the tools the user can reach, each with whether it's on.
-struct UserToolsPage: Decodable {
-    let enabledIds: [String]
-
-    init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let tools = container.lenientList(Entry.self, forKey: .tools).elements.compactMap(\.self)
-        enabledIds = tools.filter(\.isEnabled).map(\.id)
-    }
-
-    enum CodingKeys: String, CodingKey { case tools }
-
-    struct Entry: Decodable {
-        let id: String
-        let isEnabled: Bool
-
-        init(from decoder: any Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            id = try container.decode(String.self, forKey: .toolId)
-            isEnabled = container.lenient(Bool.self, forKey: .isEnabled) ?? false
-        }
-
-        enum CodingKeys: String, CodingKey { case toolId, isEnabled }
-    }
-}
-
 /// `GET /skills/`: the skills the user can reach, each with whether it's on.
 struct UserSkillsPage: Decodable {
     let enabledIds: [String]

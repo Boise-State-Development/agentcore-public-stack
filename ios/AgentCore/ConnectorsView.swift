@@ -25,6 +25,10 @@ struct ConnectorsView: View {
                 .navigationDestination(for: ConnectorSearch.self) { _ in
                     AllConnectorsView(model: model)
                 }
+                .navigationDestination(for: NoAccountTools.self) { _ in
+                    NoAccountToolsView(model: model)
+                }
+                .toolsTurnedOnAlert(model: model)
         }
         .task { await model.refresh() }
         .connectorProblemAlert(model: model)
@@ -95,6 +99,21 @@ struct ConnectorsView: View {
                     }
                     .textCase(nil)
                 }
+
+                let builtIn = model.toolsWithoutConnector
+                let builtInOn = builtIn.filter(\.isEnabled).count
+                if !builtIn.isEmpty {
+                    Section {
+                        NavigationLink(value: NoAccountTools()) {
+                            LabeledContent(
+                                "Tools that need no account",
+                                value: String(localized: "\(builtInOn) of \(builtIn.count) on")
+                            )
+                        }
+                    } footer: {
+                        Text("An Agent that picks its own tools uses those instead of the ones you turn on here.")
+                    }
+                }
             }
         }
         .listStyle(.insetGrouped)
@@ -104,6 +123,9 @@ struct ConnectorsView: View {
 
 /// The navigation value for the searchable list of every connector.
 private struct ConnectorSearch: Hashable {}
+
+/// The navigation value for the tools that need no account.
+private struct NoAccountTools: Hashable {}
 
 /// The agent's mark and name at the top, with the way back out.
 private struct AgentHeader: View {
@@ -344,10 +366,10 @@ private struct ConnectorCategoryView: View {
 
     var body: some View {
         List {
+            ForEach(model.connectors(in: category)) { connector in
+                ConnectorSection(model: model, connector: connector)
+            }
             Section {
-                ForEach(model.connectors(in: category)) { connector in
-                    ConnectorRow(model: model, connector: connector, showsDisconnect: true)
-                }
             } footer: {
                 Text(category.footer)
             }
@@ -366,7 +388,7 @@ private struct AllConnectorsView: View {
     var body: some View {
         List {
             ForEach(model.search(query)) { connector in
-                ConnectorRow(model: model, connector: connector, showsDisconnect: true)
+                ConnectorSection(model: model, connector: connector)
             }
         }
         .overlay {
@@ -379,7 +401,152 @@ private struct AllConnectorsView: View {
     }
 }
 
+/// One connector, the tools that need it with their on/off, and Turn on when
+/// it is connected with none of them on: connected, and the agent would never
+/// get its tools.
+private struct ConnectorSection: View {
+    let model: ConnectorsModel
+    let connector: Connector
+
+    var body: some View {
+        let summary = model.toolSummary(for: connector)
+        Section {
+            ConnectorRow(model: model, connector: connector, showsDisconnect: true)
+            ForEach(summary.tools) { tool in
+                ToolToggleRow(model: model, tool: tool)
+            }
+            if model.state(of: connector) == .connected, summary.canTurnOn {
+                TurnOnRow(model: model, connector: connector, summary: summary)
+            }
+        } footer: {
+            if summary.tools.count == 1 {
+                Text(summary.onCount == 1 ? "Its tool is on" : "Its tool is off")
+            } else if !summary.tools.isEmpty {
+                Text("\(summary.onCount) of \(summary.tools.count) tools on")
+            }
+        }
+    }
+}
+
+/// Why a connected connector's tools do nothing yet, and the way to fix it.
+private struct TurnOnRow: View {
+    let model: ConnectorsModel
+    let connector: Connector
+    let summary: ConnectorToolSummary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label {
+                Text("None of its tools are on, so your agents can't use \(connector.displayName).")
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Color.statusWarning)
+            }
+            .font(.subheadline)
+            Button {
+                Task { await model.turnOnTools(for: connector) }
+            } label: {
+                if summary.tools.contains(where: { model.savingTools.contains($0.toolId) }) {
+                    ProgressView()
+                } else {
+                    Text("Turn on its tools")
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.accentFill)
+            .buttonBorderShape(.capsule)
+            .disabled(summary.tools.contains { model.savingTools.contains($0.toolId) })
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// One tool's on/off. A tool an admin pinned shows as locked on; a retiring
+/// tool can be turned off but not back on.
+private struct ToolToggleRow: View {
+    let model: ConnectorsModel
+    let tool: UserTool
+
+    var body: some View {
+        if tool.alwaysOn {
+            LabeledContent {
+                Label("Always on", systemImage: "lock.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } label: {
+                Text(tool.displayName)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(Text("Your organization keeps this tool on."))
+        } else {
+            Toggle(
+                isOn: Binding(
+                    get: { tool.isEnabled },
+                    set: { on in Task { await model.setTool(tool, on: on) } }
+                )
+            ) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tool.displayName)
+                    if let detail {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .disabled(model.savingTools.contains(tool.toolId) || (tool.isRetiring && !tool.isEnabled))
+        }
+    }
+
+    private var detail: String? {
+        if tool.isRetiring { return String(localized: "Being retired") }
+        let on = tool.serverTools.filter(\.enabled).count
+        guard !tool.serverTools.isEmpty, on > 0, on < tool.serverTools.count else { return nil }
+        return String(localized: "\(on) of \(tool.serverTools.count) tools on")
+    }
+}
+
+/// The tools that need no account, to turn on or off.
+private struct NoAccountToolsView: View {
+    let model: ConnectorsModel
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(model.toolsWithoutConnector) { tool in
+                    ToolToggleRow(model: model, tool: tool)
+                }
+            } footer: {
+                Text("These work without connecting an account. An Agent that picks its own tools uses those instead.")
+            }
+        }
+        .navigationTitle("Tools")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await model.refresh() }
+    }
+}
+
 extension View {
+    /// Says how many tools connecting a connector turned on.
+    fileprivate func toolsTurnedOnAlert(model: ConnectorsModel) -> some View {
+        alert(
+            model.turnedOn.map { String(localized: "\($0.name) connected") } ?? "",
+            isPresented: Binding(
+                get: { model.turnedOn != nil },
+                set: { if !$0 { model.turnedOn = nil } }
+            ),
+            presenting: model.turnedOn
+        ) { _ in
+            Button("OK") { model.turnedOn = nil }
+        } message: { turnedOn in
+            if turnedOn.count == 1 {
+                Text("Turned on 1 tool that uses it. Your agents can use it in your next message.")
+            } else {
+                Text("Turned on \(turnedOn.count) tools that use it. Your agents can use them in your next message.")
+            }
+        }
+    }
+
     /// Says why a Connect or Disconnect didn't finish.
     fileprivate func connectorProblemAlert(model: ConnectorsModel) -> some View {
         alert(
@@ -403,6 +570,7 @@ extension ConnectorProblem {
         case .declined(let name): String(localized: "\(name) wasn't connected")
         case .failed(let name): String(localized: "Couldn't connect \(name)")
         case .disconnectFailed(let name): String(localized: "Couldn't disconnect \(name)")
+        case .toolsNotSaved: String(localized: "Couldn't change your tools")
         case .unreachable: String(localized: "Can't reach the server")
         }
     }
@@ -410,7 +578,7 @@ extension ConnectorProblem {
     fileprivate var message: String {
         switch self {
         case .declined: String(localized: "Access wasn't allowed. You can connect it again any time.")
-        case .failed, .disconnectFailed: String(localized: "Try again in a moment.")
+        case .failed, .disconnectFailed, .toolsNotSaved: String(localized: "Try again in a moment.")
         case .unreachable: String(localized: "Check your connection and try again.")
         }
     }
@@ -457,4 +625,20 @@ extension Connector {
 
 #Preview("Access") {
     ConnectorsView(model: PreviewData.connectors(), name: "Chief of staff")
+}
+
+#Preview("A group's tools") {
+    let model = PreviewData.connectors()
+    NavigationStack {
+        ConnectorCategoryView(model: model, category: .calendar)
+    }
+    .task { await model.refresh() }
+}
+
+#Preview("Tools that need no account") {
+    let model = PreviewData.connectors()
+    NavigationStack {
+        NoAccountToolsView(model: model)
+    }
+    .task { await model.refresh() }
 }
