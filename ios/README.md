@@ -207,9 +207,11 @@ Don't edit those generated files by hand. The full guide, including what
 deliberately stays iOS (SF Pro, system backgrounds and materials, Apple's
 status colours), is section 8 of `frontend/ai.client/src/branding/README.md`.
 
-In code, use `.tint` / `.accentColor` for the brand and `.statusDanger`,
-`.statusWarning`, `.statusSuccess` (`AgentCore/Theme.swift`) for status,
-never a literal colour.
+In code, use `.tint` / `.accentColor` for brand-coloured text and icons,
+`.accentFill` for anything filled with the brand under white text (put
+`.tint(.accentFill)` on a `.borderedProminent` button), and `.statusDanger`,
+`.statusWarning`, `.statusSuccess` (`AgentCore/Theme.swift`) for status, never
+a literal colour.
 
 ## Conventions
 

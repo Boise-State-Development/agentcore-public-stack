@@ -15,7 +15,7 @@ This adds to the repo-root `CLAUDE.MD` and doesn't replace it. The root file's c
 This is a public repository. Other organisations clone it and ship **their own** app under their own Apple account, bundle id and deployment. Weigh every design, dependency and default against that: the right answer is one another organisation can adopt by changing configuration, never code.
 
 - **Nothing deployment-specific in the tree.** No hosts, team ids, real bundle ids, tenant or IdP names, App Store Connect keys or provisioning profiles. The server URL is entered by the user (`ServerConfiguration`), later supplied by MDM managed configuration, and never compiled in. Per-build identity lives in `Local.xcconfig`, which is untracked.
-- **Branding comes from the web's `brand.config.ts`, never from code here.** `frontend/ai.client/scripts/branding/generate-ios-assets.ts` writes `AccentColor`, `Logo`, `AppIcon` (in `Assets.xcassets`) and `Config/Branding.xcconfig` from it, and they are committed so the app builds with Xcode alone. They carry the repo's default brand, as the web app does; a fork changes them by editing `brand.config.ts` and running `npm run prebuild`, and `brand-ios-golden.spec.ts` fails when they drift. Never edit them by hand, and never add a brand colour, logo or name to Swift.
+- **Branding comes from the web's `brand.config.ts`, never from code here.** `frontend/ai.client/scripts/branding/generate-ios-assets.ts` writes `AccentColor`, `AccentFill`, `Logo`, `AppIcon` (in `Assets.xcassets`) and `Config/Branding.xcconfig` from it, and they are committed so the app builds with Xcode alone. They carry the repo's default brand, as the web app does; a fork changes them by editing `brand.config.ts` and running `npm run prebuild`, and `brand-ios-golden.spec.ts` fails when they drift. Never edit them by hand, and never add a brand colour, logo or name to Swift.
 - **Derive, don't hard-code.** The sign-in URL scheme is the bundle id (spec), so it follows `PRODUCT_BUNDLE_IDENTIFIER`. Never write `edu.example.agentcore://` or any literal scheme into code.
 - **Example values only** in code, tests, previews and docs: `ai.example.edu`, `user@example.edu`, `ABCDE12345`. Never a real host, user, session id or screenshot of a real deployment.
 - **A fresh clone must build and test unsigned in the simulator** with nothing but Xcode. No Apple account, secrets or local file required. Don't add a step that breaks this.
@@ -65,7 +65,7 @@ ios/
 │   ├── PreviewData.swift       Example data and a no-network transport for #Preview.
 │   ├── ProblemText.swift       SessionModel.Problem in words.
 │   ├── AppInfo.swift           Build-time facts (marketing version and display name from Info.plist).
-│   ├── Theme.swift             Colours by meaning: the brand is the tint; status is .statusDanger/.statusWarning/.statusSuccess.
+│   ├── Theme.swift             Colours by meaning: the tint and .accentFill for the brand; .statusDanger/.statusWarning/.statusSuccess.
 │   ├── BrandLogo.swift         The deployment's logo (Assets.xcassets/Logo), on sign-in and a new conversation.
 │   ├── PrivacyInfo.xcprivacy   Privacy manifest (UserDefaults, for the saved server).
 │   └── Assets.xcassets/        App icon, accent colour and logo. Generated from the web's brand.config.ts; don't edit.
@@ -100,7 +100,7 @@ ios/
 - Observable UI state is `@MainActor`. Types that cross actors are `Sendable` value types. Use `async`/`await` and actors, not completion handlers, Combine or GCD. No `@unchecked Sendable`, `nonisolated(unsafe)` or `@preconcurrency import` without a comment saying why it is safe.
 - No force unwraps, force `try` or implicitly unwrapped optionals (`.swift-format` enforces this). Prefer early exits. Use typed throws for an error domain the caller handles (see `ServerConfigurationError`).
 - Tests use **Swift Testing** (`@Suite`, `@Test`, `#expect`, parameterized `arguments:`), not XCTest. Test `AgentCoreKit` code in the package without a UI.
-- **Colours by meaning, never literal.** The brand is `.tint` / `.accentColor`; status is `.statusDanger`, `.statusWarning`, `.statusSuccess` (`Theme.swift`, Apple's system colours, never the brand); neutrals are the system's (`.secondary`, `Color(.secondarySystemBackground)`, materials). Keep SF Pro and Dynamic Type: don't bundle the web's font.
+- **Colours by meaning, never literal.** The brand is `.tint` / `.accentColor` for text and icons, and `.accentFill` behind white text: every `.borderedProminent` button gets `.tint(.accentFill)`, because the dark-mode tint is too light for a white label; status is `.statusDanger`, `.statusWarning`, `.statusSuccess` (`Theme.swift`: Apple's system colours in dark mode and their high-contrast shades in light mode, so they pass as text on white; never the brand); neutrals are the system's (`.secondary`, `Color(.secondarySystemBackground)`, materials). Keep SF Pro and Dynamic Type: don't bundle the web's font.
 - Every view gets a `#Preview` with example data, so it can be checked with the preview renderer.
 - User-facing text goes through String Catalogs (`LOCALIZATION_PREFERS_STRING_CATALOGS`). Support Dynamic Type and give VoiceOver labels to icon-only controls.
 - When code first uses a required-reason API (UserDefaults, file timestamps, disk space, …), add its entry to `PrivacyInfo.xcprivacy` in the same PR.

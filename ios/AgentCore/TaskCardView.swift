@@ -349,6 +349,7 @@ struct RunTaskSheet: View {
                             Task { await load() }
                         }
                         .buttonStyle(.borderedProminent)
+                        .tint(.accentFill)
                     }
                 } else {
                     ProgressView()

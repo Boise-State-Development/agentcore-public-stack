@@ -591,7 +591,7 @@ struct Tapback: View {
             .font(.caption2)
             .foregroundStyle(.white)
             .padding(5)
-            .background(.tint, in: .circle)
+            .background(.accentFill, in: .circle)
             .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: 2))
             .offset(x: 8, y: -8)
             .accessibilityLabel(feedback == .useful ? Text("Marked useful") : Text("Marked not useful"))
@@ -701,7 +701,7 @@ struct UserBubble<Content: View>: View {
             .tint(.white)
             .padding(.vertical, 9)
             .padding(.horizontal, 13)
-            .background(.tint, in: .rect(cornerRadius: 18))
+            .background(.accentFill, in: .rect(cornerRadius: 18))
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.leading, 44)
     }

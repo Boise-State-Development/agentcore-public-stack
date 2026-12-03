@@ -221,6 +221,7 @@ The iOS companion app (`ios/` at the repo root) takes its branding from this sam
 | iOS asset | Comes from |
 | --- | --- |
 | `ios/AgentCore/Assets.xcassets/AccentColor.colorset`, the app's tint in light and dark mode | `colors.primary` |
+| `ios/AgentCore/Assets.xcassets/AccentFill.colorset`, behind white text on filled buttons, in both modes | `colors.primary` |
 | `ios/AgentCore/Assets.xcassets/Logo.imageset`, on sign-in and on a new conversation | `logo.light` / `logo.dark` |
 | `ios/AgentCore/Assets.xcassets/AppIcon.appiconset`: the icon, plus iOS's dark and tinted icons | `public/favicon-source.png`, and `logo.dark` for the dark and tinted icons |
 | `ios/Config/Branding.xcconfig`, the name under the icon | `nativeAppName` |
@@ -229,11 +230,11 @@ The iOS companion app (`ios/` at the repo root) takes its branding from this sam
 
 What carries over, and what deliberately doesn't, so the app still feels like an iOS app:
 
-- **Accent colour: yes.** `colors.primary` becomes the tint for buttons, links, toggles, selection and the tab bar. As with the web's `primary-accessible`, only its lightness is moved, and only far enough to reach WCAG AA (4.5:1). On iOS the check is against iOS's own backgrounds (`systemGroupedBackground` in light mode, `secondarySystemBackground` in dark mode), so the dark-mode tint is usually a lighter shade of the brand colour, as Apple's own blue is.
+- **Accent colour: yes.** `colors.primary` becomes the tint for buttons, links, toggles, selection and the tab bar. As with the web's `primary-accessible`, only its lightness is moved, and only far enough to reach WCAG AA (4.5:1). On iOS the check is against iOS's own backgrounds (`systemGroupedBackground` in light mode, `secondarySystemBackground` in dark mode), so the dark-mode tint is usually a lighter shade of the brand colour, as Apple's own blue is. That lighter shade is too light to carry white text, and no shade can do both, so filled buttons, bubbles and badges use a second colour, `AccentFill`: the light-mode shade in both modes, which clears AA under white text. This is the same rule as the web's `bg-primary-accessible`, which has no `dark:` override.
 - **Logo, icon and name: yes.**
 - **Fonts: no.** The app uses SF Pro with Dynamic Type, so text scales with the user's settings.
 - **Surfaces: no.** Backgrounds, bars and sheets are iOS's system colours and materials, which follow dark mode, Increase Contrast and Liquid Glass. `surfaces.raised` is used only behind an app icon whose source has a transparent edge.
-- **Status colours: no.** They keep their fixed meaning, as on the web, and use Apple's system red, orange and green. In Swift they are `.statusDanger`, `.statusWarning` and `.statusSuccess` (`ios/AgentCore/Theme.swift`).
+- **Status colours: no.** They keep their fixed meaning, as on the web. In Swift they are `.statusDanger`, `.statusWarning` and `.statusSuccess` (`ios/AgentCore/Theme.swift`): Apple's system red, orange and green in dark mode, and Apple's high-contrast shades of them in light mode, because the standard orange (2.2:1) and red (3.6:1) are too light for text on white.
 - **`colors.secondary` / `tertiary` and the numbered scales: no.** Nothing in the app uses them yet.
 
 **App icon source.** iOS needs a 1024×1024 icon, so give `public/favicon-source.png` at least that size: a smaller source is scaled up. iOS rounds the corners itself. If your favicon is drawn as a rounded square with transparent corners, the corners are filled with the colour at the middle of its top edge so the shape stays whole. The dark and tinted icons are the dark-theme logo on a transparent and a black background, which iOS then draws on its own dark background and tints.

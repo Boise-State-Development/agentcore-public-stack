@@ -58,6 +58,7 @@ struct ChatView: View {
                     Task { await model.load() }
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(.accentFill)
                 .disabled(model.isLoading)
             }
         } else {

@@ -41,6 +41,7 @@ struct CannotReachView: View {
                 Task { await session.retry() }
             }
             .buttonStyle(.borderedProminent)
+            .tint(.accentFill)
             .disabled(session.isBusy)
 
             Button("Use a different server", role: .destructive) {

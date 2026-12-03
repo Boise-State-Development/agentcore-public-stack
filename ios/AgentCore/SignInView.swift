@@ -69,7 +69,7 @@ struct SignInView: View {
         .controlSize(.large)
 
         if prominent {
-            button.buttonStyle(.borderedProminent)
+            button.buttonStyle(.borderedProminent).tint(.accentFill)
         } else {
             button.buttonStyle(.bordered)
         }

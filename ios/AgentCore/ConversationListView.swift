@@ -67,6 +67,7 @@ struct ConversationListView: View {
                     Task { await list.refresh() }
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(.accentFill)
                 .disabled(list.isRefreshing)
             }
         } else {

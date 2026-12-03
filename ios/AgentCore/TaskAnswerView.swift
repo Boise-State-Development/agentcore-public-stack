@@ -101,6 +101,7 @@ struct TaskAnswerView: View {
                     Task { await model.load() }
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(.accentFill)
             }
         }
     }
@@ -122,6 +123,7 @@ struct TaskAnswerView: View {
                     .frame(maxWidth: .infinity, minHeight: 34)
             }
             .buttonStyle(.borderedProminent)
+            .tint(.accentFill)
         }
         .font(.body.weight(.semibold))
         .controlSize(.large)
@@ -165,6 +167,7 @@ struct TaskAnswerView: View {
         } actions: {
             Button("Open task", action: openTask)
                 .buttonStyle(.borderedProminent)
+                .tint(.accentFill)
         }
     }
 

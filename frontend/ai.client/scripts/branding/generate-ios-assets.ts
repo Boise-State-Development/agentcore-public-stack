@@ -5,7 +5,9 @@
  * web app reads, so a fork rebrands both by editing one file:
  *
  *   colors.primary        -> ios/AgentCore/Assets.xcassets/AccentColor.colorset
- *                            (the app's tint, light and dark)
+ *                            (the app's tint, light and dark), and
+ *                            AccentFill.colorset (filled buttons with white
+ *                            labels, the same in both appearances)
  *   logo.light/logo.dark  -> ios/AgentCore/Assets.xcassets/Logo.imageset
  *   public/favicon-source.png
  *                         -> ios/AgentCore/Assets.xcassets/AppIcon.appiconset
@@ -27,6 +29,14 @@
  * surfaces: AA (4.5:1) against systemGroupedBackground in light mode and
  * secondarySystemBackground in dark mode, moving lightness only, as
  * generate-brand-theme.ts does for `{role}-accessible(-dark)`.
+ *
+ * One colour can't be both: a dark-mode tint light enough to read as text on
+ * a dark background is too light to carry white text (no shade of a brand
+ * colour passes both). So filled controls get their own colour, AccentFill:
+ * the light-mode accent in both appearances, which clears AA under white text
+ * (it already clears it against systemGroupedBackground, which is darker than
+ * white). That is the web's rule too: `bg-primary-accessible` has no `dark:`
+ * override.
  *
  * Images: PNG logos are copied byte for byte. The icons are drawn with sharp,
  * whose output can differ between versions, so they are redrawn only when
@@ -93,6 +103,7 @@ export function iosPaths(frontendRoot: string) {
     faviconSource: resolve(frontendRoot, 'public/favicon-source.png'),
     assets,
     accentColor: resolve(assets, 'AccentColor.colorset/Contents.json'),
+    accentFill: resolve(assets, 'AccentFill.colorset/Contents.json'),
     logoDir: resolve(assets, 'Logo.imageset'),
     appIconDir: resolve(assets, 'AppIcon.appiconset'),
     brandingXcconfig: resolve(iosRoot, 'Config/Branding.xcconfig'),
@@ -107,6 +118,8 @@ type Srgb = [number, number, number];
 export interface IosAccent {
   light: Srgb;
   dark: Srgb;
+  /** Behind white text (filled buttons), in both appearances. */
+  fill: Srgb;
 }
 
 /** Brand_Config resolved to everything the iOS app takes from it. */
@@ -155,10 +168,12 @@ export function resolveIosBranding(config: BrandConfig, paths: IosPaths): IosBra
   const surfaces = resolveSurfaces(config.surfaces, errors);
 
   const logo = normalizeLogo(config.logo, errors);
+  const light = accessibleOn(primary, IOS_REFERENCE_BACKGROUNDS.light, 'darken');
   return {
     accent: {
-      light: accessibleOn(primary, IOS_REFERENCE_BACKGROUNDS.light, 'darken'),
+      light,
       dark: accessibleOn(primary, IOS_REFERENCE_BACKGROUNDS.dark, 'lighten'),
+      fill: light,
     },
     displayName: normalizeNativeAppName(config.nativeAppName, errors),
     iconFallbackBackground: normalizeHex(surfaces.raised),
@@ -176,21 +191,28 @@ const XCODE_INFO = { author: 'xcode', version: 1 };
 const DARK = [{ appearance: 'luminosity', value: 'dark' }];
 const TINTED = [{ appearance: 'luminosity', value: 'tinted' }];
 
+/** One sRGB colour as an asset catalog writes it. */
+const colorJson = ([r, g, b]: Srgb) => ({
+  'color-space': 'srgb',
+  components: {
+    alpha: '1.000',
+    blue: `0x${b.toString(16).padStart(2, '0').toUpperCase()}`,
+    green: `0x${g.toString(16).padStart(2, '0').toUpperCase()}`,
+    red: `0x${r.toString(16).padStart(2, '0').toUpperCase()}`,
+  },
+});
+
+/** AccentFill.colorset/Contents.json: one colour for both appearances. */
+export function accentFillColorsetJson(accent: IosAccent): string {
+  return xcodeJson({ colors: [{ color: colorJson(accent.fill), idiom: 'universal' }], info: XCODE_INFO });
+}
+
 /** AccentColor.colorset/Contents.json for the resolved accent. */
 export function accentColorsetJson(accent: IosAccent): string {
-  const color = ([r, g, b]: Srgb) => ({
-    'color-space': 'srgb',
-    components: {
-      alpha: '1.000',
-      blue: `0x${b.toString(16).padStart(2, '0').toUpperCase()}`,
-      green: `0x${g.toString(16).padStart(2, '0').toUpperCase()}`,
-      red: `0x${r.toString(16).padStart(2, '0').toUpperCase()}`,
-    },
-  });
   return xcodeJson({
     colors: [
-      { color: color(accent.light), idiom: 'universal' },
-      { appearances: DARK, color: color(accent.dark), idiom: 'universal' },
+      { color: colorJson(accent.light), idiom: 'universal' },
+      { appearances: DARK, color: colorJson(accent.dark), idiom: 'universal' },
     ],
     info: XCODE_INFO,
   });
@@ -364,6 +386,7 @@ async function run(): Promise<void> {
   }
 
   writeIfChanged(paths.accentColor, accentColorsetJson(branding.accent));
+  writeIfChanged(paths.accentFill, accentFillColorsetJson(branding.accent));
   writeIfChanged(resolve(paths.logoDir, 'Contents.json'), logoImagesetJson());
   writeIfChanged(resolve(paths.appIconDir, 'Contents.json'), appIconsetJson());
 

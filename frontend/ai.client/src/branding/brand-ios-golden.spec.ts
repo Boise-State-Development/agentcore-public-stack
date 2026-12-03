@@ -15,6 +15,7 @@ import {
   ICON_FILES,
   LOGO_FILES,
   accentColorsetJson,
+  accentFillColorsetJson,
   appIconsetJson,
   brandingXcconfig,
   imageSourcesHash,
@@ -43,6 +44,7 @@ describe.skipIf(!existsSync(paths.assets))('iOS branding (ios/) matches Brand_Co
 
   it('AccentColor is colors.primary, made legible on iOS backgrounds', () => {
     expect(committed(paths.accentColor), REGENERATE).toBe(accentColorsetJson(branding.accent));
+    expect(committed(paths.accentFill), REGENERATE).toBe(accentFillColorsetJson(branding.accent));
   });
 
   it('Logo and AppIcon sets are the generated ones', () => {
@@ -83,6 +85,11 @@ describe('iOS accent contrast', () => {
     expect(contrastRatio(toUnit(accent.dark), hexToSrgb(IOS_REFERENCE_BACKGROUNDS.dark))).toBeGreaterThanOrEqual(
       CONTRAST_TARGET_AA,
     );
+  });
+
+  it.each(Object.entries(configs))('%s: white text on AccentFill clears AA', (_, config) => {
+    const { accent } = resolveIosBranding(config, paths);
+    expect(contrastRatio([1, 1, 1], toUnit(accent.fill))).toBeGreaterThanOrEqual(CONTRAST_TARGET_AA);
   });
 
   it('keeps a brand colour that already passes exactly', () => {

@@ -75,6 +75,7 @@ struct InboxReviewView: View {
                     Task { await model.load() }
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(.accentFill)
             }
         }
     }
@@ -107,6 +108,7 @@ struct InboxReviewView: View {
         } actions: {
             Button("Open conversation", action: openConversation)
                 .buttonStyle(.borderedProminent)
+                .tint(.accentFill)
         }
     }
 

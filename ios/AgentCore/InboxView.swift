@@ -142,6 +142,7 @@ struct InboxView: View {
                     Task { await inbox.refresh() }
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(.accentFill)
                 .disabled(inbox.isRefreshing)
             }
         } else {
@@ -364,6 +365,7 @@ struct TurnOnNotificationsSection: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(.accentFill)
                 .disabled(asking)
                 .padding(.top, 4)
             }
