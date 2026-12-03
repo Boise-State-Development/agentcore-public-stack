@@ -55,7 +55,8 @@ PENDING_FULL_MAX = 8
 #: ...and how many are kept at all, the older ones as a title line only.
 PENDING_MAX = 20
 TITLE_LINE_MAX_CHARS = 300
-#: The new day's seed on its row (§6.2).
+#: The new day's seed on its row (§6.2), not counting the open loops, which have their own cap
+#: (``models.OPEN_LOOPS_MAX_CHARS``) as they do in the notes, so loops never squeeze out the tail.
 SEED_MAX_CHARS = 12_000
 SEED_TAIL_MESSAGES = 6
 SEED_TAIL_TEXT_MAX_CHARS = 600
@@ -255,7 +256,8 @@ def build_seed(
 ) -> Dict[str, Any]:
     """The new session's ``threadSeed`` (§6.2), held to :data:`SEED_MAX_CHARS`.
 
-    The tail is shortened first, oldest messages first; the notes are already capped.
+    The tail is shortened first, oldest messages first; the notes are already capped. The open
+    loops ride in ``notes`` and are left out of the measure, as they are of the notes' own cap.
     """
     notes = {k: v for k, v in thread.notes.model_dump(by_alias=True).items() if v}
     side = [s.model_dump(by_alias=True) for s in thread.side_threads]
@@ -270,7 +272,7 @@ def build_seed(
             seed["tail"] = tail
         else:
             seed.pop("tail", None)
-        if _size(seed) <= SEED_MAX_CHARS or not tail:
+        if _size(seed) - _size(notes.get("openLoops") or []) <= SEED_MAX_CHARS or not tail:
             return seed
         tail = tail[1:]
 
@@ -653,7 +655,7 @@ class ThreadPoster:
             )
             if result is None:
                 return None
-            notes = apply_sweep(thread.notes, result.proposed, result.user_texts)
+            notes = apply_sweep(thread.notes, result.proposed, result.user_texts, result.items, result.day)
             if notes == thread.notes:
                 return None
             updated = self.threads._put_notes(user_id, thread.scope, notes, thread.notes_version)

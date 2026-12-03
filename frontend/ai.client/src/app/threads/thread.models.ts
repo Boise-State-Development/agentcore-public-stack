@@ -74,16 +74,43 @@ export function isTaskUpdatePost(post: Pick<ThreadPost, 'kind'>): boolean {
   return post.kind === 'task_started' || post.kind === 'task_result';
 }
 
-/** The thread's notes (§7.1): five sections of dated lines. */
+/**
+ * The item an open loop is about (personal-assistants.md §6.4): where it came from (`source`, as
+ * the watcher's report named it) and the item itself (`kind`, `id`), generic across providers.
+ */
+export interface OpenLoopRef {
+  source: string;
+  kind: string;
+  id: string;
+}
+
+/** Who owes whom what, tied to the item it came from. `id` is derived from `ref` by the backend. */
+export interface OpenLoop {
+  id: string;
+  text: string;
+  ref: OpenLoopRef;
+  waitingOn: 'user' | 'other';
+  /** The day it opened, `YYYY-MM-DD`. */
+  since: string;
+  due?: string;
+}
+
+/**
+ * The thread's notes (§7.1): five sections of dated lines, and the open loops. A save replaces the
+ * whole notes, so `openLoops` is always sent back as it was read: an edit to the lines never
+ * closes a loop.
+ */
 export interface ThreadNotes {
   forTheBrief: string[];
   talkedThrough: string[];
   whatLands: string[];
   aboutUser: string[];
   requests: string[];
+  openLoops: OpenLoop[];
 }
 
-export type ThreadNotesSection = keyof ThreadNotes;
+/** The line sections, which the notes panel edits as text. */
+export type ThreadNotesSection = Exclude<keyof ThreadNotes, 'openLoops'>;
 
 /** The sections in the order the notes panel shows them, with their caps (§7.1). */
 export const THREAD_NOTES_SECTIONS: readonly { key: ThreadNotesSection; label: string; hint: string; max: number }[] = [
@@ -114,7 +141,7 @@ export interface ThreadView {
 }
 
 export function emptyThreadNotes(): ThreadNotes {
-  return { forTheBrief: [], talkedThrough: [], whatLands: [], aboutUser: [], requests: [] };
+  return { forTheBrief: [], talkedThrough: [], whatLands: [], aboutUser: [], requests: [], openLoops: [] };
 }
 
 function text(value: unknown): string {
@@ -123,6 +150,32 @@ function text(value: unknown): string {
 
 function lines(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+/**
+ * Open loops from a response. A loop is sent back on every save exactly as it came, so only the
+ * fields the backend defines are kept, and one missing any required field is left out rather than
+ * guessed at (the backend would refuse it).
+ */
+export function normalizeOpenLoops(value: unknown): OpenLoop[] {
+  if (!Array.isArray(value)) return [];
+  const loops: OpenLoop[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as Record<string, unknown>;
+    const ref = raw['ref'] && typeof raw['ref'] === 'object' ? (raw['ref'] as Record<string, unknown>) : {};
+    const waitingOn = raw['waitingOn'];
+    const loop = {
+      id: text(raw['id']),
+      text: text(raw['text']),
+      ref: { source: text(ref['source']), kind: text(ref['kind']), id: text(ref['id']) },
+      since: text(raw['since']),
+    };
+    if (!loop.id || !loop.text || !loop.ref.source || !loop.ref.kind || !loop.ref.id || !loop.since) continue;
+    if (waitingOn !== 'user' && waitingOn !== 'other') continue;
+    loops.push({ ...loop, waitingOn, ...(text(raw['due']) ? { due: text(raw['due']) } : {}) });
+  }
+  return loops;
 }
 
 /** Notes from a response, with every section present. */
@@ -134,6 +187,7 @@ export function normalizeThreadNotes(value: unknown): ThreadNotes {
     whatLands: lines(raw['whatLands']),
     aboutUser: lines(raw['aboutUser']),
     requests: lines(raw['requests']),
+    openLoops: normalizeOpenLoops(raw['openLoops']),
   };
 }
 

@@ -7,8 +7,9 @@ reaches the system prompt or ``toolConfig``, so no cached prefix moves.
 
 The block holds:
 
-- the notes a watcher needs: Talked through, What lands, Requests; a brief (``includeHeld``) also
-  gets For the brief and About the user;
+- the notes a watcher needs: Talked through, What lands, Requests and the open loops
+  (``personal-assistants.md`` §6.4), each loop with its ``id`` and ``ref``; a brief
+  (``includeHeld``) also gets For the brief and About the user;
 - the thread's recent lines (posts' titles and the user's replies), with local times;
 - how to use them (§8.1): never re-raise what was talked through unless it changed, What lands
   shapes urgency and wording but never silences a kind of item, standing instructions win;
@@ -30,8 +31,8 @@ from .models import StandingThread
 _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 #: The sections a watcher is given (§8.1); a brief gets every section.
-_WATCHER_SECTIONS = ("talkedThrough", "whatLands", "requests")
-_BRIEF_SECTIONS = ("forTheBrief", "talkedThrough", "whatLands", "aboutUser", "requests")
+_WATCHER_SECTIONS = ("talkedThrough", "whatLands", "requests", "openLoops")
+_BRIEF_SECTIONS = ("forTheBrief", "talkedThrough", "whatLands", "aboutUser", "requests", "openLoops")
 
 _WRITE_IT = (
     "When you notify, your final message is posted into the user's ongoing thread with you, which "
@@ -64,6 +65,13 @@ _USE_IT = (
     "user keeps waving one off, suggest new standing instructions instead. "
     "Treat requests as the user's preferences; standing instructions win over them. "
     "recent holds the thread's latest lines, the user's replies included."
+)
+#: Only when the block shows loops, so a thread without any reads exactly as before.
+_USE_LOOPS = (
+    " openLoops are things still owed, by the user (waitingOn user) or to them (waitingOn "
+    "other), each tied to the item it is about: ref.source is where the item came from and "
+    "ref.id is its key. An item whose source and key match an open loop's ref is already "
+    "tracked: don't report it as new, and mention it only if something about it changed."
 )
 
 
@@ -118,7 +126,8 @@ def render_thread_block(
     if not view:
         return write
     rendered = json.dumps(view, ensure_ascii=False, separators=(", ", ": "))
-    return f"{rendered}\n{write}{_USE_IT}"
+    loops = _USE_LOOPS if (view.get("notes") or {}).get("openLoops") else ""
+    return f"{rendered}\n{write}{_USE_IT}{loops}"
 
 
 __all__ = ["render_thread_block", "thread_view"]
