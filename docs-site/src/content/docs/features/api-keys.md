@@ -117,6 +117,32 @@ With `"stream": true` the response is `text/event-stream`. Each frame is an
 Join the `text` of the `content_block_delta` frames to get the answer. With
 cURL, add `--no-buffer` to see tokens as they arrive.
 
+## Coding tools
+
+When a deployment turns on the coding-tool gateway (`CDK_API_KEY_GATEWAY_ENABLED`),
+the same key also works in coding tools, and the API Keys page gains a
+**Use with coding tools** tab with setup for each one. The tab walks through
+three steps:
+
+1. **Save the key in one file**, `~/.ai-gateway-key`. Every setup reads it from
+   there, so a new key means updating one file.
+2. **Check which models a tool can use.** Each tool speaks one of three formats:
+
+   | Format | Path | Models | Used by |
+   |---|---|---|---|
+   | Anthropic Messages | `/v1/messages` | Claude only | Claude Code, Anthropic SDK, Cline, Continue |
+   | OpenAI Chat Completions | `/v1/chat/completions` | Claude, GPT and open models | OpenCode, Cursor, Cline, OpenAI SDK |
+   | OpenAI Responses | `/v1/responses` | GPT and Kimi K3, no Claude | Codex |
+
+   `GET /v1/models` lists the model IDs your role allows on the gateway.
+3. **Set up the tool.** Each tab gives the settings file, a snippet, a way to
+   check it works, the common snags, and links to the tool's own docs. Claude
+   Code, OpenCode, Codex and both Python SDKs were tested against the gateway;
+   Cursor, Cline and Continue are marked as not tested.
+
+Usage from coding tools counts against the same quota, and coding tools use it
+quickly: a heavy model such as Opus can spend a day's quota in one session.
+
 ## Same models, roles and quotas
 
 A key carries no permissions of its own. On every request the platform reads

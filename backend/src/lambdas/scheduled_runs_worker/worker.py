@@ -1325,7 +1325,7 @@ async def run_inbox_resume(payload: Dict[str, Any]) -> Dict[str, Any]:
 #: A paused task's waiting line, by what it asks. A pause of several kinds, or one whose
 #: prompts couldn't be read, gets the general line.
 _TASK_WAITING_BY_KIND = {
-    "tool_approval": "Waiting for you: open the task to approve its next step.",
+    "tool_approval": "Needs your approval",
     "user_question": "Waiting for you: the task has a question. Open it to answer.",
     "mcp_elicitation": "Waiting for you: the task needs a few details. Open it to fill them in.",
     "browser_login": "Waiting for you: the task needs you to sign in to a site. Open it to do that.",

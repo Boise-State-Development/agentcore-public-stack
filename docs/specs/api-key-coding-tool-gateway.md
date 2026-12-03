@@ -610,38 +610,53 @@ OpenAI model name we refuse. Test it live before listing Cursor anywhere.
 
 ### 5.10 SPA: "Use with coding tools"
 
-Add a tab on the API Keys page
+A tab on the API Keys page
 (`frontend/ai.client/src/app/settings/pages/api-keys/api-keys.page.ts`) next to
-the existing curl, Python and JavaScript examples. It builds its URLs from the
-same absolute base the page already computes. It contains copy only:
+the existing curl, Python and JavaScript examples. It builds every URL from the
+same absolute base the page already computes, so no host is named in code. It
+is copy only and calls nothing. Content lives in `coding-tool-snippets.ts`;
+layout in `coding-tools-setup.component.ts`.
 
-```bash
-# Claude Code
-export ANTHROPIC_BASE_URL="https://<host>/api"
-export ANTHROPIC_AUTH_TOKEN="<your key>"
-export ANTHROPIC_MODEL="us.anthropic.claude-sonnet-4-6"
-export ANTHROPIC_DEFAULT_HAIKU_MODEL="us.anthropic.claude-haiku-4-5-20251001-v1:0"
-export CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1
-export CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1
-```
+From top to bottom:
 
-```python
-# OpenAI SDK (notebooks, scripts)
-from openai import OpenAI
-client = OpenAI(base_url="https://<host>/api/v1", api_key="<your key>")
-```
+1. **Two base URLs** with copy buttons: `<base>` for Anthropic-format tools,
+   `<base>/v1` for OpenAI-format tools, OpenCode and Continue.
+2. **Notes:** one key per user (D6), so a new key turns off the old one in
+   every tool; keys expire after 90 days; coding tools use quota fast, and a
+   heavy model such as Opus can spend a day's quota in one session; Claude
+   Code's background model stays on Haiku 4.5 because Haiku 5.5 bills 5x
+   above 100K prompt tokens.
+3. **Step 1, one key file.** Every snippet reads the key from
+   `~/.ai-gateway-key` (Claude Code `apiKeyHelper: "cat ..."`, OpenCode
+   `{file:...}`, Codex `export GATEWAY_API_KEY="$(cat ...)"`, the SDKs
+   `open(...)`). The key is never in a settings file, and a new key means
+   editing one file. Cursor, Cline and Continue only take a pasted key, so
+   their snippets show `YOUR_API_KEY`.
+4. **Step 2, routes and models.** A table of the three formats
+   (`/v1/messages` Claude only; `/v1/chat/completions` Claude, GPT and open
+   models; `/v1/responses` GPT and Kimi K3, no Claude), the tools that use
+   each, and a copyable `curl .../v1/models` that prints the model IDs the
+   key's role allows. It says the API tab's Available Models list can include
+   models no `/v1` route serves.
+5. **Step 3, one tab per tool:** Claude Code, OpenCode, Codex, Cursor, Cline,
+   Continue, the Anthropic SDK and the OpenAI SDK. Each tab shows the route,
+   whether we ran it live (and which version) or have not, where its settings
+   go, the snippet(s), how to check it worked, the snags met in setup, and
+   links to the tool's own docs.
 
-Pinning `ANTHROPIC_DEFAULT_HAIKU_MODEL` matters for cost. Behind a gateway,
-Claude Code otherwise runs its background tasks on the main model.
+Per-tool facts the tab carries, each from a live check or the tool's docs:
 
-Each user has one key (D6), so the tab tells them to use that same key in
-every tool, and that creating a new key revokes the old one everywhere.
+| Tool | Settings | Check | Snags the tab names |
+| --- | --- | --- | --- |
+| Claude Code (2.1.112, r6/r7) | `~/.claude/settings.json` or `.claude/settings.local.json`: `apiKeyHelper` + `env` (`ANTHROPIC_BASE_URL=<base>`, no `/v1`; model, Haiku 4.5 pin, discovery, `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`) | `/status` names the gateway and `apiKeyHelper` | First-run sign-in screen (Claude account / 3rd party / Console) shows before settings apply: pick none, set `hasCompletedOnboarding` to `true` in `~/.claude.json`, start again. `unset ANTHROPIC_API_KEY`. `/v1` in the base gives 404s. |
+| OpenCode (1.15.11 live; 2.4.4 read the same file correctly) | `~/.config/opencode/opencode.jsonc` or a project `opencode.json`: the `anthropic` provider with `baseURL=<base>/v1`, plus an `@ai-sdk/openai-compatible` provider with a hand-typed `models` list; key via `{file:}` | `opencode models gateway` | It cannot read `/v1/models` for a custom provider. `whitelist` hides unserved Claude models on 1.x only; 2.x ignores it. Its cost figure uses list prices. Never `OPENCODE_CONFIG` env vars. |
+| Codex (0.173, r9) | Profile file `~/.codex/gateway.config.toml`, top-level `model` and `model_provider` before `[model_providers.gateway]` (`wire_api = "responses"`, `env_key`); run `codex --profile gateway` | `/status`, then "Reply with exactly: gateway-ok" | Needs 0.134+, which dropped `[profiles.x]` in `config.toml`. Top-level keys placed under a table are ignored and the ChatGPT sign-in shows. "Model metadata ... not found" is harmless. |
+| Cursor (not tested) | Settings > Models: OpenAI key, Override OpenAI Base URL `<base>/v1` | a chat message | Requests go through Cursor's servers first (data handling). Tab completion stays on Cursor's models. |
+| Cline, Continue (not tested) | Cline's settings panel (Anthropic `<base>`, OpenAI Compatible `<base>/v1`); `~/.continue/config.yaml` with `apiBase: <base>/v1/` | a chat message | |
 
-The Codex snippet is a `~/.codex/config.toml` provider block
-(`base_url = "https://<host>/api/v1"`, `wire_api = "responses"`, the key from
-an `env_key` variable). Nothing else was needed live: Codex 0.173 made no
-websocket attempt and no `GET /models` call against a custom provider, and its
-auto-compaction is an ordinary `POST /v1/responses` (§5.11).
+Nothing else was needed live for Codex: 0.173 made no websocket attempt and no
+`GET /models` call against a custom provider, and its auto-compaction is an
+ordinary `POST /v1/responses` (§5.11).
 
 ### 5.11 `POST /v1/responses` (PR-8)
 

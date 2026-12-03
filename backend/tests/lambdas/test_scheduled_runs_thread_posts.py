@@ -613,7 +613,7 @@ async def test_a_paused_task_leaves_a_row_the_inbox_can_answer(inbox, sessions_m
     # The thread still gets its waiting card, which says what the task asks.
     last = _posts(thread)[-1]
     assert last["kind"] == "waiting"
-    assert last["text"] == "Drafted it.\n\nWaiting for you: open the task to approve its next step."
+    assert last["text"] == "Drafted it.\n\nNeeds your approval"
 
 
 @pytest.mark.parametrize(
