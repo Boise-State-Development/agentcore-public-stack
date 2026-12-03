@@ -28,7 +28,11 @@ struct ToolsTests {
     func decodes() throws {
         let tools = try Self.tools()
         #expect(tools.map(\.toolId) == ["gmail", "drive", "kb", "old"])
-        #expect(tools[1].serverTools == [ServerTool(name: "search", enabled: true), ServerTool(name: "upload", enabled: false)])
+        #expect(
+            tools[1].serverTools == [
+                ServerTool(name: "search", enabled: true),
+                ServerTool(name: "upload", enabled: false),
+            ])
         #expect(tools[2].displayName == "kb")
         #expect(tools[2].requiresOauthProvider == nil)
         #expect(tools[2].alwaysOn)
@@ -40,7 +44,10 @@ struct ToolsTests {
         #expect(ToolSelection.enabledIds(try Self.tools()) == ["gmail", "drive::search", "kb"])
         let fullyOn = UserTool(
             toolId: "drive", isEnabled: true,
-            serverTools: [ServerTool(name: "search", enabled: true), ServerTool(name: "upload", enabled: true)])
+            serverTools: [
+                ServerTool(name: "search", enabled: true),
+                ServerTool(name: "upload", enabled: true),
+            ])
         #expect(ToolSelection.enabledIds([fullyOn]) == ["drive"])
     }
 
@@ -48,7 +55,10 @@ struct ToolsTests {
     func toggle() {
         let drive = UserTool(
             toolId: "drive",
-            serverTools: [ServerTool(name: "search", enabled: true, alwaysOn: true), ServerTool(name: "upload", enabled: false)])
+            serverTools: [
+                ServerTool(name: "search", enabled: true, alwaysOn: true),
+                ServerTool(name: "upload", enabled: false),
+            ])
         #expect(ToolSelection.toggle(drive, on: false) == ["drive": false, "drive::upload": false])
         #expect(ToolSelection.toggle(UserTool(toolId: "gmail"), on: true) == ["gmail": true])
     }
@@ -74,7 +84,10 @@ struct ToolsTests {
     func pinnedSubTool() {
         let drive = UserTool(
             toolId: "drive", isEnabled: true,
-            serverTools: [ServerTool(name: "search", enabled: true, alwaysOn: true), ServerTool(name: "upload", enabled: false)])
+            serverTools: [
+                ServerTool(name: "search", enabled: true, alwaysOn: true),
+                ServerTool(name: "upload", enabled: false),
+            ])
         #expect(!drive.isOnByUser)
         #expect(ToolSelection.turnOn([drive]) == ["drive": true, "drive::upload": true])
     }

@@ -272,7 +272,8 @@ struct ConnectorsTests {
         let transport = Self.server(
             completeBody: #"{"ok": true, "enabled_tool_ids": ["gmail_read", "gmail_send"]}"#,
             toolsBody: {
-                connected.isSet ? Self.tools.replacingOccurrences(of: #""isEnabled": false"#, with: #""isEnabled": true"#) : Self.tools
+                guard connected.isSet else { return Self.tools }
+                return Self.tools.replacingOccurrences(of: #""isEnabled": false"#, with: #""isEnabled": true"#)
             })
         let api = try Self.api(transport)
         let model = ConnectorsModel(api: api, consent: Self.consent)
