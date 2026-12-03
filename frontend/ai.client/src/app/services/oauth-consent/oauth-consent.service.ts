@@ -1,10 +1,11 @@
-import { Injectable, signal, computed, inject, DestroyRef } from '@angular/core';
+import { Injectable, Injector, signal, computed, inject, DestroyRef } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { fromEvent } from 'rxjs';
 import { UserConnectorsService } from '../../settings/connectors/services/user-connectors.service';
 import { SessionService } from '../../session/services/session/session.service';
 import { ChatStateService } from '../../session/services/chat/chat-state.service';
 import { PreflightDismissalStorageService } from './preflight-dismissal-storage.service';
+import { ToolService } from '../tool/tool.service';
 
 /**
  * Pending OAuth consent request surfaced by the backend when an external
@@ -50,6 +51,10 @@ export interface OAuthCompleteMessage {
   status: 'success' | 'error';
   providerId: string | null;
   error: string | null;
+  /** Tools the backend turned on because this connector was connected
+   *  (`complete-consent`'s `enabled_tool_ids`). Optional: a page served by an
+   *  older build never sends it. */
+  enabledToolIds?: string[];
 }
 
 /**
@@ -114,6 +119,9 @@ export class OAuthConsentService {
    *  conversation changes and reloads; lifted by a successful consent and by
    *  sign-out. */
   private readonly preflightDismissals = inject(PreflightDismissalStorageService);
+  /** Resolves `ToolService` only when a completion turned tools on: building
+   *  it starts a `GET /tools/`, which this service must not cause by itself. */
+  private readonly injector = inject(Injector);
 
   /** Map of providerId → request. A provider only appears once, even if
    *  the backend emits duplicates mid-stream. */
@@ -609,6 +617,16 @@ export class OAuthConsentService {
     }
     if (message.status !== 'success' || !message.providerId) {
       return;
+    }
+
+    // Connecting turned some of the connector's tools on server-side. Re-read
+    // the list so the picker shows them and the next turn sends them. Only
+    // then: an unchanged list needs no read, and every open tab gets this
+    // message, so each would otherwise fetch for nothing.
+    if (message.enabledToolIds?.length) {
+      void this.injector.get(ToolService).reload().catch((err) => {
+        console.error('Failed to reload tools after connecting', err);
+      });
     }
 
     // Capture the paused interrupt id BEFORE dismissing the request, since

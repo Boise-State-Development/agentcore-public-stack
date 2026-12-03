@@ -268,6 +268,9 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     wordTrackedChanges: {
       enabled: false,
     },
+    connectorToolAutoenable: {
+      enabled: true,
+    },
     assistantKbFullContext: {
       enabled: false,
       maxTokens: 50_000,

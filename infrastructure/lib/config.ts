@@ -109,6 +109,7 @@ export interface AppConfig {
   skills: SkillsConfig;
   skillAuthoring: SkillAuthoringConfig;
   wordTrackedChanges: WordTrackedChangesConfig;
+  connectorToolAutoenable: ConnectorToolAutoenableConfig;
   assistantKbFullContext: AssistantKbFullContextConfig;
   agentKnowledgeFiles: AgentKnowledgeFilesConfig;
   meetingTasks: MeetingTasksConfig;
@@ -1041,6 +1042,19 @@ export interface SkillAuthoringConfig {
  * environment budget. No SPA switch.
  */
 export interface WordTrackedChangesConfig {
+  enabled: boolean;
+}
+
+/**
+ * Connecting a connector turns on its tools: `POST /connectors/complete-consent`
+ * turns on the tools whose required OAuth provider is that connector, when
+ * none of them are on. **Default ON with a kill switch**: on unless
+ * CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED=false (or a
+ * `connectorToolAutoenable.enabled: false` cdk.json context). A rollout switch
+ * for a fix, not a feature. Sets CONNECTOR_TOOL_AUTOENABLE_ENABLED on app-api
+ * only, the one service that answers complete-consent. No SPA switch.
+ */
+export interface ConnectorToolAutoenableConfig {
   enabled: boolean;
 }
 
@@ -2483,6 +2497,12 @@ export function loadConfig(scope: cdk.App): AppConfig {
       enabled: process.env.CDK_WORD_TRACKED_CHANGES_ENABLED
         ? process.env.CDK_WORD_TRACKED_CHANGES_ENABLED.trim().toLowerCase() !== 'false'
         : scope.node.tryGetContext('wordTrackedChanges')?.enabled ?? true,
+    },
+    connectorToolAutoenable: {
+      // Default ON with a kill switch, same parsing as skillAuthoring above.
+      enabled: process.env.CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED
+        ? process.env.CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED.trim().toLowerCase() !== 'false'
+        : scope.node.tryGetContext('connectorToolAutoenable')?.enabled ?? true,
     },
     assistantKbFullContext: {
       // Opt-in while in development: '' (an unset workflow variable) and

@@ -32,7 +32,9 @@ import boto3
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
+from apis.app_api.tools.service import get_tool_catalog_service
 from apis.shared.auth import User, get_current_user_from_session
+from apis.shared.feature_flags import connector_tool_autoenable_enabled
 from apis.shared.oauth.agentcore_identity import (
     CallbackUrlUnavailableError,
     WorkloadTokenUnavailableError,
@@ -162,6 +164,10 @@ class CompleteConsentRequest(BaseModel):
 
 class CompleteConsentResponse(BaseModel):
     ok: bool = True
+    # The tools this consent turned on (`ToolCatalogService.enable_connector_tools`),
+    # so a client can reload its tool list and say what changed. Empty when
+    # nothing changed.
+    enabled_tool_ids: List[str] = Field(default_factory=list)
 
 
 async def _resolve_visible_provider(
@@ -416,12 +422,30 @@ async def complete_consent(
                 resume_err,
             )
 
+    enabled_tool_ids: List[str] = []
+    if body.provider_id and connector_tool_autoenable_enabled():
+        # Connecting is the moment the user says they want this connector, so
+        # its tools come on with it when none are. Best-effort, like the
+        # resumes above: the grant is already vaulted, and failing here would
+        # tell the user their connection failed when it didn't.
+        try:
+            enabled_tool_ids = await get_tool_catalog_service().enable_connector_tools(
+                current_user, body.provider_id
+            )
+        except Exception as enable_err:
+            logger.warning(
+                "Failed to turn on connector tools for user=%s provider=%s: %s",
+                current_user.user_id,
+                scrub_log(body.provider_id),
+                scrub_log(enable_err),
+            )
+
     logger.info(
         "Completed OAuth consent for user=%s provider=%s",
         current_user.user_id,
         scrub_log(body.provider_id),
     )
-    return CompleteConsentResponse(ok=True)
+    return CompleteConsentResponse(ok=True, enabled_tool_ids=enabled_tool_ids)
 
 
 @router.delete(
