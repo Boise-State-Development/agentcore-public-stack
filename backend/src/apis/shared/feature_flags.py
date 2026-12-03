@@ -2013,3 +2013,20 @@ def api_key_gateway_enabled() -> bool:
     spend control (``apis.app_api.v1.common.gateway_available``).
     """
     return os.environ.get("API_KEY_GATEWAY_ENABLED", "").strip().lower() == "true"
+
+
+def connector_tool_autoenable_enabled() -> bool:
+    """Whether connecting a connector turns on its tools.
+
+    ``POST /connectors/complete-consent`` turns on the tools whose
+    ``requires_oauth_provider`` is the connector, when none of them are on
+    (``ToolCatalogService.enable_connector_tools``). Without it a user can
+    connect a connector with every tool off, and the agent never gets them.
+    **Default ON with a kill switch**: it fixes that silent failure rather
+    than adding a surface, so unset or empty resolves to enabled and only the
+    literal ``"false"`` (case-insensitive) disables. A **rollout switch**:
+    retire it once it has run a release without trouble. CDK sets it on
+    app-api only, the one service that answers ``complete-consent``. No SPA
+    or app switch: the clients read the result from the response.
+    """
+    return os.environ.get("CONNECTOR_TOOL_AUTOENABLE_ENABLED", "").strip().lower() != "false"
