@@ -175,9 +175,26 @@ export class WorkflowsApiService {
     return firstValueFrom(this.http.get<WorkflowShares>(this.sharesUrl(ref), { context: quiet() }));
   }
 
-  /** Share with people at one permission; an address already shared moves to it. Owner only. */
-  share(ref: WorkflowRef, emails: string[], permission: WorkflowSharePermission): Promise<WorkflowShares> {
-    return firstValueFrom(this.http.post<WorkflowShares>(this.sharesUrl(ref), { emails, permission }, { context: quiet() }));
+  /**
+   * Share with people at one permission; an address already shared moves to it. Owner only.
+   * `agentIds` names the workflow's own Agents (the caller's) to share at Can use with everyone the
+   * workflow is then shared with, in the same request (§11.2).
+   */
+  share(
+    ref: WorkflowRef,
+    emails: string[],
+    permission: WorkflowSharePermission,
+    agentIds: string[] = [],
+  ): Promise<WorkflowShares> {
+    const body = agentIds.length ? { emails, permission, agentIds } : { emails, permission };
+    return firstValueFrom(this.http.post<WorkflowShares>(this.sharesUrl(ref), body, { context: quiet() }));
+  }
+
+  /** Share the workflow's own Agents at Can use with everyone it is already shared with (§11.2). Owner only. */
+  shareAgents(ref: WorkflowRef, agentIds: string[]): Promise<WorkflowShares> {
+    return firstValueFrom(
+      this.http.post<WorkflowShares>(`${this.sharesUrl(ref)}/agents`, { agentIds }, { context: quiet() }),
+    );
   }
 
   /** Change one person's permission. Owner only. */
@@ -256,5 +273,7 @@ export function definitionOf(view: WorkflowView): WorkflowDefinition {
       reads: view.result.reads ? [...view.result.reads] : null,
       instruction: view.result.instruction ?? null,
     },
+    // Every save writes the whole definition, so leaving it out would clear it.
+    agentId: view.agentId ?? null,
   };
 }

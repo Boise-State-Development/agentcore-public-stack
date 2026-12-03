@@ -8,7 +8,7 @@ struct ProblemText: View {
 
     var body: some View {
         Text(message)
-            .foregroundStyle(.red)
+            .foregroundStyle(.statusDanger)
     }
 
     private var message: LocalizedStringKey {

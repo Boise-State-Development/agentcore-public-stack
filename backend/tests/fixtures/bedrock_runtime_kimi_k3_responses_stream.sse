@@ -1,0 +1,110 @@
+data: {"response":{"background":false,"completed_at":null,"created_at":1796251569,"error":null,"frequency_penalty":0.0,"id":"resp_roa6m2e7hpkksjizdoaiduwbue4zquz7cdl6ta6szox4gnj33zpq","incomplete_details":null,"instructions":null,"max_output_tokens":null,"max_tool_calls":null,"metadata":{},"model":"us.moonshotai.kimi-k3","object":"response","output":[],"parallel_tool_calls":true,"presence_penalty":0.0,"previous_response_id":null,"prompt_cache_key":"01a238ef-cd6c-7562-b92d-70e62076c0ec","prompt_cache_retention":"in_memory","reasoning":{"summary":null,"effort":"max","context":"all_turns"},"safety_identifier":null,"service_tier":"auto","status":"in_progress","store":false,"temperature":1.0,"text":{"format":{"type":"text"},"verbosity":"medium"},"tool_choice":"auto","tools":[{"description":"Runs a command in a PTY, returning output or a session ID for ongoing interaction.","name":"exec_command","output_schema":null,"parameters":{"type":"object","properties":{"cmd":{"type":"string","description":"Shell command to execute."},"justification":{"type":"string","description":"User-facing approval question for `require_escalated`; omit otherwise."},"login":{"type":"boolean","description":"Request login-shell startup. Omit to inherit."},"max_output_tokens":{"type":"number","description":"Output token budget. Defaults to 10000 tokens; larger requests may be capped by policy."},"prefix_rule":{"type":"array","description":"Reusable approval prefix for `cmd`, only with `sandbox_permissions: \"require_escalated\"`; for example [\"git\", \"pull\"].","items":{"type":"string"}},"sandbox_permissions":{"type":"string","description":"Per-command sandbox override. Defaults to `use_default`; use `require_escalated` for unsandboxed execution.","enum":["use_default","require_escalated"]},"shell":{"type":"string","description":"Shell binary to launch. Defaults to the user's default shell."},"tty":{"type":"boolean","description":"True allocates a PTY for the command; false or omitted uses plain pipes."},"workdir":{"type":"string","description":"Working directory for the command. Defaults to the turn cwd."},"yield_time_ms":{"type":"number","description":"Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms."}},"required":["cmd"],"additionalProperties":false},"strict":false,"type":"function"}],"top_logprobs":0,"top_p":0.95,"truncation":"disabled","usage":null,"user":null,"moderation":null},"sequence_number":0,"type":"response.created"}
+
+data: {"response":{"background":false,"completed_at":null,"created_at":1796251569,"error":null,"frequency_penalty":0.0,"id":"resp_roa6m2e7hpkksjizdoaiduwbue4zquz7cdl6ta6szox4gnj33zpq","incomplete_details":null,"instructions":null,"max_output_tokens":null,"max_tool_calls":null,"metadata":{},"model":"us.moonshotai.kimi-k3","object":"response","output":[],"parallel_tool_calls":true,"presence_penalty":0.0,"previous_response_id":null,"prompt_cache_key":"01a238ef-cd6c-7562-b92d-70e62076c0ec","prompt_cache_retention":"in_memory","reasoning":{"summary":null,"effort":"max","context":"all_turns"},"safety_identifier":null,"service_tier":"auto","status":"in_progress","store":false,"temperature":1.0,"text":{"format":{"type":"text"},"verbosity":"medium"},"tool_choice":"auto","tools":[{"description":"Runs a command in a PTY, returning output or a session ID for ongoing interaction.","name":"exec_command","output_schema":null,"parameters":{"type":"object","properties":{"cmd":{"type":"string","description":"Shell command to execute."},"justification":{"type":"string","description":"User-facing approval question for `require_escalated`; omit otherwise."},"login":{"type":"boolean","description":"Request login-shell startup. Omit to inherit."},"max_output_tokens":{"type":"number","description":"Output token budget. Defaults to 10000 tokens; larger requests may be capped by policy."},"prefix_rule":{"type":"array","description":"Reusable approval prefix for `cmd`, only with `sandbox_permissions: \"require_escalated\"`; for example [\"git\", \"pull\"].","items":{"type":"string"}},"sandbox_permissions":{"type":"string","description":"Per-command sandbox override. Defaults to `use_default`; use `require_escalated` for unsandboxed execution.","enum":["use_default","require_escalated"]},"shell":{"type":"string","description":"Shell binary to launch. Defaults to the user's default shell."},"tty":{"type":"boolean","description":"True allocates a PTY for the command; false or omitted uses plain pipes."},"workdir":{"type":"string","description":"Working directory for the command. Defaults to the turn cwd."},"yield_time_ms":{"type":"number","description":"Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms."}},"required":["cmd"],"additionalProperties":false},"strict":false,"type":"function"}],"top_logprobs":0,"top_p":0.95,"truncation":"disabled","usage":null,"user":null,"moderation":null},"sequence_number":1,"type":"response.in_progress"}
+
+data: {"item":{"id":"rs_984f43be18f450cb8e87d100af0b77b0","summary":[],"type":"reasoning"},"output_index":0,"sequence_number":2,"type":"response.output_item.added"}
+
+data: {"content_index":0,"delta":"The","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV","output_index":0,"sequence_number":3,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":" user","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQR","output_index":0,"sequence_number":4,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":" wants","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmno","output_index":0,"sequence_number":5,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":" me","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGH","output_index":0,"sequence_number":6,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":" to","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcd","output_index":0,"sequence_number":7,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":" fix","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEF","output_index":0,"sequence_number":8,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":" a","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456","output_index":0,"sequence_number":9,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":" one","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ01234","output_index":0,"sequence_number":10,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":"-line","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0","output_index":0,"sequence_number":11,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":" bug","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJK","output_index":0,"sequence_number":12,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":" in","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJ","output_index":0,"sequence_number":13,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":" calc","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrstuv","output_index":0,"sequence_number":14,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":".py","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrstuv","output_index":0,"sequence_number":15,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":".","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmn","output_index":0,"sequence_number":16,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":" Let","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrstuv","output_index":0,"sequence_number":17,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":" me","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456","output_index":0,"sequence_number":18,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":" look","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456","output_index":0,"sequence_number":19,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":" at","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrstuvwx","output_index":0,"sequence_number":20,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":" the","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ","output_index":0,"sequence_number":21,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":" file","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012345678","output_index":0,"sequence_number":22,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":" first","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefghijklmnopqrs","output_index":0,"sequence_number":23,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"delta":".","item_id":"rs_984f43be18f450cb8e87d100af0b77b0","obfuscation":"abcdefg","output_index":0,"sequence_number":24,"type":"response.reasoning.delta"}
+
+data: {"content_index":0,"item_id":"rs_984f43be18f450cb8e87d100af0b77b0","output_index":0,"sequence_number":25,"text":"The user wants me to fix a one-line bug in calc.py. Let me look at the file first.","type":"response.reasoning.done"}
+
+data: {"item":{"content":[{"text":"The user wants me to fix a one-line bug in calc.py. Let me look at the file first.","type":"reasoning_text"}],"id":"rs_984f43be18f450cb8e87d100af0b77b0","summary":[],"type":"reasoning"},"output_index":0,"sequence_number":26,"type":"response.output_item.done"}
+
+data: {"item":{"content":[],"id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","phase":"final_answer","role":"assistant","status":"in_progress","type":"message"},"output_index":1,"sequence_number":27,"type":"response.output_item.added"}
+
+data: {"content_index":0,"item_id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","output_index":1,"part":{"annotations":[],"logprobs":[],"text":"","type":"output_text"},"sequence_number":28,"type":"response.content_part.added"}
+
+data: {"content_index":0,"delta":"Let","item_id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","logprobs":[],"obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012345678","output_index":1,"sequence_number":29,"type":"response.output_text.delta"}
+
+data: {"content_index":0,"delta":" me","item_id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","logprobs":[],"obfuscation":"abcdefghijklmnopqrstuvw","output_index":1,"sequence_number":30,"type":"response.output_text.delta"}
+
+data: {"content_index":0,"delta":" look","item_id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","logprobs":[],"obfuscation":"abcdefghijklmnop","output_index":1,"sequence_number":31,"type":"response.output_text.delta"}
+
+data: {"content_index":0,"delta":" at","item_id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","logprobs":[],"obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012345","output_index":1,"sequence_number":32,"type":"response.output_text.delta"}
+
+data: {"content_index":0,"delta":" `","item_id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","logprobs":[],"obfuscation":"abcdefghijklmnopqrstuvwxyzAB","output_index":1,"sequence_number":33,"type":"response.output_text.delta"}
+
+data: {"content_index":0,"delta":"calc","item_id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","logprobs":[],"obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789","output_index":1,"sequence_number":34,"type":"response.output_text.delta"}
+
+data: {"content_index":0,"delta":".py","item_id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","logprobs":[],"obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ01234567","output_index":1,"sequence_number":35,"type":"response.output_text.delta"}
+
+data: {"content_index":0,"delta":"`","item_id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","logprobs":[],"obfuscation":"abcdefghijklmnopqrstuvwxyz","output_index":1,"sequence_number":36,"type":"response.output_text.delta"}
+
+data: {"content_index":0,"delta":" to","item_id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","logprobs":[],"obfuscation":"abcdefghi","output_index":1,"sequence_number":37,"type":"response.output_text.delta"}
+
+data: {"content_index":0,"delta":" find","item_id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","logprobs":[],"obfuscation":"abcdefghijklmnopqrstuvwxyzA","output_index":1,"sequence_number":38,"type":"response.output_text.delta"}
+
+data: {"content_index":0,"delta":" the","item_id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","logprobs":[],"obfuscation":"abcdefghijklm","output_index":1,"sequence_number":39,"type":"response.output_text.delta"}
+
+data: {"content_index":0,"delta":" bug","item_id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","logprobs":[],"obfuscation":"abcdefghijklmnopqrstuvwxy","output_index":1,"sequence_number":40,"type":"response.output_text.delta"}
+
+data: {"content_index":0,"delta":".","item_id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","logprobs":[],"obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ01234567","output_index":1,"sequence_number":41,"type":"response.output_text.delta"}
+
+data: {"content_index":0,"item_id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","logprobs":[],"output_index":1,"sequence_number":42,"text":"Let me look at `calc.py` to find the bug.","type":"response.output_text.done"}
+
+data: {"content_index":0,"item_id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","output_index":1,"part":{"annotations":[],"logprobs":[],"text":"Let me look at `calc.py` to find the bug.","type":"output_text"},"sequence_number":43,"type":"response.content_part.done"}
+
+data: {"item":{"content":[{"annotations":[],"logprobs":[],"text":"Let me look at `calc.py` to find the bug.","type":"output_text"}],"id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","phase":"final_answer","role":"assistant","status":"completed","type":"message"},"output_index":1,"sequence_number":44,"type":"response.output_item.done"}
+
+data: {"item":{"arguments":"","call_id":"call_9b99b3afa8e75c78976f3b42d8cebe3a","id":"fc_2105dc5c0051592cb6ba762d24ca57ac","name":"exec_command","status":"in_progress","type":"function_call"},"output_index":2,"sequence_number":45,"type":"response.output_item.added"}
+
+data: {"delta":"{\"cmd\": \"","item_id":"fc_2105dc5c0051592cb6ba762d24ca57ac","obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ","output_index":2,"sequence_number":46,"type":"response.function_call_arguments.delta"}
+
+data: {"delta":"cat","item_id":"fc_2105dc5c0051592cb6ba762d24ca57ac","obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV","output_index":2,"sequence_number":47,"type":"response.function_call_arguments.delta"}
+
+data: {"delta":" calc","item_id":"fc_2105dc5c0051592cb6ba762d24ca57ac","obfuscation":"abcdefg","output_index":2,"sequence_number":48,"type":"response.function_call_arguments.delta"}
+
+data: {"delta":".py","item_id":"fc_2105dc5c0051592cb6ba762d24ca57ac","obfuscation":"abcdefghi","output_index":2,"sequence_number":49,"type":"response.function_call_arguments.delta"}
+
+data: {"delta":"\"}","item_id":"fc_2105dc5c0051592cb6ba762d24ca57ac","obfuscation":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRS","output_index":2,"sequence_number":50,"type":"response.function_call_arguments.delta"}
+
+data: {"arguments":"{\"cmd\": \"cat calc.py\"}","item_id":"fc_2105dc5c0051592cb6ba762d24ca57ac","output_index":2,"sequence_number":51,"type":"response.function_call_arguments.done"}
+
+data: {"item":{"arguments":"{\"cmd\": \"cat calc.py\"}","call_id":"call_9b99b3afa8e75c78976f3b42d8cebe3a","id":"fc_2105dc5c0051592cb6ba762d24ca57ac","name":"exec_command","status":"completed","type":"function_call"},"output_index":2,"sequence_number":52,"type":"response.output_item.done"}
+
+data: {"response":{"background":false,"completed_at":1796251572,"created_at":1796251569,"error":null,"frequency_penalty":0.0,"id":"resp_roa6m2e7hpkksjizdoaiduwbue4zquz7cdl6ta6szox4gnj33zpq","incomplete_details":null,"instructions":null,"max_output_tokens":null,"max_tool_calls":null,"metadata":{},"model":"us.moonshotai.kimi-k3","object":"response","output":[{"content":[{"text":"The user wants me to fix a one-line bug in calc.py. Let me look at the file first.","type":"reasoning_text"}],"id":"rs_984f43be18f450cb8e87d100af0b77b0","summary":[],"type":"reasoning"},{"content":[{"annotations":[],"logprobs":[],"text":"Let me look at `calc.py` to find the bug.","type":"output_text"}],"id":"msg_c8cc7ccb34ce586b87ca925562e9c0f4","phase":"final_answer","role":"assistant","status":"completed","type":"message"},{"arguments":"{\"cmd\": \"cat calc.py\"}","call_id":"call_9b99b3afa8e75c78976f3b42d8cebe3a","id":"fc_2105dc5c0051592cb6ba762d24ca57ac","name":"exec_command","status":"completed","type":"function_call"}],"parallel_tool_calls":true,"presence_penalty":0.0,"previous_response_id":null,"prompt_cache_key":"01a238ef-cd6c-7562-b92d-70e62076c0ec","prompt_cache_retention":"in_memory","reasoning":{"summary":null,"effort":"max","context":"all_turns"},"safety_identifier":null,"service_tier":"default","status":"completed","store":false,"temperature":1.0,"text":{"format":{"type":"text"},"verbosity":"medium"},"tool_choice":"auto","tools":[{"description":"Runs a command in a PTY, returning output or a session ID for ongoing interaction.","name":"exec_command","output_schema":null,"parameters":{"type":"object","properties":{"cmd":{"type":"string","description":"Shell command to execute."},"justification":{"type":"string","description":"User-facing approval question for `require_escalated`; omit otherwise."},"login":{"type":"boolean","description":"Request login-shell startup. Omit to inherit."},"max_output_tokens":{"type":"number","description":"Output token budget. Defaults to 10000 tokens; larger requests may be capped by policy."},"prefix_rule":{"type":"array","description":"Reusable approval prefix for `cmd`, only with `sandbox_permissions: \"require_escalated\"`; for example [\"git\", \"pull\"].","items":{"type":"string"}},"sandbox_permissions":{"type":"string","description":"Per-command sandbox override. Defaults to `use_default`; use `require_escalated` for unsandboxed execution.","enum":["use_default","require_escalated"]},"shell":{"type":"string","description":"Shell binary to launch. Defaults to the user's default shell."},"tty":{"type":"boolean","description":"True allocates a PTY for the command; false or omitted uses plain pipes."},"workdir":{"type":"string","description":"Working directory for the command. Defaults to the turn cwd."},"yield_time_ms":{"type":"number","description":"Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms."}},"required":["cmd"],"additionalProperties":false},"strict":false,"type":"function"}],"top_logprobs":0,"top_p":0.95,"truncation":"disabled","usage":{"input_tokens":8182,"input_tokens_details":{"cache_write_tokens":8175,"cached_tokens":0},"output_tokens":88,"output_tokens_details":{"reasoning_tokens":22},"total_tokens":8270},"user":null,"moderation":null},"sequence_number":53,"type":"response.completed"}
+
+data: [DONE]
+

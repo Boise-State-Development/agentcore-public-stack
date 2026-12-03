@@ -351,9 +351,12 @@ adding a *session* resolution path costs one middleware branch and changes no
 route.
 
 The API-key endpoints in app-api are `POST /chat/api-converse`, a bare Bedrock
-Converse wrapper, and the coding-tool gateway (`POST /v1/messages`, `GET
-/v1/models`, behind `API_KEY_GATEWAY_ENABLED`), an Anthropic Messages
-pass-through to Bedrock for tools like Claude Code. Both are stateless: **no
+Converse wrapper, and the coding-tool gateway (`POST /v1/messages`,
+`POST /v1/chat/completions`, `POST /v1/responses`, `GET /v1/models`, behind
+`API_KEY_GATEWAY_ENABLED`): Anthropic Messages, OpenAI Chat Completions and
+OpenAI Responses for tools like Claude Code, OpenCode and Codex, with
+open-weight and GPT models passed through to Bedrock's OpenAI routes on the
+OpenAI ones (Responses: GPT and Kimi K3 only). Both are stateless: **no
 server-side memory, no session persistence**, and the gateway's tools run in
 the client, not here. Everything richer is session-authenticated.
 

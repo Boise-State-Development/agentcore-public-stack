@@ -695,12 +695,14 @@ export class WorkflowRunService {
     const current = this.state.reviewFor(sourceSessionId);
     if (!current || current.draft !== review?.draft) return;
     const recent = recentlyAttachedIds(untracked(this.messageMap.getMessagesForSession(sourceSessionId)));
+    // A file waiting on the composer was attached for what comes next, so it counts as recent too.
+    for (const id of untracked(this.fileUpload.readyUploadIds)) recent.add(id);
     const ticked = files.filter((f) => recent.has(f.uploadId)).slice(0, MAX_SHARED_FILES).map((f) => f.uploadId);
     const listed = new Set(files.map((f) => f.uploadId));
-    // A second listing (Look again) keeps what the user already ticked.
+    // A second listing (Look again, or a file attached while the sheet is open) keeps what the user already ticked.
     const kept = current.fileIds.filter((id) => listed.has(id));
     const rule = current.workflow?.document.workflow.files;
-    this.state.updateReview(sourceSessionId, { files, fileIds: withinFileRule(kept.length ? kept : ticked, rule) });
+    this.state.updateReview(sourceSessionId, { files, fileIds: withinFileRule(initialFileIds(kept, ticked, files, rule), rule) });
   }
 
   private async dismiss(sourceSessionId: string, runId: string): Promise<void> {
@@ -781,6 +783,23 @@ export function meetsFileRule(review: RunReview): boolean {
   if (rule === 'none') return review.fileIds.length === 0;
   if (rule === 'one') return review.fileIds.length === 1;
   return true;
+}
+
+/**
+ * Which files a listing ticks: what the user already ticked, else the recently attached ones, else,
+ * for a workflow that takes exactly one file, the conversation's only file. There is no choice to
+ * make there, and leaving it unticked only held Start back.
+ */
+export function initialFileIds(
+  kept: string[],
+  recent: string[],
+  files: readonly RunShareableFile[],
+  rule: WorkflowFilesRule | undefined,
+): string[] {
+  if (kept.length) return kept;
+  if (recent.length) return recent;
+  if (rule === 'one' && files.length === 1) return [files[0].uploadId];
+  return [];
 }
 
 /** The ticked files cut to what a workflow's rule allows. */

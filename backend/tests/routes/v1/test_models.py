@@ -50,8 +50,16 @@ def test_lists_only_models_a_v1_route_serves(gw):
         catalog_row("us.amazon.nova-pro-v1:0"),  # Bedrock, not Claude
         catalog_row("openai.gpt-oss-120b", provider="mantle"),
         catalog_row("us.openai.gpt-5.6-sol", provider="bedrock-responses"),
+        # No tools on Chat Completions, but served on /v1/responses.
+        catalog_row("us.openai.gpt-6.1-sol", provider="bedrock-responses"),
+        catalog_row("moonshotai.kimi-k2.5", provider="bedrock", enabled=True),  # a Converse row, not Claude
     ]
-    assert [m["id"] for m in _get().json()["data"]] == [SONNET]
+    assert [m["id"] for m in _get().json()["data"]] == [
+        "openai.gpt-oss-120b",
+        SONNET,
+        "us.openai.gpt-5.6-sol",
+        "us.openai.gpt-6.1-sol",
+    ]
 
 
 def test_no_trailing_slash_redirect(gw):

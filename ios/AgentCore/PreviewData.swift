@@ -124,6 +124,47 @@ enum PreviewData {
     }
 
     @MainActor
+    static func schedules() -> SchedulesModel {
+        let client = AgentCoreClient(
+            server: server,
+            transport: PreviewTransport(sessions: sessions, messages: messages)
+        )
+        return SchedulesModel(api: SignedInAPI(client: client, sealed: "preview") {})
+    }
+
+    static let watcher = Schedule(
+        scheduleId: "sched-1", label: "Morning brief",
+        promptText: "Check my calendar for anything that needs me today.",
+        cadence: .daily, hourLocal: 7, timezone: "America/Denver", nextRunAt: .now.addingTimeInterval(5 * 3600),
+        mode: .watch, maxCostPerDay: 0.5, spendToday: 0.04, spendTodayDate: nil,
+        standingInstructions: "Never tell me about newsletters.", includeHeld: true, postToThread: true)
+
+    static let pausedSchedule = Schedule(
+        scheduleId: "sched-2", label: "Grant deadlines", promptText: "List grant deadlines in the next two weeks.",
+        cadence: .weekly, hourLocal: 9, weekday: 0, timezone: "America/Denver", state: .paused,
+        stateReason: "Paused by user")
+
+    static let schedulesList = """
+        {"schedules": [
+          {"scheduleId": "sched-1", "label": "Morning brief", "promptText": "Check my calendar.",
+           "cadence": "daily", "hourLocal": 7, "timezone": "America/Denver", "state": "active",
+           "nextRunAt": "\(iso(5 * 3600))", "mode": "watch", "maxCostPerDay": 0.5, "spendToday": 0.04,
+           "includeHeld": true, "postToThread": true},
+          {"scheduleId": "sched-2", "label": "Inbox watcher", "promptText": "Anything urgent?",
+           "cadence": "interval", "intervalValue": 30, "intervalUnit": "minutes", "hourLocal": 0,
+           "timezone": "America/Denver", "state": "active", "nextRunAt": "\(iso(1200))", "mode": "watch",
+           "maxCostPerDay": 0.5},
+          {"scheduleId": "sched-3", "label": "Grant deadlines", "promptText": "List deadlines.",
+           "cadence": "weekly", "weekday": 0, "hourLocal": 9, "timezone": "America/Denver",
+           "state": "paused", "stateReason": "Paused by user"},
+          {"scheduleId": "sched-4", "label": "Lab weekly summary", "promptText": "Summarize the week.",
+           "cadence": "weekly", "weekday": 4, "hourLocal": 16, "timezone": "America/Denver",
+           "state": "active", "nextRunAt": "\(iso(3 * 86400))", "projectId": "proj-1"}
+        ],
+        "features": {"watch": true, "postToThread": true, "defaultMaxCostPerDay": 0.5}}
+        """
+
+    @MainActor
     static func pushModel() -> PushModel {
         let client = AgentCoreClient(
             server: server,
@@ -331,6 +372,10 @@ private struct PreviewTransport: HTTPTransport {
             } else if path.hasSuffix("/status") {
                 path.contains("google-drive") || path.contains("google-calendar")
                     ? #"{"connected": true}"# : #"{"connected": false}"#
+            } else if path.hasSuffix("/schedules") {
+                PreviewData.schedulesList
+            } else if path.hasSuffix("/runs/grant") {
+                #"{"enabled": true}"#
             } else if path.hasSuffix("/threads") {
                 PreviewData.threads
             } else if path.hasSuffix("/messages") {

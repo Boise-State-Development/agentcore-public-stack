@@ -92,6 +92,19 @@ def _ensure_gemma4_openai_v1_routing() -> None:
         )
 
 
+def mantle_base_path(model_id: str) -> str:
+    """The Mantle base path (``/v1`` or ``/openai/v1``) for ``model_id``.
+
+    The same per-model rule the Strands client applies, for a caller that
+    talks to Mantle with its own HTTP client (the ``/v1/chat/completions``
+    gateway route).
+    """
+    from strands.models._openai_bedrock import _resolve_mantle_base_path
+
+    _ensure_gemma4_openai_v1_routing()
+    return _resolve_mantle_base_path(model_id)
+
+
 def build_mantle_model(
     model_id: str,
     api_mode: MantleApiMode,

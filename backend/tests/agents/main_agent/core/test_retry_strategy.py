@@ -36,7 +36,7 @@ from agents.main_agent.core.retry_strategy import (
     bedrock_error_code,
     is_transient_openai_fault,
 )
-from apis.shared.models.stream_output import mark_partial_output
+from apis.shared.models.stream_output import mark_partial_output, tag_partial_output
 
 
 def _client_error(code: str, message: str = "boom") -> ClientError:
@@ -79,11 +79,32 @@ class TestIsRetryable:
         strategy = TransientModelRetryStrategy()
         assert strategy.is_retryable(_client_error(code)) is False
 
-    def test_mid_stream_failure_is_not_retryable(self):
-        """EventStreamError means chunks may already be on the wire — a retry
-        would restart generation and duplicate visible output."""
+    def test_mid_stream_fault_before_any_content_is_retryable(self):
+        """Ergo 1.0 on dev (2026-12-02): ConverseStream raised this, in this
+        spelling, ~27s into a call that had streamed no content. Nothing reached
+        the user, so a retry is invisible; it used to be refused by type."""
         strategy = TransientModelRetryStrategy()
-        assert strategy.is_retryable(_event_stream_error("ServiceUnavailableException")) is False
+        assert strategy.is_retryable(_event_stream_error("serviceUnavailableException")) is True
+
+    def test_mid_stream_fault_after_visible_output_is_not_retryable(self):
+        """A retry would restart generation and duplicate what was already shown."""
+        strategy = TransientModelRetryStrategy()
+        error = _partial(_event_stream_error("serviceUnavailableException"))
+        assert strategy.is_retryable(error) is False
+
+    @pytest.mark.parametrize("code", ["validationException", "modelStreamErrorException"])
+    def test_mid_stream_non_transient_fault_is_not_retryable(self, code):
+        """A content-filter block also arrives as an EventStreamError
+        (strands-agents#5254); only the transient codes earn a retry."""
+        strategy = TransientModelRetryStrategy()
+        assert strategy.is_retryable(_event_stream_error(code)) is False
+
+    @pytest.mark.parametrize("code", sorted(RETRYABLE_BEDROCK_ERROR_CODES))
+    def test_transient_codes_match_in_the_event_stream_spelling(self, code):
+        """Event-stream codes start lowercase; the set lists the modeled ones."""
+        lowered = code[0].lower() + code[1:]
+        strategy = TransientModelRetryStrategy()
+        assert strategy.is_retryable(_event_stream_error(lowered)) is True
 
     def test_unrelated_exception_is_not_retryable(self):
         strategy = TransientModelRetryStrategy()
@@ -395,3 +416,52 @@ class TestRetriesDoNotStack:
 
         assert args["max_retries"] == 0
         assert args["api_key"] == "minted"
+
+
+class _FailingBedrockStream:
+    """A Bedrock model whose ConverseStream yields ``chunks`` and then raises ``error``."""
+
+    def __init__(self, chunks, error):
+        self._chunks = chunks
+        self._error = error
+
+    async def stream(self, *args, **kwargs):
+        for chunk in self._chunks:
+            yield chunk
+        raise self._error
+
+
+async def _verdict_after(chunks) -> bool:
+    """Stream ``chunks`` through the factory's tag, fail mid-stream, ask the strategy."""
+    model = tag_partial_output(_FailingBedrockStream(chunks, _event_stream_error("serviceUnavailableException")))
+    with pytest.raises(EventStreamError) as excinfo:
+        async for _ in model.stream([], None, "system"):
+            pass
+    return TransientModelRetryStrategy().is_retryable(excinfo.value)
+
+
+class TestMidStreamBedrockFaultThroughTheTag:
+    """The tag, not the exception type, decides whether a mid-stream fault retries."""
+
+    @pytest.mark.asyncio
+    async def test_fault_after_message_start_only_is_retried(self):
+        """The Ergo 1.0 shape: the stream opened, then failed before any content."""
+        assert await _verdict_after([{"messageStart": {"role": "assistant"}}]) is True
+
+    @pytest.mark.asyncio
+    async def test_fault_after_text_is_not_retried(self):
+        chunks = [
+            {"messageStart": {"role": "assistant"}},
+            {"contentBlockStart": {"start": {}}},
+            {"contentBlockDelta": {"delta": {"text": "The answer is"}}},
+        ]
+        assert await _verdict_after(chunks) is False
+
+    @pytest.mark.asyncio
+    async def test_fault_after_reasoning_is_not_retried(self):
+        """Reasoning renders in the SPA's thinking block, so it counts as shown."""
+        chunks = [
+            {"messageStart": {"role": "assistant"}},
+            {"contentBlockDelta": {"delta": {"reasoningContent": {"text": "Let me think"}}}},
+        ]
+        assert await _verdict_after(chunks) is False

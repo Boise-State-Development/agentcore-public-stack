@@ -54,6 +54,16 @@ const DOC: WorkflowDocument = {
   sheet: { startable: true, blockers: [] },
 };
 
+/** DOC naming its own Agent, which the caller can use (§11.2). */
+const OWN: WorkflowDocument = {
+  ...DOC,
+  workflow: {
+    ...DOC.workflow,
+    agentId: 'ast-own',
+    agent: { canRun: true, name: 'Reviewer', hasIcon: false, changed: false, runsDraft: false },
+  },
+};
+
 describe('WorkflowStartService', () => {
   let service: WorkflowStartService;
   let http: HttpTestingController;
@@ -66,12 +76,13 @@ describe('WorkflowStartService', () => {
   const addSessionToCache = vi.fn();
   const applyServerTitle = vi.fn();
   const toastError = vi.fn();
+  const toastInfo = vi.fn();
 
   beforeEach(() => {
     calls = [];
     messages = [];
     newSessions = new Set();
-    for (const fn of [open, navigate, updateSessionMetadata, addSessionToCache, applyServerTitle, toastError]) fn.mockReset();
+    for (const fn of [open, navigate, updateSessionMetadata, addSessionToCache, applyServerTitle, toastError, toastInfo]) fn.mockReset();
     open.mockImplementation(async (id: string) => void calls.push(`open:${id}`));
     navigate.mockImplementation(async (commands: string[]) => {
       calls.push(`navigate:${commands.join('/')}`);
@@ -101,7 +112,7 @@ describe('WorkflowStartService', () => {
         { provide: SessionPrewarmService, useValue: { claimNewConversationId: () => 'new-conv' } },
         { provide: UserService, useValue: { currentUser: () => ({ user_id: 'u1' }) } },
         { provide: Router, useValue: { navigate } },
-        { provide: ToastService, useValue: { error: toastError } },
+        { provide: ToastService, useValue: { error: toastError, info: toastInfo } },
         {
           provide: ConversationBindingService,
           useValue: {
@@ -191,6 +202,57 @@ describe('WorkflowStartService', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  describe('a workflow that names its own Agent (§11.2)', () => {
+    it('from the Workflows page: the new conversation is that Agent’s', async () => {
+      await readDoc(service.start(REF), OWN);
+
+      expect(updateSessionMetadata).toHaveBeenCalledWith('new-conv', { title: 'Proposal review', assistantId: 'ast-own' });
+      expect(navigate).toHaveBeenCalledWith(['s', 'new-conv'], { queryParams: { project: null, assistantId: 'ast-own' } });
+    });
+
+    it('from another Agent’s composer with no conversation yet: still the workflow’s Agent', async () => {
+      await readDoc(service.start(REF, { assistantId: 'ast-other' }), OWN);
+      expect(updateSessionMetadata).toHaveBeenCalledWith('new-conv', { title: 'Proposal review', assistantId: 'ast-own' });
+    });
+
+    it('in its own Agent’s conversation: opens there, as any start does', async () => {
+      messages = [{ role: 'user' }];
+      newSessions.add('src');
+      await readDoc(service.start(REF, { sessionId: 'src', assistantId: 'ast-own' }), OWN);
+
+      expect(calls).toEqual(['open:src']);
+      expect(toastInfo).not.toHaveBeenCalled();
+    });
+
+    it('a staged conversation with no turns becomes that Agent’s, its files with it', async () => {
+      newSessions.add('staged');
+      await readDoc(service.start(REF, { sessionId: 'staged' }), OWN);
+
+      expect(calls).toEqual(['put:staged:Proposal review', 'navigate:s/staged', 'open:staged']);
+      expect(updateSessionMetadata).toHaveBeenCalledWith('staged', { title: 'Proposal review', assistantId: 'ast-own' });
+      expect(navigate).toHaveBeenCalledWith(['s', 'staged'], { queryParams: { project: null, assistantId: 'ast-own' } });
+    });
+
+    it('another conversation with turns is left alone: a new one opens in the Agent, and a toast says why', async () => {
+      messages = [{ role: 'user' }];
+      newSessions.add('src');
+      const sessionId = await readDoc(service.start(REF, { sessionId: 'src' }), OWN);
+
+      expect(sessionId).toBe('new-conv');
+      expect(calls).toEqual(['put:new-conv:Proposal review', 'cache:new-conv:Proposal review', 'navigate:s/new-conv', 'open:new-conv']);
+      expect(toastInfo).toHaveBeenCalledWith('Opened in Reviewer', expect.stringContaining('runs in its own Agent'));
+    });
+
+    it('a starter who can’t use the Agent gets no binding; the sheet’s blocker says why', async () => {
+      const blocked: WorkflowDocument = {
+        ...OWN,
+        workflow: { ...OWN.workflow, agent: { canRun: false, hasIcon: false, changed: false, runsDraft: false } },
+      };
+      await readDoc(service.start(REF), blocked);
+      expect(updateSessionMetadata).toHaveBeenCalledWith('new-conv', { title: 'Proposal review' });
+    });
+  });
+
   it('a workflow that can’t be read leaves no conversation behind', async () => {
     const sessionId = await readDoc(service.start(REF), DOC, 404);
 
@@ -225,6 +287,8 @@ describe('the workflows API helpers', () => {
         { name: 'colleague', kind: 'agent', agentId: 'a2', agentVersion: null, reads: ['request', 'files'], request: 'Read it as a colleague' },
       ],
       result: { mode: 'card', reads: null, instruction: null },
+      agentId: null,
     });
+    expect(definitionOf(OWN.workflow).agentId).toBe('ast-own');
   });
 });

@@ -10,6 +10,7 @@ import {
   inject,
   input,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -19,6 +20,7 @@ import { heroArrowRight, heroChevronRight, heroMinusCircle, heroPaperClip, heroX
 import { AgentIconComponent } from '../../../agents/components/agent-icon.component';
 import { AgentMentionService } from '../../../agents/services/agent-mention.service';
 import { FEATURES } from '../../../services/features';
+import { FileUploadService } from '../../../services/file-upload/file-upload.service';
 import { pinnedVersionLine } from '../../../services/workflows/workflow-pins';
 import { ChecklistStepIconComponent } from '../../../workflows/components/checklist-step-icon.component';
 import { PromptStepIconComponent } from '../../../workflows/components/prompt-step-icon.component';
@@ -496,6 +498,7 @@ export class WorkflowRunSheetComponent {
   private readonly injector = inject(Injector);
   private readonly features = inject(FEATURES);
   private readonly mentions = inject(AgentMentionService);
+  private readonly fileUpload = inject(FileUploadService);
 
   /** The Agents the user owns, from the `@` list already loaded: a pinned step's owner runs the pin too (§23.2). */
   private readonly ownAgentIds = computed(
@@ -773,6 +776,17 @@ export class WorkflowRunSheetComponent {
     effect(() => {
       if (!this.features.agentVersionPinning) return;
       if (this.review()?.steps.some((step) => step.workflowStep?.pin)) void this.mentions.load();
+    });
+
+    // A file attached while the sheet is open is listed (and, for a one-file workflow, ticked) as
+    // soon as its upload finishes, so nobody has to press Look again. Only a new upload re-runs
+    // this: a listing that still lacks the file must not list again, and again.
+    effect(() => {
+      const ready = this.fileUpload.readyUploadIds();
+      const r = untracked(this.review);
+      if (!r || r.files === undefined || untracked(this.fileRule) === 'none') return;
+      const listed = new Set(r.files.map((file) => file.uploadId));
+      if (ready.some((id) => !listed.has(id))) this.runs.refreshFiles(untracked(this.sessionId));
     });
 
     // Move focus into the sheet when it opens, so Esc and the keyboard land here and a screen

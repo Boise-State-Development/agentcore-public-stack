@@ -12,6 +12,7 @@ struct SignedInView: View {
     @State private var inbox: InboxModel?
     @State private var pushModel: PushModel?
     @State private var today: TodayModel?
+    @State private var schedules: SchedulesModel?
 
     init(session: SessionModel, user: SessionUser, push: PushCenter) {
         self.session = session
@@ -21,13 +22,14 @@ struct SignedInView: View {
         self._inbox = State(initialValue: session.makeInbox())
         self._pushModel = State(initialValue: session.makePush(environment: PushCenter.environment))
         self._today = State(initialValue: session.makeToday())
+        self._schedules = State(initialValue: session.makeSchedules())
     }
 
     var body: some View {
-        if let list, let inbox, let pushModel, let today {
+        if let list, let inbox, let pushModel, let today, let schedules {
             SignedInTabs(
-                list: list, inbox: inbox, pushModel: pushModel, today: today, push: push, session: session,
-                user: user)
+                list: list, inbox: inbox, pushModel: pushModel, today: today, schedules: schedules, push: push,
+                session: session, user: user)
         } else {
             // Signed in with no stored session can't last: the next check signs out.
             AccountView(session: session, user: user)
@@ -40,12 +42,14 @@ struct SignedInTabs: View {
         case today
         case conversations
         case inbox
+        case schedules
     }
 
     let list: ConversationListModel
     let inbox: InboxModel
     let pushModel: PushModel
     let today: TodayModel
+    let schedules: SchedulesModel
     let push: PushCenter
     let session: SessionModel
     let user: SessionUser
@@ -72,6 +76,13 @@ struct SignedInTabs: View {
                     openThread: openThread)
             }
             .badge(inbox.unreadCount)
+            // Hidden only when the server has scheduled runs off.
+            if schedules.isAvailable {
+                Tab("Schedules", systemImage: "calendar.badge.clock", value: Section.schedules) {
+                    SchedulesView(
+                        schedules: schedules, pushModel: pushModel, push: push, session: session, user: user)
+                }
+            }
         }
         // On a phone, the open chat's composer sits beside the tab bar, which
         // shrinks while the user scrolls down to read.
@@ -85,6 +96,13 @@ struct SignedInTabs: View {
         // Whether there is a Today tab at all.
         .task {
             await today.refreshThreads()
+        }
+        // Whether there is a Schedules tab, and its list ready when it's opened.
+        .task {
+            await schedules.refresh()
+        }
+        .onChange(of: schedules.isAvailable) { _, available in
+            if !available, selection == .schedules { selection = .conversations }
         }
         .onChange(of: today.threads.isEmpty) { _, empty in
             if empty, selection == .today { selection = .conversations }
@@ -360,7 +378,8 @@ struct NotificationsSection: View {
 #Preview("Signed in") {
     SignedInTabs(
         list: PreviewData.list(), inbox: PreviewData.inbox(), pushModel: PreviewData.pushModel(),
-        today: PreviewData.today(), push: PushCenter(), session: PreviewData.session(), user: PreviewData.user)
+        today: PreviewData.today(), schedules: PreviewData.schedules(), push: PushCenter(),
+        session: PreviewData.session(), user: PreviewData.user)
 }
 
 #Preview("Account") {

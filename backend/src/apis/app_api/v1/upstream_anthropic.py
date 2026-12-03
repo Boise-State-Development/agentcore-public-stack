@@ -312,6 +312,10 @@ class FrameStream:
     and costed. ``on_close(usage)`` runs exactly once, after the upstream
     stream is closed, however the stream ends: finished, failed, or cancelled
     by ``aclose()`` because the client left.
+
+    ``usage`` reads usage off each frame (default: the Anthropic
+    ``UsageTracker``) and ``error_frame`` is the frame queued when the read
+    fails; ``upstream_openai`` passes its own for the OpenAI wire format.
     """
 
     def __init__(
@@ -319,9 +323,12 @@ class FrameStream:
         response: httpx.Response,
         *,
         ping_interval: float,
-        on_close: Callable[["UsageTracker"], Awaitable[None]],
+        on_close: Callable[[Any], Awaitable[None]],
+        usage: Optional[Any] = None,
+        error_frame: Optional[Callable[[str], bytes]] = None,
     ) -> None:
-        self.usage = UsageTracker()
+        self.usage = usage if usage is not None else UsageTracker()
+        self._error_frame = error_frame or _error_frame
         self._response = response
         self._ping_interval = ping_interval
         self._on_close = on_close
@@ -349,8 +356,8 @@ class FrameStream:
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.error("Upstream Anthropic stream failed", exc_info=True)
-            self._queue.put_nowait(_error_frame("The model stream was interrupted."))
+            logger.error("Upstream model stream failed", exc_info=True)
+            self._queue.put_nowait(self._error_frame("The model stream was interrupted."))
         finally:
             self._queue.put_nowait(_END)
             await asyncio.shield(self._start_closing())
@@ -501,8 +508,12 @@ async def folded_json_body(
     keepalive_interval: float,
     render: Callable[[Dict[str, Any]], bytes],
     render_error: Callable[[Dict[str, Any]], bytes],
+    folder: Optional[Any] = None,
 ) -> AsyncIterator[bytes]:
     """A non-streamed reply's body, read from an upstream stream.
+
+    ``folder`` folds the frames (default: the Anthropic ``MessageFolder``);
+    anything with ``feed(event, data)``, ``done``, ``error`` and ``message``.
 
     Sends ``JSON_KEEPALIVE`` whenever ``keepalive_interval`` seconds pass
     without a byte to the client, whether the upstream is silent or busy
@@ -513,7 +524,8 @@ async def folded_json_body(
     JSON error body under that 200. Rare; a client that cannot accept it
     should stream.
     """
-    folder = MessageFolder()
+    if folder is None:
+        folder = MessageFolder()
     loop = asyncio.get_running_loop()
     last_sent = loop.time()
     try:
@@ -529,7 +541,7 @@ async def folded_json_body(
             yield render(folder.message)
         else:
             if folder.error is None:
-                logger.warning("Upstream Anthropic stream ended without message_stop")
+                logger.warning("Upstream model stream ended before its last frame")
             yield render_error(screened_error(folder.error, "The model response was interrupted."))
     finally:
         # Stop reading upstream, wait for the close and the cost row; shielded

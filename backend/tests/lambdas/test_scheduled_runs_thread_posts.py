@@ -17,7 +17,7 @@ from apis.shared.scheduled_prompts.service import create_scheduled_prompt
 from apis.shared.threads import DEFAULT_SCOPE, ThreadRepository
 from apis.shared.threads.posting import ThreadPoster, ThreadPostStore
 from lambdas.scheduled_runs_worker import worker
-from tests.lambdas.test_scheduled_runs_needs_user import APPROVAL, _stub_paused
+from tests.lambdas.test_scheduled_runs_needs_user import APPROVAL, QUESTION, _stub_paused
 from tests.lambdas.test_scheduled_runs_watch import (
     EMAIL,
     SESSION,
@@ -542,8 +542,9 @@ def _clear_task_pause(table) -> None:
     )
 
 
-async def _paused_task(monkeypatch, table):
-    """A ran task card whose first turn paused on one approval, and its inbox row."""
+async def _paused_task(monkeypatch, table, *prompts):
+    """A ran task card whose first turn paused (on one approval by default), and its inbox row."""
+    prompts = prompts or (APPROVAL,)
     from apis.shared.handoff.store import HandoffStore
 
     schedule = await _watcher()
@@ -559,9 +560,9 @@ async def _paused_task(monkeypatch, table):
             run_id="run-task1",
             session_id=TASK_SESSION,
             final_message="Drafted it.",
-            pending_interrupt_ids=[APPROVAL["interruptId"]],
+            pending_interrupt_ids=[p["interruptId"] for p in prompts],
         ),
-        during=lambda: _task_pause(table, APPROVAL),
+        during=lambda: _task_pause(table, *prompts),
     )
     summary = await worker.run_task(_task_payload(card, thread.current_session_id))
     return card, thread, summary
@@ -609,8 +610,33 @@ async def test_a_paused_task_leaves_a_row_the_inbox_can_answer(inbox, sessions_m
     # The respond route's own test for "a waiting run's row" accepts it.
     notification = Notification.model_validate(row)
     assert inbox_answer.is_needs_user(notification) and inbox_answer.row_session_id(notification) == TASK_SESSION
-    # The thread still gets its waiting card.
-    assert _posts(thread)[-1]["kind"] == "waiting"
+    # The thread still gets its waiting card, which says what the task asks.
+    last = _posts(thread)[-1]
+    assert last["kind"] == "waiting"
+    assert last["text"] == "Drafted it.\n\nNeeds your approval"
+
+
+@pytest.mark.parametrize(
+    "prompts,line",
+    [
+        ((QUESTION,), "Waiting for you: the task has a question. Open it to answer."),
+        ((APPROVAL, QUESTION), "Waiting for you: open the task to answer it."),
+    ],
+)
+async def test_a_waiting_card_says_what_the_task_asks(
+    inbox, sessions_metadata_table, tasks_on, monkeypatch, prompts, line
+):
+    _, thread, _ = await _paused_task(monkeypatch, sessions_metadata_table, *prompts)
+    assert _posts(thread)[-1]["text"] == f"Drafted it.\n\n{line}"
+
+
+def test_each_kind_of_pause_has_its_own_waiting_line():
+    from apis.shared.scheduled_prompts.needs_user import USER_PROMPT_KINDS
+
+    lines = {kind: worker._task_waiting_line("needs_user", {kind}) for kind in USER_PROMPT_KINDS}
+    assert len(set(lines.values())) == len(USER_PROMPT_KINDS) and worker._TASK_WAITING not in lines.values()
+    assert worker._task_waiting_line("needs_user", set()) == worker._TASK_WAITING
+    assert worker._task_waiting_line("oauth_required", set()) == worker._TASK_WAITING_OAUTH
 
 
 async def test_a_task_paused_on_nothing_live_leaves_no_row(inbox, sessions_metadata_table, tasks_on, monkeypatch):

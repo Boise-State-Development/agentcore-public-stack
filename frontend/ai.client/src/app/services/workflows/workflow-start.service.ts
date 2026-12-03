@@ -50,6 +50,13 @@ export interface WorkflowStartOptions {
  * The run's result is merged by a turn in this conversation, so without it a workflow picked on an
  * Agent's page before any message was sent had its result merged by the default agent instead.
  *
+ * **A workflow that names its own Agent runs in that Agent's conversation** (§11.2), wherever it is
+ * started: the Workflows page's Start, Try in a chat, or the `+` menu in any conversation. A new
+ * conversation is that Agent's; a staged one with no turns is given to it (its row, then its URL);
+ * one with turns that belongs to another Agent, or to none, is left alone and a new conversation in
+ * the workflow's Agent opens instead, with a toast saying why. A starter who can't use that Agent
+ * gets no binding at all: the sheet's `workflow_agent_unavailable` blocker says what to do.
+ *
  * The signature is stable: D.3 calls `start(ref)` for Start and `start(ref)` for Try in a chat, and
  * `start(ref, { sessionId })` from inside a conversation. The designer's test run (PR-D.4) calls
  * `start(ref, { navigate: false, titlePrefix: 'Test: ' })`.
@@ -82,13 +89,29 @@ export class WorkflowStartService {
     }
 
     const title = document.workflow.title;
-    const sessionId = options.sessionId
-      ? await this.ensureRow(options.sessionId, title, options.assistantId)
-      : await this.newConversation(
-          `${options.titlePrefix ?? ''}${title}`,
-          options.navigate ?? true,
-          options.assistantId,
+    const navigate = options.navigate ?? true;
+    const own = document.workflow.agent?.canRun ? document.workflow.agentId : undefined;
+    let sessionId: string | null;
+    if (!options.sessionId) {
+      sessionId = await this.newConversation(`${options.titlePrefix ?? ''}${title}`, navigate, own ?? options.assistantId);
+    } else if (!own || own === options.assistantId) {
+      sessionId = await this.ensureRow(options.sessionId, title, options.assistantId);
+    } else if (this.isStaged(options.sessionId)) {
+      // Nothing has been said here yet: it becomes the workflow's Agent's conversation, files and all.
+      sessionId = await this.ensureRow(options.sessionId, title, own);
+      if (sessionId && navigate) {
+        await this.router.navigate(['s', sessionId], { queryParams: this.binding.queryParamsFor(own) });
+      }
+    } else {
+      // Another Agent's conversation, with turns: the run's result would be that Agent's turn.
+      sessionId = await this.newConversation(title, navigate, own);
+      if (sessionId) {
+        this.toast.info(
+          `Opened in ${document.workflow.agent?.name || 'its Agent'}`,
+          'This workflow runs in its own Agent, so it starts in a new conversation with it.',
         );
+      }
+    }
     if (!sessionId) return null;
     void this.runs.open(sessionId, {
       agents: document.workflow.steps.map((step) => ({
@@ -110,9 +133,7 @@ export class WorkflowStartService {
    * Any other conversation is used as it is, title and all.
    */
   private async ensureRow(sessionId: string, title: string, assistantId?: string): Promise<string | null> {
-    if (!this.sessions.isNewSession(sessionId) || this.messages.getMessagesForSession(sessionId)().length > 0) {
-      return sessionId;
-    }
+    if (!this.isStaged(sessionId)) return sessionId;
     try {
       await this.sessions.updateSessionMetadata(sessionId, rowFor(title, assistantId));
     } catch {
@@ -121,6 +142,11 @@ export class WorkflowStartService {
     }
     this.sessions.applyServerTitle(sessionId, title);
     return sessionId;
+  }
+
+  /** A conversation this tab started that has no turns yet. */
+  private isStaged(sessionId: string): boolean {
+    return this.sessions.isNewSession(sessionId) && this.messages.getMessagesForSession(sessionId)().length === 0;
   }
 
   /**

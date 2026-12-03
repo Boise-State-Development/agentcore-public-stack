@@ -90,6 +90,7 @@ from apis.app_api.schedules.models import (
     CreatePersonalScheduleRequest,
     ScheduledPromptResponse,
     ScheduleActionsResponse,
+    ScheduleFeatures,
     ScheduledPromptsListResponse,
     ScheduleRunsResponse,
     FeedbackSourceCounts,
@@ -449,7 +450,18 @@ async def list_schedules(
     schedules = await list_scheduled_prompts(user.user_id)
     await _backfill_owner_email(user, schedules)
     return ScheduledPromptsListResponse(
-        schedules=[ScheduledPromptResponse.from_schedule(s) for s in schedules]
+        schedules=[ScheduledPromptResponse.from_schedule(s) for s in schedules],
+        features=_schedule_features(),
+    )
+
+
+def _schedule_features() -> ScheduleFeatures:
+    """What a client built without this deployment's flags may offer (the iOS app)."""
+    watch = proactive_runs_enabled()
+    return ScheduleFeatures(
+        watch=watch,
+        post_to_thread=watch and standing_threads_enabled(),
+        default_max_cost_per_day=float(default_max_cost_per_day()) if watch else None,
     )
 
 

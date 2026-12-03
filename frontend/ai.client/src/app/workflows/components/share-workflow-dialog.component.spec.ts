@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { expectNamedDialog, openInCdkDialog } from '../../../testing/cdk-dialog';
 import { UserApiService } from '../../users/services/user-api.service';
 import { WorkflowsApiService } from '../../services/workflows/workflows-api.service';
-import { WorkflowShares } from '../../services/workflows/workflow.models';
+import { WorkflowAgentShare, WorkflowShares } from '../../services/workflows/workflow.models';
 import { ShareWorkflowDialogComponent, ShareWorkflowDialogData } from './share-workflow-dialog.component';
 
 const REF = { skillId: 'SKL-1', name: 'proposal-review' };
@@ -14,6 +14,27 @@ const REF = { skillId: 'SKL-1', name: 'proposal-review' };
 function shares(overrides: Partial<WorkflowShares> = {}): WorkflowShares {
   return { ...REF, sharedWith: [{ email: 'pat@example.com', permission: 'viewer' }], canManage: true, ...overrides };
 }
+
+function agent(overrides: Partial<WorkflowAgentShare> = {}): WorkflowAgentShare {
+  return {
+    agentId: 'AST-home',
+    name: 'Reviewer',
+    emoji: '🧭',
+    runsIn: true,
+    steps: [],
+    canShare: true,
+    visibility: 'SHARED',
+    missing: [],
+    skills: [],
+    ...overrides,
+  };
+}
+
+/** The workflow's own Agent (the owner's, one person can't use it yet) and a step's Agent someone else owns. */
+const AGENTS: WorkflowAgentShare[] = [
+  agent({ missing: ['pat@example.com'], skills: ['nsf_review'] }),
+  agent({ agentId: 'AST-gen', name: 'Generalist', runsIn: false, steps: ['generalist'], canShare: false, reason: 'not_yours', visibility: undefined }),
+];
 
 function data(overrides: Partial<ShareWorkflowDialogData> = {}): ShareWorkflowDialogData {
   return { ref: REF, title: 'Proposal review', permission: 'owner', agentNames: ['Generalist', 'Fiscal reader'], ...overrides };
@@ -23,6 +44,7 @@ describe('ShareWorkflowDialogComponent', () => {
   let api: {
     listShares: ReturnType<typeof vi.fn>;
     share: ReturnType<typeof vi.fn>;
+    shareAgents: ReturnType<typeof vi.fn>;
     updateShare: ReturnType<typeof vi.fn>;
     unshare: ReturnType<typeof vi.fn>;
     messageFor: (err: unknown, fallback: string) => string;
@@ -32,6 +54,7 @@ describe('ShareWorkflowDialogComponent', () => {
     api = {
       listShares: vi.fn().mockResolvedValue(shares()),
       share: vi.fn(),
+      shareAgents: vi.fn(),
       updateShare: vi.fn(),
       unshare: vi.fn(),
       messageFor: (err, fallback) => (err as { message?: string })?.message ?? fallback,
@@ -93,7 +116,7 @@ describe('ShareWorkflowDialogComponent', () => {
     add.click();
     await settle();
 
-    expect(api.share).toHaveBeenCalledWith(REF, ['lee@example.com'], 'editor');
+    expect(api.share).toHaveBeenCalledWith(REF, ['lee@example.com'], 'editor', []);
     expect(container.querySelectorAll('[aria-label="People with access"] li').length).toBe(2);
     expect(container.querySelector<HTMLInputElement>('#wf-share-add')!.value).toBe('');
   });
@@ -140,5 +163,59 @@ describe('ShareWorkflowDialogComponent', () => {
     expect(container.querySelector('#wf-share-perm-0')).toBeNull();
     expect(container.textContent).toContain('Only the owner can change who this workflow is shared with.');
     expect(container.querySelector('[aria-label="People with access"] li')!.textContent).toContain('Can use');
+  });
+
+  describe('the Agents it uses (§11.2)', () => {
+    beforeEach(() => api.listShares.mockResolvedValue(shares({ agents: AGENTS })));
+
+    function rows(container: HTMLElement): HTMLElement[] {
+      return [...container.querySelectorAll<HTMLElement>('[data-testid="wf-share-agents"] li')];
+    }
+
+    it('lists each Agent with its part, who can’t use it, and the skills sharing it exposes', async () => {
+      const container = await open();
+      const [home, gen] = rows(container);
+
+      expect(home.textContent).toContain('Reviewer');
+      expect(home.textContent).toContain('The workflow runs in it');
+      expect(home.textContent).toContain('1 person here can’t use it yet.');
+      expect(home.textContent).toContain('your skill nsf_review');
+      expect(home.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true);
+      expect(gen.textContent).toContain('Step generalist');
+      expect(gen.textContent).toContain('Ask its owner');
+      expect(gen.querySelector('input[type="checkbox"]')).toBeNull();
+      // The list replaces the note that names the Agents.
+      expect(container.querySelector('[data-testid="wf-share-agents-note"]')).toBeNull();
+    });
+
+    it('shares the ticked Agents with the people added, and none once unticked', async () => {
+      api.share.mockResolvedValue(shares({ agents: AGENTS }));
+      const container = await open();
+      type(container, 'lee@example.com');
+      [...container.querySelectorAll('button')].find((b) => b.textContent!.includes('Add lee@example.com'))!.click();
+      await settle();
+      expect(api.share).toHaveBeenLastCalledWith(REF, ['lee@example.com'], 'viewer', ['AST-home']);
+
+      const box = rows(container)[0].querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      box.click();
+      TestBed.tick();
+      type(container, 'kim@example.com');
+      [...container.querySelectorAll('button')].find((b) => b.textContent!.includes('Add kim@example.com'))!.click();
+      await settle();
+      expect(api.share).toHaveBeenLastCalledWith(REF, ['kim@example.com'], 'viewer', []);
+      // An untick survives the redraw from the server's answer.
+      expect(rows(container)[0].querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
+    });
+
+    it('shares an Agent with the people who can’t use it yet', async () => {
+      api.shareAgents.mockResolvedValue(shares({ agents: [agent(), AGENTS[1]] }));
+      const container = await open();
+      container.querySelector<HTMLButtonElement>('[aria-label="Share Reviewer with 1 person"]')!.click();
+      await settle();
+
+      expect(api.shareAgents).toHaveBeenCalledWith(REF, ['AST-home']);
+      expect(rows(container)[0].textContent).toContain('Everyone here can use it.');
+      expect(container.querySelector('[aria-label="Share Reviewer with 1 person"]')).toBeNull();
+    });
   });
 });

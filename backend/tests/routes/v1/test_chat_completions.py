@@ -778,10 +778,10 @@ class TestRefusals:
         assert resp.status_code == 403
         assert resp.json()["error"]["code"] == "model_access_denied"
 
-    def test_non_claude_model_is_400(self, gw):
-        gw.catalog.append(catalog_row("openai.gpt-oss-120b", provider="mantle"))
-        gw.role_service.resolve_user_permissions.return_value.models = [SONNET, "openai.gpt-oss-120b"]
-        resp = _post(body={**BODY, "model": "openai.gpt-oss-120b"})
+    def test_bedrock_non_claude_model_is_400(self, gw):
+        gw.catalog.append(catalog_row("us.amazon.nova-pro-v1:0"))
+        gw.role_service.resolve_user_permissions.return_value.models = [SONNET, "us.amazon.nova-pro-v1:0"]
+        resp = _post(body={**BODY, "model": "us.amazon.nova-pro-v1:0"})
         assert resp.status_code == 400
         assert resp.json()["error"]["code"] == "model_not_served"
         assert gw.upstream.requests == []

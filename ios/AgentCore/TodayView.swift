@@ -95,7 +95,10 @@ struct TodayView: View {
                 }
             }
         ) { wait in
-            TaskAnswerView(model: inbox.review(wait.item), card: wait.card) {
+            TaskAnswerView(
+                model: inbox.review(wait.item), card: wait.card,
+                answered: { today.answered(wait.card) }
+            ) {
                 answering = nil
                 openTask = wait.card
             }
@@ -244,7 +247,7 @@ struct ThreadSwitcher<Mark: View>: View {
     }
 }
 
-/// One thread: the days, the open side threads on top, the composer below.
+/// One thread: the days, then the composer below.
 struct ThreadConversation: View {
     let today: TodayModel
     @Bindable var chat: ChatModel
@@ -271,7 +274,7 @@ struct ThreadConversation: View {
                                 burst: burst, inbox: inbox, highlighted: highlighted,
                                 arrived: today.arrivedPostIds,
                                 reply: { chat.quote = $0.firstLine },
-                                showRun: showRun, tasks: tasks
+                                showRun: showRun, answer: answer(for:), tasks: tasks
                             )
                         }
                     }
@@ -324,9 +327,6 @@ struct ThreadConversation: View {
                 }
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            SideThreadCards(today: today, inbox: inbox, review: review)
-        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 if let quote = chat.quote {
@@ -339,6 +339,16 @@ struct ThreadConversation: View {
     }
 
     private static let bottom = "thread-bottom"
+
+    /// A waiting post answers in place when its run can still be answered and no
+    /// task card under it already does.
+    private func answer(for post: ThreadPost) -> (() -> Void)? {
+        guard post.kind == .waiting, tasks.cards(post).isEmpty, let run = post.runSessionId,
+            let item = inbox.openWait(forRun: run)
+        else { return nil }
+        return { review(item) }
+    }
+
     /// How close to the top the user scrolls before the day before is read.
     private static let loadEarlierDistance: CGFloat = 400
 
@@ -406,15 +416,18 @@ struct BurstView: View {
     let arrived: Set<String>
     let reply: (ThreadPost) -> Void
     let showRun: (String) -> Void
+    var answer: (ThreadPost) -> (() -> Void)? = { _ in nil }
     var tasks = TaskCardActions.none
 
     var body: some View {
         VStack(alignment: burst.isFromUser ? .trailing : .leading, spacing: 3) {
             if let time = burst.time {
+                // On the side its bubbles are on, in line with their text.
                 Text(time.formatted(date: .omitted, time: .shortened))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: burst.isFromUser ? .trailing : .leading)
+                    .padding(burst.isFromUser ? .trailing : .leading, burst.isFromUser ? 13 : 18)
                     .padding(.top, 10)
                     .padding(.bottom, 2)
             }
@@ -424,7 +437,8 @@ struct BurstView: View {
                     PostView(
                         post: post, inbox: inbox, isHighlighted: highlighted == entry.id,
                         reply: { reply(post) }, showRun: showRun,
-                        openTask: tasks.reported(post).map { card in { tasks.open(card) } }
+                        openTask: tasks.reported(post).map { card in { tasks.open(card) } },
+                        answer: answer(post), hasTaskCard: !tasks.cards(post).isEmpty
                     )
                     .id(entry.id)
                     .transition(
@@ -454,6 +468,10 @@ struct PostView: View {
     let showRun: (String) -> Void
     /// Open the task a "started" or result post is about, when its card is loaded.
     var openTask: (() -> Void)?
+    /// Answer the run this waiting post is about, when it still can be.
+    var answer: (() -> Void)?
+    /// A task card under the post opens its task, so the post needs no link of its own.
+    var hasTaskCard = false
     @State private var swipe: CGFloat = 0
 
     private var feedback: InboxItem.Feedback? { inbox.feedback(forPost: post.postId) }
@@ -470,8 +488,9 @@ struct PostView: View {
                         .foregroundStyle(.secondary)
                         .padding(.leading, 12)
                         .accessibilityLabel(Text("About the task: \(label)"))
-                } else {
-                    Label(label, systemImage: post.kind == .waiting ? "hourglass" : "sparkles")
+                } else if post.kind != .waiting {
+                    // A wait says what it is in its bubble, and its card or Answer names it.
+                    Label(label, systemImage: "sparkles")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.leading, 12)
@@ -485,7 +504,14 @@ struct PostView: View {
             if post.items.count > 1 {
                 ItemChips(items: post.items)
             }
-            if let runSessionId = post.runSessionId {
+            if let answer {
+                Button(action: answer) {
+                    Text("Answer")
+                        .font(.caption.weight(.semibold))
+                }
+                .padding(.leading, 12)
+                .padding(.top, 2)
+            } else if let runSessionId = post.runSessionId, !(post.kind == .waiting && hasTaskCard) {
                 Button {
                     if let openTask { openTask() } else { showRun(runSessionId) }
                 } label: {
@@ -604,7 +630,7 @@ struct Tapback: View {
             .font(.caption2)
             .foregroundStyle(.white)
             .padding(5)
-            .background(.tint, in: .circle)
+            .background(.accentFill, in: .circle)
             .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: 2))
             .offset(x: 8, y: -8)
             .accessibilityLabel(feedback == .useful ? Text("Marked useful") : Text("Marked not useful"))
@@ -714,7 +740,7 @@ struct UserBubble<Content: View>: View {
             .tint(.white)
             .padding(.vertical, 9)
             .padding(.horizontal, 13)
-            .background(.tint, in: .rect(cornerRadius: 18))
+            .background(.accentFill, in: .rect(cornerRadius: 18))
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.leading, 44)
     }
@@ -756,7 +782,7 @@ struct ThreadTurnStatus: View {
         if let failure = chat.live?.failureNotInText {
             Label(failure, systemImage: "exclamationmark.triangle")
                 .font(.callout)
-                .foregroundStyle(.red)
+                .foregroundStyle(.statusDanger)
         }
         if chat.wasStopped, chat.live != nil {
             Label("Stopped", systemImage: "stop.circle")
@@ -808,70 +834,6 @@ struct ReplyQuoteBar: View {
         .padding(.horizontal)
         .padding(.vertical, 8)
         .background(.bar)
-    }
-}
-
-/// Runs waiting on the user, from the thread's posts, as cards above the
-/// conversation (§5.3). Review opens the inbox's review.
-struct SideThreadCards: View {
-    let today: TodayModel
-    let inbox: InboxModel
-    let review: (InboxItem) -> Void
-
-    var body: some View {
-        let waiting = openWaits
-        if !waiting.isEmpty {
-            VStack(spacing: 6) {
-                ForEach(waiting, id: \.item.id) { wait in
-                    Button {
-                        review(wait.item)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "exclamationmark.bubble.fill")
-                                .foregroundStyle(.orange)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(wait.post.label ?? String(localized: "Waiting for you"))
-                                    .font(.subheadline.weight(.semibold))
-                                    .lineLimit(1)
-                                if !wait.post.firstLine.isEmpty {
-                                    Text(wait.post.firstLine)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                            }
-                            Spacer()
-                            Text("Review")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.tint)
-                        }
-                        .padding(10)
-                        .background(.orange.opacity(0.10), in: .rect(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.orange.opacity(0.4)))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-            .background(.bar)
-        }
-    }
-
-    private struct Wait {
-        let post: ThreadPost
-        let item: InboxItem
-    }
-
-    /// Each waiting post whose run can still be answered, newest first.
-    private var openWaits: [Wait] {
-        var seen = Set<String>()
-        return today.posts.reversed().compactMap { post in
-            guard post.kind == .waiting, let run = post.runSessionId, seen.insert(run).inserted,
-                let item = inbox.openWait(forRun: run)
-            else { return nil }
-            return Wait(post: post, item: item)
-        }
     }
 }
 

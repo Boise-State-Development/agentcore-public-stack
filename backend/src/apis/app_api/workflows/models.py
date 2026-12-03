@@ -26,6 +26,8 @@ from apis.shared.workflows.format import (
 
 # The document every read and write answers with lives beside the sheet logic it carries, in
 # ``apis.shared``, because run create (``app_api/handoffs``) builds the same one (PR-D.2).
+from .agent_shares import WorkflowAgentShare
+
 from apis.shared.workflows.sheet import (  # noqa: F401 - re-exported for the routes and tests
     AgentView,
     ModelView,
@@ -93,6 +95,12 @@ class WorkflowDefinitionModel(BaseModel):
     request: Optional[str] = Field(None, max_length=MAX_REQUEST_CHARS)
     steps: List[WorkflowStepModel] = Field(default_factory=list, max_length=MAX_STEPS)
     result: WorkflowResultModel = Field(default_factory=WorkflowResultModel)
+    agent_id: Optional[str] = Field(
+        None,
+        alias="agentId",
+        max_length=256,
+        description="The Agent the run's conversation uses (§11.2); null or empty for none",
+    )
     expected_version: Optional[int] = Field(
         None,
         alias="expectedVersion",
@@ -129,6 +137,7 @@ class WorkflowDefinitionModel(BaseModel):
                 reads=tuple(self.result.reads) if self.result.reads is not None else None,
                 instruction=self.result.instruction,
             ),
+            agent_id=(self.agent_id or "").strip() or None,
         )
 
 
@@ -189,6 +198,23 @@ class ShareWorkflowRequest(BaseModel):
     permission: Literal["viewer", "editor"] = Field(
         "viewer", description="viewer: Can use (open, preview, start). editor: Can edit (also save it)"
     )
+    agent_ids: List[str] = Field(
+        default_factory=list,
+        alias="agentIds",
+        max_length=MAX_STEPS + 1,
+        description=(
+            "The workflow's own Agents (yours) to share at Can use with everyone the workflow is shared "
+            "with, these people included, in the same action (§11.2)"
+        ),
+    )
+
+
+class ShareWorkflowAgentsRequest(BaseModel):
+    """``POST …/shares/agents``: share these Agents with everyone the workflow is shared with (§11.2)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    agent_ids: List[str] = Field(..., alias="agentIds", min_length=1, max_length=MAX_STEPS + 1)
 
 
 class UpdateWorkflowShareRequest(BaseModel):
@@ -225,4 +251,8 @@ class WorkflowSharesResponse(BaseModel):
     shared_with: List[WorkflowShareEntry] = Field(..., alias="sharedWith")
     can_manage: bool = Field(
         ..., alias="canManage", description="The caller owns it, so may add, change and remove shares"
+    )
+    agents: List[WorkflowAgentShare] = Field(
+        default_factory=list,
+        description="Owner only: every Agent the workflow uses, and who it is shared with can't use each yet (§11.2)",
     )

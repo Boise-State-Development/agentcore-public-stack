@@ -5,7 +5,8 @@ RBAC, same quotas and the same cost tracking as the web app, on a phone.
 
 ## What it does today
 
-Sign-in, your conversations (to read and to write in), and your inbox:
+Sign-in, your conversations (to read and to write in), your inbox and your
+schedules:
 
 - **Choose a server.** The user enters the deployment's app-api address. It
   is checked (`https` anywhere, `http` only on loopback) and must answer
@@ -81,6 +82,17 @@ Sign-in, your conversations (to read and to write in), and your inbox:
   sends the same answer the Inbox would, in the background. It says so only
   when it didn't go through: already answered, expired, signed out, or
   scheduled runs turned off.
+- **Schedules** (`GET /schedules`): your schedules and watchers, with how
+  often each runs, when it runs next, why it stopped, and today's spend
+  against its budget. Pause, resume or delete one (swipe, or press and hold),
+  and create or edit a personal one: the prompt, when it runs, its Agent and,
+  where the deployment has watchers (`PROACTIVE_RUNS_ENABLED`), watch mode,
+  standing instructions, a morning brief, a daily budget and, with standing
+  threads, Post to my thread. The form checks what the server checks, and an
+  edit sends only what changed, so a tool list or model set on the web stays.
+  A project's schedule can be paused or deleted here and changed in its
+  project. The phone can't turn scheduled runs on for an account (only a
+  browser session can, by design); when they are off the tab says so.
 
 The design is `docs/specs/native-app-auth.md`. The server half
 (`client=native` on `/auth/login` and `POST /auth/native/exchange`) is in
@@ -183,12 +195,35 @@ The project file carries **no build settings**. Everything is in `Config/`:
 | `NotificationService.xcconfig` | The extension target's settings, layered over the project's | yes |
 | `NotificationService-Info.plist` / `.entitlements` | The extension point, the same two keys, and the shared Keychain group | yes |
 | `Version.xcconfig` | `MARKETING_VERSION`, generated from the repo-root `VERSION` by `scripts/common/sync-version.sh` | yes, do not edit |
+| `Branding.xcconfig` | `AGENTCORE_DISPLAY_NAME`, the name under the icon, generated from the web's `brand.config.ts` (see Branding) | yes, do not edit |
 | `Local.xcconfig` | `DEVELOPMENT_TEAM` and a real `PRODUCT_BUNDLE_IDENTIFIER` | **no** (copy from `Local.xcconfig.example`) |
 
 The committed bundle id is a placeholder so an unsigned simulator build works
 on a fresh clone. Building for a device or for distribution needs
 `Local.xcconfig`. Never commit a team id, a real bundle id, a provisioning
 profile or an App Store Connect key.
+
+## Branding
+
+The app takes its look from the web app's branding, so a fork rebrands both
+in one place: `frontend/ai.client/src/branding/brand.config.ts`, the two logo
+files and `public/favicon-source.png`. Running `npm run prebuild` (or `npm
+start`) in `frontend/ai.client` writes the app's accent colour (from
+`colors.primary`), its logo, its app icon (with the dark and tinted icons) and
+the name under the icon (`nativeAppName`) into `AgentCore/Assets.xcassets` and
+`Config/Branding.xcconfig`. Commit them: the app builds from what is in the
+tree, with nothing but Xcode, and a frontend test fails in CI when they no
+longer match `brand.config.ts`.
+
+Don't edit those generated files by hand. The full guide, including what
+deliberately stays iOS (SF Pro, system backgrounds and materials, Apple's
+status colours), is section 8 of `frontend/ai.client/src/branding/README.md`.
+
+In code, use `.tint` / `.accentColor` for brand-coloured text and icons,
+`.accentFill` for anything filled with the brand under white text (put
+`.tint(.accentFill)` on a `.borderedProminent` button), and `.statusDanger`,
+`.statusWarning`, `.statusSuccess` (`AgentCore/Theme.swift`) for status, never
+a literal colour.
 
 ## Conventions
 
