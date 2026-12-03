@@ -1,0 +1,287 @@
+# Personal Assistants: A Chief of Staff for Every User, Set Up by an Admin
+
+**Status:** Draft for review. Nothing built.
+**Date:** 2026-12-03
+**Targets branch:** `develop`
+**Builds on:** `docs/specs/chief-of-staff-thread.md` (standing threads, the notes sweep), `docs/specs/quiet-watcher.md` (watch runs, `report`), `docs/specs/quiet-watcher-triage.md` (replaying read-only calls), `docs/specs/proactive-trust.md` (budgets, standing instructions, the action audit), `docs/specs/hold-for-brief-and-daily-limit.md` (`includeHeld`, urgency), `docs/specs/user-markdown-memory.md` (Memory Spaces and their templates), `docs/specs/shared-projects.md` §9.6 (degrade with notice)
+**Flag:** `PERSONAL_ASSISTANTS_ENABLED` / `CDK_PERSONAL_ASSISTANTS_ENABLED`, `features.personalAssistants`. In development: off by default, only `"true"` enables, true only while `STANDING_THREADS_ENABLED` is on (§11).
+
+---
+
+## 1. What a user gets
+
+Today a chief of staff exists only for someone who can build one: a solo Shared Project, a harness with the right instructions and tools, two watch schedules with the right switches (`mode: "watch"`, `postToThread`, `includeHeld`, a budget), and a memory space. That is the dev setup that proved the loop. Almost no user will put it together.
+
+With a **personal assistant**:
+
+- The user taps **Set up your assistant** on the phone's Today tab or on the web. They choose the sources it may read (their calendar, their course site, their repositories), say when they want a morning brief, and are done in under a minute.
+- What they get works exactly like the dev chief of staff: a morning brief, check-ins during the day, one ongoing thread, a memory of their people and priorities, and asking before anything is sent, changed or deleted.
+- **The admin decides how it behaves.** Instructions, model, schedules, budget, and which tools are required, recommended or off limits come from a **blueprint** the admin writes once and assigns to roles. Students, faculty and staff can each have their own.
+- **The user decides what it reads.** The sources are theirs to add and remove, within what their role allows. They can also tell it about themselves and adjust the brief's time, but they can't change the rules it follows.
+- **It notices what the user handled elsewhere.** If the user replies to an email themselves, the next brief sees the reply and drops the reminder instead of raising it again (§6.4).
+- When the admin improves the blueprint, every user's assistant gets the improvement. Nothing the user chose changes.
+
+The primitive is a **blueprint and a per-user copy**. "Chief of staff" is one blueprint a deployment writes. Nothing in the tree names a persona or an institution (§10).
+
+## 2. Why neither existing shape fits
+
+| Shape | What breaks for a fleet of users |
+|---|---|
+| **An Agent** | No memory: Agents can't bind a Memory Space since 1.28.0 (#1621). If an admin makes and shares one Agent, its tools are the author's, by design ("An Agent's tools are the Agent's", `inference_api/chat/agent_binding_resolver.py`), so users can't choose their own sources. If an admin template is copied into a normal private Agent, the user can rewrite the instructions in Agent Designer, and later blueprint improvements never reach the copy. |
+| **A solo Shared Project per user** | Several of the proactive features are personal-schedule only: the daily budget hold (`scheduled_prompts/budget.py:176`), OAuth reconnect (`reconnect.py:50`) and watch behaviour on an answer-from-inbox resume (`resume_run.py:233`), and a paused project schedule notifies through the project's path rather than the owner's bell (`pausing.py:46`). Projects also bring team machinery (members, roles, an audit trail, files ingested into a managed knowledge base) and appear in the Projects list as something the user didn't make. |
+
+The copy in this spec is an Agent record, so the turn path, the agent cache, the binding resolver and the standing thread all treat it as one. It reaches memory the way a project harness does, by scope rather than by binding, so #1621 stays as it is. Its schedules are personal schedules, so every proactive feature applies.
+
+## 3. The blueprint (admin)
+
+### 3.1 What it holds
+
+A blueprint is a versioned record in the existing agent-templates table, under its own prefix so the public template picker never lists it:
+
+```
+PK = BLUEPRINT#{blueprintId}   SK = METADATA          the live pointer: name, status, latestVersion, roles
+PK = BLUEPRINT#{blueprintId}   SK = VERSION#{n}       one immutable version
+```
+
+| Field (on a version) | Meaning |
+|---|---|
+| `name`, `emoji`, `description` | The assistant's default display name and avatar, which the user may rename |
+| `instructions` | The locked behaviour: how to brief, when to post, what needs a yes. Same cap as Agent instructions |
+| `aboutPrompt` | The question the setup flow asks to fill the user's own part ("What should your assistant know about your work?") |
+| `modelId` | The model each turn and run uses. Must have a catalog row (`grants_model_access`) |
+| `memoryTemplate` | The Memory Space template the user's space starts from (`apis/shared/memory/templates.py`; `chief-of-staff` already exists) |
+| `tools.required` | Catalog tool ids every copy carries, which the user can't remove |
+| `tools.recommended` | Ids pre-ticked in setup, if the user's role grants them |
+| `tools.forbidden` | Ids the user can't add even if their role grants them (for example a tool that sends mail without asking) |
+| `schedules[]` | Each `{role: "brief" \| "watch", promptText, cadence, hourLocal?, intervalValue?, intervalUnit?, includeHeld, maxCostPerDay, actWithoutAsking}`, all with `mode: "watch"` and `postToThread: true` |
+| `standingInstructions` | Default standing instructions for the watch schedules, which the user may edit |
+
+`tools.required` is the floor for the assistant's own behaviour, not a way to grant access. A required tool the user's role doesn't grant is dropped with notice (§5.3), as it is for a project member. A blueprint can't give a user a tool their role doesn't.
+
+### 3.2 Who gets which blueprint
+
+Assignment follows role pins (`apis/shared/assistants/role_pins.py`): `ROLE#{roleId}` / `PA_BLUEPRINT#{blueprintId}` items on the app-roles table, with an `order`. A user is offered the first blueprint, by `order`, across their roles. That gives one assistant per user in v1 (§12 Q1). The same rule as role pins applies: **an assignment is not a permission.** It decides what setup offers and never what a turn may use.
+
+### 3.3 Admin surface
+
+`/admin/personal-assistants` under a new delegable scope, `admin.personal_assistants`: list, create, edit a draft, publish a version, assign to roles, and see how many copies each version has. Publishing shows what the change costs: "N assistants will each rewrite their cached prompt once, about $X in all", using the model's cache-write rate and the version's instruction tokens (§9).
+
+Routes: `GET/POST /admin/personal-assistants`, `GET/PUT /admin/personal-assistants/{id}` (the draft), `POST /admin/personal-assistants/{id}/publish`, `PUT /admin/personal-assistants/{id}/roles`. Each is audited (`personal_assistant.blueprint_published`, `…roles_changed`).
+
+## 4. The copy (the user's)
+
+### 4.1 The record
+
+The copy is an Agent record with `kind: "personal"`, next to today's `kind: "project"` (`apis/shared/assistants/models.py:487`):
+
+| Field | Value |
+|---|---|
+| `kind` | `"personal"` |
+| `ownerId` | The user. Visibility is forced `PRIVATE`. It can't be shared, published or listed |
+| `blueprintId`, `blueprintVersion` | The version it currently follows |
+| `aboutUser` | The user's own text, up to 2,000 characters |
+| `instructions` | **Materialized**: the version's `instructions`, then a fixed separator, then `aboutUser` (§4.2) |
+| `modelConfig` | The version's `modelId` |
+| `bindings` | The user's sources plus the required tools (§5) |
+| `personalSpaceId` | The user's Memory Space for this assistant, created at setup (§6) |
+
+Like a project harness, it never appears in agent lists, pins, the store or Agent Designer. That is more than one more value in a filter: `is_project_harness` (`apis/shared/assistants/service.py`) has about 34 call sites, and some of them mean "hidden from Agent surfaces" while others mean "access resolves through project membership", which must never apply to a personal copy. PA.2 adds `is_hidden_agent` (either kind) and sorts each call site into one meaning or the other, with a test per site that a personal copy takes the right branch. A user has at most one copy per blueprint, guarded by a conditional write on a `USER#{userId}` / `PERSONAL_ASSISTANT#{blueprintId}` pointer in the assistants table.
+
+### 4.2 Why the instructions are materialized
+
+A copy could read its blueprint version on every turn, but that adds a round trip before the first token for every cold process, and the turn-path IO inventory test would rightly fail it. Instead the composed text is written onto the copy whenever it changes: at setup, when the user edits `aboutUser`, and when the copy adopts a new version. The Runtime reads `instructions` from the Agent record as it does for every Agent and needs no change. The cached prefix moves only on those three events.
+
+### 4.3 Adopting a new version
+
+A copy adopts the blueprint's `latestVersion` at the first of these that happens after a publish. All of them are off the turn path.
+
+- app-api's `GET /assistant` (the setup and settings surfaces, and the Today tab's first load) sees the copy is behind and re-materializes it before answering.
+- The scheduled-runs worker, before it invokes a run of the copy, does the same check.
+
+Adoption is one conditional `UpdateItem` on `blueprintVersion`, so two adopters converge. It rewrites `instructions`, `modelConfig` and the required tools. It never touches `aboutUser`, the user's sources or the memory space. A forbidden tool the user had added is removed, and the next `GET /assistant` says so once. There is no fan-out job: a copy nobody opens and no schedule runs stays on its old version, which costs nothing.
+
+### 4.4 Setup
+
+`POST /assistant` with `{blueprintId, name?, aboutUser?, sources[], brief: {hourLocal}, timezone}`:
+
+1. Checks that the flag is on, that the blueprint is assigned to one of the caller's roles, and that the caller has no copy yet.
+2. Checks every source as an Agent binding is checked today (`app_api/agent_designer/services/binding_validation.py`), against the caller, and refuses a forbidden one.
+3. Writes the copy (§4.1) and creates the Memory Space from `memoryTemplate`.
+4. Creates the blueprint's schedules as the caller's **personal** schedules: `assistantId` = the copy, no `projectId`, the brief at the chosen hour, the caller's time zone, the blueprint's budget and switches. Each carries `blueprintScheduleRole` so a later version can update its `promptText` (§7).
+5. Leaves the user with a live headless grant (`apis/shared/harness/grants.py`), which the runs act through. PA.5 confirms setup gets one the same way creating a schedule from the app does, and tests that the first run doesn't fail for want of it.
+
+It returns the copy and the list of sources that need an OAuth sign-in, which the client walks the user through (§8). The standing thread itself is created lazily by the first post, as today.
+
+`GET /assistant` returns the caller's copy (or the blueprint they're offered, if none). `PATCH /assistant` edits `name`, `aboutUser` and `sources`. `DELETE /assistant` deletes the copy, its schedules and its thread pointer, and offers to export the memory space first (the existing space export).
+
+## 5. Sources (tools)
+
+### 5.1 The rule
+
+A copy's `bindings` **are** its toolset, as for any Agent, and the binding resolver resolves them against the invoker. The invoker is always the owner, because nobody else can open the copy. So "the user picks the tools" needs no change to the resolver's rule: the user is the author of their copy's bindings, within the blueprint's required and forbidden lists. One Agent conversation still never changes depending on who is chatting.
+
+### 5.2 Setup and editing
+
+The **Sources** screen lists every catalog tool the user's role grants, grouped by connector, minus `forbidden`. `required` tools are shown ticked and locked, `recommended` ones pre-ticked. Each OAuth connector shows whether the user has signed in. Saving is `PATCH /assistant {sources}`, validated as at setup. A change rewrites `toolConfig` once, as editing an Agent's tools does today. The screen says that changes take effect on the next message.
+
+Scoped refs (`toolId::mcpToolName`) work as on any Agent, so a blueprint can recommend only a server's read tools.
+
+### 5.3 When access changes
+
+A copy resolves with **degrade with notice**, as a project harness does (`agent_binding_resolver`, `degrade=True`): a tool the user's role no longer grants is dropped, the turn continues, and `agent_notice` says what was dropped. Block-with-message would stop a morning brief because an admin removed one tool from a role. That is the one resolver change: `degrade` is true for `kind in ("project", "personal")`.
+
+A headless run that needs a sign-in the user hasn't given pauses with `oauth_required` and is reconnected the way personal schedules already are (`reconnect.py`). That works because the copy's schedules are personal.
+
+## 6. Memory and open loops
+
+### 6.1 One personal space, reached by scope
+
+Each copy has one Memory Space owned by the user, created from the blueprint's `memoryTemplate` at setup. A turn of the copy reaches it the way a project harness reaches its `mine` space: through the scope-addressed tools in `agents/builtin_tools/memory_spaces/project_tools.py`, with only the `mine` scope, closing over the copy and the space id. Its `MEMORY.md` index goes into the system prompt behind its own cache point (`project_memory.py`), so a memory edit doesn't rewrite the static prompt.
+
+This revives no `memory_space` binding kind. The space is found from `personalSpaceId` on the Agent record the turn has already read, so the only new turn-path read is the space's META and `MEMORY.md`. That is the same lean read a project member's first turn makes, started as a task so it overlaps binding resolution (`load_project_memory`). The agent cache key carries the space id through `memory_binding_digest` as for a harness.
+
+Memory lint (`CDK_MEMORY_LINT_MODE`) runs on every save into the space, as for project memory, because headless runs read untrusted text (mail, issues) and then save.
+
+### 6.2 What goes in memory and what stays in the thread's notes
+
+The standing thread's notes (`chief-of-staff-thread.md` §7.1) and the memory space would otherwise overlap in one section. The split:
+
+| Holds | Where | Why |
+|---|---|---|
+| People, priorities, preferences, how the user likes things done: what stays true | **Memory space** | Durable, the user curates it, every turn reads its index |
+| Open loops: who owes whom what, each tied to the email or item it came from (§6.4) | **Thread notes**, structured | Opens and closes on events outside the thread. Shared by the brief and the watcher, which a schedule's own `tracking` (on `SCHEDSTATE#`) is not |
+| For the brief, Talked through, What lands, Requests: what the assistant said and how it landed | **Thread notes** | Changes daily. Reaches the model only in a user message, so the nightly sweep can rewrite it without touching the cached prefix. A memory edit every night would rewrite each thread's history behind the memory cache point |
+
+So for a scope with a memory space, the sweep (`apis/shared/threads/sweep.py`) **writes no "About the user" section**. During the thread's turns the assistant saves durable facts itself with `memory_save`, which is what the tool and the blueprint's instructions are for. Scopes without a memory space (an ordinary Agent's thread) keep the section as today. This is one branch in the sweep's request on a fact the worker already has (the scope's Agent record), and the notes cap and validation are unchanged.
+
+### 6.3 Requests and standing instructions
+
+"Stop telling me about bot PRs" is a lasting rule, which is what a watch schedule's `standingInstructions` hold (`proactive-trust.md` §3). The notes' **Requests** section stays the short-lived inbox. When a request has appeared in two sweeps, the sweep proposes it as a standing-instruction change through the existing `instructionSuggestion` path, which only the user's Accept applies. Lasting rules then live in one place the user controls.
+
+### 6.4 Open loops: what happened outside the thread
+
+**The gap, seen on dev (2026-12-03).** The dev chief of staff's notes kept three "user needs to reply to…" lines for days after the user had dealt with them by email. When asked, the assistant searched sent mail, and it could only *guess* from senders and keywords: one item looked handled, and two had a newer message from the other person that the reminder never noticed. The cause is in the design, not the model:
+
+- **Only the nightly sweep writes the notes, and it has no tools.** It sees the old notes, the day's thread conversation and the landing signals (`chief-of-staff-thread.md` §7.3), all of which come from inbox and thread rows. A reply sent from the user's mail app leaves no trace in any of them, so the sweep can't close the line.
+- **The runs that can read mail can't change the notes.** The brief and the watcher read the notes in their `<thread>` block and are told not to re-raise what was talked through. Nothing asks them to check a line is still true, and `report` has no way to say "this one is done". `chief-of-staff-thread.md` §13 decision 4 (no thread-only notes tool in v1) left the sweep as the only writer.
+- **The lines are free text.** "Reply to Sam about the deadline extension" carries no message id, so checking it means guessing.
+- **There were two homes.** The model also looked in an empty "open loops" page in project memory (`email-triage-project-epic.md` §5.2) while the real list was in the notes.
+
+For a fleet this matters more than for one developer. Most of a user's real follow-through happens in their mail, calendar and course site, not in the thread. And a reminder for something already done is the quickest way to teach a user to stop reading the brief.
+
+This is standing-threads work and helps every scope, so it is planned as its own PRs (OL.1–OL.3, §13) that the personal assistant then relies on.
+
+**1. Open loops become a structured section of the notes.** A new `openLoops` section, at most 15 entries, each:
+
+```
+{id, text, ref: {source, kind, id}, waitingOn: "user" | "other", since, due?}
+```
+
+Each `text` is at most 200 characters, and the section has its own cap outside the notes' 6,000-character total, so loops never crowd out the other sections. `source` is the catalog tool id the item came from and `kind`/`id` name the thing itself (a mail thread, a calendar event, an issue), so nothing here is specific to one provider. A loop is born with its reference: a watch run's `report` items already carry a stable `key` and a `source`, and the sweep may open a loop from a post (which carries its items) but never from free text without a reference. Loops replace commitments that land in For the brief today. The chief-of-staff Memory Space template drops its open-loops page, so there is one home.
+
+**2. The brief checks each loop before raising it.** Before listing a loop, the brief run opens the exact referenced item and checks whether the user has acted since the other party's last message. It reports through a new, additive `report.state.loopUpdates: [{id, status: "closed" | "still_open" | "changed" | "unchecked", toolUseId?, reason?, evidence}]`. `evidence` is one line, for example "replied Dec 2, 4:10 PM". `toolUseId` names the call that checked the loop and is required for `closed` and `changed` (see "What a run needs" below). `reason` is required for `unchecked`: `tool_missing`, `auth` or `error`. The worker applies the updates to the notes under `notesVersion`, as it applies `wakeAt` and `instructionSuggestion` today. A closed loop becomes a What lands line ("Tue Dec 2: replied to Alex about the budget"), and a changed one is raised with what changed ("Jordan wrote back after your reply").
+
+- Cost: one lookup per open loop, once a day, capped at 10. It runs headless, so nothing is added to any interactive turn's path.
+- A loop whose source the user hasn't connected, or has removed, is kept and shown as "can't check", never closed silently. The Sources screen (§5.2) warns before removing a source that open loops depend on.
+- `report` is an existing tool and this is an optional argument, so per CLAUDE.md it needs no flag of its own: a test pinning the new spec's digest and `measure_tool_spec_tokens.py` re-run against dev, with the growth stated in the PR.
+
+**3. The user can close a loop at once.** A **Done** control on each loop in the web Notes panel, and swipe-to-done on iOS (where Notes is read-only today), both through the existing `PUT /threads/{scope}/notes`. Saying "handled that by email" in the thread still takes effect only at the night's sweep. Closing it immediately would need a small thread-only `close_loop` tool, which reopens decision 4. Revisit that after the ST.7 readout.
+
+**4. Later: cheap checks between briefs.** Triage (`quiet-watcher-triage.md`) already replays a watcher's read-only calls and compares fingerprints without a model call. It could re-fetch each loop's referenced item the same way, and call the model only for loops whose item changed. That gives same-hour updates for a few fingerprints per run. It depends on the source's read tool being read-only for triage (`PARALLEL_SAFE_TOOLS` or an MCP `readOnlyHint`), which the dev watcher's tools aren't today. Provider push (for example a Gmail watch on Pub/Sub) is not proposed: it is new infrastructure per provider, and the brief's check plus the watcher's cadence is close enough.
+
+**What a run needs to check a loop.** A headless run acts as the user: the worker mints a Cognito token from the user's headless grant (`apis/shared/harness/auth.py`), which forward-auth MCP servers accept, and vault OAuth connectors get the user's own token. A run of an Agent uses that Agent's bindings. A read call is never blocked: a tool with no read-only annotation is `unclassified`, audited and otherwise unchanged (`agents/main_agent/core/action_audit.py`). That is most of it, but four things have to be guaranteed, or a loop is either never checked or closed with no check behind it.
+
+1. **The brief is shown the loops.** The `<thread>` block shows a brief only the sections in `_BRIEF_SECTIONS` (`apis/shared/threads/run_block.py`). OL.1 adds `openLoops` to it, each loop with its `id` and `ref`, and the watcher's block shows loops too, so it doesn't report as new something already tracked as a loop.
+2. **A missing tool never reads as a closed loop.** An MCP server that refuses the `tools/list` pre-flight simply doesn't register its tools. Interactively the user sees a Connect prompt; a headless run has no one to show it to. A missing OAuth consent pauses the whole run as waiting on the user, so one connector can stop the brief. And on dev, Canvas (forward-auth) didn't register on a headless run on 2026-11-26, for a reason never found. So a loop the run can't check comes back `unchecked` with its reason and stays open, and the brief says it couldn't check rather than leaving it out. The worker counts `unchecked` per source on the notes. After three runs in a row it posts one connection-health line in the thread ("I can't reach your mail. Reconnect it in Sources."), once until the source checks again.
+3. **No closure without a check behind it.** The worker joins each `closed` or `changed` update's `toolUseId` with the run's tool trace, the way it joins the triage probe (`watch_probe.py`). It refuses the update, and logs it, unless the trace has a successful call with that id to a tool of the loop's `ref.source` on this run. A model that wants a tidy list can't close loops it never looked at. This is the one guard instructions can't provide.
+4. **The run can report.** `report` is built only on a headless `run_mode: "watch"` turn, so only a watch-mode brief can reconcile loops. A blueprint's schedules are all watch mode (§3.1). For other scopes, a standard-mode brief still reads the loops in its block but can't update them, which the brief schedule's settings say.
+
+Two smaller points. **Loop sources' read tools should be marked read-only** (an MCP `readOnlyHint`, or the catalog's entry), which drops the audit row per check and is a prerequisite for step 4. A blueprint requires it of each loop source. And **setup and version adoption check** that each loop source's read call is actually in the copy's bindings, including when a binding is scoped to only some of a server's tools (`toolId::mcpToolName`), so a blueprint can't name a check its users' copies can't make.
+
+**What the blueprint adds.** A blueprint names its **loop sources**: for each source tool that can carry a loop, the read call that checks one (for example a mail tool's "get thread", an issue tool's "get issue"). The read tool for each loop source the user connected is added to the copy's required tools, and the reconcile step is part of the brief's locked prompt, so every user's assistant checks before it reminds. PA.8's readout measures the **stale reminder rate**: briefs that raised a loop the user had already acted on.
+
+**What is code and what is instructions.** The code decides where loop state lives and who may change it. The instructions decide how the agent judges a loop.
+
+| Piece | Kind | Why |
+|---|---|---|
+| `report.state.loopUpdates`, applied by the worker under `notesVersion` | Code: **the one architectural choice** | Makes headless runs a second writer to the notes, beside the sweep, through `report` and checked by the worker. Without it nothing a run learns persists: the brief can see a loop is handled but can't record it, so it re-checks (and pays) every day and the sweep keeps the line |
+| A closure must cite a call in the run's tool trace | Code | The worker refuses a `closed` or `changed` update with no matching call to the loop's source (guarantee 3 above), so a model can't close loops it never checked |
+| `ref: {source, kind, id}` on each loop | Code (schema and validation) | Lets a run check the exact item rather than guess by keyword. A reference squeezed into free text would work for the model but not for the worker |
+| Loops opened only from posts with a reference | Both | The sweep is told to, and the worker drops a loop without one |
+| What counts as handled, which call checks it, how a changed loop is worded | Instructions | The brief's prompt; for a personal assistant, the blueprint's locked text |
+| Loop sources | Configuration | Blueprint data an admin enters (§3.1), no per-provider code |
+| Done controls (step 3) | Code, optional | A convenience over the existing notes route |
+| Triage re-checks (step 4) | Code, optional, later | An optimization |
+
+**Deliberately not chosen: per-provider checkers in code.** A Python check per connector (for example "is the last message in this mail thread from the user?") would be cheaper and more reliable per check. But it adds code for every connector a deployment might bind, which works against §10. So the model checks with whatever read tool the source provides, and the code only gives the answer somewhere to go. Step 4 sits between the two: code fetches and fingerprints the item, and the model judges only when it changed.
+
+**The smallest fix** is the reference field plus `loopUpdates` and the worker applying them, with the tool-trace check on closures: OL.1 and OL.2 without the client controls. Everything else here is instructions, configuration, or polish that can wait.
+
+**Until OL.2 ships**, a deployment can approximate step 2 with the brief's standing instructions, for example: "Before listing anything I owe someone, search my sent mail for a reply after their last message. If I've replied, say it looks handled instead." It matches by keyword, so it is fuzzy, but it stops most false reminders.
+
+## 7. Schedules
+
+The copy's schedules are ordinary personal watch schedules. Budgets, the action audit, auto-pause, reconnect, answer-from-inbox, triage, push and the daily push limit all apply unchanged. What the blueprint adds:
+
+- **Defaults at setup** (§4.4), including `maxCostPerDay`, which is required under a 60-minute interval anyway.
+- **No `enabledTools` snapshot.** A schedule's own tool list is for the default agent. A run of the copy uses the copy's bindings, so a source the user adds reaches the next run without editing any schedule.
+- **`blueprintScheduleRole`** (`"brief"` or `"watch"`) on each, so adopting a new version (§4.3) can update `promptText` and `standingInstructions` **only if the user hasn't edited them**. The schedule keeps a hash of the last blueprint text it was given (`blueprintPromptHash`). If the current text matches it, the update applies; if not, the user's edit wins and the schedule screen offers the new default.
+- The user may change times, pause a schedule, or delete one. Deleting the brief doesn't delete the assistant. The setup screen can add the blueprint's schedule back.
+
+The Schedules tab (iOS) and page (web) show the copy's schedules like any others, labelled with the assistant's name.
+
+## 8. Clients
+
+The flow is the same on both clients, and nothing in it is specific to a deployment.
+
+- **Entry:** while the flag is on and `GET /assistant` offers a blueprint, the Today tab's empty state (`ios/AgentCore/TodayView.swift`, "Nothing here yet") becomes **Set up your assistant**. The Today tab is then shown even before any thread exists. On the web, a sidebar entry and a Settings → Assistant page.
+- **Setup:** the blueprint's name and pitch; the `aboutPrompt` question; Sources (§5.2); brief time (defaulting to the blueprint's hour, time zone from the device or browser); and a final screen that walks through the sign-ins the chosen sources need. The setup ends by asking for notification permission, from this offer only (as `push-notifications.md` requires).
+- **Settings:** name, about, sources, schedules, a link to the memory space, and Delete.
+- The thread, posts, task cards and the composer are the standing thread's, unchanged.
+
+## 9. Cost and latency
+
+**Turn path.** No new awaited call before the first token beyond the memory read a project harness already makes (§6.1), started as a task. The instructions are materialized (§4.2), the sources are the Agent's bindings, and degrade-with-notice is a resolver argument. The turn-path IO inventory changes only by the memory-space read for `kind: "personal"`, which PA.3 measures at dev scale and states in its PR.
+
+**Prompt cache.** A copy's prefix moves only when the user edits `aboutUser` or sources, saves to memory (behind its own cache point), or adopts a new version. A publish costs one cache write per active copy, which the admin is shown before publishing (§3.3). Sources are bindings, so their order follows the existing deterministic ordering of an Agent's tools.
+
+**Running cost.** Each user's assistant costs what the dev chief of staff costs: about $0.0075 per brief and $0.004 per watch run on Haiku 5.5 (dev, 2026-11-29), so about $0.20 a day at a 30-minute cadence. The blueprint's cadence and budget are the levers, and an admin rolling this out to 1,000 users is choosing roughly $200 a day at that cadence. The admin page shows the projection (`copies × schedules × runs a day × measured cost per run`). Duet's cadence, a brief plus a check-in every three hours in waking hours, would be about a sixth of that. The blueprint should default to something similar (§12 Q3).
+
+## 10. Open-source lens
+
+- No persona, institution or role name is in the tree. A blueprint's name, instructions and assignments are deployment data, created through the admin page. The setup copy in the clients is generic ("your assistant") and comes from the String Catalog and the SPA's own strings.
+- `docs-site/` documents how a deployment writes a blueprint, and gives the dev chief of staff's instructions as a worked example with no institution in it.
+- A deployment that never writes a blueprint sees nothing: setup is offered only when `GET /assistant` returns one.
+
+## 11. Flag
+
+`PERSONAL_ASSISTANTS_ENABLED` (app-api and the scheduled-runs worker) / `CDK_PERSONAL_ASSISTANTS_ENABLED`, `features.personalAssistants`. In development: off by default and in prod, `true` only in the `development` GitHub environment and `environment.development.ts` once PA.2 lands. It is true only while `STANDING_THREADS_ENABLED` is on, since the assistant's whole surface is the thread.
+
+**No Runtime copy.** The Runtime branches on the Agent record (`kind: "personal"`, `personalSpaceId`), which only the flagged writer creates, as standing threads branch on `threadScope`. That spends none of the V2 environment budget.
+
+It is a **feature switch** once finished: it costs money per user and is a product choice.
+
+## 12. Open questions
+
+1. **One assistant per user, or several?** v1 offers one blueprint per user. A faculty member who also advises students might want two, but each one doubles their watchers' cost, and the standing thread already supports one thread per scope, so allowing more later is additive.
+2. **Should a version update ask first?** §4.3 adopts silently, because the locked part is the admin's to change. The alternative is a "Your assistant was updated" line in the thread. Recommendation: post one `fyi` line in the thread on adoption, with no push.
+3. **Run windows.** Duet runs check-ins only in waking hours. Our schedules run all day, and quiet hours only hold pushes (`notification_prefs`), so night runs still cost money. An `activeHours` window on a schedule is a separate, small change worth making before a wide rollout.
+4. **The dev chief of staff.** Migrate its project harness, memory and schedules into the first copy (a one-off script), or keep it as the reference and set up a fresh copy beside it. Recommendation: keep it until PA.8's readout, then retire it.
+5. **Admin visibility.** Should an admin see a user's assistant settings (sources, schedules) for support? v1 says no beyond counts and cost; the memory space and thread stay the user's.
+
+## 13. PR plan
+
+| PR | Scope | Depends on |
+|---|---|---|
+| **PA.1: flag and blueprints** | Flag plumbing (app-api, worker, CDK, `platform.yml`, SPA flag); `BLUEPRINT#` store with versions; admin routes and page; role assignment; scope `admin.personal_assistants` | — |
+| **PA.2: the copy** | `kind: "personal"` on the Agent model; `is_hidden_agent` and the `is_project_harness` call-site audit (§4.1); the `PERSONAL_ASSISTANT#` pointer; `GET/POST/PATCH/DELETE /assistant`; materialized instructions; version adoption (§4.3) in app-api and the worker | PA.1 |
+| **PA.3: memory** | Space from the template at setup; the `mine`-only scope tools and prompt block for `kind: "personal"`; memory lint; the turn-path measurement | PA.2 |
+| **PA.4: sources** | Required, recommended and forbidden enforced on write; degrade with notice for `kind: "personal"` | PA.2 |
+| **PA.5: schedules** | Schedules created at setup; `blueprintScheduleRole` and `blueprintPromptHash`; updates on adoption | PA.2 |
+| **PA.6: notes and memory split** | The sweep skips "About the user" for scopes with a memory space; repeated Requests proposed as standing instructions | PA.3, standing threads ST.5 |
+| **OL.1: open loops in the notes** (standing threads, any scope) | The `openLoops` section and its validation; the sweep opens loops only from posts with a reference; `openLoops` in the brief's and the watcher's `<thread>` block with ids and refs; the chief-of-staff memory template drops its open-loops page | ST.5 |
+| **OL.2: the brief checks loops** | `report.state.loopUpdates` with `unchecked` and `toolUseId` (digest pinned, tokens measured); the worker joins closures with the run's tool trace and refuses one with no matching call; applies the rest under `notesVersion` and writes What lands lines; counts `unchecked` per source and posts the connection-health line after three runs | OL.1 |
+| **OL.3: Done from the clients** | Done in the web Notes panel; swipe-to-done on iOS | OL.1 |
+| **PA.6b: loop sources** | The blueprint's loop sources, each required to be read-only; their read tools added to the copy's required tools; setup and adoption check each read call is in the copy's bindings, scoped refs included; the warning on removing a source with open loops | OL.2, PA.4 |
+| **PA.7: clients** | Setup, Sources and Settings on the web and iOS; the Today tab's entry state | PA.2–PA.5 |
+| **PA.8: readout** | Three dev users on one blueprint for a week: setup time, sign-ins completed, cost per user per day, posts acted on (What lands), and the stale reminder rate (§6.4) | PA.7 |
