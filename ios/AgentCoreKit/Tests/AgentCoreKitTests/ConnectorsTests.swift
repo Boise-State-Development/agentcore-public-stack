@@ -26,12 +26,31 @@ struct ConnectorsTests {
         {}
     }
 
+    /// Gmail's two tools are off, Drive's one is on, and one needs no account.
+    nonisolated static let tools = """
+        {"tools": [
+          {"toolId": "gmail_read", "displayName": "Read mail", "isEnabled": false, "requiresOauthProvider": "google-gmail"},
+          {"toolId": "gmail_send", "displayName": "Send mail", "isEnabled": false, "requiresOauthProvider": "google-gmail"},
+          {"toolId": "drive_search", "displayName": "Search Drive", "isEnabled": true, "requiresOauthProvider": "google-drive"},
+          {"toolId": "web_search", "displayName": "Web search", "isEnabled": true}
+        ]}
+        """
+
     /// A server with the list above, where only Drive is connected.
-    private static func server(completeStatus: Int = 200) -> StubTransport {
+    private static func server(
+        completeStatus: Int = 200,
+        completeBody: String = #"{"ok": true}"#,
+        toolsBody: @escaping @Sendable () -> String = { tools },
+        preferencesStatus: Int = 200
+    ) -> StubTransport {
         StubTransport { request in
             switch (request.httpMethod ?? "GET", request.path) {
             case ("GET", "/api/connectors/"):
                 return (200, list)
+            case ("GET", "/api/tools/"):
+                return (200, toolsBody())
+            case ("PUT", "/api/tools/preferences"):
+                return (preferencesStatus, #"{"message": "ok"}"#)
             case ("GET", "/api/connectors/google-drive/status"):
                 return (200, #"{"connected": true}"#)
             case ("GET", "/api/connectors/slack/status"):
@@ -41,7 +60,7 @@ struct ConnectorsTests {
             case ("POST", "/api/connectors/google-gmail/initiate-consent"):
                 return (200, #"{"connected": false, "authorization_url": "https://consent.example.edu/authorize?x=1"}"#)
             case ("POST", "/api/connectors/complete-consent"):
-                return (completeStatus, #"{"ok": true}"#)
+                return (completeStatus, completeBody)
             case ("DELETE", "/api/connectors/google-drive/connection"):
                 return (204, "")
             default:
@@ -204,7 +223,8 @@ struct ConnectorsTests {
 
         model.actionProblem = nil
         await model.connect(gmail) { _, _, _ in
-            try #require(URL(string: "org.example.agentcore://oauth-complete?session_id=urn-1"))
+            try #require(
+                URL(string: "org.example.agentcore://oauth-complete?provider_id=google-gmail&session_id=urn-1"))
         }
         #expect(model.actionProblem == .failed(name: "Gmail"))
         #expect(model.state(of: gmail) == .notConnected)
@@ -221,5 +241,120 @@ struct ConnectorsTests {
 
         #expect(model.state(of: drive) == .notConnected)
         #expect(transport.requests.contains { $0.httpMethod == "DELETE" && $0.path.hasSuffix("/connection") })
+    }
+
+    // MARK: - Tools
+
+    private static func preferences(_ request: URLRequest) throws -> [String: Bool] {
+        let body = try #require(request.httpBody)
+        let object = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        return try #require(object["preferences"] as? [String: Bool])
+    }
+
+    @Test("lists each connector's tools, and the ones that need no account")
+    func toolsByConnector() async throws {
+        let model = ConnectorsModel(api: try Self.api(Self.server()), consent: Self.consent)
+        await model.refresh()
+        let gmail = try #require(model.connectors.first { $0.providerId == "google-gmail" })
+        let drive = try #require(model.connectors.first { $0.providerId == "google-drive" })
+
+        #expect(model.tools(for: gmail).map(\.toolId) == ["gmail_read", "gmail_send"])
+        #expect(model.toolSummary(for: gmail).onCount == 0)
+        #expect(model.toolSummary(for: gmail).canTurnOn)
+        #expect(model.toolSummary(for: drive).onCount == 1)
+        #expect(!model.toolSummary(for: drive).canTurnOn)
+        #expect(model.toolsWithoutConnector.map(\.toolId) == ["web_search"])
+    }
+
+    @Test("connecting says which tools came on, re-reads them, and tells open conversations")
+    func connectTurnsToolsOn() async throws {
+        let connected = Flag()
+        let transport = Self.server(
+            completeBody: #"{"ok": true, "enabled_tool_ids": ["gmail_read", "gmail_send"]}"#,
+            toolsBody: {
+                guard connected.isSet else { return Self.tools }
+                return Self.tools.replacingOccurrences(of: #""isEnabled": false"#, with: #""isEnabled": true"#)
+            })
+        let api = try Self.api(transport)
+        let model = ConnectorsModel(api: api, consent: Self.consent)
+        await model.refresh()
+        let gmail = try #require(model.connectors.first { $0.providerId == "google-gmail" })
+        let before = api.toolChanges.version
+
+        await model.connect(gmail) { _, _, _ in
+            connected.set()
+            return try #require(
+                URL(string: "org.example.agentcore://oauth-complete?provider_id=google-gmail&session_id=urn-1"))
+        }
+
+        #expect(model.turnedOn == ToolsTurnedOn(name: "Gmail", count: 2))
+        #expect(model.toolSummary(for: gmail).onCount == 2)
+        #expect(api.toolChanges.version == before + 1)
+    }
+
+    @Test("connecting that turned nothing on changes nothing the conversations read")
+    func connectNothingTurnedOn() async throws {
+        let api = try Self.api(Self.server(completeBody: #"{"ok": true, "enabled_tool_ids": []}"#))
+        let model = ConnectorsModel(api: api, consent: Self.consent)
+        await model.refresh()
+        let gmail = try #require(model.connectors.first { $0.providerId == "google-gmail" })
+
+        await model.connect(gmail) { _, _, _ in
+            try #require(
+                URL(string: "org.example.agentcore://oauth-complete?provider_id=google-gmail&session_id=urn-1"))
+        }
+
+        #expect(model.state(of: gmail) == .connected)
+        #expect(model.turnedOn == nil)
+        #expect(api.toolChanges.version == 0)
+    }
+
+    @Test("Turn on saves the connector's tools in one write and tells open conversations")
+    func turnOn() async throws {
+        let transport = Self.server()
+        let api = try Self.api(transport)
+        let model = ConnectorsModel(api: api, consent: Self.consent)
+        await model.refresh()
+        let gmail = try #require(model.connectors.first { $0.providerId == "google-gmail" })
+
+        await model.turnOnTools(for: gmail)
+
+        let saves = transport.requests.filter { $0.path == "/api/tools/preferences" }
+        #expect(saves.count == 1)
+        #expect(try Self.preferences(try #require(saves.first)) == ["gmail_read": true, "gmail_send": true])
+        #expect(saves.first?.value(forHTTPHeaderField: "Authorization") == "BFF sealed-value")
+        #expect(api.toolChanges.version == 1)
+        #expect(model.savingTools.isEmpty)
+    }
+
+    @Test("a toggle saves that tool; a pinned tool can't be switched off")
+    func toggles() async throws {
+        let transport = Self.server()
+        let api = try Self.api(transport)
+        let model = ConnectorsModel(api: api, consent: Self.consent)
+        await model.refresh()
+        let search = try #require(model.tools.first { $0.toolId == "web_search" })
+
+        await model.setTool(search, on: false)
+        await model.setTool(UserTool(toolId: "kb", isEnabled: true, alwaysOn: true), on: false)
+        await model.setTool(UserTool(toolId: "old", status: "deprecated"), on: true)
+
+        let saves = transport.requests.filter { $0.path == "/api/tools/preferences" }
+        #expect(saves.count == 1)
+        #expect(try Self.preferences(try #require(saves.first)) == ["web_search": false])
+        #expect(api.toolChanges.version == 1)
+    }
+
+    @Test("a save that fails says so and tells nobody")
+    func saveFails() async throws {
+        let api = try Self.api(Self.server(preferencesStatus: 500))
+        let model = ConnectorsModel(api: api, consent: Self.consent)
+        await model.refresh()
+        let search = try #require(model.tools.first { $0.toolId == "web_search" })
+
+        await model.setTool(search, on: false)
+
+        #expect(model.actionProblem == .toolsNotSaved)
+        #expect(api.toolChanges.version == 0)
     }
 }

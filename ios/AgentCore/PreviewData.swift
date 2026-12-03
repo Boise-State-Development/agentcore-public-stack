@@ -69,6 +69,26 @@ enum PreviewData {
         ]}
         """
 
+    /// Tools for the access screen: Calendar's are off (connected, so Turn on
+    /// shows), Drive's are on, and a pinned one and a few need no account.
+    static let toolList = """
+        {"tools": [
+          {"toolId": "drive_search", "displayName": "Search Drive", "isEnabled": true,
+           "requiresOauthProvider": "google-drive", "status": "active"},
+          {"toolId": "campus_files", "displayName": "Campus files", "isEnabled": true, "alwaysOn": true,
+           "requiresOauthProvider": "google-drive", "status": "active"},
+          {"toolId": "calendar_read", "displayName": "Read calendar", "isEnabled": false,
+           "requiresOauthProvider": "google-calendar", "status": "active"},
+          {"toolId": "calendar_events", "displayName": "Create events", "isEnabled": false,
+           "requiresOauthProvider": "google-calendar", "status": "active"},
+          {"toolId": "gmail", "displayName": "Gmail", "isEnabled": false,
+           "requiresOauthProvider": "google-gmail", "status": "active"},
+          {"toolId": "web_search", "displayName": "Web search", "isEnabled": true, "status": "active"},
+          {"toolId": "code_interpreter", "displayName": "Code interpreter", "isEnabled": false, "status": "active"},
+          {"toolId": "old_weather", "displayName": "Weather", "isEnabled": false, "status": "deprecated"}
+        ], "categories": [], "appRolesApplied": []}
+        """
+
     static let threadPost = ThreadPost(
         postId: "post-1", postedAt: .now.addingTimeInterval(-3_600), runSessionId: "headless-3",
         label: "Grant watch", kind: .finding,
@@ -369,6 +389,8 @@ private struct PreviewTransport: HTTPTransport {
         let body =
             if path.hasSuffix("/connectors/") {
                 PreviewData.connectorList
+            } else if path.hasSuffix("/tools/") {
+                PreviewData.toolList
             } else if path.hasSuffix("/status") {
                 path.contains("google-drive") || path.contains("google-calendar")
                     ? #"{"connected": true}"# : #"{"connected": false}"#

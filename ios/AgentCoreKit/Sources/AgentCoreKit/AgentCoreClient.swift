@@ -353,14 +353,18 @@ public struct AgentCoreClient: Sendable {
     }
 
     /// `POST /connectors/complete-consent`: redeem the redirect's `session_id`
-    /// for this user, which puts the grant in the vault.
+    /// for this user, which puts the grant in the vault. Answers with the ids of
+    /// the tools connecting turned on (`enabled_tool_ids`), empty when none were,
+    /// or when the server predates it.
+    @discardableResult
     public func completeConsent(
         session: String, sessionURI: String, providerId: String
-    ) async throws(AgentCoreClientError) {
+    ) async throws(AgentCoreClientError) -> [String] {
         var request = request(components: ["connectors", "complete-consent"], method: "POST", session: session)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try encode(CompleteConsentRequest(sessionUri: sessionURI, providerId: providerId))
-        _ = try await send(request)
+        let (data, _) = try await send(request)
+        return (try? decode(CompleteConsentResult.self, from: data))?.enabledToolIds ?? []
     }
 
     /// `DELETE /connectors/{id}/connection`: the next use asks for consent again.
@@ -371,11 +375,26 @@ public struct AgentCoreClient: Sendable {
 
     // MARK: - Chat
 
-    /// `GET /tools/`: the ids of the tools the user has on, in the server's order.
+    /// `GET /tools/`: the ids a turn sends as `enabled_tools`, in the server's
+    /// order and built as the web app builds them (`ToolSelection.enabledIds`).
     public func enabledTools(session: String) async throws(AgentCoreClientError) -> [String] {
+        let tools = try await userTools(session: session)
+        return ToolSelection.enabledIds(tools)
+    }
+
+    /// `GET /tools/`: every tool the user can reach, with whether it's on.
+    public func userTools(session: String) async throws(AgentCoreClientError) -> [UserTool] {
         // Trailing slash: the router mounts it that way, and the bare path redirects.
         let (data, _) = try await send(request(components: ["tools"], session: session, trailingSlash: true))
-        return try decode(UserToolsPage.self, from: data, keys: .useDefaultKeys).enabledIds
+        return try decode(UserToolsPage.self, from: data, keys: .useDefaultKeys).tools
+    }
+
+    /// `PUT /tools/preferences`: save the given tools' on/off, leaving the rest.
+    public func saveToolPreferences(session: String, preferences: [String: Bool]) async throws(AgentCoreClientError) {
+        var request = request(components: ["tools", "preferences"], method: "PUT", session: session)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encode(ToolPreferencesRequest(preferences: preferences), keys: .useDefaultKeys)
+        _ = try await send(request)
     }
 
     /// `GET /skills/`: the ids of the skills the user has on. Empty when the

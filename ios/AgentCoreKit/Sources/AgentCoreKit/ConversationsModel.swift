@@ -23,11 +23,19 @@ public enum LoadProblem: Equatable, Sendable {
 public struct SignedInAPI {
     let client: AgentCoreClient
     let sealed: String
+    /// One per sign-in, shared by every screen made from it (`ToolChanges`).
+    public let toolChanges: ToolChanges
     let onSessionEnded: @MainActor () -> Void
 
-    public init(client: AgentCoreClient, sealed: String, onSessionEnded: @escaping @MainActor () -> Void) {
+    public init(
+        client: AgentCoreClient,
+        sealed: String,
+        toolChanges: ToolChanges = ToolChanges(),
+        onSessionEnded: @escaping @MainActor () -> Void
+    ) {
         self.client = client
         self.sealed = sealed
+        self.toolChanges = toolChanges
         self.onSessionEnded = onSessionEnded
     }
 

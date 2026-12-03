@@ -48,6 +48,9 @@ public final class SessionModel {
     private let makeClient: @Sendable (ServerConfiguration) -> AgentCoreClient
     let redirect: NativeRedirect
     private let device: DeviceDescription
+    /// Shared by every signed-in screen, so a tool change on one reaches an open
+    /// conversation's next send (`ToolChanges`).
+    private let toolChanges = ToolChanges()
 
     public init(
         serverStore: any ServerStore,
@@ -229,7 +232,7 @@ public final class SessionModel {
     /// What the signed-in screens call the server with.
     func signedInAPI() -> SignedInAPI? {
         guard let server, let sealed = sessionStore.load(for: server) else { return nil }
-        return SignedInAPI(client: makeClient(server), sealed: sealed) { [weak self] in
+        return SignedInAPI(client: makeClient(server), sealed: sealed, toolChanges: toolChanges) { [weak self] in
             self?.sessionEnded()
         }
     }
