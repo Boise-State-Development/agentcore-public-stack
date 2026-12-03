@@ -655,3 +655,70 @@ class TestCompleteConsentTurnsOnConnectorTools:
 
         assert response.json()["connected"] is True
         assert tool_catalog.calls == []
+
+
+class TestNativeConsentCallback:
+    """`GET /connectors/native-callback/{scheme}` forwards AgentCore's redirect to the app."""
+
+    NATIVE_URIS = "edu.example.agentcore://auth/callback,http://127.0.0.1/callback"
+
+    @pytest.fixture
+    def client(self, monkeypatch) -> TestClient:
+        monkeypatch.setenv("NATIVE_AUTH_REDIRECT_URIS", self.NATIVE_URIS)
+        app = FastAPI()
+        app.include_router(routes.router)
+        return TestClient(app, follow_redirects=False)
+
+    def test_forwards_the_query_unchanged_to_the_app(self, client):
+        response = client.get(
+            "/connectors/native-callback/edu.example.agentcore"
+            "?session_id=urn%3Aietf%3Aparams%3Aoauth%3Arequest_uri%3Aabc&provider_id=google-tasks"
+        )
+
+        assert response.status_code == 302
+        assert response.headers["location"] == (
+            "edu.example.agentcore://oauth-complete"
+            "?session_id=urn%3Aietf%3Aparams%3Aoauth%3Arequest_uri%3Aabc&provider_id=google-tasks"
+        )
+        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["referrer-policy"] == "no-referrer"
+
+    def test_forwards_a_declined_consent(self, client):
+        response = client.get("/connectors/native-callback/edu.example.agentcore?error=access_denied")
+
+        assert response.headers["location"] == "edu.example.agentcore://oauth-complete?error=access_denied"
+
+    def test_needs_no_session(self, client):
+        """The sign-in sheet arrives with no app session; the route never asks for one."""
+        response = client.get("/connectors/native-callback/edu.example.agentcore?session_id=s")
+
+        assert response.status_code == 302
+
+    @pytest.mark.parametrize(
+        "scheme",
+        [
+            "com.attacker.app",  # not a native redirect's scheme
+            "http",  # the loopback entry names no app
+            "https",
+            "EDU.EXAMPLE.AGENTCORE",  # the allowlist is matched exactly, lowercase
+        ],
+    )
+    def test_404_for_a_scheme_outside_the_allowlist(self, client, scheme):
+        response = client.get(f"/connectors/native-callback/{scheme}?session_id=s")
+
+        assert response.status_code == 404
+        assert "location" not in response.headers
+
+    def test_404_while_native_sign_in_is_off(self, client, monkeypatch):
+        monkeypatch.setenv("NATIVE_AUTH_REDIRECT_URIS", "")
+
+        response = client.get("/connectors/native-callback/edu.example.agentcore?session_id=s")
+
+        assert response.status_code == 404
+
+    def test_route_is_where_the_callback_rule_points(self):
+        """The middleware allows `NATIVE_CALLBACK_PATH/<scheme>`; the route must live there."""
+        from apis.shared.oauth.native_consent import NATIVE_CALLBACK_PATH
+
+        paths = {route.path for route in routes.router.routes}
+        assert f"{NATIVE_CALLBACK_PATH}/{{scheme}}" in paths

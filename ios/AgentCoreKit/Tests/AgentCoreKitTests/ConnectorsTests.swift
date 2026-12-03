@@ -19,7 +19,12 @@ struct ConnectorsTests {
         ]}
         """
 
-    static let consent = ConnectorConsentCallback(redirect: Fixtures.redirect)
+    static var consent: ConnectorConsentCallback {
+        get throws { ConnectorConsentCallback(server: try Fixtures.server, redirect: Fixtures.redirect) }
+    }
+
+    /// The `OAuth2CallbackUrl` the app sends: app-api's forward to its scheme.
+    static let forward = "https://ai.example.edu/api/connectors/native-callback/org.example.agentcore"
 
     private static func api(_ transport: StubTransport) throws -> SignedInAPI {
         SignedInAPI(client: AgentCoreClient(server: try Fixtures.server, transport: transport), sealed: "sealed-value")
@@ -73,7 +78,7 @@ struct ConnectorsTests {
 
     @Test("decodes the list leniently, skipping what it can't read and naming what has no name")
     func decodesLeniently() async throws {
-        let model = ConnectorsModel(api: try Self.api(Self.server()), consent: Self.consent)
+        let model = ConnectorsModel(api: try Self.api(Self.server()), consent: try Self.consent)
         await model.refresh()
 
         #expect(model.connectors.map(\.providerId) == ["canvas-lms", "google-gmail", "google-drive", "slack"])
@@ -111,7 +116,7 @@ struct ConnectorsTests {
     @Test("reads every status with the session and the app's callback; a failed read stays unknown")
     func statuses() async throws {
         let transport = Self.server()
-        let model = ConnectorsModel(api: try Self.api(transport), consent: Self.consent)
+        let model = ConnectorsModel(api: try Self.api(transport), consent: try Self.consent)
         await model.refresh()
 
         let drive = try #require(model.connectors.first { $0.providerId == "google-drive" })
@@ -126,18 +131,34 @@ struct ConnectorsTests {
 
         let status = try #require(transport.requests.first { $0.path == "/api/connectors/google-drive/status" })
         #expect(status.value(forHTTPHeaderField: "Authorization") == "BFF sealed-value")
-        #expect(status.value(forHTTPHeaderField: "OAuth2CallbackUrl") == "org.example.agentcore://oauth-complete")
+        #expect(status.value(forHTTPHeaderField: "OAuth2CallbackUrl") == Self.forward)
     }
 
     @Test("searches by name")
     func search() async throws {
-        let model = ConnectorsModel(api: try Self.api(Self.server()), consent: Self.consent)
+        let model = ConnectorsModel(api: try Self.api(Self.server()), consent: try Self.consent)
         await model.refresh()
         #expect(model.search("gma").map(\.providerId) == ["google-gmail"])
         #expect(model.search("  ").count == 4)
     }
 
     // MARK: - Consent callback
+
+    @Test(
+        "sends app-api's forward to the app's scheme, never the scheme itself",
+        arguments: [
+            (
+                "https://ai.example.edu/api",
+                "https://ai.example.edu/api/connectors/native-callback/org.example.agentcore"
+            ),
+            ("http://localhost:8000", "http://localhost:8000/connectors/native-callback/org.example.agentcore"),
+        ])
+    func forward(base: String, expected: String) throws {
+        let consent = ConnectorConsentCallback(
+            server: try ServerConfiguration(validating: base), redirect: Fixtures.redirect)
+        #expect(consent.uri == expected)
+        #expect(consent.scheme == "org.example.agentcore")
+    }
 
     @Test("reads the session id from the app's consent callback")
     func callback() throws {
@@ -171,7 +192,7 @@ struct ConnectorsTests {
     @Test("connects: consent in the sheet on Safari's cookies, then finishes it on the server")
     func connect() async throws {
         let transport = Self.server()
-        let model = ConnectorsModel(api: try Self.api(transport), consent: Self.consent)
+        let model = ConnectorsModel(api: try Self.api(transport), consent: try Self.consent)
         await model.refresh()
         let gmail = try #require(model.connectors.first { $0.providerId == "google-gmail" })
 
@@ -191,7 +212,7 @@ struct ConnectorsTests {
         #expect(model.working.isEmpty)
 
         let start = try #require(transport.requests.first { $0.path.hasSuffix("/initiate-consent") })
-        #expect(start.value(forHTTPHeaderField: "OAuth2CallbackUrl") == "org.example.agentcore://oauth-complete")
+        #expect(start.value(forHTTPHeaderField: "OAuth2CallbackUrl") == Self.forward)
         let complete = try #require(transport.requests.first { $0.path == "/api/connectors/complete-consent" })
         #expect(complete.jsonBody == ["session_uri": "urn-1", "provider_id": "google-gmail"])
     }
@@ -199,7 +220,7 @@ struct ConnectorsTests {
     @Test("closing the sheet is not a problem and finishes nothing")
     func cancelled() async throws {
         let transport = Self.server()
-        let model = ConnectorsModel(api: try Self.api(transport), consent: Self.consent)
+        let model = ConnectorsModel(api: try Self.api(transport), consent: try Self.consent)
         await model.refresh()
         let gmail = try #require(model.connectors.first { $0.providerId == "google-gmail" })
 
@@ -212,7 +233,7 @@ struct ConnectorsTests {
 
     @Test("a declined consent and a refused completion each say so")
     func failures() async throws {
-        let model = ConnectorsModel(api: try Self.api(Self.server(completeStatus: 502)), consent: Self.consent)
+        let model = ConnectorsModel(api: try Self.api(Self.server(completeStatus: 502)), consent: try Self.consent)
         await model.refresh()
         let gmail = try #require(model.connectors.first { $0.providerId == "google-gmail" })
 
@@ -233,7 +254,7 @@ struct ConnectorsTests {
     @Test("disconnects")
     func disconnect() async throws {
         let transport = Self.server()
-        let model = ConnectorsModel(api: try Self.api(transport), consent: Self.consent)
+        let model = ConnectorsModel(api: try Self.api(transport), consent: try Self.consent)
         await model.refresh()
         let drive = try #require(model.connectors.first { $0.providerId == "google-drive" })
 
@@ -253,7 +274,7 @@ struct ConnectorsTests {
 
     @Test("lists each connector's tools, and the ones that need no account")
     func toolsByConnector() async throws {
-        let model = ConnectorsModel(api: try Self.api(Self.server()), consent: Self.consent)
+        let model = ConnectorsModel(api: try Self.api(Self.server()), consent: try Self.consent)
         await model.refresh()
         let gmail = try #require(model.connectors.first { $0.providerId == "google-gmail" })
         let drive = try #require(model.connectors.first { $0.providerId == "google-drive" })
@@ -276,7 +297,7 @@ struct ConnectorsTests {
                 return Self.tools.replacingOccurrences(of: #""isEnabled": false"#, with: #""isEnabled": true"#)
             })
         let api = try Self.api(transport)
-        let model = ConnectorsModel(api: api, consent: Self.consent)
+        let model = ConnectorsModel(api: api, consent: try Self.consent)
         await model.refresh()
         let gmail = try #require(model.connectors.first { $0.providerId == "google-gmail" })
         let before = api.toolChanges.version
@@ -295,7 +316,7 @@ struct ConnectorsTests {
     @Test("connecting that turned nothing on changes nothing the conversations read")
     func connectNothingTurnedOn() async throws {
         let api = try Self.api(Self.server(completeBody: #"{"ok": true, "enabled_tool_ids": []}"#))
-        let model = ConnectorsModel(api: api, consent: Self.consent)
+        let model = ConnectorsModel(api: api, consent: try Self.consent)
         await model.refresh()
         let gmail = try #require(model.connectors.first { $0.providerId == "google-gmail" })
 
@@ -313,7 +334,7 @@ struct ConnectorsTests {
     func turnOn() async throws {
         let transport = Self.server()
         let api = try Self.api(transport)
-        let model = ConnectorsModel(api: api, consent: Self.consent)
+        let model = ConnectorsModel(api: api, consent: try Self.consent)
         await model.refresh()
         let gmail = try #require(model.connectors.first { $0.providerId == "google-gmail" })
 
@@ -331,7 +352,7 @@ struct ConnectorsTests {
     func toggles() async throws {
         let transport = Self.server()
         let api = try Self.api(transport)
-        let model = ConnectorsModel(api: api, consent: Self.consent)
+        let model = ConnectorsModel(api: api, consent: try Self.consent)
         await model.refresh()
         let search = try #require(model.tools.first { $0.toolId == "web_search" })
 
@@ -348,7 +369,7 @@ struct ConnectorsTests {
     @Test("a save that fails says so and tells nobody")
     func saveFails() async throws {
         let api = try Self.api(Self.server(preferencesStatus: 500))
-        let model = ConnectorsModel(api: api, consent: Self.consent)
+        let model = ConnectorsModel(api: api, consent: try Self.consent)
         await model.refresh()
         let search = try #require(model.tools.first { $0.toolId == "web_search" })
 

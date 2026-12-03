@@ -133,21 +133,30 @@ public struct ToolsTurnedOn: Sendable, Equatable {
     }
 }
 
-/// The consent callback the app receives at the end of a connector's consent
-/// (docs/specs/native-app-auth.md D9, native connector consent).
+/// Where a connector's consent ends (docs/specs/native-app-auth.md D9,
+/// native connector consent).
 ///
-/// AgentCore redirects to `<app scheme>://oauth-complete?provider_id=…&session_id=…`,
-/// which app-api allows only for a scheme in `NATIVE_AUTH_REDIRECT_URIS`. The
+/// AgentCore refuses the app's own scheme as a return URL, so the app sends
+/// app-api's forward, `<server>/connectors/native-callback/<scheme>`, which
+/// app-api allows only for a scheme in `NATIVE_AUTH_REDIRECT_URIS`. AgentCore
+/// redirects there with `session_id` (or `error`), and app-api forwards the
+/// same query to `<scheme>://oauth-complete`, which the sheet catches. The
 /// `session_id` is redeemed by `POST /connectors/complete-consent` for the
 /// signed-in user only, so it is worthless to anyone else.
 public struct ConnectorConsentCallback: Sendable, Equatable {
+    /// The app's scheme, which the web authentication sheet waits for.
     public let scheme: String
+    /// The `OAuth2CallbackUrl` the app sends: app-api's forward to the app.
+    public let uri: String
 
-    public init(redirect: NativeRedirect) {
+    public init(server: ServerConfiguration, redirect: NativeRedirect) {
         self.scheme = redirect.scheme
+        var url = server.baseURL
+        for component in ["connectors", "native-callback", redirect.scheme] {
+            url.append(component: component, directoryHint: .notDirectory)
+        }
+        self.uri = url.absoluteString
     }
-
-    public var uri: String { "\(scheme)://oauth-complete" }
 
     /// The `session_id` the redirect carries.
     public func sessionURI(from callback: URL) throws(ConnectorConsentError) -> String {
@@ -485,7 +494,7 @@ private enum ConnectionsLoad {
 extension SessionModel {
     /// The access screen's model for whoever is signed in, or `nil` when nobody is.
     public func makeConnectors() -> ConnectorsModel? {
-        guard case .signedIn = phase, let api = signedInAPI() else { return nil }
-        return ConnectorsModel(api: api, consent: ConnectorConsentCallback(redirect: redirect))
+        guard case .signedIn = phase, let server, let api = signedInAPI() else { return nil }
+        return ConnectorsModel(api: api, consent: ConnectorConsentCallback(server: server, redirect: redirect))
     }
 }
