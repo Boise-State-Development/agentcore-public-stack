@@ -7,6 +7,11 @@
 //   Local.xcconfig          Signing team and bundle id. Untracked; copy
 //                           Local.xcconfig.example to create it. Not needed
 //                           for the simulator or CI.
+//   Branding.xcconfig       The name under the icon (AGENTCORE_DISPLAY_NAME),
+//                           generated from the web's brand.config.ts by
+//                           frontend/ai.client/scripts/branding/generate-ios-assets.ts.
+
+#include "Branding.xcconfig"
 
 // Platform
 SDKROOT = iphoneos
@@ -55,7 +60,8 @@ AGENTCORE_KEYCHAIN_GROUP = $(AGENTCORE_APP_BUNDLE_IDENTIFIER).shared
 // id), filled in from the settings above.
 GENERATE_INFOPLIST_FILE = YES
 INFOPLIST_FILE = Config/AgentCore-Info.plist
-INFOPLIST_KEY_CFBundleDisplayName = AgentCore
+// From Branding.xcconfig (generated; edit nativeAppName in brand.config.ts).
+INFOPLIST_KEY_CFBundleDisplayName = $(AGENTCORE_DISPLAY_NAME)
 INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES
 INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES
 INFOPLIST_KEY_UILaunchScreen_Generation = YES

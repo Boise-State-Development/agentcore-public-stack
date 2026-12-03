@@ -92,7 +92,7 @@ struct TaskCardView: View {
             if let problem = actions.problem(card) {
                 Label(problem.message, systemImage: "exclamationmark.circle")
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.statusDanger)
                     .fixedSize(horizontal: false, vertical: true)
             }
             choices
@@ -281,7 +281,7 @@ struct TaskStateLine: View {
                     .foregroundStyle(color)
             }
             Text(text)
-                .foregroundStyle(state == .waitingForYou ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                .foregroundStyle(state == .waitingForYou ? AnyShapeStyle(.statusWarning) : AnyShapeStyle(.secondary))
         }
         .font(.footnote)
         .accessibilityElement(children: .combine)
@@ -313,8 +313,8 @@ struct TaskStateLine: View {
 
     private var color: Color {
         switch state {
-        case .waitingForYou: .orange
-        case .done: .green
+        case .waitingForYou: .statusWarning
+        case .done: .statusSuccess
         default: .secondary
         }
     }
@@ -404,7 +404,7 @@ struct RunTaskSheet: View {
             if let problem {
                 Section {
                     Text(problem.message)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(.statusDanger)
                 }
             }
         }

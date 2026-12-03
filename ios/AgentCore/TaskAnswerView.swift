@@ -231,7 +231,7 @@ struct TaskPromptsForm: View {
             if let problem = model.sendProblem {
                 Section {
                     LoadProblemText(problem: problem)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(.statusDanger)
                 }
             }
         }

@@ -97,7 +97,7 @@ struct ConversationRow: View {
                 if conversation.awaitingInput != nil {
                     Label("Waiting for your answer", systemImage: "exclamationmark.bubble.fill")
                         .font(.footnote)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(.statusWarning)
                 }
             }
 

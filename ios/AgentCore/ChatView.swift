@@ -95,8 +95,14 @@ struct ChatTranscript: View {
                     .foregroundStyle(.secondary)
                 }
                 if model.messages.isEmpty {
-                    Text(model.isNew ? "Ask anything to start a conversation." : "No messages yet.")
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        // The web app's new-chat greeting: the logo beside the line.
+                        if model.isNew {
+                            BrandLogo(side: 36)
+                        }
+                        Text(model.isNew ? "Ask anything to start a conversation." : "No messages yet.")
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 ForEach(model.messages) { message in
                     MessageView(message: message, webURL: model.webURL)
@@ -128,7 +134,7 @@ struct TurnStatus: View {
         }
         if let failure = model.live?.failureNotInText {
             Label(failure, systemImage: "exclamationmark.triangle")
-                .foregroundStyle(.red)
+                .foregroundStyle(.statusDanger)
         }
         if model.wasStopped, model.live != nil {
             Label("Stopped", systemImage: "stop.circle")

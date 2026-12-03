@@ -158,7 +158,7 @@ struct PromptCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Label(title, systemImage: "exclamationmark.bubble.fill")
                 .font(.headline)
-                .foregroundStyle(.orange)
+                .foregroundStyle(.statusWarning)
             detail
             Text("Waiting for your answer. You can answer it on the web for now.")
                 .font(.footnote)
@@ -172,8 +172,8 @@ struct PromptCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.orange.opacity(0.10), in: .rect(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.orange.opacity(0.5)))
+        .background(.statusWarning.opacity(0.10), in: .rect(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.statusWarning.opacity(0.5)))
         .accessibilityElement(children: .combine)
     }
 

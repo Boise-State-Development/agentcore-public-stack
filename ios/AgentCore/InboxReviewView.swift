@@ -159,7 +159,7 @@ struct PromptsForm: View {
             if let problem = model.sendProblem {
                 Section {
                     LoadProblemText(problem: problem)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(.statusDanger)
                 }
             }
         }
@@ -296,7 +296,7 @@ struct FormSection: View {
                         }
                         if let problem = problems[field.name] {
                             FieldProblemText(problem: problem)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(.statusDanger)
                         }
                     }
                 }

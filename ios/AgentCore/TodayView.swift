@@ -743,7 +743,7 @@ struct ThreadTurnStatus: View {
         if let failure = chat.live?.failureNotInText {
             Label(failure, systemImage: "exclamationmark.triangle")
                 .font(.callout)
-                .foregroundStyle(.red)
+                .foregroundStyle(.statusDanger)
         }
         if chat.wasStopped, chat.live != nil {
             Label("Stopped", systemImage: "stop.circle")
@@ -815,7 +815,7 @@ struct SideThreadCards: View {
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "exclamationmark.bubble.fill")
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(.statusWarning)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(wait.post.label ?? String(localized: "Waiting for you"))
                                     .font(.subheadline.weight(.semibold))
@@ -833,8 +833,8 @@ struct SideThreadCards: View {
                                 .foregroundStyle(.tint)
                         }
                         .padding(10)
-                        .background(.orange.opacity(0.10), in: .rect(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.orange.opacity(0.4)))
+                        .background(.statusWarning.opacity(0.10), in: .rect(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.statusWarning.opacity(0.4)))
                     }
                     .buttonStyle(.plain)
                 }

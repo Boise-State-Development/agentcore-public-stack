@@ -166,7 +166,8 @@ struct InboxRow: View {
                 .accessibilityHidden(true)
 
             Image(systemName: symbol)
-                .foregroundStyle(item.needsUser?.isOpen() == true ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                .foregroundStyle(
+                    item.needsUser?.isOpen() == true ? AnyShapeStyle(.statusWarning) : AnyShapeStyle(.secondary))
                 .frame(width: 22)
                 .accessibilityHidden(true)
 
@@ -286,12 +287,12 @@ struct NeedsUserDetail: View {
             if !needsUser.isOpen() {
                 Text("Expired")
             } else if needsUser.state == .retry {
-                Text("Couldn't continue last time. Answer again.").foregroundStyle(.orange)
+                Text("Couldn't continue last time. Answer again.").foregroundStyle(.statusWarning)
             } else if let expiresAt = needsUser.expiresAt {
                 Text("Waiting for your answer · expires \(expiresAt, format: .relative(presentation: .named))")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.statusWarning)
             } else {
-                Text("Waiting for your answer").foregroundStyle(.orange)
+                Text("Waiting for your answer").foregroundStyle(.statusWarning)
             }
         case .applying:
             Text("Answer sent. The run is continuing.")

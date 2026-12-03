@@ -13,10 +13,7 @@ struct SignInView: View {
             Spacer()
 
             VStack(spacing: 12) {
-                Image(systemName: "bubble.left.and.text.bubble.right")
-                    .font(.system(size: 56))
-                    .foregroundStyle(.tint)
-                    .accessibilityHidden(true)
+                BrandLogo(side: 88)
                 Text("Sign in")
                     .font(.largeTitle.bold())
                 if let host = session.server?.baseURL.host() {
