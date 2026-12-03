@@ -262,10 +262,16 @@ public final class TodayModel {
 
     /// The cards a post offers, in its order, without the ones the user waved off.
     /// A post about a task's run names the card it reports, which is shown on its offer.
+    /// A card named by more than one post (its offer, then a wait on its run) shows once,
+    /// under the newest of them, where the user is reading and can act on it.
     public func taskCards(for post: ThreadPost, now: Date = .now) -> [TaskCard] {
         guard !post.reportsTask else { return [] }
+        let posts = posts
+        let later = posts.firstIndex { $0.postId == post.postId }.map { posts[($0 + 1)...] } ?? []
+        let namedLater = Set(later.filter { !$0.reportsTask }.flatMap(\.taskIds))
         let cards = taskCards
-        return post.taskIds.compactMap { id in cards.first { $0.handoffId == id } }
+        return post.taskIds.filter { !namedLater.contains($0) }
+            .compactMap { id in cards.first { $0.handoffId == id } }
             .filter { $0.state(now: now) != .dismissed }
     }
 

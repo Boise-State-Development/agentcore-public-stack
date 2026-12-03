@@ -213,6 +213,25 @@ struct TodayModelTaskCardsTests {
         #expect(model.taskCards(for: posts[1]).isEmpty)
     }
 
+    @Test("a card named by its offer and a later wait shows once, under the wait")
+    func cardShownOnce() async throws {
+        let stub = StubTransport { request in
+            switch request.path {
+            case "/api/threads":
+                return (200, #"[{"scope": "default", "title": "Chief of staff", "currentSessionId": "t-today"}]"#)
+            case "/api/sessions/t-today/messages": return (200, TaskFixtures.offerThenWait)
+            default: return (404, "{}")
+            }
+        }
+        let client = AgentCoreClient(server: try Fixtures.server, transport: stub)
+        let model = TodayModel(api: SignedInAPI(client: client, sealed: "sealed-value") {})
+        await model.refresh()
+        let posts = model.posts
+        #expect(model.taskCards(for: posts[0]).map(\.handoffId) == ["h-2"])
+        #expect(model.taskCards(for: posts[1]).isEmpty)
+        #expect(model.taskCards(for: posts[2]).map(\.handoffId) == ["h-1"])
+    }
+
     @Test("a started or finished post names the card it reports, and shows no card of its own")
     func reportedTask() async throws {
         let (model, _) = try Self.today()
@@ -402,6 +421,25 @@ enum TaskFixtures {
          "handoffs": [
           {"handoffId": "h-5", "sessionId": "t-waiting", "kind": "suggested", "status": "needs_input",
            "title": "Check the duplicate entries", "runClaimedAt": "2026-12-01T15:55:00Z", "targetSessionId": "c-5"}
+         ]}
+        """
+
+    /// An offer of two cards, the first one started, then its run waiting on the user.
+    static let offerThenWait = """
+        {"messages": [],
+         "threadPosts": [
+          {"postId": "post-1", "postedAt": "2026-12-01T15:00:00Z", "kind": "finding", "text": "Two things.",
+           "taskIds": ["h-1", "h-2"]},
+          {"postId": "post-2", "postedAt": "2026-12-01T15:01:00Z", "kind": "task_started", "text": "I've started.",
+           "label": "Draft a reply", "taskIds": ["h-1"]},
+          {"postId": "post-3", "postedAt": "2026-12-01T15:02:00Z", "kind": "waiting", "text": "Waiting for you.",
+           "label": "Draft a reply", "taskIds": ["h-1"], "runSessionId": "c-1"}
+         ],
+         "handoffs": [
+          {"handoffId": "h-1", "sessionId": "t-today", "kind": "suggested", "status": "needs_input",
+           "title": "Draft a reply", "runClaimedAt": "2026-12-01T15:01:00Z", "targetSessionId": "c-1"},
+          {"handoffId": "h-2", "sessionId": "t-today", "kind": "suggested", "status": "open",
+           "title": "Book a room", "expiresAt": "2099-12-08T15:00:00Z"}
          ]}
         """
 

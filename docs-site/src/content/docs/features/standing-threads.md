@@ -49,7 +49,8 @@ thread's own title, the Agent's or project's display name.
 Today is the thread laid out like a text conversation:
 
 - **Bubbles.** The agent's posts and answers on the left, the user's messages
-  on the right, with one timestamp per burst of messages.
+  on the right, with one timestamp per burst of messages, on the same side as
+  its bubbles.
 - **One endless thread.** It opens at the bottom of the current day. Scrolling
   up loads the days before, under "Today", "Yesterday" and weekday separators;
   the day sessions underneath are a storage detail.
@@ -63,8 +64,10 @@ Today is the thread laid out like a text conversation:
   message, so the agent knows which post the reply means.
 - **Arrivals.** A post that lands while Today is open slides in with a soft
   haptic, instead of a banner.
-- **Runs waiting on the user** show as cards above the thread. Review opens the
-  same answer sheet as the Inbox.
+- **Runs waiting on the user** are answered from their post. A task's wait shows
+  its task card under the post; any other wait has **Answer**, which opens the
+  same answer sheet as the Inbox. A task card shows once, under the newest post
+  about it.
 - **Several threads.** A user with more than one (two chief-of-staff Agents,
   say) switches between them from the menu at the top left.
 
