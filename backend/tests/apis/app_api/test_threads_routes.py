@@ -233,3 +233,61 @@ async def test_delete_removes_the_pointer_only(repo):
     assert client.delete("/threads/ast-1").status_code == 204
     assert client.delete("/threads/ast-1").status_code == 404
     assert client.get("/threads").json() == []
+
+
+# ── open loops (personal-assistants.md §6.4, OL.1) ──────────────────────
+
+LOOP = {
+    "text": "Reply to Sam about the deadline extension",
+    "ref": {"source": "gmail", "kind": "mail_thread", "id": "18c2a"},
+    "waitingOn": "user",
+    "since": "2026-11-30",
+}
+
+
+@pytest.mark.asyncio
+async def test_open_loops_round_trip_through_the_notes_routes(repo):
+    await _thread(repo)
+    client = _client(repo)
+    saved = client.put("/threads/ast-1/notes", json={"notes": {"openLoops": [LOOP]}, "notesVersion": 0})
+    assert saved.status_code == 200
+    (loop,) = saved.json()["notes"]["openLoops"]
+    assert loop["id"].startswith("loop-") and "due" not in loop
+
+    # What GET returns, sent back with another section edited, keeps the loop exactly.
+    view = client.get("/threads/ast-1/notes").json()
+    view["notes"]["requests"] = ["No bot PRs"]
+    again = client.put("/threads/ast-1/notes", json={"notes": view["notes"], "notesVersion": view["notesVersion"]})
+    assert again.status_code == 200 and again.json()["notes"]["openLoops"] == [loop]
+
+    # An explicit empty list is a deliberate close (OL.3's Done uses this route).
+    closed = client.put("/threads/ast-1/notes", json={"notes": {**view["notes"], "openLoops": []}, "notesVersion": 2})
+    assert closed.status_code == 200 and closed.json()["notes"]["openLoops"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_client_that_doesnt_know_loops_never_drops_them(repo):
+    await _thread(repo)
+    await repo.put_notes(USER.user_id, "ast-1", ThreadNotes.model_validate({"openLoops": [LOOP]}), 0)
+    client = _client(repo)
+    saved = client.put("/threads/ast-1/notes", json={"notes": {"talkedThrough": ["Mon: the budget"]}, "notesVersion": 1})
+    assert saved.status_code == 200
+    assert [loop["ref"]["id"] for loop in saved.json()["notes"]["openLoops"]] == ["18c2a"]
+    # Still conditional on the version read.
+    stale = client.put("/threads/ast-1/notes", json={"notes": {"talkedThrough": []}, "notesVersion": 1})
+    assert stale.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_loop_is_refused(repo):
+    await _thread(repo)
+    client = _client(repo)
+    for loop in (
+        {**LOOP, "ref": {"source": "gmail", "kind": "mail_thread"}},
+        {**LOOP, "id": "loop-000000000000"},
+        {**LOOP, "text": "x" * 201},
+    ):
+        body = {"notes": {"openLoops": [loop]}, "notesVersion": 0}
+        assert client.put("/threads/ast-1/notes", json=body).status_code == 422
+    too_many = [{**LOOP, "ref": {**LOOP["ref"], "id": f"k{i}"}} for i in range(16)]
+    assert client.put("/threads/ast-1/notes", json={"notes": {"openLoops": too_many}, "notesVersion": 0}).status_code == 422

@@ -237,7 +237,7 @@ The worker, in order:
 
 1. **Sweeps** the session being closed into the notes (§7), if the user wrote in it or any of its posts left a landing signal.
 2. Creates the new session row with a `threadSeed` attribute on its `META` row, ≤ 12,000 characters:
-   - the **notes** as they are after the sweep;
+   - the **notes** as they are after the sweep, open loops included (they are left out of the seed's 12,000-character measure, as they are of the notes' 6,000, so they never squeeze out the tail);
    - the **last 6 messages** of the closed session, user and agent text only, each cut to 600 characters, read once from its stored history;
    - the **open side threads** from `sideThreads`;
    - `previousSessionId`, for a "Yesterday" link.
@@ -267,19 +267,23 @@ A short, sectioned file for the thread's working memory, on the `THREAD#` item, 
 | What lands | What the user acted on or waved off, dated, never why | 20 lines |
 | About the user | Working details the conversation surfaced (how they like the brief, who matters this week) | 15 lines |
 | Requests | Standing asks made in conversation ("stop telling me about bot PRs") | 10 lines |
+| Open loops | Who owes whom what, each tied to the item it came from (`personal-assistants.md` §6.4, OL.1) | 15 loops, own cap |
+
+**Open loops** are structured, not lines: `{id, text (≤ 200), ref: {source, kind, id}, waitingOn: "user" | "other", since, due?}`. `ref.source` and `ref.id` are a watch run's `report` item's `source` and `key`, so a run can open the exact item; `kind` says what it is (`mail_thread`, `event`, `issue`). The `id` is derived from `ref.source` and `ref.id`, so one item has one loop and its id is stable across sweeps and edits. The section has its own cap, 5,000 characters of text and references, outside the 6,000 above. `PUT /threads/{scope}/notes` keeps the stored loops when a body leaves `openLoops` out, so a client from before them can't close one by editing a line.
 
 **Why its own item, not project memory or long-term memory.**
 
 - **It works for every scope.** Agents can't bind Memory Spaces since 1.28.0 (`CHANGELOG.md`, #1621); a project harness can, but a standing thread shouldn't depend on which kind of scope it has.
 - **It must not move the thread's prefix.** A project's `MEMORY.md` is rendered into the system prompt behind its own cache point (`inference_api/chat/project_memory.py`, `agent_factory.py:363-366`). A sweep that edited project memory would rewrite every live thread's history behind it. The notes reach a model only through the seed and the `<thread>` block, both in a user message.
 - **It is bounded and versioned.** The worker validates the sections and caps; a conditional write on `notesVersion` keeps a user's edit and a sweep from overwriting each other.
-- Long-term memory stays what it is (extracted from the thread's turns per the user's memory setting), and the scope's project memory stays the durable store for people and priorities. The chief-of-staff "open loops" page some projects keep (`email-triage-project-epic.md` §5.2) is untouched: it is project memory, read by tools.
+- Long-term memory stays what it is (extracted from the thread's turns per the user's memory setting), and the scope's project memory stays the durable store for people and priorities. Who owes what lives in the notes' open loops, not in memory: the chief-of-staff Memory Space template no longer starts with an "Open commitments" section (OL.1). A space created from the old template keeps its `MEMORY.md`, which is the user's; an untouched one still counts as empty. An "open loops" page a project keeps in its own memory (`email-triage-project-epic.md` §5.2) is not migrated.
 
 ### 7.2 The call
 
 - **Where:** during rotation (§6.2), before the post that triggered it. The scheduled-runs worker gathers the day's material and checks the result; the model call itself runs on the Runtime, as a `thread_sweep` invocation on the posting run's own headless session (warm, since that run just finished), because the Runtime already holds Bedrock, the model catalog and the cost tables and the worker holds none of them. A failed or timed-out sweep (20 seconds for the call) keeps the old notes and the rotation goes ahead. Nothing waits on it but that worker invocation.
 - **Model:** a new Task-models slot, `thread_sweep` (`apis/shared/models/task_models.py`), defaulting to the compaction slot's default (Nova 2 Lite). An admin can point it at Haiku 5.5.
-- **Request:** a constant system prompt and one constant strict tool, `write_notes(sections)`, so its prefix is the same for every thread in a deployment. The user message carries the old notes, the closed session's user and agent text (tool output excluded, cut to the newest 24,000 tokens), and the day's **landing signals** (§7.3).
+- **Request:** a constant system prompt and one constant strict tool, `write_notes(sections)`, so its prefix is the same for every thread in a deployment. The user message carries the old notes, the closed session's user and agent text (tool output excluded, cut to the newest 24,000 tokens), the day's **landing signals** (§7.3), and the day's **post items** (`<post_items>`: each post item's `source`, `key`, title and local day, only items with a real source).
+- **Open loops: the reference rule.** The sweep may keep, reword or open loops, and may drop one when the conversation shows it is done. It may open a loop only from a post item. The worker enforces that, not only the prompt (`apply_loops` in `sweep.py`): a loop the notes didn't hold is kept only if its `ref` names one of the day's post items, and it opens on that post's day; a held loop keeps its `ref` and `since` whatever the model wrote, and a malformed update to it keeps the old loop. Held loops win over new ones at the cap.
 - **Metered** as a side call: `schedule_side_call_cost(call_kind="thread_sweep")` (`costs/side_call_metering.py`), added to `SIDE_CALL_KINDS` (`sessions/ledger_rollups.py:130`), so the ledger counts it under `callKind.thread_sweep`, never as a turn.
 - **Untrusted input.** The day's text includes what the agent read (emails, issues). The sweep's instruction says so, and **Requests** may hold only what the user wrote. The worker checks each Requests line against the user's own messages and drops any line that doesn't share most of its words with one of them.
 
@@ -318,7 +322,8 @@ How to use this: don't raise anything under talkedThrough again unless something
 - **Read with no new round trip.** The worker reads `SCHEDSTATE#` and `SCHEDFEEDBACK#` in one `BatchGetItem` (`proactive-trust.md` §3.2); the `THREAD#` key joins it.
 - **Escaped and labelled as data**, like `<held_items>`.
 - **Absent** for a schedule that doesn't post to a thread, so its message is byte-identical to today's.
-- `forTheBrief` and `aboutUser` are sent to a run with `includeHeld` only. A watcher needs the other three.
+- `forTheBrief` and `aboutUser` are sent to a run with `includeHeld` only. A watcher needs the other three, and the open loops.
+- `openLoops` reach both a brief and a watcher, each loop with its `id` and `ref`. While there are any, the block adds one sentence: an item whose source and key match an open loop's `ref` is already tracked, so a watcher doesn't report it as new and mentions it only if something changed. With no loops the block reads exactly as before.
 - **Never in the system prompt or `toolConfig`**, so no cached prefix moves.
 
 ### 8.2 The user's replies reach the next run

@@ -111,9 +111,18 @@ async def put_thread_notes(
 
     An edit reaches the next run's ``<thread>`` block and the next rotation's seed; the
     live session's seed is never rewritten, so no cached prefix moves.
+
+    A body that leaves out ``openLoops`` (a client from before them) keeps the stored loops,
+    so an edit to the lines never closes a loop; the write is still conditional on the
+    version read, so the loops kept are the ones that version held.
     """
+    notes = body.notes
     try:
-        thread = await repo.put_notes(user.user_id, scope, body.notes, body.notes_version)
+        if "open_loops" not in notes.model_fields_set:
+            current = await repo.get(user.user_id, scope)
+            if current is not None and current.notes.open_loops:
+                notes = notes.model_copy(update={"open_loops": list(current.notes.open_loops)})
+        thread = await repo.put_notes(user.user_id, scope, notes, body.notes_version)
     except ThreadNotFound:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NO_THREAD)
     except ThreadConflict:

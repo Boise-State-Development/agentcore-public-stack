@@ -29,7 +29,7 @@ from typing import List, Optional
 
 from apis.shared.memory.format import strip_anchors
 from apis.shared.memory.service import MemorySpaceNotFoundError, MemorySpaceService
-from apis.shared.memory.templates import TEMPLATES
+from apis.shared.memory.templates import LEGACY_STARTER_INDEXES, TEMPLATES
 from apis.shared.memory.tokens import estimate_tokens
 
 _VALID_ENTRY_TYPES = {"entity", "episodic", "fact"}
@@ -221,7 +221,9 @@ def render_memory_block(
 
 
 # What a new space's MEMORY.md says before anyone writes to it.
-_STARTER_INDEXES = frozenset(t.starter_index.strip() for t in TEMPLATES.values())
+_STARTER_INDEXES = frozenset(
+    [t.starter_index.strip() for t in TEMPLATES.values()] + [i.strip() for i in LEGACY_STARTER_INDEXES]
+)
 
 
 def _has_content(index_text: str) -> bool:

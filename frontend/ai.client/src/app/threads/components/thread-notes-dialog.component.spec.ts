@@ -3,12 +3,20 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { expectNamedDialog, openInCdkDialog } from '../../../testing/cdk-dialog';
-import { ThreadNotesView, emptyThreadNotes } from '../thread.models';
+import { OpenLoop, ThreadNotesView, emptyThreadNotes } from '../thread.models';
 import { ThreadsService } from '../threads.service';
-import { ThreadNotesDialogComponent, ThreadNotesDialogData, draftLines, notesProblem } from './thread-notes-dialog.component';
+import { ThreadNotesDialogComponent, ThreadNotesDialogData, draftLines, loopStatus, notesProblem } from './thread-notes-dialog.component';
+
+const LOOP: OpenLoop = {
+  id: 'loop-0123456789ab',
+  text: 'Reply to Sam about the deadline extension',
+  ref: { source: 'gmail', kind: 'mail_thread', id: '18c2a' },
+  waitingOn: 'user',
+  since: '2026-11-30',
+};
 
 const VIEW: ThreadNotesView = {
-  notes: { ...emptyThreadNotes(), requests: ['Stop telling me about bot PRs'], talkedThrough: ['Budget email'] },
+  notes: { ...emptyThreadNotes(), requests: ['Stop telling me about bot PRs'], talkedThrough: ['Budget email'], openLoops: [LOOP] },
   notesVersion: 3,
 };
 
@@ -71,6 +79,30 @@ describe('ThreadNotesDialogComponent', () => {
     expect(closed).toHaveBeenCalledWith(true);
   });
 
+  it('shows open loops read-only and sends them back unchanged when another section is edited', async () => {
+    const { container } = await open();
+    const section = container.querySelector('section[aria-labelledby="notes-open-loops"]') as HTMLElement;
+    expect(section.querySelector('h3')?.textContent?.trim()).toBe('Open loops');
+    expect(section.textContent).toContain('Reply to Sam about the deadline extension');
+    expect(section.textContent).toContain('Waiting on you · since 2026-11-30');
+    expect(section.querySelector('textarea, input, button')).toBeNull();
+
+    const box = textarea(container, 'requests');
+    box.value = 'No bot PRs';
+    box.dispatchEvent(new Event('input'));
+    saveButton(container).click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const [, sent] = threads.putNotes.mock.calls[0];
+    expect(sent.openLoops).toEqual([LOOP]);
+    expect(sent.requests).toEqual(['No bot PRs']);
+  });
+
+  it('shows no open-loops section when there are none', async () => {
+    threads.getNotes.mockResolvedValueOnce({ notes: emptyThreadNotes(), notesVersion: 0 });
+    const { container } = await open();
+    expect(container.querySelector('section[aria-labelledby="notes-open-loops"]')).toBeNull();
+  });
+
   it('on a stale version, loads the latest copy and says so instead of overwriting it', async () => {
     const newer: ThreadNotesView = { notes: { ...emptyThreadNotes(), requests: ['Swept in overnight'] }, notesVersion: 4 };
     threads.putNotes.mockRejectedValueOnce(new HttpErrorResponse({ status: 409 }));
@@ -85,6 +117,13 @@ describe('ThreadNotesDialogComponent', () => {
     saveButton(container).click();
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(threads.putNotes).toHaveBeenLastCalledWith('ast-1', expect.anything(), 4);
+  });
+});
+
+describe('loopStatus', () => {
+  it('says who the loop waits on, and its due day when it has one', () => {
+    expect(loopStatus({ waitingOn: 'other', since: '2026-11-30' })).toBe('Waiting on them · since 2026-11-30');
+    expect(loopStatus({ waitingOn: 'user', since: '2026-11-30', due: '2026-12-05' })).toBe('Waiting on you · due 2026-12-05');
   });
 });
 

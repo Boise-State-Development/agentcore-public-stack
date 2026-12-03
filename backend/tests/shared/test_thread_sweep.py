@@ -48,7 +48,7 @@ MONDAY = datetime(2026, 11, 30, 17, 0, tzinfo=timezone.utc)
 TUESDAY = datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)
 
 #: Moves only when the sweep's prefix changes on purpose: one prefix per deployment.
-PREFIX_DIGEST = "ecca14b7a1ef281b"
+PREFIX_DIGEST = "cd03c2dd68cb0749"
 
 
 def _digest() -> str:
@@ -60,7 +60,7 @@ def test_the_prefix_is_a_pinned_constant():
     assert _digest() == PREFIX_DIGEST
     schema = WRITE_NOTES_TOOL["toolSpec"]["inputSchema"]["json"]
     assert schema["additionalProperties"] is False
-    assert schema["required"] == ["forTheBrief", "talkedThrough", "whatLands", "aboutUser", "requests"]
+    assert schema["required"] == ["forTheBrief", "talkedThrough", "whatLands", "aboutUser", "requests", "openLoops"]
 
 
 def test_the_message_carries_the_day_escaped():

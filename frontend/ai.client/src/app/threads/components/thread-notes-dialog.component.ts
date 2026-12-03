@@ -3,6 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
 import { DialogShellComponent } from '../../components/dialog/dialog-shell.component';
 import {
+  OpenLoop,
   THREAD_NOTES_MAX_CHARS,
   THREAD_NOTES_SECTIONS,
   THREAD_NOTE_LINE_MAX_CHARS,
@@ -15,6 +16,12 @@ import { ThreadsService } from '../threads.service';
 export interface ThreadNotesDialogData {
   scope: string;
   title: string;
+}
+
+/** How a loop reads in the panel: who it waits on, and since or until when. */
+export function loopStatus(loop: Pick<OpenLoop, 'waitingOn' | 'since' | 'due'>): string {
+  const who = loop.waitingOn === 'user' ? 'Waiting on you' : 'Waiting on them';
+  return loop.due ? `${who} · due ${loop.due}` : `${who} · since ${loop.since}`;
 }
 
 /** `true` when the notes were saved; `undefined` when the dialog was closed without saving. */
@@ -106,6 +113,22 @@ export function notesProblem(notes: ThreadNotes): string | null {
               ></textarea>
             </div>
           }
+          @if (loops().length) {
+            <section class="flex flex-col gap-1" aria-labelledby="notes-open-loops">
+              <h3 id="notes-open-loops" class="text-sm/6 font-medium text-gray-900 dark:text-white">Open loops</h3>
+              <p class="text-xs/5 text-gray-600 dark:text-gray-400">
+                Who owes what, each tied to the item it came from. Saving your notes keeps them as they are.
+              </p>
+              <ul class="flex flex-col divide-y divide-gray-200 rounded-2xl ring-1 ring-gray-300 ring-inset dark:divide-white/10 dark:ring-white/10">
+                @for (loop of loops(); track loop.id) {
+                  <li class="px-3 py-2">
+                    <p class="text-sm/6 text-gray-900 dark:text-white">{{ loop.text }}</p>
+                    <p class="text-xs/5 text-gray-600 dark:text-gray-400">{{ status(loop) }}</p>
+                  </li>
+                }
+              </ul>
+            </section>
+          }
           @if (problem(); as message) {
             <p class="text-sm/6 text-state-danger-700 dark:text-state-danger-400" role="alert">{{ message }}</p>
           }
@@ -139,11 +162,15 @@ export class ThreadNotesDialogComponent implements OnInit {
   protected readonly saveError = signal<string | null>(null);
   protected readonly notice = signal<string | null>(null);
   protected readonly drafts = signal<Drafts>(toDrafts(emptyThreadNotes()));
+  /** The loops as read: shown, never edited here, and sent back unchanged so a save never closes one. */
+  protected readonly loops = signal<OpenLoop[]>([]);
+  protected readonly status = loopStatus;
   private version = 0;
 
   private readonly notes = computed<ThreadNotes>(() => {
     const drafts = this.drafts();
     return {
+      openLoops: this.loops(),
       forTheBrief: draftLines(drafts.forTheBrief),
       talkedThrough: draftLines(drafts.talkedThrough),
       whatLands: draftLines(drafts.whatLands),
@@ -163,6 +190,7 @@ export class ThreadNotesDialogComponent implements OnInit {
       const view = await this.threads.getNotes(this.data.scope);
       this.version = view.notesVersion;
       this.drafts.set(toDrafts(view.notes));
+      this.loops.set(view.notes.openLoops);
       this.loadError.set(null);
       return true;
     } catch {

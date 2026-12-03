@@ -42,7 +42,31 @@ describe('normalizeThreadNotes', () => {
       whatLands: [],
       aboutUser: [],
       requests: ['No bot PRs'],
+      openLoops: [],
     });
+  });
+
+  it('keeps open loops whole, so a save sends them back exactly, and drops one it cannot send back', () => {
+    const loop = {
+      id: 'loop-0123456789ab',
+      text: 'Reply to Sam about the deadline extension',
+      ref: { source: 'gmail', kind: 'mail_thread', id: '18c2a' },
+      waitingOn: 'user',
+      since: '2026-11-30',
+      due: '2026-12-05',
+    };
+    const notes = normalizeThreadNotes({
+      openLoops: [
+        { ...loop, unknown: 'dropped' },
+        { ...loop, id: 'loop-2', due: null },
+        { ...loop, id: 'loop-3', waitingOn: 'both' },
+        { ...loop, id: 'loop-4', ref: { source: 'gmail' } },
+        'not a loop',
+      ],
+    });
+    const { due: _due, ...withoutDue } = loop;
+    expect(notes.openLoops).toEqual([loop, { ...withoutDue, id: 'loop-2' }]);
+    expect(normalizeThreadNotes({ openLoops: 'nope' }).openLoops).toEqual([]);
   });
 });
 

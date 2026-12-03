@@ -3,8 +3,11 @@
 from .models import (
     DEFAULT_SCOPE,
     NOTES_MAX_CHARS,
+    OPEN_LOOPS_MAX,
     SCOPE_PATTERN,
     THREAD_SK_PREFIX,
+    LoopRef,
+    OpenLoop,
     RecentLine,
     SideThread,
     StandingThread,
@@ -13,6 +16,7 @@ from .models import (
     ThreadNotesView,
     ThreadSummary,
     is_valid_scope,
+    open_loop_id,
     thread_scope,
 )
 from .repository import ThreadConflict, ThreadNotFound, ThreadRepository, ThreadsUnavailable
@@ -20,8 +24,11 @@ from .repository import ThreadConflict, ThreadNotFound, ThreadRepository, Thread
 __all__ = [
     "DEFAULT_SCOPE",
     "NOTES_MAX_CHARS",
+    "OPEN_LOOPS_MAX",
     "SCOPE_PATTERN",
     "THREAD_SK_PREFIX",
+    "LoopRef",
+    "OpenLoop",
     "RecentLine",
     "SideThread",
     "StandingThread",
@@ -34,5 +41,6 @@ __all__ = [
     "ThreadSummary",
     "ThreadsUnavailable",
     "is_valid_scope",
+    "open_loop_id",
     "thread_scope",
 ]

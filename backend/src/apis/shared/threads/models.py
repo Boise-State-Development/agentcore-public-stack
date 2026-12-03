@@ -14,10 +14,12 @@ recent lines (§8.1), and nothing in it is ever rendered into a system prompt.
 
 from __future__ import annotations
 
+import hashlib
 import re
-from typing import Dict, List, Literal, Optional
+from datetime import date
+from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 
 THREAD_SK_PREFIX = "THREAD#"
 #: The scope of a schedule that names no Agent (it runs the default agent).
@@ -35,6 +37,21 @@ TALKED_THROUGH_MAX = 20
 WHAT_LANDS_MAX = 20
 ABOUT_USER_MAX = 15
 REQUESTS_MAX = 10
+
+#: Open loops (``personal-assistants.md`` §6.4): who owes whom what, each tied to the item it
+#: came from. Their own caps, outside :data:`NOTES_MAX_CHARS`, so loops never crowd out the lines.
+OPEN_LOOPS_MAX = 15
+OPEN_LOOP_TEXT_MAX_CHARS = 200
+#: A report item's key is clamped to 200 characters (``watch_state.MAX_TEXT_CHARS``), so a loop
+#: opened from one fits whole.
+OPEN_LOOP_REF_ID_MAX_CHARS = 200
+#: As a report item's stored ``source`` (``watch_feedback.normalize_source``).
+OPEN_LOOP_SOURCE_MAX_CHARS = 64
+OPEN_LOOP_KIND_MAX_CHARS = 32
+#: The section's total: every loop's text and reference strings counted.
+OPEN_LOOPS_MAX_CHARS = 5_000
+#: Who the loop waits on: the user owes something, or someone owes the user.
+WAITING_ON = ("user", "other")
 
 #: The thread's last lines, for the next watch run (§8.2).
 RECENT_MAX = 12
@@ -57,8 +74,123 @@ def is_valid_scope(scope: str) -> bool:
     return bool(_SCOPE_RE.match(scope or ""))
 
 
+#: Same alphabet as a report item's stored ``source``, so a loop's ref compares equal to it.
+_LOOP_SOURCE_RE = re.compile(r"^[a-z0-9._:/@-]+$")
+#: What the referenced item is: ``mail_thread``, ``event``, ``issue``.
+_LOOP_KIND_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def open_loop_id(source: str, ref_id: str) -> str:
+    """A loop's id: derived from what it references, so it is stable across sweeps and edits.
+
+    One loop per referenced item. The kind is left out: it describes the item, it doesn't name it.
+    """
+    digest = hashlib.sha256(f"{source}\n{ref_id}".encode("utf-8")).hexdigest()
+    return f"loop-{digest[:12]}"
+
+
+def _iso_day(value: Any, field: str) -> str:
+    text = str(value or "").strip()
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        raise ValueError(f"{field} must be a date, YYYY-MM-DD")
+    if len(text) != 10:
+        raise ValueError(f"{field} must be a date, YYYY-MM-DD")
+    return text
+
+
+class LoopRef(BaseModel):
+    """The item a loop is about, generic across providers.
+
+    ``source`` is where the item came from, as a watch run's ``report`` item named it (the tool or
+    connector); ``kind`` and ``id`` name the item itself (a mail thread, an event, an issue), so a
+    run can open exactly that item rather than search for it.
+    """
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    source: str = Field(..., min_length=1, max_length=OPEN_LOOP_SOURCE_MAX_CHARS)
+    kind: str = Field(..., min_length=1, max_length=OPEN_LOOP_KIND_MAX_CHARS)
+    id: str = Field(..., min_length=1, max_length=OPEN_LOOP_REF_ID_MAX_CHARS)
+
+    @field_validator("source")
+    @classmethod
+    def _source(cls, value: str) -> str:
+        if not _LOOP_SOURCE_RE.match(value):
+            raise ValueError("a loop's source is lowercase letters, digits and . _ : / @ - only")
+        return value
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, value: str) -> str:
+        if not _LOOP_KIND_RE.match(value):
+            raise ValueError("a loop's kind is a lowercase word, like mail_thread or issue")
+        return value
+
+    @field_validator("id")
+    @classmethod
+    def _id(cls, value: str) -> str:
+        if value != value.strip() or _CONTROL_RE.search(value):
+            raise ValueError("a loop's item id has no surrounding spaces or control characters")
+        return value
+
+
+class OpenLoop(BaseModel):
+    """One open loop: ``{id, text, ref, waitingOn, since, due?}``."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    id: str = ""
+    text: str = Field(..., min_length=1, max_length=OPEN_LOOP_TEXT_MAX_CHARS)
+    ref: LoopRef
+    waiting_on: Literal["user", "other"] = Field(..., alias="waitingOn")
+    #: The day the loop opened, ``YYYY-MM-DD``.
+    since: str
+    due: Optional[str] = None
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def _text(cls, value: Any) -> str:
+        return " ".join(str(value or "").split())
+
+    @field_validator("since")
+    @classmethod
+    def _since(cls, value: str) -> str:
+        return _iso_day(value, "since")
+
+    @field_validator("due")
+    @classmethod
+    def _due(cls, value: Optional[str]) -> Optional[str]:
+        return None if value in (None, "") else _iso_day(value, "due")
+
+    @model_validator(mode="after")
+    def _derived_id(self) -> "OpenLoop":
+        expected = open_loop_id(self.ref.source, self.ref.id)
+        if self.id and self.id != expected:
+            raise ValueError("a loop's id is derived from its ref; send it back unchanged")
+        self.id = expected
+        return self
+
+    @model_serializer(mode="wrap")
+    def _dump(self, handler: Any) -> Dict[str, Any]:
+        data = handler(self)
+        # ``due`` is optional: absent rather than null, in storage and in every prompt.
+        if data.get("due") is None:
+            data.pop("due", None)
+        return data
+
+    def char_count(self) -> int:
+        return len(self.text) + len(self.ref.source) + len(self.ref.kind) + len(self.ref.id)
+
+
 class ThreadNotes(BaseModel):
-    """The thread's working memory: five capped sections of dated lines (§7.1)."""
+    """The thread's working memory: five capped sections of dated lines (§7.1), and open loops.
+
+    ``openLoops`` has its own caps (:data:`OPEN_LOOPS_MAX`, :data:`OPEN_LOOPS_MAX_CHARS`) and is
+    not counted in :data:`NOTES_MAX_CHARS`.
+    """
 
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
@@ -67,6 +199,7 @@ class ThreadNotes(BaseModel):
     what_lands: List[str] = Field(default_factory=list, alias="whatLands", max_length=WHAT_LANDS_MAX)
     about_user: List[str] = Field(default_factory=list, alias="aboutUser", max_length=ABOUT_USER_MAX)
     requests: List[str] = Field(default_factory=list, alias="requests", max_length=REQUESTS_MAX)
+    open_loops: List[OpenLoop] = Field(default_factory=list, alias="openLoops", max_length=OPEN_LOOPS_MAX)
 
     @field_validator("for_the_brief", "talked_through", "what_lands", "about_user", "requests")
     @classmethod
@@ -86,6 +219,12 @@ class ThreadNotes(BaseModel):
         total = self.char_count()
         if total > NOTES_MAX_CHARS:
             raise ValueError(f"the notes are {total} characters; keep them under {NOTES_MAX_CHARS}")
+        ids = [loop.id for loop in self.open_loops]
+        if len(ids) != len(set(ids)):
+            raise ValueError("two open loops reference the same item")
+        loops = self.loops_char_count()
+        if loops > OPEN_LOOPS_MAX_CHARS:
+            raise ValueError(f"the open loops are {loops} characters; keep them under {OPEN_LOOPS_MAX_CHARS}")
         return self
 
     def char_count(self) -> int:
@@ -95,8 +234,11 @@ class ThreadNotes(BaseModel):
             for line in section
         )
 
+    def loops_char_count(self) -> int:
+        return sum(loop.char_count() for loop in self.open_loops)
+
     def is_empty(self) -> bool:
-        return self.char_count() == 0
+        return self.char_count() == 0 and not self.open_loops
 
 
 class RecentLine(BaseModel):
