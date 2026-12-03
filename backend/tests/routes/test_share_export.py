@@ -424,7 +424,10 @@ class TestCopyMessagesToMemory:
         assert mock_mgr.create_message.call_count == 1
 
     @pytest.mark.asyncio
-    async def test_continues_on_individual_message_failure(self, service):
+    async def test_a_failed_write_fails_the_copy(self, service):
+        """A dropped write used to log a warning and return a short copy, which
+        the export then answered 201 for. It now raises, as a fork does, so a
+        partial copy never gets a session row."""
         snapshot = [
             {"id": "msg-0", "role": "user", "content": [{"type": "text", "text": "First"}], "createdAt": "2025-06-01T00:00:00Z"},
             {"id": "msg-1", "role": "user", "content": [{"type": "text", "text": "Second"}], "createdAt": "2025-06-01T00:00:01Z"},
@@ -432,19 +435,18 @@ class TestCopyMessagesToMemory:
         ]
 
         mock_mgr = MagicMock()
-        # Second call raises, first and third succeed
-        mock_mgr.create_message = MagicMock(side_effect=[None, RuntimeError("boom"), None])
-        mock_session_msg = MagicMock()
+        mock_mgr.create_message = MagicMock(side_effect=[None, RuntimeError("ThrottlingException"), None])
+        written: list = []
 
         with patch.dict(os.environ, {"AGENTCORE_MEMORY_ID": "mem-123", "AWS_REGION": "us-east-1"}), \
              patch("bedrock_agentcore.memory.integrations.strands.session_manager.AgentCoreMemorySessionManager", return_value=mock_mgr), \
              patch("bedrock_agentcore.memory.integrations.strands.config.AgentCoreMemoryConfig"), \
-             patch("strands.types.session.SessionMessage") as mock_session_msg_class:
-            mock_session_msg_class.from_message.return_value = mock_session_msg
-            count = await service._copy_messages_to_memory("sess-new", "user-1", snapshot)
+             patch("strands.types.session.SessionMessage"):
+            with pytest.raises(RuntimeError, match="ThrottlingException"):
+                await service._copy_messages_to_memory("sess-new", "user-1", snapshot, written=written)
 
-        assert count == 2  # 1st and 3rd succeeded
-        assert mock_mgr.create_message.call_count == 3
+        assert mock_mgr.create_message.call_count == 2  # stopped at the failure
+        assert len(written) == 1
 
     @pytest.mark.asyncio
     async def test_returns_zero_when_memory_id_missing(self, service):
@@ -530,6 +532,22 @@ class TestExportSharedConversation:
 
         assert result["title"] == "My Chat (shared)"
         mock_copy.assert_called_once()
+
+
+    @pytest.mark.asyncio
+    async def test_export_writes_no_session_when_the_copy_fails(self, service):
+        from apis.shared.auth.models import User
+
+        requester = User(email="viewer@example.com", user_id="viewer-001", name="Viewer", roles=["User"])
+
+        with patch.object(service, "_get_share_item", return_value=self._make_share_item()), \
+             patch.object(service, "_check_access"), \
+             patch.object(service, "_copy_messages_to_memory", new_callable=AsyncMock, side_effect=RuntimeError("boom")), \
+             patch("apis.app_api.shares.service.store_session_metadata", new_callable=AsyncMock) as mock_store:
+            with pytest.raises(RuntimeError):
+                await service.export_shared_conversation("share-001", requester)
+
+        mock_store.assert_not_called()
 
 
 class TestForkFeedsTheConversationArchive:
@@ -699,3 +717,117 @@ class TestForkSkipsLongTermExtraction:
 
         assert count == 1
         assert dp.calls == [{"memoryId": "mem-123", "extractionMode": "SKIP"}]
+
+
+# ---------------------------------------------------------------------------
+# Copies are paced under the per-session CreateEvent quota (5/s, not adjustable)
+# ---------------------------------------------------------------------------
+
+
+class _FakeClock:
+    def __init__(self):
+        self.now = 100.0
+        self.sleeps = []
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+class TestCopiesArePaced:
+    def _paced(self, clock, interval=0.25):
+        from types import SimpleNamespace
+
+        from apis.app_api.shares.service import _pace_create_events
+
+        dp = _RecordingDataPlane()
+        starts = []
+        original = dp.create_event
+
+        def create_event(**kwargs):
+            starts.append(clock.now)
+            return original(**kwargs)
+
+        dp.create_event = create_event
+        mgr = SimpleNamespace(memory_client=SimpleNamespace(gmdp_client=dp))
+        _pace_create_events(mgr, min_interval=interval, clock=clock, sleep=clock.sleep)
+        return mgr.memory_client.gmdp_client, dp, starts
+
+    def test_back_to_back_writes_start_an_interval_apart(self):
+        clock = _FakeClock()
+        gmdp, dp, starts = self._paced(clock)
+
+        for i in range(5):
+            gmdp.create_event(memoryId="mem-1", n=i)
+
+        assert [c["n"] for c in dp.calls] == [0, 1, 2, 3, 4]
+        assert clock.sleeps[0] == pytest.approx(0.25)
+        assert len(clock.sleeps) == 4  # the first write never waits
+        gaps = [b - a for a, b in zip(starts, starts[1:])]
+        assert all(g == pytest.approx(0.25) for g in gaps)
+        # Any one-second window holds at most 4 starts: under the quota of 5.
+        assert sum(1 for t in starts if starts[0] <= t < starts[0] + 1.0) == 4
+
+    def test_writes_already_spaced_out_never_wait(self):
+        clock = _FakeClock()
+        gmdp, _, _ = self._paced(clock)
+
+        gmdp.create_event(memoryId="mem-1")
+        clock.now += 0.4  # a slow write
+        gmdp.create_event(memoryId="mem-1")
+
+        assert clock.sleeps == []
+
+    def test_default_pace_stays_under_five_a_second(self):
+        from apis.app_api.shares.service import _COPY_MIN_EVENT_INTERVAL_SECONDS
+
+        assert 1 / _COPY_MIN_EVENT_INTERVAL_SECONDS < 5
+
+    def test_configure_copy_writes_paces_and_skips_extraction(self):
+        from types import SimpleNamespace
+
+        from apis.app_api.shares.service import configure_copy_writes
+
+        dp = _RecordingDataPlane()
+        mgr = SimpleNamespace(memory_client=SimpleNamespace(gmdp_client=dp))
+        with patch("apis.app_api.shares.service.time.sleep") as sleep:
+            configure_copy_writes(mgr)
+            mgr.memory_client.gmdp_client.create_event(memoryId="mem-1")
+            mgr.memory_client.gmdp_client.create_event(memoryId="mem-1")
+
+        assert [c["extractionMode"] for c in dp.calls] == ["SKIP", "SKIP"]
+        sleep.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_share_export_configures_its_manager(self):
+        with patch.dict(os.environ, {"SHARED_CONVERSATIONS_TABLE_NAME": ""}):
+            service = ShareService()
+        snapshot = [
+            {"id": "msg-0", "role": "user", "content": [{"type": "text", "text": "Hello"}], "createdAt": "2025-06-01T00:00:00Z"},
+        ]
+        mock_mgr = MagicMock()
+
+        with patch.dict(os.environ, {"AGENTCORE_MEMORY_ID": "mem-123", "AWS_REGION": "us-east-1"}), \
+             patch("bedrock_agentcore.memory.integrations.strands.session_manager.AgentCoreMemorySessionManager", return_value=mock_mgr), \
+             patch("bedrock_agentcore.memory.integrations.strands.config.AgentCoreMemoryConfig"), \
+             patch("strands.types.session.SessionMessage"), \
+             patch("apis.app_api.shares.service.configure_copy_writes") as configure:
+            await service._copy_messages_to_memory("sess-new", "user-1", snapshot)
+
+        configure.assert_called_once_with(mock_mgr)
+
+    def test_fork_configures_its_manager(self):
+        from apis.app_api.sessions.services import fork_service
+
+        mock_mgr = MagicMock()
+        with patch.dict(os.environ, {"AGENTCORE_MEMORY_ID": "mem-123", "AWS_REGION": "us-east-1"}), \
+             patch("bedrock_agentcore.memory.integrations.strands.session_manager.AgentCoreMemorySessionManager", return_value=mock_mgr), \
+             patch("bedrock_agentcore.memory.integrations.strands.config.AgentCoreMemoryConfig"), \
+             patch("apis.app_api.shares.service.configure_copy_writes") as configure:
+            fork_service._copy_messages("sess-new", "user-1", [{"role": "user", "content": [{"text": "hi"}]}])
+
+        configure.assert_called_once_with(mock_mgr)
+        assert mock_mgr.create_message.call_count == 1

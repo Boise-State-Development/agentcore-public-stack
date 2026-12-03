@@ -70,15 +70,16 @@ def _copy_messages(session_id: str, user_id: str, messages: List[Dict[str, Any]]
     The AGENT record goes first: Strands restores a session's messages only
     when it finds one, and without it the fork's first cold turn would take the
     new-agent branch and run on an empty history (the share fork learned this,
-    ``ShareService._copy_messages_to_memory``). Raises on any failed write, so a
-    partial copy never gets a session row pointing at it.
+    ``ShareService._copy_messages_to_memory``). Writes are paced under the
+    per-session CreateEvent quota (``configure_copy_writes``). Raises on any
+    failed write, so a partial copy never gets a session row pointing at it.
     """
     from bedrock_agentcore.memory.integrations.strands.config import AgentCoreMemoryConfig
     from bedrock_agentcore.memory.integrations.strands.session_manager import AgentCoreMemorySessionManager
     from strands.agent.conversation_manager import SlidingWindowConversationManager
     from strands.types.session import SessionAgent, SessionMessage
 
-    from apis.app_api.shares.service import _skip_long_term_extraction
+    from apis.app_api.shares.service import configure_copy_writes
 
     memory_id = os.environ.get("AGENTCORE_MEMORY_ID")
     if not memory_id:
@@ -89,7 +90,7 @@ def _copy_messages(session_id: str, user_id: str, messages: List[Dict[str, Any]]
         ),
         region_name=os.environ.get("AWS_REGION", "us-west-2"),
     )
-    _skip_long_term_extraction(mgr)
+    configure_copy_writes(mgr)
     # Must name the class the runtime builds, or restore raises on the mismatch
     # (test_fork_agent_record_restores_into_the_runtime_manager pins it).
     mgr.create_agent(
