@@ -168,7 +168,8 @@ struct InboxRow: View {
 
             Image(systemName: symbol)
                 .foregroundStyle(
-                    item.needsUser?.isOpen() == true ? AnyShapeStyle(.statusWarning) : AnyShapeStyle(.secondary))
+                    item.needsUser?.isOpen() == true ? AnyShapeStyle(.statusWarning) : AnyShapeStyle(.secondary)
+                )
                 .frame(width: 22)
                 .accessibilityHidden(true)
 
