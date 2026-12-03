@@ -5,6 +5,7 @@ import { ConfigService } from '../config.service';
 import { SUPPRESS_ERROR_TOAST } from '../../auth/error.interceptor';
 import { makeScopedToolId } from '../../shared/utils/scoped-tool-id';
 import { ToggleOptions } from '../toggle-options';
+import { connectorTurnOnPreferences, toolsForConnector } from './connector-tools';
 
 /**
  * Tool category enum
@@ -527,6 +528,25 @@ export class ToolService {
     if (!tool || !tool.isEnabled) return;
 
     await this.toggleTool(toolId);
+  }
+
+  /**
+   * Turn on the tools that need a connector, by the rule `complete-consent`
+   * applies (`connectorTurnOnPreferences`). For a connector that was connected
+   * while its tools were off, before connecting did this itself. One write,
+   * then a reload, because a server's sub-tools change with it.
+   *
+   * A preference change, so it ignores an Agent lock like the Customize pages'
+   * toggles do. Returns the tool ids it turned on, empty when nothing changed.
+   */
+  async turnOnConnectorTools(providerId: string): Promise<string[]> {
+    const tools = toolsForConnector(this._tools(), providerId);
+    const prefs = connectorTurnOnPreferences(tools);
+    const ids = tools.map((t) => t.toolId).filter((id) => prefs[id]);
+    if (ids.length === 0) return [];
+    await firstValueFrom(this.http.put(`${this.baseUrl()}/preferences`, { preferences: prefs }));
+    await this.reload();
+    return ids;
   }
 
   /**
