@@ -110,27 +110,16 @@ public enum ConnectionState: Sendable, Equatable {
     case notConnected
 }
 
-/// Why a Connect or Disconnect didn't finish.
+/// Why a Connect, Disconnect or Turn on didn't finish.
 public enum ConnectorProblem: Error, Sendable, Equatable {
     /// The provider said no, usually because the user declined.
     case declined(name: String)
     case failed(name: String)
     case disconnectFailed(name: String)
-    /// A tool's on/off, or Turn on, didn't save.
-    case toolsNotSaved
+    /// Turn on, for a connector connected with nothing of it in use, didn't save.
+    case turnOnFailed(name: String)
     /// No answer from the server.
     case unreachable
-}
-
-/// Connecting a connector turned on this many of its tools.
-public struct ToolsTurnedOn: Sendable, Equatable {
-    public let name: String
-    public let count: Int
-
-    public init(name: String, count: Int) {
-        self.name = name
-        self.count = count
-    }
 }
 
 /// Where a connector's consent ends (docs/specs/native-app-auth.md D9,
@@ -246,6 +235,12 @@ extension SignedInAPI {
 /// and Connect / Disconnect. Connecting runs the provider's consent in the
 /// system's web authentication sheet and finishes it here, as the web app's
 /// `/oauth-complete` page does.
+///
+/// The phone speaks only of connectors, never tools: connected means the
+/// user's agents can use it. Tools are read only to find a connector that is
+/// connected while none of its tools are on (turned off on the web), which
+/// shows as turned off with a Turn on, and to tell open conversations when
+/// connecting or Turn on changed which tools are on.
 @MainActor
 @Observable
 public final class ConnectorsModel {
@@ -257,15 +252,16 @@ public final class ConnectorsModel {
     public private(set) var isReadingStatus = false
     /// Connectors with a Connect or Disconnect in flight.
     public private(set) var working: Set<String> = []
-    /// The last Connect or Disconnect that didn't finish, for an alert.
+    /// Connectors with a Turn on in flight.
+    public private(set) var turningOn: Set<String> = []
+    /// The last Connect, Disconnect or Turn on that didn't finish, for an alert.
     public var actionProblem: ConnectorProblem?
-    /// Every tool the user can reach (`GET /tools/`), so each connector can show
-    /// the tools that need it and the rest show as needing no account.
-    public private(set) var tools: [UserTool] = []
-    /// Tools whose on/off is being saved.
-    public private(set) var savingTools: Set<String> = []
-    /// The last connect that turned tools on, to say so. The view clears it.
-    public var turnedOn: ToolsTurnedOn?
+    /// The name of the connector the user just connected, to say it's ready.
+    /// The view clears it.
+    public var justConnected: String?
+    /// Every tool the user can reach (`GET /tools/`), read only to tell which
+    /// connected connectors are turned off. Never shown.
+    private(set) var tools: [UserTool] = []
     private var states: [String: ConnectionState] = [:]
 
     let api: SignedInAPI
@@ -308,45 +304,30 @@ public final class ConnectorsModel {
     }
 
     /// The tools that need this connector, in the server's order.
-    public func tools(for connector: Connector) -> [UserTool] {
+    func tools(for connector: Connector) -> [UserTool] {
         tools.filter { $0.requiresOauthProvider == connector.providerId }
     }
 
-    /// How many of a connector's tools are on, and whether Turn on applies.
-    public func toolSummary(for connector: Connector) -> ConnectorToolSummary {
-        ConnectorToolSummary(tools: tools(for: connector))
+    /// Connected, but the user's agents don't use it: none of its tools are on
+    /// by the user's choice and at least one could be. Happens when they were
+    /// all turned off on the web, or the connector was connected before
+    /// connecting turned them on.
+    public func isTurnedOff(_ connector: Connector) -> Bool {
+        state(of: connector) == .connected && ConnectorToolSummary(tools: tools(for: connector)).canTurnOn
     }
 
-    /// The tools that need no account.
-    public var toolsWithoutConnector: [UserTool] {
-        tools.filter { $0.requiresOauthProvider == nil }
-    }
-
-    /// Switch a whole tool on or off. A pinned tool can't change, and a
-    /// retiring one can be turned off but not on.
-    public func setTool(_ tool: UserTool, on: Bool) async {
-        guard !tool.alwaysOn, on != tool.isEnabled, !(on && tool.isRetiring) else { return }
-        await save(ToolSelection.toggle(tool, on: on), for: [tool.toolId])
-    }
-
-    /// Turn on a connected connector's tools when none of them are on, by the
-    /// rule connecting applies. For a connector connected before connecting did
-    /// this, or while every one of its tools was off.
-    public func turnOnTools(for connector: Connector) async {
-        let connectorTools = tools(for: connector)
-        let prefs = ToolSelection.turnOn(connectorTools)
-        guard !prefs.isEmpty else { return }
-        await save(prefs, for: connectorTools.filter(\.canTurnOn).map(\.toolId))
-    }
-
-    private func save(_ preferences: [String: Bool], for toolIds: [String]) async {
-        guard savingTools.isDisjoint(with: toolIds) else { return }
-        savingTools.formUnion(toolIds)
-        defer { savingTools.subtract(toolIds) }
+    /// Let the user's agents use a connected connector again, by the rule
+    /// connecting applies (`ToolSelection.turnOn`).
+    public func turnOn(_ connector: Connector) async {
+        let id = connector.providerId
+        let prefs = ToolSelection.turnOn(tools(for: connector))
+        guard !prefs.isEmpty, !turningOn.contains(id) else { return }
+        turningOn.insert(id)
+        defer { turningOn.remove(id) }
         do {
-            try await api.saveToolPreferences(preferences)
+            try await api.saveToolPreferences(prefs)
         } catch {
-            actionProblem = error == .unreachable ? .unreachable : .toolsNotSaved
+            actionProblem = error == .unreachable ? .unreachable : .turnOnFailed(name: connector.displayName)
             return
         }
         api.toolChanges.bump()
@@ -461,11 +442,11 @@ public final class ConnectorsModel {
             actionProblem = error == .unreachable ? .unreachable : .failed(name: connector.displayName)
             return
         }
+        justConnected = connector.displayName
         // Connecting turned the connector's tools on server-side (none were on).
-        // Tell open conversations to re-read before their next send, and show it.
+        // Tell open conversations to re-read before their next send.
         guard !enabled.isEmpty else { return }
         api.toolChanges.bump()
-        turnedOn = ToolsTurnedOn(name: connector.displayName, count: enabled.count)
         await loadTools()
     }
 
