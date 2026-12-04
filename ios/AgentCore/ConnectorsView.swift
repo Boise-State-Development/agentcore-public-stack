@@ -7,7 +7,8 @@ import UIKit
 /// they open up (files, mail, calendar, team chat), each group's connected
 /// accounts, and suggestions to connect. Opened from the sparkle in the Today
 /// tab's header. Connections belong to the user, so every agent they run can
-/// use them.
+/// use them. The model lives as long as the sign-in and is loaded in the
+/// background at launch, so the screen opens on the list rather than a spinner.
 ///
 /// It speaks only of accounts, never tools: connect one and the agents can use
 /// it, disconnect it and they can't. Which tools are on is the web app's
@@ -31,7 +32,7 @@ struct ConnectorsView: View {
                 }
                 .connectedAlert(model: model)
         }
-        .task { await model.refresh() }
+        .task { await model.refreshIfStale() }
         .connectorProblemAlert(model: model)
     }
 
@@ -275,15 +276,33 @@ private struct ConnectorRow: View {
                 Text(connector.displayName)
                     .font(.body.weight(.medium))
                 if showsDisconnect, model.state(of: connector) == .connected {
-                    Text(model.isTurnedOff(connector) ? "Connected, turned off" : "Connected")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    if model.isTurnedOff(connector) {
+                        Text("Connected, turned off")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.statusWarning)
+                    } else {
+                        Text("Connected")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             Spacer(minLength: 8)
             action
         }
         .padding(.vertical, 4)
+        .swipeActions {
+            if showsDisconnect, model.state(of: connector) == .connected {
+                Button("Disconnect", role: .destructive) { confirmingDisconnect = true }
+            }
+        }
+        .contextMenu {
+            if showsDisconnect, model.state(of: connector) == .connected {
+                Button("Disconnect", systemImage: "link.badge.minus", role: .destructive) {
+                    confirmingDisconnect = true
+                }
+            }
+        }
         .confirmationDialog(
             "Disconnect \(connector.displayName)?",
             isPresented: $confirmingDisconnect,
@@ -301,8 +320,15 @@ private struct ConnectorRow: View {
 
     @ViewBuilder
     private var action: some View {
-        if model.working.contains(connector.providerId) {
+        if model.working.contains(connector.providerId) || model.turningOn.contains(connector.providerId) {
             ProgressView()
+        } else if showsDisconnect, model.isTurnedOff(connector) {
+            // Disconnect stays a swipe or a long press away.
+            Button("Turn on") { Task { await model.turnOn(connector) } }
+                .buttonStyle(.borderedProminent)
+                .tint(.accentFill)
+                .buttonBorderShape(.capsule)
+                .accessibilityLabel(Text("Turn on \(connector.displayName)"))
         } else {
             switch model.state(of: connector) {
             case .connected where showsDisconnect:
@@ -349,10 +375,10 @@ private struct ConnectorCategoryView: View {
 
     var body: some View {
         List {
-            ForEach(model.connectors(in: category)) { connector in
-                ConnectorSection(model: model, connector: connector)
-            }
             Section {
+                ForEach(model.connectors(in: category)) { connector in
+                    ConnectorRow(model: model, connector: connector, showsDisconnect: true)
+                }
             } footer: {
                 Text(category.footer)
             }
@@ -369,9 +395,23 @@ private struct AllConnectorsView: View {
     @State private var query = ""
 
     var body: some View {
+        let found = model.search(query)
+        let connected = found.filter { model.state(of: $0) == .connected }
+        let available = found.filter { model.state(of: $0) != .connected }
         List {
-            ForEach(model.search(query)) { connector in
-                ConnectorSection(model: model, connector: connector)
+            if !connected.isEmpty {
+                Section("Connected") {
+                    ForEach(connected) { connector in
+                        ConnectorRow(model: model, connector: connector, showsDisconnect: true)
+                    }
+                }
+            }
+            if !available.isEmpty {
+                Section("Available") {
+                    ForEach(available) { connector in
+                        ConnectorRow(model: model, connector: connector, showsDisconnect: true)
+                    }
+                }
             }
         }
         .overlay {
@@ -381,56 +421,6 @@ private struct AllConnectorsView: View {
         }
         .navigationTitle("Connectors")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search connectors")
-    }
-}
-
-/// One connector with Connect or Disconnect and, when it is connected but
-/// turned off, the way to turn it back on.
-private struct ConnectorSection: View {
-    let model: ConnectorsModel
-    let connector: Connector
-
-    var body: some View {
-        Section {
-            ConnectorRow(model: model, connector: connector, showsDisconnect: true)
-            if model.isTurnedOff(connector) {
-                TurnOnRow(model: model, connector: connector)
-            }
-        }
-    }
-}
-
-/// A connected connector the user's agents don't use, and the way to fix it.
-private struct TurnOnRow: View {
-    let model: ConnectorsModel
-    let connector: Connector
-
-    var body: some View {
-        let busy = model.turningOn.contains(connector.providerId)
-        VStack(alignment: .leading, spacing: 8) {
-            Label {
-                Text("Your agents can't use \(connector.displayName) until you turn it on.")
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(Color.statusWarning)
-            }
-            .font(.subheadline)
-            Button {
-                Task { await model.turnOn(connector) }
-            } label: {
-                if busy {
-                    ProgressView()
-                } else {
-                    Text("Turn on")
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.accentFill)
-            .buttonBorderShape(.capsule)
-            .disabled(busy)
-            .accessibilityLabel(Text("Turn on \(connector.displayName)"))
-        }
-        .padding(.vertical, 4)
     }
 }
 

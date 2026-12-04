@@ -13,6 +13,7 @@ struct SignedInView: View {
     @State private var pushModel: PushModel?
     @State private var today: TodayModel?
     @State private var schedules: SchedulesModel?
+    @State private var connectors: ConnectorsModel?
 
     init(session: SessionModel, user: SessionUser, push: PushCenter) {
         self.session = session
@@ -23,13 +24,14 @@ struct SignedInView: View {
         self._pushModel = State(initialValue: session.makePush(environment: PushCenter.environment))
         self._today = State(initialValue: session.makeToday())
         self._schedules = State(initialValue: session.makeSchedules())
+        self._connectors = State(initialValue: session.makeConnectors())
     }
 
     var body: some View {
-        if let list, let inbox, let pushModel, let today, let schedules {
+        if let list, let inbox, let pushModel, let today, let schedules, let connectors {
             SignedInTabs(
-                list: list, inbox: inbox, pushModel: pushModel, today: today, schedules: schedules, push: push,
-                session: session, user: user)
+                list: list, inbox: inbox, pushModel: pushModel, today: today, schedules: schedules,
+                connectors: connectors, push: push, session: session, user: user)
         } else {
             // Signed in with no stored session can't last: the next check signs out.
             AccountView(session: session, user: user)
@@ -50,6 +52,9 @@ struct SignedInTabs: View {
     let pushModel: PushModel
     let today: TodayModel
     let schedules: SchedulesModel
+    /// The access screen's model, loaded in the background so the sparkle opens
+    /// on the list.
+    let connectors: ConnectorsModel
     let push: PushCenter
     let session: SessionModel
     let user: SessionUser
@@ -63,7 +68,8 @@ struct SignedInTabs: View {
             if !today.threads.isEmpty {
                 Tab("Today", systemImage: "message", value: Section.today) {
                     TodayView(
-                        today: today, inbox: inbox, pushModel: pushModel, push: push, session: session, user: user)
+                        today: today, inbox: inbox, connectors: connectors, pushModel: pushModel, push: push,
+                        session: session, user: user)
                 }
                 .badge(today.unreadCount)
             }
@@ -93,9 +99,14 @@ struct SignedInTabs: View {
                 await inbox.refresh()
             }
         }
-        // Whether there is a Today tab at all.
+        // Whether there is a Today tab at all and, once there is, its access
+        // screen's connectors, so the sparkle opens on them. Nobody without a
+        // thread can open that screen, so they don't pay for the status reads.
         .task {
             await today.refreshThreads()
+            if !today.threads.isEmpty {
+                await connectors.refresh()
+            }
         }
         // Whether there is a Schedules tab, and its list ready when it's opened.
         .task {
@@ -378,7 +389,8 @@ struct NotificationsSection: View {
 #Preview("Signed in") {
     SignedInTabs(
         list: PreviewData.list(), inbox: PreviewData.inbox(), pushModel: PreviewData.pushModel(),
-        today: PreviewData.today(), schedules: PreviewData.schedules(), push: PushCenter(),
+        today: PreviewData.today(), schedules: PreviewData.schedules(), connectors: PreviewData.connectors(),
+        push: PushCenter(),
         session: PreviewData.session(), user: PreviewData.user)
 }
 

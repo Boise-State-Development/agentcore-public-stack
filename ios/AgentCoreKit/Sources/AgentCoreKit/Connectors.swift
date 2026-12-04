@@ -246,6 +246,10 @@ extension SignedInAPI {
 public final class ConnectorsModel {
     public private(set) var connectors: [Connector] = []
     public private(set) var hasLoaded = false
+    /// The load in flight, which a second refresh joins.
+    private var refreshing: Task<Void, Never>?
+    /// When the last load that read the list finished.
+    private var loadedAt: ContinuousClock.Instant?
     public private(set) var problem: LoadProblem?
     /// True while the connectors' statuses are being read, so a group with no
     /// answer yet reads as checking rather than not connected.
@@ -343,8 +347,29 @@ public final class ConnectorsModel {
         }
     }
 
-    /// Read the list, then every connector's status at once.
+    /// Read the list, then every connector's status at once. A refresh asked for
+    /// while one is out joins it rather than reading everything twice, so the
+    /// load the app starts in the background and the screen's own one are one.
     public func refresh() async {
+        if let refreshing {
+            await refreshing.value
+            return
+        }
+        let load = Task { await self.load() }
+        refreshing = load
+        await load.value
+        refreshing = nil
+    }
+
+    /// Refresh unless a load finished cleanly within `maxAge`: what opening the
+    /// screen calls, so the list the app loaded at launch shows with no wait and
+    /// isn't read again straight away. Pull to refresh always reads.
+    public func refreshIfStale(maxAge: Duration = .seconds(60)) async {
+        if refreshing == nil, let loadedAt, ContinuousClock.now - loadedAt < maxAge { return }
+        await refresh()
+    }
+
+    private func load() async {
         let list: [Connector]
         do {
             list = try await api.connectors()
@@ -383,6 +408,7 @@ public final class ConnectorsModel {
         for read in reads {
             await read.value
         }
+        loadedAt = .now
     }
 
     /// Connect one connector: the provider's consent in the system sheet, then

@@ -134,6 +134,37 @@ struct ConnectorsTests {
         #expect(status.value(forHTTPHeaderField: "OAuth2CallbackUrl") == Self.forward)
     }
 
+    @Test("a refresh asked for while one is out joins it: the launch load and the screen's read the list once")
+    func refreshesJoin() async throws {
+        let transport = Self.server()
+        let model = ConnectorsModel(api: try Self.api(transport), consent: try Self.consent)
+        async let first: Void = model.refresh()
+        async let second: Void = model.refresh()
+        _ = await (first, second)
+
+        #expect(transport.requests.filter { $0.path == "/api/connectors/" }.count == 1)
+        #expect(transport.requests.filter { $0.path == "/api/connectors/google-drive/status" }.count == 1)
+        #expect(model.connectors.count == 4)
+    }
+
+    @Test("opening on a fresh list reads nothing; a list that never loaded is read again")
+    func refreshIfStale() async throws {
+        let transport = Self.server()
+        let model = ConnectorsModel(api: try Self.api(transport), consent: try Self.consent)
+        await model.refresh()
+        await model.refreshIfStale()
+        #expect(transport.requests.filter { $0.path == "/api/connectors/" }.count == 1)
+
+        await model.refreshIfStale(maxAge: .zero)
+        #expect(transport.requests.filter { $0.path == "/api/connectors/" }.count == 2)
+
+        let failing = StubTransport { _ in (500, "{}") }
+        let unloaded = ConnectorsModel(api: try Self.api(failing), consent: try Self.consent)
+        await unloaded.refresh()
+        await unloaded.refreshIfStale()
+        #expect(failing.requests.filter { $0.path == "/api/connectors/" }.count == 2)
+    }
+
     @Test("searches by name")
     func search() async throws {
         let model = ConnectorsModel(api: try Self.api(Self.server()), consent: try Self.consent)
