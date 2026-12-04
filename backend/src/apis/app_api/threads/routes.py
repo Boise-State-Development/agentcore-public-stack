@@ -8,6 +8,7 @@ the caller's own ``USER#`` partition.
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from typing import List
 
 from botocore.exceptions import ClientError
@@ -26,6 +27,7 @@ from apis.shared.threads import (
     ThreadsUnavailable,
     ThreadSummary,
 )
+from apis.shared.threads.loop_done import LOOP_ID_PATTERN, mark_loop_done
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +136,61 @@ async def put_thread_notes(
         raise _unavailable(e)
     return ThreadNotesView(
         notes=thread.notes, notes_version=thread.notes_version, notes_updated_at=thread.notes_updated_at
+    )
+
+
+LoopIdPath = Path(..., pattern=LOOP_ID_PATTERN, description="An open loop's id, `loop-` and 12 hex digits")
+
+#: A Done that loses the race to a sweep or another edit re-reads and tries once more.
+_DONE_ATTEMPTS = 2
+
+
+@router.post(
+    "/{scope}/loops/{loop_id}/done", response_model=ThreadNotesView, response_model_by_alias=True
+)
+async def mark_open_loop_done(
+    scope: str = ScopePath,
+    loop_id: str = LoopIdPath,
+    user: User = Depends(require_threads_user),
+    repo: ThreadRepository = Depends(get_thread_repository),
+) -> ThreadNotesView:
+    """Close one open loop now: remove it and add a dated "Marked done" What lands line.
+
+    ``personal-assistants.md`` §6.4 step 3 (OL.3). The server rebuilds the notes, so a client
+    sends only the loop's id. The write is conditional on ``notesVersion``; a conflict with a
+    sweep, a brief's loop updates or another device re-reads and tries once more, then 409s.
+    A loop that is no longer open answers 200 with the notes as they stand (another writer
+    closed it first, and the user's "this is done" holds either way).
+    """
+    for attempt in range(_DONE_ATTEMPTS):
+        try:
+            thread = await repo.get(user.user_id, scope)
+        except (ClientError, ThreadsUnavailable) as e:
+            raise _unavailable(e)
+        if thread is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NO_THREAD)
+        notes, closed = mark_loop_done(
+            thread.notes, loop_id, at=datetime.now(timezone.utc), timezone_name=thread.timezone
+        )
+        if closed is None:
+            return ThreadNotesView(
+                notes=thread.notes, notes_version=thread.notes_version, notes_updated_at=thread.notes_updated_at
+            )
+        try:
+            saved = await repo.put_notes(user.user_id, scope, notes, thread.notes_version)
+        except ThreadNotFound:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NO_THREAD)
+        except ThreadConflict:
+            logger.info("Thread loop done: notes changed under attempt %d, re-reading", attempt + 1)
+            continue
+        except (ClientError, ThreadsUnavailable) as e:
+            raise _unavailable(e)
+        return ThreadNotesView(
+            notes=saved.notes, notes_version=saved.notes_version, notes_updated_at=saved.notes_updated_at
+        )
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="These notes are being updated. Try again in a moment.",
     )
 
 

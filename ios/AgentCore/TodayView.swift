@@ -27,6 +27,8 @@ struct TodayView: View {
     @State private var answering: TaskWait?
     /// Whether the access screen the sparkle opens is up: what the agent can reach.
     @State private var showingAccess = false
+    /// The thread's notes, with its open loops to mark done.
+    @State private var notes: ThreadNotesModel?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -39,6 +41,15 @@ struct TodayView: View {
                     // thread is the whole screen, so the header stays out of it.
                     ToolbarItem(placement: .principal) {
                         ThreadMark(today: today) { showingAccess = true }
+                    }
+                    if today.thread != nil {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {
+                                notes = today.notesModel()
+                            } label: {
+                                Label("Notes", systemImage: "list.bullet.clipboard")
+                            }
+                        }
                     }
                     AccountButton(showingAccount: $showingAccount, user: user)
                 }
@@ -103,6 +114,9 @@ struct TodayView: View {
                 answering = nil
                 openTask = wait.card
             }
+        }
+        .sheet(item: $notes) { model in
+            ThreadNotesSheet(model: model)
         }
         .sheet(isPresented: $showingAccess) {
             ConnectorsView(model: connectors, name: ThreadMark.title(of: today))

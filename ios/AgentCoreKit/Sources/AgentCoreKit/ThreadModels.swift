@@ -282,3 +282,124 @@ public enum ThreadReply {
         return ""
     }
 }
+
+// MARK: - Notes
+
+/// One open loop in a thread's notes (docs/specs/personal-assistants.md §6.4):
+/// who owes whom what, tied to the item it came from. The phone reads a loop
+/// and can close it; it never writes one.
+public struct OpenLoop: Sendable, Equatable, Identifiable, Decodable {
+    public enum WaitingOn: Sendable, Equatable {
+        case user
+        case other
+    }
+
+    /// `loop-` and 12 hex digits, derived on the server from the loop's reference.
+    public let id: String
+    public let text: String
+    public let waitingOn: WaitingOn
+    /// `yyyy-mm-dd`, the day the loop opened.
+    public let since: String?
+    /// `yyyy-mm-dd`, when there is one.
+    public let due: String?
+
+    public init(id: String, text: String, waitingOn: WaitingOn = .user, since: String? = nil, due: String? = nil) {
+        self.id = id
+        self.text = text
+        self.waitingOn = waitingOn
+        self.since = since
+        self.due = due
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        // Without an id the loop can't be closed, and without text it can't be shown.
+        self.id = try container.decode(String.self, forKey: .id)
+        self.text = try container.decode(String.self, forKey: .text)
+        self.waitingOn = container.lenient(String.self, forKey: .waitingOn) == "other" ? .other : .user
+        self.since = container.lenient(String.self, forKey: .since)
+        self.due = container.lenient(String.self, forKey: .due).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case text
+        case waitingOn
+        case since
+        case due
+    }
+}
+
+/// A thread's notes (`GET /threads/{scope}/notes`, chief-of-staff-thread.md §7.1),
+/// read-only on the phone except for closing an open loop.
+public struct ThreadNotes: Sendable, Equatable, Decodable {
+    public let forTheBrief: [String]
+    public let talkedThrough: [String]
+    public let whatLands: [String]
+    public let aboutUser: [String]
+    public let requests: [String]
+    public let openLoops: [OpenLoop]
+
+    public init(
+        forTheBrief: [String] = [], talkedThrough: [String] = [], whatLands: [String] = [],
+        aboutUser: [String] = [], requests: [String] = [], openLoops: [OpenLoop] = []
+    ) {
+        self.forTheBrief = forTheBrief
+        self.talkedThrough = talkedThrough
+        self.whatLands = whatLands
+        self.aboutUser = aboutUser
+        self.requests = requests
+        self.openLoops = openLoops
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        func lines(_ key: CodingKeys) -> [String] {
+            container.lenientList(String.self, forKey: key).elements.compactMap(\.self)
+        }
+        self.forTheBrief = lines(.forTheBrief)
+        self.talkedThrough = lines(.talkedThrough)
+        self.whatLands = lines(.whatLands)
+        self.aboutUser = lines(.aboutUser)
+        self.requests = lines(.requests)
+        self.openLoops = container.lenientList(OpenLoop.self, forKey: .openLoops).elements.compactMap(\.self)
+    }
+
+    /// The same notes with these loops left out.
+    func without(loops ids: Set<String>) -> ThreadNotes {
+        ThreadNotes(
+            forTheBrief: forTheBrief, talkedThrough: talkedThrough, whatLands: whatLands, aboutUser: aboutUser,
+            requests: requests, openLoops: openLoops.filter { !ids.contains($0.id) })
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case forTheBrief
+        case talkedThrough
+        case whatLands
+        case aboutUser
+        case requests
+        case openLoops
+    }
+}
+
+/// `GET /threads/{scope}/notes` and the answer to a loop's Done.
+public struct ThreadNotesSnapshot: Sendable, Equatable, Decodable {
+    public let notes: ThreadNotes
+    public let notesVersion: Int
+
+    public init(notes: ThreadNotes, notesVersion: Int) {
+        self.notes = notes
+        self.notesVersion = notesVersion
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.notes = container.lenient(ThreadNotes.self, forKey: .notes) ?? ThreadNotes()
+        self.notesVersion = container.lenient(Int.self, forKey: .notesVersion) ?? 0
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case notes
+        case notesVersion
+    }
+}

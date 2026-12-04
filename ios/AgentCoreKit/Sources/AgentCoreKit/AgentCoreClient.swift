@@ -203,6 +203,24 @@ public struct AgentCoreClient: Sendable {
         }
     }
 
+    /// `GET /threads/{scope}/notes`: the thread's notes, with its open loops.
+    public func threadNotes(session: String, scope: String) async throws(AgentCoreClientError) -> ThreadNotesSnapshot {
+        let (data, _) = try await send(request(components: ["threads", scope, "notes"], session: session))
+        return try decode(ThreadNotesSnapshot.self, from: data, keys: .useDefaultKeys)
+    }
+
+    /// `POST /threads/{scope}/loops/{loopId}/done`: close an open loop now
+    /// (personal-assistants.md §6.4 step 3). The server removes it, adds a dated
+    /// "Marked done" What lands line and answers with the notes. A loop already
+    /// closed elsewhere answers with the notes as they stand.
+    public func markLoopDone(
+        session: String, scope: String, loopId: String
+    ) async throws(AgentCoreClientError) -> ThreadNotesSnapshot {
+        let path = ["threads", scope, "loops", loopId, "done"]
+        let (data, _) = try await send(request(components: path, method: "POST", session: session))
+        return try decode(ThreadNotesSnapshot.self, from: data, keys: .useDefaultKeys)
+    }
+
     /// `GET /sessions/{id}/handoffs/{handoffId}`: one task card with its full
     /// instructions, which the thread's replay leaves out.
     public func taskCard(
