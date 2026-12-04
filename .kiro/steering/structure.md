@@ -208,7 +208,8 @@ scripts/
 │   └── deploy.sh
 ├── teardown/                   # Stack destruction
 │   └── destroy.sh
-├── nightly/                    # E2E test + smoke test scripts
+├── nightly/                    # Nightly eval, turn smoke, coverage summary
+├── weekly/                     # Weekly Playwright E2E + image-scan summary
 └── stack-bootstrap/            # First-deploy data seeding
     └── seed.sh
 ```

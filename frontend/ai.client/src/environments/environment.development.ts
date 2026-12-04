@@ -1,6 +1,6 @@
 // Deployed dev environment. Swapped in for environment.ts by the `dev-deploy`
 // build configuration (angular.json), which the dev deploy workflows build
-// (SPA_BUILD_CONFIGURATION in frontend-deploy.yml and nightly-deploy-pipeline.yml).
+// (SPA_BUILD_CONFIGURATION in frontend-deploy.yml).
 //
 // Same shape and values as environment.production.ts except `features`, which
 // is where a deployment turns on work that is still in development.

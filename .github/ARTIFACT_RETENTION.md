@@ -12,8 +12,9 @@ This document defines the retention periods for CI/CD artifacts uploaded by GitH
 | Frontend build output | 7 days | `frontend-build` (Angular dist/) | Consumed by deploy jobs; useful for debugging build issues |
 | Test results and coverage | 7 days | `frontend-test-results`, `backend-coverage` | Debugging window for failed PRs and test regressions |
 | Deployment outputs | 30 days | `*-outputs.json` (CDK stack outputs) | Audit trail for deployments; useful for rollback investigations |
-| Coverage comparison reports | 30 days | `coverage-comparison` | Trend analysis across nightly runs |
-| Trivy scan reports | 30 days | `trivy-scan-reports` | Security audit trail for container vulnerability findings |
+| Nightly coverage reports | 30 days | `backend-coverage`, `frontend-coverage` (nightly.yml) | Line-by-line view behind the percentage in the nightly summary |
+| Playwright reports | 30 days | `playwright-report-weekly` | Screenshots and traces for a failed weekly E2E run |
+| Trivy scan reports | 30 days | `trivy-scan-report-<image>` (weekly.yml) | Security audit trail for container vulnerability findings |
 
 ## Verification
 
