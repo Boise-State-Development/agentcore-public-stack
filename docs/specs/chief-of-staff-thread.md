@@ -303,7 +303,7 @@ Each becomes `{date, label, title, signal}`. The sweep turns them into dated **W
 
 ### 7.4 The user can read and change it
 
-**Notes** in the thread's header (web) and on the Today view (iOS, read-only in the first version) shows the sections. The web app edits them through `PUT /threads/{scope}/notes`. An edit takes effect in the next run's `<thread>` block and the next rotation's seed; the live session's seed is never rewritten.
+**Notes** in the thread's header (web) and on the Today view (iOS, a read-only sheet from the header) shows the sections. The web app edits them through `PUT /threads/{scope}/notes`. Each open loop also has **Done** (a button on the web, a swipe or VoiceOver action on iOS), which closes it at once through `POST /threads/{scope}/loops/{loopId}/done`: the server removes it and adds a dated "Marked done" What lands line under `notesVersion` (`personal-assistants.md` §6.4 step 3). An edit takes effect in the next run's `<thread>` block and the next rotation's seed; the live session's seed is never rewritten.
 
 ## 8. How the thread reaches the next run
 

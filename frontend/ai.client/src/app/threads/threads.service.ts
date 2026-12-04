@@ -81,4 +81,21 @@ export class ThreadsService {
     );
     return { ...view, notes: normalizeThreadNotes(view?.notes) };
   }
+
+  /**
+   * Close one open loop (personal-assistants.md §6.4 step 3): the server removes it and adds a
+   * dated "Marked done" What lands line under `notesVersion`, and answers with the new notes. A
+   * loop already closed elsewhere answers with the notes as they stand. Rejects with the
+   * `HttpErrorResponse`; the caller rolls back and says so, so no global toast.
+   */
+  async markLoopDone(scope: string, loopId: string): Promise<ThreadNotesView> {
+    const view = await firstValueFrom(
+      this.http.post<ThreadNotesView>(
+        `${this.baseUrl()}/${encodeURIComponent(scope)}/loops/${encodeURIComponent(loopId)}/done`,
+        {},
+        { context: new HttpContext().set(SUPPRESS_ERROR_TOAST, true) },
+      ),
+    );
+    return { ...view, notes: normalizeThreadNotes(view?.notes) };
+  }
 }
