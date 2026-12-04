@@ -32,6 +32,7 @@ from apis.shared.threads.sweep import (
     ThreadSweeper,
     ThreadSweepRequest,
     apply_loops,
+    loop_describes_item,
     apply_sweep,
     notes_from_tool_input,
     render_sweep_message,
@@ -161,6 +162,44 @@ def test_a_new_loop_needs_a_ref_to_one_of_the_days_post_items():
         "2026-11-30",
     )
     assert [(loop.ref.source, loop.ref.id, loop.since) for loop in loops] == [("gmail", "18c2a", "2026-11-30")]
+
+
+def test_a_new_loop_with_a_real_ref_must_describe_that_item():
+    # The dev case: Nova 2 Lite put a deploy approval's text on a GitHub item's ref.
+    items = [
+        SweepItem(
+            day="2026-12-03",
+            source="github:strands-agents",
+            key="github-mentions-search-blocked-2026-12-03",
+            title="GitHub mention watch is blind: strands-agents OAuth restriction",
+        ),
+        SweepItem(
+            day="2026-12-03",
+            source="gmail:7c41e9a0b2d35f18",
+            key="7c41e9a0b2d35f18",
+            title="Production deploy waiting for your approval: campus-lakehouse",
+        ),
+    ]
+    deploy = "Approve production deploy of campus-lakehouse"
+    mispaired = _proposed(source="github:strands-agents", key="github-mentions-search-blocked-2026-12-03", text=deploy)
+    paired = _proposed(source="gmail:7c41e9a0b2d35f18", key="7c41e9a0b2d35f18", text=deploy)
+    assert apply_loops([], [mispaired], items, "2026-12-04") == []
+    (loop,) = apply_loops([], [mispaired, paired], items, "2026-12-04")
+    assert (loop.ref.source, loop.text, loop.since) == ("gmail:7c41e9a0b2d35f18", deploy, "2026-12-03")
+
+
+def test_describing_an_item_takes_one_shared_word_and_trusts_an_untitled_item():
+    item = SweepItem(day="2026-11-30", source="gmail", key="18c2a", title="Sam: deadline extension?")
+    assert loop_describes_item("Reply to Sam", item)
+    assert loop_describes_item("Answer about the extension", item)
+    assert not loop_describes_item("Reply to Alex about the budget", item)
+    # Stopwords and short words don't count as shared.
+    assert not loop_describes_item("Reply to them about it", item)
+    # The key's words count beside the title's.
+    keyed = SweepItem(day="2026-11-30", source="github", key="password-tool-pr-46", title="Review requested")
+    assert loop_describes_item("Look at the password tool change", keyed)
+    # No title: nothing to check beyond an opaque key, so the ref alone decides.
+    assert loop_describes_item("Anything at all", SweepItem(day="2026-11-30", source="gmail", key="9b0e7f"))
 
 
 def test_a_held_loop_keeps_its_ref_and_since_and_takes_the_rest():
