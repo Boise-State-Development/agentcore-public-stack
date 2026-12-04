@@ -32,7 +32,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .held_items import HeldItems, render_held_items
@@ -90,6 +90,11 @@ class WatchItem:
     #: A task card this item offers (chief-of-staff-thread.md §9.3, §9.9):
     #: ``{title, why, prompt, agent?, kind?, proposal?}``, held to the ``report`` caps. Only a run that posts to a thread with task cards on uses it.
     task: Optional[Dict[str, str]] = None
+    #: The source of the call the item was found with (its ``toolUseId``, checked against the run's
+    #: tool trace by ``threads.loop_updates.item_source``), or ``None``. What a loop opened from the
+    #: item references, so a later run's check of it can be held to the same source
+    #: (personal-assistants.md §6.4).
+    tool: Optional[str] = None
 
 
 #: The caps on an item's task (``watch_report_tool``'s ``MAX_TASK_*``, read here by value).
@@ -242,10 +247,13 @@ def _key(value: Any) -> str:
     return str(value).strip()[:MAX_TEXT_CHARS] if value is not None else ""
 
 
-def _items(raw: Any, label: str) -> List[WatchItem]:
+def _items(raw: Any, label: str, tool_trace: Iterable[Any] = ()) -> List[WatchItem]:
     """The report's items that have a key, deduped by key, in the order given."""
     if not isinstance(raw, list):
         return []
+    from apis.shared.threads.loop_updates import item_source
+
+    trace = list(tool_trace)
     items: List[WatchItem] = []
     keys = set()
     for entry in raw:
@@ -264,6 +272,7 @@ def _items(raw: Any, label: str) -> List[WatchItem]:
                 urgency=urgency if urgency in URGENCIES else DEFAULT_URGENCY,
                 source=normalize_source(entry.get("source")),
                 task=_task(entry.get("task")),
+                tool=item_source(entry.get("toolUseId"), trace) if trace else None,
             )
         )
     return items
@@ -291,15 +300,20 @@ def decide_watch_outcome(
     run_id: str,
     label: str,
     write_count: int = 0,
+    tool_trace: Iterable[Any] = (),
 ) -> WatchOutcome:
     """Apply the spec's outcome table to a completed run (:func:`_decide_from_report`).
+
+    ``tool_trace`` is the run's, so an item's ``toolUseId`` can name the source it was found in.
 
     A run that made a ``write``-class call (``write_count``, the action audit's count,
     docs/specs/proactive-trust.md §7.3) is never quiet: it keeps its conversation even
     when it reported ``nothing_new``, with no inbox row unless it reported items. An
     ``unclassified`` call changes nothing.
     """
-    outcome = _decide_from_report(report_input, final_message, seen, run_id=run_id, label=label)
+    outcome = _decide_from_report(
+        report_input, final_message, seen, run_id=run_id, label=label, tool_trace=tool_trace
+    )
     return _keep_for_writes(outcome, write_count)
 
 
@@ -310,6 +324,7 @@ def _decide_from_report(
     *,
     run_id: str,
     label: str,
+    tool_trace: Iterable[Any] = (),
 ) -> WatchOutcome:
     """The outcome table, by what the run reported.
 
@@ -337,7 +352,7 @@ def _decide_from_report(
         return WatchOutcome(notify=False, cursors=cursors, tracking=tracking, instruction_suggestion=suggestion)
 
     already = set(seen)
-    reported = _items(report_input.get("items"), label)
+    reported = _items(report_input.get("items"), label, tool_trace)
     fresh = [item for item in reported if item.key not in already][:MAX_NOTIFY_ITEMS]
     fresh_keys = {item.key for item in fresh}
     seen_keys = [item.key for item in reported if item.key in already or item.key in fresh_keys]

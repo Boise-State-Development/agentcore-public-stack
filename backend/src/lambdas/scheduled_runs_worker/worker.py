@@ -493,6 +493,64 @@ async def _post_to_thread(
     return posted
 
 
+async def _reconcile_thread_loops(schedule: ScheduledPrompt, result: RunResult, *, kept_session: bool) -> None:
+    """Apply the run's open-loop updates to its thread, and post any connection-health line.
+
+    personal-assistants.md §6.4 (OL.2). For a schedule that posts into a thread, quiet or not:
+    ``loop_reconcile`` applies ``report.state.loopUpdates`` under ``notesVersion``, refusing a
+    closure with no successful call to the loop's source behind it, and counts the sources whose
+    loops came back unchecked. A source that reaches three runs in a row gets one line in the
+    thread through the ordinary posting path. ``kept_session``: the run's conversation is kept, so
+    the line can point at it. Never raises.
+    """
+    if not _posts_to_thread(schedule):
+        return
+    from apis.shared.threads.loop_reconcile import reconcile_loops
+    from apis.shared.threads.loop_updates import health_line
+    from apis.shared.threads.posting import ThreadPost, ThreadPoster, local_day
+
+    now = datetime.now(timezone.utc)
+    try:
+        reconciled = await asyncio.to_thread(
+            reconcile_loops,
+            user_id=schedule.user_id,
+            scope=_thread_scope_of(schedule),
+            report_input=result.report_input,
+            tool_trace=result.tool_trace,
+            day=local_day(now, schedule.timezone),
+            now=now.isoformat().replace("+00:00", "Z"),
+            schedule_id=schedule.schedule_id,
+            run_id=result.run_id,
+        )
+    except Exception:
+        logger.warning(f"Schedule {schedule.schedule_id}: could not apply run {result.run_id}'s loop updates", exc_info=True)
+        return
+    for source in reconciled.notify_sources:
+        try:
+            post = ThreadPost(
+                schedule_id=schedule.schedule_id,
+                run_id=result.run_id,
+                run_session_id=(result.session_id or "") if kept_session else "",
+                label=schedule.label,
+                kind="finding",
+                text=health_line(source),
+            )
+            # No sweeper: a health line never rotates on a quiet run's warm session it doesn't keep.
+            await asyncio.to_thread(
+                ThreadPoster().post,
+                user_id=schedule.user_id,
+                scope=_thread_scope_of(schedule),
+                timezone_name=schedule.timezone,
+                title=schedule.label,
+                preferences={"assistantId": schedule.assistant_id} if schedule.assistant_id else {},
+                post=post,
+                rotate=False,
+            )
+            logger.info(f"Schedule {schedule.schedule_id}: posted a connection-health line for {source}")
+        except Exception:
+            logger.warning(f"Schedule {schedule.schedule_id}: could not post the health line for {source}", exc_info=True)
+
+
 def _task_offers(schedule: ScheduledPrompt, outcome: WatchOutcome) -> list:
     """The task cards a notifying run may write (chief-of-staff-thread.md §9.3). Never raises.
 
@@ -541,8 +599,16 @@ def _post_text(result: RunResult, outcome: WatchOutcome) -> str:
 
 
 def _post_items(outcome: WatchOutcome) -> List[Dict[str, str]]:
+    # ``tool``: the source of the call the item was found with, what a loop opened from it
+    # references (personal-assistants.md §6.4). Absent when the run named no call.
     return [
-        {"key": item.key, "title": item.title, "urgency": item.urgency, "source": item.source}
+        {
+            "key": item.key,
+            "title": item.title,
+            "urgency": item.urgency,
+            "source": item.source,
+            **({"tool": item.tool} if item.tool else {}),
+        }
         for item in outcome.items
     ]
 
@@ -702,6 +768,7 @@ async def _finish_watch_run(
         label=schedule.label,
         # A run that wrote is never quiet (proactive-trust §7.3).
         write_count=result.write_count,
+        tool_trace=result.tool_trace,
     )
     schedule_id = schedule.schedule_id
     await asyncio.to_thread(_keep_suggestion, schedule, result, outcome, offered=suggestion_offered)
@@ -717,6 +784,8 @@ async def _finish_watch_run(
                 items=_post_items(outcome),
                 offers=await asyncio.to_thread(_task_offers, schedule, outcome),
             )
+        # After the post, so a rotation's sweep has already folded the closed day in.
+        await _reconcile_thread_loops(schedule, result, kept_session=True)
         if thread is None:
             # The thread carries the unread dot when the run posted to it.
             try:
@@ -756,7 +825,8 @@ async def _finish_watch_run(
         }
 
     # Quiet: nothing left behind. No session id, so lastRunSessionId still
-    # names the last run that had something to show.
+    # names the last run that had something to show. A quiet brief may still have closed loops.
+    await _reconcile_thread_loops(schedule, result, kept_session=False)
     if result.session_id:
         await asyncio.to_thread(_soft_delete_quiet_session, schedule.user_id, result.session_id)
     await record_run_result(schedule.user_id, schedule_id, status="completed")

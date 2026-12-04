@@ -36,6 +36,9 @@ class ToolTraceEntry:
     input: Dict[str, Any] = field(default_factory=dict)
     result_preview: Optional[str] = None
     is_error: bool = False
+    #: The catalog tool id behind the call, from its ``tool_result`` frame's ``source`` (an
+    #: unattended run only). ``None`` when the frame named none.
+    source: Optional[str] = None
 
 
 @dataclass
