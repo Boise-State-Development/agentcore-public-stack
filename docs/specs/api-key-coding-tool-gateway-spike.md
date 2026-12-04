@@ -1,5 +1,12 @@
 # Coding-tool gateway: PR-0 spike findings
 
+> **Status (2026-12-04):** a historical record of the PR-0 spike, kept as
+> written. The gateway it fed is built and merged (#2591 to #2681), and the
+> spec ([`api-key-coding-tool-gateway.md`](api-key-coding-tool-gateway.md)
+> §5.4 to §5.11, §10) describes the code as built. This spike covered Claude on
+> `/anthropic` only; the open-weight and GPT pass-through and `/v1/responses`
+> came later (spec §5.7, §5.11). Where the two differ, the spec wins.
+
 **Date:** 2026-11-30
 **Spec:** [`api-key-coding-tool-gateway.md`](api-key-coding-tool-gateway.md) (§6, PR-0)
 **Where:** the dev deployment, us-west-2. Wire questions were asked with a

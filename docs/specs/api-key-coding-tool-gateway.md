@@ -1,16 +1,17 @@
 # Coding-tool gateway: OpenAI- and Anthropic-compatible routes for API keys
 
-**Status:** Accepted. PR-0 spike done 2026-11-30
-([findings](api-key-coding-tool-gateway-spike.md)). Merged: PR-1 (the shared
-guard, #2591), PR-2 (`/v1/messages`, `/v1/models`, #2592), PR-3
-(`count_tokens`, #2593), PR-5 (the SPA tab, #2594). PR-4
-(`/v1/chat/completions`, Claude) and PR-7 (its open-weight and GPT
-pass-through) are §5.7 as built. PR-8 (`/v1/responses` for Codex, GPT and
-Kimi K3) is §5.11 as built.
-**Date:** 2026-11-19
+**Status:** Built. Every PR in §6 is merged into `develop` (2026-11-30 to
+2026-12-03), and the gateway is on in the `development` GitHub environment
+(`CDK_API_KEY_GATEWAY_ENABLED=true`, `features.apiKeyGateway: true` in
+`environment.development.ts`). It is **off in production**; what is left
+before turning it on there is in §10. Sections 5.4 to 5.11 describe the code
+as built.
+**Date:** 2026-11-19 (design); status updated 2026-12-04
 **Targets branch:** `develop`
-**Related:** `backend/src/apis/app_api/chat/converse_routes.py` (the one API-key
-route today), `docs/specs/quota-requests-and-extensions.md` (who pays),
+**Related:** `backend/src/apis/app_api/chat/converse_routes.py` (the original
+API-key route), `backend/src/apis/app_api/v1/` (the gateway),
+[PR-0 spike findings](api-key-coding-tool-gateway-spike.md),
+`docs/specs/quota-requests-and-extensions.md` (who pays),
 `docs/specs/model-retirement.md` (`resolve_effective_model`), the model-access
 rule in `CLAUDE.MD` (`grants_model_access`).
 
@@ -18,7 +19,7 @@ rule in `CLAUDE.MD` (`grants_model_access`).
 
 ## 1. Summary
 
-Add four routes to app-api that speak the two wire formats coding tools
+Add five routes to app-api that speak the wire formats coding tools
 already use, authenticated by the API keys users mint today:
 
 | Route | Format | Used by |
@@ -41,6 +42,20 @@ itself already serves the Anthropic Messages API for Claude**, on
 `bedrock-runtime`'s `/anthropic` route. So `/v1/messages` is an authenticated
 pass-through, not a translator. Only `/v1/chat/completions` on a Claude model
 needs translation.
+
+**Which upstream serves which model.** The catalog row picks the route's
+behaviour and the Bedrock host, after the shared guard (§5.3) has run:
+
+| Catalog row | `/v1/messages`, `count_tokens` | `/v1/chat/completions` | `/v1/responses` | Bedrock host |
+| --- | --- | --- | --- | --- |
+| Claude, `provider: bedrock` | pass-through (§5.4) | translated to Anthropic Messages (§5.7) | 400, names `/v1/messages` | bedrock-runtime `/anthropic/v1/messages` (counts: SigV4 `CountTokens`, §5.5) |
+| `provider: mantle` (Kimi K2.5, GLM-4.7, Qwen3 Coder Next, GPT on Mantle) | 400 (counts: 404) | pass-through | GPT and Kimi K3 only | `bedrock-mantle.<region>.api.aws`, base `/v1`, or `/openai/v1` for GPT, Gemma 4 and Grok |
+| `provider: bedrock-responses` (Kimi K3, GPT on bedrock-runtime) | 400 (counts: 404) | pass-through | GPT and Kimi K3 only | bedrock-runtime `/openai/v1` |
+| GPT-6.1 Sol, GPT-6.2 Sol | 400 | 400, names `/v1/responses` (`NOT_SERVED_ON_CHAT_COMPLETIONS`) | pass-through | as their provider |
+| Any other Bedrock row (Nova, Llama, a Converse GLM-5 row) | 400 `model_not_served` | 400 `model_not_served` | 400 | none; `/v1/models` omits them |
+
+The predicates are `upstream_openai.serves_chat_completions` and
+`serves_responses`.
 
 ## 2. Why
 
@@ -582,7 +597,7 @@ OpenAI model name we refuse. Test it live before listing Cursor anywhere.
 | Limit | Today | Proposal |
 | --- | --- | --- |
 | Rate limit | 60/min per key on api-converse (`apis/shared/rate_limit.py`) | **Built in PR-2:** `API_KEY_GATEWAY_RATE_LIMIT_PER_MINUTE` (an app-api env var, no CDK plumbing yet) for the `/v1` routes, on its own counter (`RATE#v1#<key>`), so coding traffic never spends a key's api-converse allowance. `Retry-After` is the seconds left in the window, never above 60, on api-converse too. Each tool round trip is one request, Claude Code makes background calls, and subagents run in parallel, so one busy session can pass 60. Start at 120 and measure (D2). |
-| Concurrency | none on async paths | Per-key cap on open `/v1` streams (default 8), so one user's subagent fan-out cannot crowd out a task |
+| Concurrency | none on async paths | **Built in PR-2** (`v1/stream_cap.py`, `MAX_OPEN_CALLS_PER_KEY = 8`): a per-key cap on open `/v1` calls, so one user's subagent fan-out cannot crowd out a task |
 | Quota with no tier | 403 on every API-key route since PR-1 (was fail-open on api-converse) | **Decided and done (D1).** No tier means 403 "no quota assigned", in the route's own error format. `/v1` is born closed, and adds `x-should-retry: false` so the SDKs do not retry it. |
 | Quota error | fail-open | unchanged |
 | Overshoot | quota checked before the call | unchanged: one request at most. The `max_tokens` cap bounds it. |
@@ -593,8 +608,10 @@ OpenAI model name we refuse. Test it live before listing Cursor anywhere.
 ### 5.9 Flag, config, infrastructure
 
 - `API_KEY_GATEWAY_ENABLED` / `CDK_API_KEY_GATEWAY_ENABLED`, app-api only. All
-  `/v1` routes 404 while it is off. SPA flag `features.apiKeyGateway` controls
-  the setup tab. The flag is plumbed like the other app-api feature switches:
+  `/v1` routes 404 while it is off, and also while quota enforcement is off
+  (`v1/common.gateway_available`). SPA flag `features.apiKeyGateway` controls
+  the setup tab; it is on in `environment.development.ts` (#2603) and off in
+  `environment.ts` and `environment.production.ts`. The flag is plumbed like the other app-api feature switches:
   `config.ts`, `app-api-environment.ts`, the `platform.yml` job env, the
   `createMockConfig` test mock and a row in `.github/ACTIONS-REFERENCE.md`.
   It does not go through `scripts/common/load-env.sh`.
@@ -734,14 +751,15 @@ Fixtures from live check r9, replayed by `tests/routes/v1/test_responses.py`:
 | PR | Content | Size |
 | --- | --- | --- |
 | PR-0 | **Done 2026-11-30. Findings: [`api-key-coding-tool-gateway-spike.md`](api-key-coding-tool-gateway-spike.md); fixture: `backend/tests/fixtures/bedrock_anthropic_messages_tool_stream.sse`.** Spike, dev only. From the app-api task role in dev, call `/anthropic/v1/messages` with a minted token. Record: which header form the route accepts (`x-api-key` vs `Authorization`), which IAM action it evaluates, whether the stream carries `ping`, the exact error bodies for a rejected `anthropic-beta` value and for `context_management`, the usage fields on a cache-hit turn, which model-id forms it accepts (`us.` / `global.`), and whether a 5 MB body survives CloudFront. Capture one real tool-using stream as a test fixture. Findings go back into this spec. | 0.5 day |
-| PR-1 | Extract `authorize_api_key_call()`; `api_converse` uses it. Commit 1: pure extraction, no behavior change, existing tests unchanged except patch targets. Commit 2: close the no-tier hole on api-converse (403), D1. | 1 day |
-| PR-2 | Flag, credential headers, `/v1/messages` pass-through, `/v1/models`, cost recording, ping keepalive, per-key stream cap, and the `/v1` rate-limit setting (was PR-6). Fail-closed quota (D1) landed in PR-1. | 2–3 days |
-| PR-3 | `/v1/messages/count_tokens`. | 0.5 day |
-| PR-4 | `/v1/chat/completions`: OpenAI → Anthropic translation, **Claude only** (§5.7). | 3–4 days |
-| PR-7 | `/v1/chat/completions` pass-through for open-weight and GPT rows (`upstream_openai.py`), `/v1/models` lists them (§5.6, §5.7). | 1 PR |
-| PR-8 | `/v1/responses` pass-through for GPT and Kimi K3 (`v1/responses.py`), for Codex CLI, and a Codex snippet on the SPA tab (§5.10, §5.11). | 1 PR |
-| PR-5 | SPA tab and user docs. | 1 day |
+| PR-1 | **Done, #2591.** Extract `authorize_api_key_call()`; `api_converse` uses it. Commit 1: pure extraction, no behavior change, existing tests unchanged except patch targets. Commit 2: close the no-tier hole on api-converse (403), D1. | 1 day |
+| PR-2 | **Done, #2592.** Flag, credential headers, `/v1/messages` pass-through, `/v1/models`, cost recording, ping keepalive, per-key stream cap, and the `/v1` rate-limit setting (was PR-6). Fail-closed quota (D1) landed in PR-1. | 2–3 days |
+| PR-3 | **Done, #2593; review r3 fixes #2600.** `/v1/messages/count_tokens`. | 0.5 day |
+| PR-4 | **Done, #2597; review r4 fixes #2602** (non-streamed keepalive, `context_length_exceeded`, late system messages). `/v1/chat/completions`: OpenAI → Anthropic translation, **Claude only** (§5.7). | 3–4 days |
+| PR-7 | **Done, #2669; GPT camelCase fix #2672.** `/v1/chat/completions` pass-through for open-weight and GPT rows (`upstream_openai.py`), `/v1/models` lists them (§5.6, §5.7). | 1 PR |
+| PR-8 | **Done, #2678.** `/v1/responses` pass-through for GPT and Kimi K3 (`v1/responses.py`), for Codex CLI, and a Codex snippet on the SPA tab (§5.10, §5.11). | 1 PR |
+| PR-5 | **Done, #2594; review r3 fixes #2595; per-tool guides #2681.** SPA tab and user docs. | 1 day |
 | PR-6 | Folded into PR-2. | — |
+| — | **Done, #2603:** `features.apiKeyGateway` on in `environment.development.ts`. **Done, #2638:** Claude Code 2.1.112 fixes from live check r6 (`metadata.user_id` hash, `BEDROCK_REFUSED_BETAS`, count_tokens auth cache). | — |
 
 About two weeks of work for one developer. PR-2 alone makes Claude Code,
 Cline and the `anthropic` SDK work, so it can ship to dev on its own.
@@ -770,7 +788,14 @@ Cline and the `anthropic` SDK work, so it can ship to dev on its own.
 - **Cost.** A two-turn conversation writes two `C#` rows, and the second shows
   `cacheReadInputTokens > 0`. A client disconnect after `message_start` still
   writes a row.
-- **Live, in dev:** one tool-using Claude Code task, one streamed OpenAI SDK
+- **Live, in dev, as run (live checks r6 to r9, 2026-12-01 to 2026-12-02):**
+  Claude Code 2.1.112 on `/v1/messages` and `count_tokens`; OpenCode 1.15.11
+  on `/v1/messages` and on `/v1/chat/completions` with the open and GPT rows;
+  Codex 0.173 on `/v1/responses` with GPT and Kimi K3; the `anthropic` and
+  `openai` Python SDKs. Cline, Continue and Cursor were **not** run. The
+  refusal paths (a role that cannot use the model, a user with no tier, a
+  user over quota) are covered by unit tests only.
+- **Planned live set:** one tool-using Claude Code task, one streamed OpenAI SDK
   tool call, and Cline against both routes. For `/v1/chat/completions`, the
   route ran in-process against dev Bedrock with the `openai` SDK
   (2026-11-30; key, quota, RBAC and the cost store stubbed): a streamed tool
@@ -784,8 +809,8 @@ Cline and the `anthropic` SDK work, so it can ship to dev on its own.
 | # | Question | Recommendation |
 | --- | --- | --- |
 | D1 | Should API-key routes refuse a user with no quota tier? | **Decided 2026-11-19, widened 2026-11-30: yes, on every key route, api-converse included.** Quota is always enforced; a no-tier user gets 403. PR-1 commit 2 closes the api-converse hole. |
-| D2 | `/v1` rate limit default | 120/min, then measure in dev |
-| D3 | Can every key holder use `/v1`, or only a role permission? | Every key holder. Model grants and quota already gate it, and a second permission is one more thing an admin can misconfigure. |
+| D2 | `/v1` rate limit default | **Built as 120/min** (`v1/common.py`, `DEFAULT_RATE_LIMIT_PER_MINUTE`), overridable with the app-api env var `API_KEY_GATEWAY_RATE_LIMIT_PER_MINUTE`, which has no CDK plumbing yet. Still to measure under real coding traffic. |
+| D3 | Can every key holder use `/v1`, or only a role permission? | **Built as recommended: every key holder.** Model grants and quota already gate it, and a second permission is one more thing an admin can misconfigure. |
 | D4 | One-hour cache writes (`cache_creation.ephemeral_1h_input_tokens`) cost 2× input, not 1.25× | **Decided 2026-11-30: price 1h writes at 2× from the usage field; no follow-up.** The calculator already has the rate (`LONG_TTL_CACHE_WRITE_MULTIPLIER`, `costs/calculator.py:20`); PR-2 passes the exact 1h count from usage as a small explicit input instead of the agent's `long_ttl_static_prefix_tokens` heuristic. |
 | D5 | Show Claude thinking to OpenAI clients? | No, not in v1 (§5.7) |
 | D6 | Multiple named keys per user? | **Decided 2026-11-19: no.** One key per user, used in every tool. |
@@ -820,3 +845,38 @@ Cline and the `anthropic` SDK work, so it can ship to dev on its own.
   §5.7. We would also run and patch a second service.
 - **Changing `/chat/api-converse`.** Existing scripts depend on its shape. It
   keeps working and gains only the shared guard.
+
+## 10. Done, and still open
+
+**Done (merged into `develop`, live in dev):** the shared guard and the
+no-tier 403 on every API-key route (#2591); `/v1/messages`, `/v1/models`
+(#2592); `/v1/messages/count_tokens` (#2593, #2600); `/v1/chat/completions`
+for Claude (#2597, #2602) and for open-weight and GPT rows (#2669, #2672);
+`/v1/responses` for Codex with GPT and Kimi K3 (#2678); Claude Code 2.1.112
+compatibility (#2638); the "Use with coding tools" tab and its per-tool guides
+(#2594, #2595, #2681); the SPA flag on in development (#2603). The PR-0
+findings are in [the spike doc](api-key-coding-tool-gateway-spike.md) (#2590).
+
+**Still open before production** (tracked in the GitHub issue "Coding-tool
+gateway: prod rollout"):
+
+- Check that production's catalog model ids match the ids the gateway and the
+  tab's snippets assume, and add the open-weight and GPT rows to production's
+  catalog.
+- Tune the Bedrock overload (5xx) alarm for gateway traffic, which is bursty
+  and long-running.
+- A deploy replaces the app-api tasks and cuts off in-flight coding streams;
+  decide whether that is acceptable.
+- Run the clients not yet tested live: Cursor, Cline, Continue, and Posit
+  Assistant (the client #1733 asked for).
+- Run the refusal paths live: a role that cannot use the model, a user with no
+  tier, a user over quota. They are unit-tested only.
+- GLM-5.3 needs model access enabled on the AWS account (403 "not available
+  for this account" in dev).
+- Then set `CDK_API_KEY_GATEWAY_ENABLED=true` on the production GitHub
+  environment and turn on `features.apiKeyGateway` in
+  `environment.production.ts`.
+
+**Not planned:** see §9. `/chat/api-converse` is unchanged and still sends no
+keepalive, so a call that stays silent for 60 seconds there is cut by
+CloudFront or the ALB; the `/v1` routes send one every 15 s.

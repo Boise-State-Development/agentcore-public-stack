@@ -352,7 +352,8 @@ route.
 
 The API-key endpoints in app-api are `POST /chat/api-converse`, a bare Bedrock
 Converse wrapper, and the coding-tool gateway (`POST /v1/messages`,
-`POST /v1/chat/completions`, `POST /v1/responses`, `GET /v1/models`, behind
+`POST /v1/messages/count_tokens`, `POST /v1/chat/completions`,
+`POST /v1/responses`, `GET /v1/models`, behind
 `API_KEY_GATEWAY_ENABLED`): Anthropic Messages, OpenAI Chat Completions and
 OpenAI Responses for tools like Claude Code, OpenCode and Codex, with
 open-weight and GPT models passed through to Bedrock's OpenAI routes on the
