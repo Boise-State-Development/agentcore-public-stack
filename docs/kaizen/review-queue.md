@@ -5,6 +5,119 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 ## Open
 <!-- Newest at top. -->
 
+### [2026-12-04] Merge #2643: drop the nightly's ephemeral deploy track instead of sweeping its VPCs (supersedes [2026-11-27] "Get the nightly green")
+- **Source**: research/2026-12-04.md ▸ Top 5 #1; nightly runs 11-23 → 12-04 (12 consecutive `CREATE_FAILED AWS::EC2::VPC`); https://github.com/Boise-State-Development/agentcore-public-stack/pull/2643
+- **Surface**: CI + backend tests (`.github/workflows/nightly.yml`, new `weekly.yml`, deleted `nightly-deploy-pipeline.yml` and `scripts/nightly/*`, `test_held_bytes.py` and two coverage-only tests)
+- **Effort × Impact**: L × H
+- **Subtracts**: yes: the nightly ephemeral PlatformStack deploy and teardown, its scripts, the stub coverage baseline, three coverage-only test failures, and the recurring VPC cleanup. Last week's item becomes unnecessary
+- **Unlocks**:
+  - nightly evals publishing again (none since 11-23), for the efficiency review's quality pillar and the next release readout
+- **Notes**: #2643 is open since 12-01 with 10 checks passing and no review. If the orphaned `nightly-develop-code-sandbox-vpc` VPCs stay in the dev account they still count against its quota; deleting them is an ops step that needs a human's go-ahead.
+- **Status**: open
+
+### [2026-12-04] Move per-flag design prose out of `CLAUDE.md` into the specs and the docs-site flag page
+- **Source**: research/2026-12-04.md ▸ Top 5 #2; `CLAUDE.MD` 139,806 bytes (72,845 five weeks ago), 31 of 152 commits this week, one 60,169-character "Current in-development flags" line
+- **Surface**: docs (`CLAUDE.MD` Feature Flags section; `docs-site/src/content/docs/configuration/feature-flags.md`; the specs each flag names)
+- **Effort × Impact**: L–M × M
+- **Subtracts**: yes: ~50–60 KB (≈15k tokens) from the file every coding session loads, and the merge conflicts on the repo's hottest line
+- **Notes**: keep the flag rules and one line per flag (name, variable, services, default, spec link); move row shapes, invariants and measured numbers into the spec. Change the guidance so a PR adds a line, not a paragraph. Phil decides which turn-path invariants must stay always-loaded.
+- **Status**: open
+
+### [2026-12-04] Strands bump to 1.69.0, with the GPT reasoning-replay probe and the Ergo media gate (supersedes [2026-11-27] "Strands bump to 1.67.0")
+- **Source**: research/2026-12-04.md ▸ Top 5 #3; scoping/strands-1-69-0-readout.md; scoping/strands-1-67-0-readout.md
+- **Surface**: backend (`backend/pyproject.toml`, `uv.lock`, `apis/shared/models/bedrock_responses.py`, `mantle.py`, `agents/main_agent/core/model_config.py`)
+- **Effort × Impact**: M × M
+- **Subtracts**: yes: blank completed turns on an empty `tool_use` stop (#6218), a Stop that waits out a retry backoff (#6577), one model call after a Stop between rounds; later, `text_only_input.py` (#6585)
+- **Unlocks**:
+  - `searchResult` blocks with native citations for Web Search and KB retrievals (#6652)
+  - GPT reasoning kept across tool rounds without server-side storage (#6604), if the probe says it pays
+- **Notes**: two gates new since 1.67.0. (1) #6604: every stateless GPT Responses call gains `include: ["reasoning.encrypted_content"]` and replays reasoning; probe one GPT-6 and one GPT-5.6 tool turn on dev and price it on the `C#` rows, or clear `reasoning_provider` with a `model_info` override. (2) #6585: `ModelProxy` replaces media before our `history_projection` wrappers run, and Ergo is listed with `acceptedMimeTypes: []`; override it so Ergo's documents reach the text projection, with a `.docx` test. Plus a `providerData` restore test (#6608) and everything the 1.67.0 readout lists.
+- **Status**: open
+
+### [2026-12-04] Re-price the online-evaluation spec (#2173) on AgentCore Evaluations' new prices
+- **Source**: research/2026-12-04.md ▸ Top 5 #4; https://aws.amazon.com/about-aws/whats-new/2026/12/agentcore-agent-fleet-cost-visibility/; https://github.com/Boise-State-Development/agentcore-public-stack/pull/2173
+- **Surface**: docs (spec) → backend (eval harness, release ledger)
+- **Effort × Impact**: L × M–H
+- **Subtracts**: no — addition, justified because the efficiency review's quality pillar has had no eval data since 11-23 and sampled live traffic covers what golden sets can't
+- **Unlocks**:
+  - quality scores on real turns per release, beside the ledger's cost and TTFT
+- **Notes**: built-in evaluators 10× cheaper and custom 3× (no dollar figures announced: take rates from the Price List API); November added multi-dimension judges and `Builtin.FailureAnalysis` on sampled traffic. Decide a sample rate and whether one multi-dimension call replaces several.
+- **Status**: open
+
+### [2026-12-04] One Activity view: schedules, watchers, waiting runs and open task cards in one list
+- **Source**: research/2026-12-04.md ▸ Top 5 #5; https://openai.com/index/bringing-dots-to-more-people-in-chatgpt/; https://github.com/anomalyco/opencode/releases/tag/v2.4.3; https://linear.app/changelog/2026-12-03-linear-documents
+- **Surface**: frontend + app-api (one read over schedules, `SCHEDRUN#`, inbox waiting rows and open `HANDOFF#` task cards); later iOS Today
+- **Effort × Impact**: M × M
+- **Subtracts**: no — addition, justified because the pieces exist and are spread across Schedules, the bell, threads and conversations
+- **Unlocks**:
+  - the "what is my agent doing" surface for the chief-of-staff direction
+  - a home for a dry-run ("nothing writes") button on a watch schedule, which `HeadlessActionAudit` and the write gate make cheap
+- **Notes**: no new rows and no turn-path change; behind the existing proactive-runs flags.
+- **Status**: open
+
+### [2026-12-04] Spec sync: workflow-runs.md §2
+- **Source**: research/2026-12-04.md ▸ Spec sync row 1; `a832a3e3a`; `apis/shared/harness/runner.py:227,359`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: workflow-runs.md §2 (`:89`): "Step 3's server-side runs. It has no `handoff_context` parameter today" → "Step 3's server-side runs. It takes `handoff_context` since ST.8 (2026-12, `chief-of-staff-thread.md` §9.4), so a target's first turn runs headlessly through `HandoffTurn`"
+- **Status**: open
+
+### [2026-12-04] Spec sync: workflow-runs.md §14 step 3
+- **Source**: research/2026-12-04.md ▸ Spec sync row 2; as above
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: workflow-runs.md §14 step 3 (`:386`): "3. **Runs on the server.** The executor, the `handoff_context` passthrough, the two verify-firsts in §6.2." → "3. **Runs on the server.** The executor and the two verify-firsts in §6.2. (The `handoff_context` passthrough was built for standing-thread task cards, ST.8.)"
+- **Status**: open
+
+### [2026-12-04] Spec sync: agent-handoffs-and-consults.md §4.6
+- **Source**: research/2026-12-04.md ▸ Spec sync row 3; `a832a3e3a`; `app_api/handoffs/routes.py:437`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: agent-handoffs-and-consults.md §4.6 (`:855–856`): "F1 has shipped as `run_agent_headless`, and it accepts an existing `session_id`, so this is now wiring, not a new primitive. Phase 2c (§9.5) would be its first caller that continues a conversation." → append: "*(2026-12:)* The first durable handoffs are standing-thread task cards: `POST …/handoffs/{handoffId}/run` claims a suggested card (`runClaimedAt`), and the worker runs the target's first turn with `run_agent_headless(…, handoff_context, run_mode=\"task\")` (`chief-of-staff-thread.md` §9.4). Handoffs the user starts still run in the tab."
+- **Status**: open
+
+### [2026-12-04] Spec sync: agent-handoffs-and-consults.md §3
+- **Source**: research/2026-12-04.md ▸ Spec sync row 4; `runner.py:214,227`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: agent-handoffs-and-consults.md §3 (`:145–146`): "It takes an optional `session_id`, so it can continue a conversation rather than only start one. (Phase 2c.)" → "…rather than only start one, and (since ST.8) optional `handoff_context` and `run_mode`. (Phase 2c; task cards.)"
+- **Status**: open
+
+### [2026-12-04] Spec sync: agent-handoffs-and-consults.md §4.4
+- **Source**: research/2026-12-04.md ▸ Spec sync row 5; `apis/shared/threads/tasks.py`; `a832a3e3a`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: agent-handoffs-and-consults.md §4.4 (`:595`): "The handler writes `HANDOFF#` (`kind: \"suggested\"`), queues a `handoff_suggested` event" → add: "*(2026-12:)* `suggest_handoff` is no longer the only writer of `kind: \"suggested\"` rows. The scheduled-runs worker writes them from a watch run's `report` items onto a standing thread (at most two per run, `origin: {scheduleId, runId, itemKey}`, `chief-of-staff-thread.md` §9.3)."
+- **Status**: open
+
+### [2026-12-04] Spec sync: multi-agent-patterns.md §5
+- **Source**: research/2026-12-04.md ▸ Spec sync row 6; ST.2 `e572c8487`, ST.8 `a832a3e3a`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: multi-agent-patterns.md §5 (`:190–191`): "A schedule that delivers into an existing conversation, instead of opening a new one, is a pipeline stage that runs on a clock (F2's missing case, noted in §4.8)." → append: "*2026-12:* standing threads built it for watch runs (`postToThread`, posts carried into the next user message), and task cards add the second hop: a scheduled run proposes a handoff that runs headlessly once approved (behind `STANDING_THREADS_ENABLED`, off by default)."
+- **Status**: open
+
+### [2026-12-04] Spec sync: chief-of-staff-thread.md §9.4
+- **Source**: research/2026-12-04.md ▸ Spec sync row 7; `apis/shared/handoff/store.py:273–285` (the row stays `open`; `runClaimedAt` is the guard)
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: chief-of-staff-thread.md §9.4 (`:399`): "A second Run answers 409 (a conditional claim, `open → accepted`, as answer-from-inbox claims a pause)." → "A second Run answers 409 (a conditional `runClaimedAt` claim; the row stays `open` until the target's first turn accepts it)."
+- **Status**: open
+
+### [2026-12-04] Spec sync: workflow-designer.md header Status
+- **Source**: research/2026-12-04.md ▸ Spec sync row 8; `dcb4dbc3f`, `67bf631a3`; `workflow-designer.md:429` "(built 2026-12-01)"
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: workflow-designer.md header Status (`:3`): "version pinning (D.8) built and dev-validated 2026-11-24 behind `AGENT_VERSION_PINNING_ENABLED` (§23, outcome in §23.6)." → append: "Sharing with people (Can use / Can edit, §11.1) built 2026-12-01; a shared workflow carries the Agents it needs (`agent_shares.py`). A fourth step kind, `script`, is proposed in `workflow-script-steps.md`."
+- **Status**: open
+
+### [2026-12-04] Spec sync: multi-agent-patterns.md §10 staleness table
+- **Source**: research/2026-12-04.md ▸ Spec sync row 9; handoffs Phase 0 through PR-0.4a, deliveries, task cards
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: multi-agent-patterns.md §10 staleness table (`:350`) — **re-listed** from 11-13 (S6), dropped from last week's list without being fixed: "Handoffs, deliveries, consults and messages are unbuilt" → "Consults and messages between conversations are unbuilt (handoffs and deliveries are built: the handoffs spec's §2 table)"
+- **Status**: open
+
 ### [2026-11-27] Get the nightly green: clear the orphaned sandbox VPCs, sweep them in teardown, and replace the `held_bytes` wall-clock assertion
 - **Source**: research/2026-11-27.md ▸ Top 5 #1; nightly runs 11-21, 11-23 → 11-27; read-only `describe-vpcs` on dev; PR #2498 ("No nightly eval run has published since 2026-11-23")
 - **Surface**: infrastructure + CI (`.github/workflows/nightly-deploy-pipeline.yml` teardown; the code-sandbox VPC in `code-interpreter-construct.ts`) + backend tests (`tests/apis/shared/files/test_held_bytes.py:50-68`)
