@@ -523,6 +523,20 @@ def request_matches_user(line: str, user_texts: Sequence[str]) -> bool:
     return False
 
 
+def loop_describes_item(text: str, item: SweepItem) -> bool:
+    """Whether a new loop's text shares a word with the item its ref names (its title or key).
+
+    One shared content word is the bar: a loop is a short paraphrase of the item ("Approve the
+    lakehouse deploy" for "Production deploy waiting for your approval: campus-lakehouse"),
+    so a stricter share would refuse honest loops, while a mis-paired ref usually shares
+    nothing. An item with no title has nothing to check against beyond an opaque key, so its
+    loop is kept on the ref alone.
+    """
+    if not _words(item.title):
+        return True
+    return bool(_words(text) & (_words(item.title) | _words(item.key)))
+
+
 def _proposed_loop(raw: Mapping[str, Any], since: str) -> Optional[OpenLoop]:
     """One proposed loop as a valid :class:`OpenLoop`, opening on ``since``; ``None`` if it isn't one."""
     ref = raw.get("ref")
@@ -554,7 +568,9 @@ def apply_loops(
 
     The **reference rule**, enforced here rather than trusted to the prompt: a loop the notes
     didn't already hold is kept only if its ``ref`` (source and id) names an item one of the
-    day's posts carried, and it opens on that post's day. A loop the notes held keeps its
+    day's posts carried **and its text describes that item** (:func:`loop_describes_item`),
+    and it opens on that post's day. A real ref on the wrong loop is the failure the second
+    half catches: on dev, Nova 2 Lite paired a deploy approval's text with a GitHub item's ref. A loop the notes held keeps its
     ``since`` and its ref, whatever the model wrote; a malformed update to one keeps the old
     loop. A loop the sweep left out is closed (the prompt allows that only when the
     conversation shows it is done). ``None`` keeps the old loops whole. Held loops are kept
@@ -563,11 +579,11 @@ def apply_loops(
     if proposed is None:
         return list(old)
     held = {loop.id: loop for loop in old}
-    opened_on = {open_loop_id(item.source, item.key): item.day for item in items}
+    opened_from = {open_loop_id(item.source, item.key): item for item in items}
     kept: List[OpenLoop] = []
     new: List[OpenLoop] = []
     ids: set = set()
-    refused = 0
+    refused = mismatched = 0
     for raw in proposed:
         if not isinstance(raw, Mapping):
             continue
@@ -581,10 +597,14 @@ def apply_loops(
             # Same source and id by construction, so the update can change only text, kind,
             # waitingOn and due; ``since`` stays the day the loop opened.
             kept.append(prior if update is None else update)
-        elif loop_id in opened_on:
-            loop = _proposed_loop(raw, opened_on[loop_id])
+        elif loop_id in opened_from:
+            item = opened_from[loop_id]
+            loop = _proposed_loop(raw, item.day)
             if loop is None:
                 refused += 1
+                continue
+            if not loop_describes_item(loop.text, item):
+                mismatched += 1
                 continue
             new.append(loop)
         else:
@@ -593,6 +613,8 @@ def apply_loops(
         ids.add(loop_id)
     if refused:
         logger.info("Thread sweep: dropped %d loop(s) with no reference to one of the day's post items", refused)
+    if mismatched:
+        logger.info("Thread sweep: dropped %d loop(s) whose text doesn't describe the item its ref names", mismatched)
     loops = (kept + new)[:OPEN_LOOPS_MAX]
     while sum(loop.char_count() for loop in loops) > OPEN_LOOPS_MAX_CHARS:
         loops = loops[:-1]
@@ -766,6 +788,7 @@ __all__ = [
     "ThreadSweepRequest",
     "ThreadSweeper",
     "apply_loops",
+    "loop_describes_item",
     "apply_sweep",
     "card_signals",
     "conversation_from_messages",
