@@ -75,7 +75,6 @@ struct ToolsTests {
         #expect(ToolSelection.turnOn([gmail, calendarOn]).isEmpty)
 
         let summary = ConnectorToolSummary(tools: [gmail, pinned])
-        #expect(summary.onCount == 1)
         #expect(summary.canTurnOn)
         #expect(!ConnectorToolSummary(tools: [pinned, retiring]).canTurnOn)
     }

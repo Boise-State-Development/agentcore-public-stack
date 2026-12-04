@@ -69,8 +69,8 @@ enum PreviewData {
         ]}
         """
 
-    /// Tools for the access screen: Calendar's are off (connected, so Turn on
-    /// shows), Drive's are on, and a pinned one and a few need no account.
+    /// Tools behind the access screen, which never shows them: Calendar's are
+    /// off, so it reads as connected but turned off, and Drive's are on.
     static let toolList = """
         {"tools": [
           {"toolId": "drive_search", "displayName": "Search Drive", "isEnabled": true,
@@ -83,9 +83,7 @@ enum PreviewData {
            "requiresOauthProvider": "google-calendar", "status": "active"},
           {"toolId": "gmail", "displayName": "Gmail", "isEnabled": false,
            "requiresOauthProvider": "google-gmail", "status": "active"},
-          {"toolId": "web_search", "displayName": "Web search", "isEnabled": true, "status": "active"},
-          {"toolId": "code_interpreter", "displayName": "Code interpreter", "isEnabled": false, "status": "active"},
-          {"toolId": "old_weather", "displayName": "Weather", "isEnabled": false, "status": "deprecated"}
+          {"toolId": "web_search", "displayName": "Web search", "isEnabled": true, "status": "active"}
         ], "categories": [], "appRolesApplied": []}
         """
 

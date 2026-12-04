@@ -148,22 +148,16 @@ public enum ToolSelection {
     static func scopedId(_ toolId: String, _ name: String) -> String { "\(toolId)::\(name)" }
 }
 
-/// What a connector's tools look like to the user.
-public struct ConnectorToolSummary: Sendable, Equatable {
-    public let tools: [UserTool]
-    /// How many are on for the next turn, pinned ones included.
-    public var onCount: Int { tools.filter(\.isEnabled).count }
+/// Whether a connector's tools are in use.
+struct ConnectorToolSummary: Sendable, Equatable {
+    let tools: [UserTool]
     /// None of them are on by the user's choice and at least one could be. A
     /// connected connector in this state is the silent failure: connected, and
     /// the agent never gets its tools.
-    public var canTurnOn: Bool { !tools.contains(where: \.isOnByUser) && tools.contains(where: \.canTurnOn) }
-
-    public init(tools: [UserTool]) {
-        self.tools = tools
-    }
+    var canTurnOn: Bool { !tools.contains(where: \.isOnByUser) && tools.contains(where: \.canTurnOn) }
 }
 
-/// Bumped whenever the user changes which tools are on (a toggle, Turn on, or
+/// Bumped whenever the user changes which tools are on (Turn on, or
 /// connecting a connector that turned some on). Shared by every screen of one
 /// sign-in through `SignedInAPI`, so an open conversation, which reads its
 /// turn selection once, knows to read it again before its next send.

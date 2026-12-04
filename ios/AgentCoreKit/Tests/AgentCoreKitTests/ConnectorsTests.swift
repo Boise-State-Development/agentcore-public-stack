@@ -134,6 +134,37 @@ struct ConnectorsTests {
         #expect(status.value(forHTTPHeaderField: "OAuth2CallbackUrl") == Self.forward)
     }
 
+    @Test("a refresh asked for while one is out joins it: the launch load and the screen's read the list once")
+    func refreshesJoin() async throws {
+        let transport = Self.server()
+        let model = ConnectorsModel(api: try Self.api(transport), consent: try Self.consent)
+        async let first: Void = model.refresh()
+        async let second: Void = model.refresh()
+        _ = await (first, second)
+
+        #expect(transport.requests.filter { $0.path == "/api/connectors/" }.count == 1)
+        #expect(transport.requests.filter { $0.path == "/api/connectors/google-drive/status" }.count == 1)
+        #expect(model.connectors.count == 4)
+    }
+
+    @Test("opening on a fresh list reads nothing; a list that never loaded is read again")
+    func refreshIfStale() async throws {
+        let transport = Self.server()
+        let model = ConnectorsModel(api: try Self.api(transport), consent: try Self.consent)
+        await model.refresh()
+        await model.refreshIfStale()
+        #expect(transport.requests.filter { $0.path == "/api/connectors/" }.count == 1)
+
+        await model.refreshIfStale(maxAge: .zero)
+        #expect(transport.requests.filter { $0.path == "/api/connectors/" }.count == 2)
+
+        let failing = StubTransport { _ in (500, "{}") }
+        let unloaded = ConnectorsModel(api: try Self.api(failing), consent: try Self.consent)
+        await unloaded.refresh()
+        await unloaded.refreshIfStale()
+        #expect(failing.requests.filter { $0.path == "/api/connectors/" }.count == 2)
+    }
+
     @Test("searches by name")
     func search() async throws {
         let model = ConnectorsModel(api: try Self.api(Self.server()), consent: try Self.consent)
@@ -228,6 +259,7 @@ struct ConnectorsTests {
 
         #expect(model.state(of: gmail) == .notConnected)
         #expect(model.actionProblem == nil)
+        #expect(model.justConnected == nil)
         #expect(!transport.requests.contains { $0.path == "/api/connectors/complete-consent" })
     }
 
@@ -272,22 +304,21 @@ struct ConnectorsTests {
         return try #require(object["preferences"] as? [String: Bool])
     }
 
-    @Test("lists each connector's tools, and the ones that need no account")
-    func toolsByConnector() async throws {
+    @Test("a connected connector with none of its tools on reads as turned off")
+    func turnedOff() async throws {
         let model = ConnectorsModel(api: try Self.api(Self.server()), consent: try Self.consent)
         await model.refresh()
         let gmail = try #require(model.connectors.first { $0.providerId == "google-gmail" })
         let drive = try #require(model.connectors.first { $0.providerId == "google-drive" })
 
         #expect(model.tools(for: gmail).map(\.toolId) == ["gmail_read", "gmail_send"])
-        #expect(model.toolSummary(for: gmail).onCount == 0)
-        #expect(model.toolSummary(for: gmail).canTurnOn)
-        #expect(model.toolSummary(for: drive).onCount == 1)
-        #expect(!model.toolSummary(for: drive).canTurnOn)
-        #expect(model.toolsWithoutConnector.map(\.toolId) == ["web_search"])
+        // Not connected: Connect, never Turn on.
+        #expect(!model.isTurnedOff(gmail))
+        // Connected with its tool on.
+        #expect(!model.isTurnedOff(drive))
     }
 
-    @Test("connecting says which tools came on, re-reads them, and tells open conversations")
+    @Test("connecting says it's ready, re-reads the tools it turned on, and tells open conversations")
     func connectTurnsToolsOn() async throws {
         let connected = Flag()
         let transport = Self.server(
@@ -308,12 +339,13 @@ struct ConnectorsTests {
                 URL(string: "org.example.agentcore://oauth-complete?provider_id=google-gmail&session_id=urn-1"))
         }
 
-        #expect(model.turnedOn == ToolsTurnedOn(name: "Gmail", count: 2))
-        #expect(model.toolSummary(for: gmail).onCount == 2)
+        #expect(model.justConnected == "Gmail")
+        #expect(model.state(of: gmail) == .connected)
+        #expect(!model.isTurnedOff(gmail))
         #expect(api.toolChanges.version == before + 1)
     }
 
-    @Test("connecting that turned nothing on changes nothing the conversations read")
+    @Test("connecting that turned nothing on still says it's ready, and changes nothing the conversations read")
     func connectNothingTurnedOn() async throws {
         let api = try Self.api(Self.server(completeBody: #"{"ok": true, "enabled_tool_ids": []}"#))
         let model = ConnectorsModel(api: api, consent: try Self.consent)
@@ -326,8 +358,11 @@ struct ConnectorsTests {
         }
 
         #expect(model.state(of: gmail) == .connected)
-        #expect(model.turnedOn == nil)
+        #expect(model.justConnected == "Gmail")
         #expect(api.toolChanges.version == 0)
+        // Connected with every tool still off (the server's auto-enable is off):
+        // the agents can't use it, so the screen offers Turn on.
+        #expect(model.isTurnedOff(gmail))
     }
 
     @Test("Turn on saves the connector's tools in one write and tells open conversations")
@@ -338,44 +373,38 @@ struct ConnectorsTests {
         await model.refresh()
         let gmail = try #require(model.connectors.first { $0.providerId == "google-gmail" })
 
-        await model.turnOnTools(for: gmail)
+        await model.turnOn(gmail)
 
         let saves = transport.requests.filter { $0.path == "/api/tools/preferences" }
         #expect(saves.count == 1)
         #expect(try Self.preferences(try #require(saves.first)) == ["gmail_read": true, "gmail_send": true])
         #expect(saves.first?.value(forHTTPHeaderField: "Authorization") == "BFF sealed-value")
         #expect(api.toolChanges.version == 1)
-        #expect(model.savingTools.isEmpty)
+        #expect(model.turningOn.isEmpty)
     }
 
-    @Test("a toggle saves that tool; a pinned tool can't be switched off")
-    func toggles() async throws {
+    @Test("Turn on writes nothing for a connector already in use")
+    func turnOnInUse() async throws {
         let transport = Self.server()
-        let api = try Self.api(transport)
-        let model = ConnectorsModel(api: api, consent: try Self.consent)
+        let model = ConnectorsModel(api: try Self.api(transport), consent: try Self.consent)
         await model.refresh()
-        let search = try #require(model.tools.first { $0.toolId == "web_search" })
+        let drive = try #require(model.connectors.first { $0.providerId == "google-drive" })
 
-        await model.setTool(search, on: false)
-        await model.setTool(UserTool(toolId: "kb", isEnabled: true, alwaysOn: true), on: false)
-        await model.setTool(UserTool(toolId: "old", status: "deprecated"), on: true)
+        await model.turnOn(drive)
 
-        let saves = transport.requests.filter { $0.path == "/api/tools/preferences" }
-        #expect(saves.count == 1)
-        #expect(try Self.preferences(try #require(saves.first)) == ["web_search": false])
-        #expect(api.toolChanges.version == 1)
+        #expect(!transport.requests.contains { $0.path == "/api/tools/preferences" })
     }
 
-    @Test("a save that fails says so and tells nobody")
-    func saveFails() async throws {
+    @Test("a Turn on that fails says so and tells nobody")
+    func turnOnFails() async throws {
         let api = try Self.api(Self.server(preferencesStatus: 500))
         let model = ConnectorsModel(api: api, consent: try Self.consent)
         await model.refresh()
-        let search = try #require(model.tools.first { $0.toolId == "web_search" })
+        let gmail = try #require(model.connectors.first { $0.providerId == "google-gmail" })
 
-        await model.setTool(search, on: false)
+        await model.turnOn(gmail)
 
-        #expect(model.actionProblem == .toolsNotSaved)
+        #expect(model.actionProblem == .turnOnFailed(name: "Gmail"))
         #expect(api.toolChanges.version == 0)
     }
 }

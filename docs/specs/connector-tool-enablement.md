@@ -1,6 +1,6 @@
 # Connecting a connector turns on its tools
 
-**Status:** Implemented (backend and web; iOS follows on the native connectors screen)
+**Status:** Implemented (backend, web and iOS)
 **Switch:** `CONNECTOR_TOOL_AUTOENABLE_ENABLED` on app-api (`CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED`), default on, `false` turns it off. A rollout switch: retire it after a release without trouble.
 
 ## Problem
@@ -32,7 +32,7 @@ When `POST /connectors/complete-consent` succeeds for a `provider_id`, `ToolCata
 ## Clients
 
 - **Web:** `/oauth-complete` reads `enabled_tool_ids`, says how many tools came on, and passes them on the completion message. `OAuthConsentService` reloads `ToolService` when the list is non-empty, so every open tab's next turn sends them. The Connectors page lists each connector's tools ("2 of 3 tools on", always-on locked) with a link to Customize › Tools.
-- **iOS:** decodes the full `GET /tools/` rows, shows each connector's tools with toggles on the connectors screen, and drops `ChatModel`'s cached turn selection after a connect or a toggle.
+- **iOS:** decodes the full `GET /tools/` rows but never shows a tool: the connectors screen speaks only of accounts. A connected connector with none of its tools on reads as *Connected, turned off* with **Turn on** (the same rule), and `ChatModel` drops its cached turn selection after a connect or a Turn on.
 
 ## Prompt cache
 

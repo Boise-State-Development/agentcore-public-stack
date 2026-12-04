@@ -9,6 +9,7 @@ import UIKit
 struct TodayView: View {
     let today: TodayModel
     let inbox: InboxModel
+    let connectors: ConnectorsModel
     let pushModel: PushModel
     let push: PushCenter
     let session: SessionModel
@@ -24,8 +25,8 @@ struct TodayView: View {
     @State private var openTask: TaskCard?
     /// A paused task being answered here, from its card's Answer.
     @State private var answering: TaskWait?
-    /// The access screen the sparkle opens: what the agent can reach.
-    @State private var access: ConnectorsModel?
+    /// Whether the access screen the sparkle opens is up: what the agent can reach.
+    @State private var showingAccess = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -37,7 +38,7 @@ struct TodayView: View {
                     // The thread's mark in the middle, no title text: the
                     // thread is the whole screen, so the header stays out of it.
                     ToolbarItem(placement: .principal) {
-                        ThreadMark(today: today) { access = session.makeConnectors() }
+                        ThreadMark(today: today) { showingAccess = true }
                     }
                     AccountButton(showingAccount: $showingAccount, user: user)
                 }
@@ -103,10 +104,8 @@ struct TodayView: View {
                 openTask = wait.card
             }
         }
-        .sheet(isPresented: Binding(get: { access != nil }, set: { if !$0 { access = nil } })) {
-            if let access {
-                ConnectorsView(model: access, name: ThreadMark.title(of: today))
-            }
+        .sheet(isPresented: $showingAccess) {
+            ConnectorsView(model: connectors, name: ThreadMark.title(of: today))
         }
         .sensoryFeedback(.success, trigger: tasksStarted)
     }
@@ -839,7 +838,8 @@ struct ReplyQuoteBar: View {
 
 #Preview("Today") {
     TodayView(
-        today: PreviewData.today(), inbox: PreviewData.inbox(), pushModel: PreviewData.pushModel(),
+        today: PreviewData.today(), inbox: PreviewData.inbox(), connectors: PreviewData.connectors(),
+        pushModel: PreviewData.pushModel(),
         push: PushCenter(), session: PreviewData.session(), user: PreviewData.user)
 }
 
