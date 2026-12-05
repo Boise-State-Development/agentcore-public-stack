@@ -226,6 +226,54 @@ class ThreadRepository:
         self._require()
         return await asyncio.to_thread(self._put_notes, user_id, scope, notes, expected_version)
 
+    def _put_loop_state(
+        self,
+        user_id: str,
+        scope: str,
+        *,
+        notes: Optional[ThreadNotes],
+        health: Dict[str, Any],
+        expected_notes: int,
+        expected_health: int,
+    ) -> StandingThread:
+        """Write a run's loop updates (``notes``, or ``None`` when they didn't change) and the
+        sources' health, conditional on ``notesVersion`` and ``loopHealthRev`` both being as read.
+
+        ``notesVersion`` moves only when the notes change, so a run that changed nothing but the
+        health never fails a user's edit. Raises :class:`ThreadNotFound` or :class:`ThreadConflict`.
+        """
+        now = utc_now_iso()
+        sets = ["loopHealth = :health", "loopHealthRev = :hnext", "updatedAt = :now"]
+        values: Dict[str, Any] = {
+            ":health": health,
+            ":hnext": expected_health + 1,
+            ":hrev": expected_health,
+            ":expected": expected_notes,
+            ":zero": 0,
+            ":now": now,
+        }
+        if notes is not None:
+            sets += ["notes = :notes", "notesVersion = :next", "notesUpdatedAt = :now"]
+            values[":notes"] = notes.model_dump(by_alias=True)
+            values[":next"] = expected_notes + 1
+        try:
+            response = self.table.update_item(
+                Key=self.key(user_id, scope),
+                UpdateExpression="SET " + ", ".join(sets),
+                ConditionExpression="attribute_exists(PK) AND "
+                "(notesVersion = :expected OR (attribute_not_exists(notesVersion) AND :expected = :zero)) AND "
+                "(loopHealthRev = :hrev OR (attribute_not_exists(loopHealthRev) AND :hrev = :zero))",
+                ExpressionAttributeValues=values,
+                ReturnValues="ALL_NEW",
+            )
+        except Exception as e:
+            if not _is_conditional_failure(e):
+                raise
+            if self._get(user_id, scope) is None:
+                raise ThreadNotFound(scope) from e
+            raise ThreadConflict("the thread's notes or loop health changed since they were read") from e
+        return self._parse(response["Attributes"])
+
     def _delete(self, user_id: str, scope: str) -> bool:
         response = self.table.delete_item(Key=self.key(user_id, scope), ReturnValues="ALL_OLD")
         return bool(response.get("Attributes"))

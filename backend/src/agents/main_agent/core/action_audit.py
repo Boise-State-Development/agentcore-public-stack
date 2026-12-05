@@ -184,6 +184,10 @@ class UnattendedRun:
     #: A watch run's ``actWithoutAsking``, carried so a pause snapshots it (§7.5).
     act_without_asking: Tuple[str, ...] = ()
     audited: Dict[str, str] = field(default_factory=dict)
+    #: Each call's catalog tool id (``ToolFacts.tool_id``), audited or not, for its
+    #: ``tool_result`` frame's ``source``: what a run's open-loop updates are checked against
+    #: (personal-assistants.md §6.4), since a bare MCP tool name doesn't say which server it is.
+    sources: Dict[str, str] = field(default_factory=dict)
 
     def approval_for(self, tool_use_id: str) -> Tuple[str, Optional[str], Optional[str]]:
         """``(approval, approvedVia, approvingRunId)`` for one call."""
@@ -203,6 +207,12 @@ def audited_class(invocation_state: Any, tool_use_id: str) -> Optional[str]:
     """The class an audited call was recorded as, for its ``tool_result`` frame, or ``None``."""
     run = run_from_state(invocation_state)
     return run.audited.get(tool_use_id) if run is not None and tool_use_id else None
+
+
+def call_source(invocation_state: Any, tool_use_id: str) -> Optional[str]:
+    """The catalog tool id behind an unattended run's call, for its ``tool_result`` frame, or ``None``."""
+    run = run_from_state(invocation_state)
+    return run.sources.get(tool_use_id) if run is not None and tool_use_id else None
 
 
 def _refused(context: ExecuteToolContext) -> ToolResultEvent:
@@ -240,6 +250,8 @@ class HeadlessActionAudit(Plugin):
     ) -> AsyncIterator[Any]:
         run = run_from_state(context.invocation_state)
         tool_name = str(context.tool_use.get("name", ""))
+        if run is not None and tool_name not in EXCLUDED_TOOLS:
+            self._record_source(run, context)
         verdict = classify_call(context.tool, tool_name, self._facts() if self._facts else None) if run else None
         if run is None or verdict is None:
             async for event in next_fn(context):
@@ -304,6 +316,19 @@ class HeadlessActionAudit(Plugin):
             raise
         if outcome is not None:
             await self._finish(recorder, run, tool_use_id, outcome)
+
+    def _record_source(self, run: UnattendedRun, context: ExecuteToolContext) -> None:
+        """Note the call's catalog tool id on the run. A dictionary lookup; never raises."""
+        tool_use_id = str(context.tool_use.get("toolUseId", ""))
+        if not tool_use_id or self._facts is None:
+            return
+        try:
+            tool_id = self._facts().tool_id(context.tool)
+        except Exception:  # noqa: BLE001 - a lookup must never break a call
+            logger.debug("Action audit: no catalog id for a call", exc_info=True)
+            return
+        if tool_id:
+            run.sources[tool_use_id] = str(tool_id)
 
     @staticmethod
     async def _finish(recorder: Any, run: UnattendedRun, tool_use_id: str, outcome: str) -> None:

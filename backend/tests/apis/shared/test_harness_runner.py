@@ -745,6 +745,34 @@ async def test_any_other_trigger_sends_no_run(monkeypatch, delivery_spy):
 
 
 @pytest.mark.asyncio
+async def test_a_frames_source_lands_on_its_own_call(monkeypatch, delivery_spy):
+    """personal-assistants.md §6.4: the stamp the worker holds a loop closure to names one call,
+    and a flat frame's result and error status land on the call it names, not the latest one."""
+    stream = _sse(
+        ("tool_use", json.dumps({"toolUseId": "t1", "name": "get_thread", "input": {"id": "a"}})),
+        ("tool_use", json.dumps({"toolUseId": "t2", "name": "get_issue", "input": {"n": 1}})),
+        ("tool_result", json.dumps({"source": "google_workspace_gmail", "message": {"content": [
+            {"toolResult": {"toolUseId": "t1", "status": "success", "content": [{"text": "ok"}]}}]},
+            "tool_result": {"toolUseId": "t1", "status": "success"}})),
+        ("tool_result", json.dumps({"source": "github", "tool_result": {
+            "toolUseId": "t2", "status": "error", "content": [{"text": "404"}]}})),
+        ("done", "{}"),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=stream)
+
+    _mock_http(monkeypatch, handler)
+    result = await run_agent_headless(
+        user_id="user-1", prompt="ping", auth=StaticBearerAuth("t"), invocations_base_url="http://localhost:8001",
+        governance=GovernanceFloor(audit=RecordingAudit()), trigger="schedule",
+    )
+    by_id = {e.tool_use_id: e for e in result.tool_trace}
+    assert (by_id["t1"].source, by_id["t1"].is_error, by_id["t1"].result_preview) == ("google_workspace_gmail", False, "ok")
+    assert (by_id["t2"].source, by_id["t2"].is_error, by_id["t2"].result_preview) == ("github", True, "404")
+
+
+@pytest.mark.asyncio
 async def test_audited_frames_become_the_runs_write_count(monkeypatch, delivery_spy):
     stream = _sse(
         ("tool_result", json.dumps({"audited": "write", "tool_result": {"toolUseId": "t1", "status": "success"}})),

@@ -323,8 +323,31 @@ How to use this: don't raise anything under talkedThrough again unless something
 - **Escaped and labelled as data**, like `<held_items>`.
 - **Absent** for a schedule that doesn't post to a thread, so its message is byte-identical to today's.
 - `forTheBrief` and `aboutUser` are sent to a run with `includeHeld` only. A watcher needs the other three, and the open loops.
-- `openLoops` reach both a brief and a watcher, each loop with its `id` and `ref`. While there are any, the block adds one sentence: an item whose source and key match an open loop's `ref` is already tracked, so a watcher doesn't report it as new and mentions it only if something changed. With no loops the block reads exactly as before.
+- `openLoops` reach both a brief and a watcher, each loop with its `id` and `ref`. While there are any, the block adds one sentence: an item whose source and key match an open loop's `ref` is already tracked, so a watcher doesn't report it as new and mentions it only if something changed. A brief shown loops also gets the reconcile step (§8.4).
+- **Every** thread block asks the run to give each item the `toolUseId` of the call it was found with (OL.2), so a loop opened from that item can be checked later (§8.4).
 - **Never in the system prompt or `toolConfig`**, so no cached prefix moves.
+
+### 8.4 Checking open loops (OL.2)
+
+`personal-assistants.md` §6.4 steps 2 and guarantees 2–4. A brief that reminds the user of something they already did by email teaches them to stop reading it, and only a run with the user's tools can tell.
+
+**The run block.** A brief (`includeHeld`) whose block shows open loops is told, in the block: before mentioning a loop, open its exact item (`ref.kind`, `ref.id`) with a read tool from its `ref.source`, for at most 10 loops; decide whether the user has acted since the other party's last message; report each loop in `report.state.loopUpdates` with the `toolUseId` of the call that checked it and one line of evidence; report a loop it couldn't check as `unchecked` with `tool_missing`, `auth` or `error`, and say so in its message rather than leaving it out; never raise a closed loop, and raise a changed one with what changed. A watcher's block doesn't ask it to check, but the worker applies a watcher's updates the same way.
+
+**`report`'s additions** (optional, so `report`'s own gate covers them; no flag): `items[].toolUseId` and `state.loopUpdates: [{id, status: closed | still_open | changed | unchecked, toolUseId?, reason?, evidence, waitingOn?, since?}]`. Digest pinned; the spec grows **230 tokens** (654 → 884, Bedrock CountTokens on Haiku 4.5 and Sonnet 4.6, 2026-12-04, as `measure_tool_spec_tokens.py` counts beside one anchor tool): one deliberate `toolConfig` change per deployment, on headless watch runs only. In the user message, the name-the-call sentence adds 18 tokens to every thread run and the reconcile step 214 to a brief shown loops (CountTokens, Haiku 4.5).
+
+**One mapping from a call to a source.** A bare MCP tool name doesn't say which server it belongs to, so the Runtime stamps each unattended call's `tool_result` frame with the catalog tool id behind it (`source`, from the action audit's `ToolFacts.tool_id`, a dictionary lookup on an unattended run only), and the harness keeps it on the trace entry. That stamp, normalized like a report item's `source`, is used on both sides: an item's `toolUseId` names the stamp of the call that found it, stored on the post's item as `tool`, which the sweep offers as the item's source (§7.2), so a loop opened from it has `ref.source` = that catalog id; and a loop update's `toolUseId` names the stamp of the call that checked it. A loop opened before OL.2, or from an item that named no call, has a model-written `ref.source` no call can match, so no run can close it; the sweep and the user still can.
+
+**The worker** (`apis/shared/threads/loop_reconcile.py`, pure rules in `loop_updates.py`) applies the updates after every completed watch run of a `postToThread` schedule, quiet or not, after the run's own post (so a rotation's sweep has already run). One conditional `UpdateItem` on `THREAD#`, on `notesVersion` and `loopHealthRev`, re-read and re-applied after a lost race:
+
+- `closed`: the loop is removed and a dated What lands line added (`Wed Dec 2: done: Reply to Sam about the deadline extension (replied Dec 2, 4:10 PM)`), in the schedule's time zone; older What lands lines go first to keep the caps.
+- `changed`: the loop stays, with `since` (as reported, else the run's day) and `waitingOn` as reported.
+- `still_open`: nothing changes. `unchecked`: the loop stays open, and its source is counted.
+- An unknown loop id is ignored and logged. A malformed update (a `closed` or `changed` with no `toolUseId`, an `unchecked` with no known `reason`) is refused.
+- **The guard.** A `closed` or `changed` update stands only if the run's tool trace has a **successful** call with that `toolUseId` whose stamp is the loop's `ref.source`. No call, a failed call, a call that never returned, an unstamped call or a call to another source is refused: the loop stays open, and the worker logs `refused a closure of <loopId> … (<reason>)` and counts it (EMF `AgentCoreStack/StandingThreads`, `LoopClosuresRefused`, beside `LoopsClosed`, `LoopsChanged`, `LoopSourcesUnchecked` and `LoopHealthPosts`).
+
+`notesVersion` moves only when the notes change, so a run that changed nothing but the health never fails a user's edit.
+
+**Connection health.** `loopHealth: {source: {unchecked, lastAt, notifiedAt?}}` sits on the `THREAD#` item beside the notes, never in them, so no model and no client sees it. A run that reports a source's loops `unchecked` and made no successful call to it counts one more run in a row; at three, the worker posts one line into the thread through the ordinary posting path ("I can't reach your mail, so I couldn't check what's still open there. Reconnect it in Sources.", worded for the source), with no rotation and no push beyond what a post does. It posts once, until a run reaches the source again, which clears the entry.
 
 ### 8.2 The user's replies reach the next run
 

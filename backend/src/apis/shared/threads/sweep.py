@@ -445,7 +445,9 @@ def sweep_items(posts: Sequence[Mapping[str, Any]], timezone_name: Optional[str]
     """The day's post items that can carry a loop: each with a ``key`` and a real ``source``.
 
     A report item's source is already stored normalized (``watch_feedback.normalize_source``),
-    and one with no source is stored as ``(none)``, which no loop reference can match.
+    and one with no source is stored as ``(none)``, which no loop reference can match. An item
+    with a ``tool`` (the catalog source of the call it was found with) offers that instead, so
+    the loop's ``ref.source`` is one a run's check can be held to (``loop_updates``).
     """
     zone = _zone(timezone_name)
     out: List[SweepItem] = []
@@ -457,7 +459,10 @@ def sweep_items(posts: Sequence[Mapping[str, Any]], timezone_name: Optional[str]
         for item in post.get("items") or []:
             if not isinstance(item, Mapping):
                 continue
-            source = str(item.get("source") or "")
+            # The source of the call the item was found with, when the run named it
+            # (``loop_updates.item_source``), so a later run's check of the loop is held to the
+            # same source; else the item's own label, which no run's call can match.
+            source = str(item.get("tool") or item.get("source") or "")
             key = str(item.get("key") or "")
             if not key or not _LOOP_SOURCE.match(source) or len(source) > OPEN_LOOP_SOURCE_MAX_CHARS:
                 continue
