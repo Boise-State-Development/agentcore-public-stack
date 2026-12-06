@@ -454,6 +454,37 @@ def test_reconcile_with_no_updates_and_nothing_counted_writes_nothing(sessions_m
     assert not _reconcile({"outcome": "nothing_new"}, [_call()], threads=repo).written
 
 
+def test_a_brief_that_skips_a_loop_is_logged_and_counted(sessions_metadata_table, caplog, monkeypatch):
+    checked, skipped = _loop(), _loop(key="gh-1", source="github_issues")
+    _seed_thread(sessions_metadata_table, _notes(checked, skipped), notesVersion=4)
+    sent: List[Dict[str, Any]] = []
+    monkeypatch.setattr("apis.shared.observability.emf.emit_emf_metrics",
+                        lambda namespace, metrics, properties=None: sent.append(metrics))
+    caplog.set_level("INFO")
+    result = _reconcile(_report({"id": checked.id, "status": "still_open", "toolUseId": "t1", "evidence": "no reply"}),
+                        [_call()], brief=True)
+    assert result.missing == [skipped.id]
+    assert f"sent no update for 1 open loop(s) it was asked to check: {skipped.id}" in caplog.text
+    assert sent[-1]["LoopUpdatesMissing"] == 1 and sent[-1]["LoopsStillOpen"] == 1
+
+
+def test_a_brief_with_no_state_at_all_is_counted_and_writes_nothing(sessions_metadata_table, monkeypatch):
+    loop = _loop()
+    _seed_thread(sessions_metadata_table, _notes(loop), notesVersion=4)
+    sent: List[Dict[str, Any]] = []
+    monkeypatch.setattr("apis.shared.observability.emf.emit_emf_metrics",
+                        lambda namespace, metrics, properties=None: sent.append(metrics))
+    result = _reconcile({"outcome": "notify", "items": []}, [], brief=True)
+    assert result.missing == [loop.id] and not result.written
+    assert sent == [{**{k: 0 for k in sent[0]}, "LoopUpdatesMissing": 1}]
+    assert ThreadRepository()._get(USER, SCOPE).notes.open_loops == [loop]
+
+
+def test_a_watcher_is_never_held_to_its_loops(sessions_metadata_table):
+    _seed_thread(sessions_metadata_table, _notes(_loop()), notesVersion=4)
+    assert _reconcile({"outcome": "nothing_new"}, []).missing == []
+
+
 def test_reconcile_without_a_thread_or_a_table_never_raises(sessions_metadata_table):
     assert not _reconcile(_report({"id": "x", "status": "still_open", "evidence": ""}), []).written
     assert not _reconcile(_report(), [], threads=ThreadRepository(table_name="missing-table")).written
@@ -483,20 +514,24 @@ def _thread(*loops: OpenLoop) -> StandingThread:
     )
 
 
-def test_a_brief_shown_loops_is_told_to_check_them_first():
+def test_a_brief_shown_loops_is_told_to_check_every_one():
     text = render_thread_block(_thread(_loop()), brief=True, timezone_name=TZ)
-    assert "Before you mention an open loop, check it: open its exact item (ref.kind, ref.id)" in text
-    assert "at most 10 loops" in text
+    # Its own paragraph, last, and not gated on raising the loop (two dev runs skipped it when it was).
+    assert text.endswith("raise a changed one with what changed.")
+    assert "\nCheck the open loops before you write: every loop in openLoops, the first 10, whether or not you will raise it." in text
+    assert "a source the user asked you to leave out of your message is still checked" in text
+    assert "open its exact item (ref.kind, ref.id) with a read tool from its ref.source" in text
     assert "user has acted since the other party's last message" in text
-    assert "state.loopUpdates" in text and "toolUseId of the call that checked it" in text
-    assert "unchecked with reason tool_missing, auth or error" in text
-    assert "say in your message that you couldn't check it rather than leaving it out" in text
+    assert "state.loopUpdates with one entry per loop" in text and "toolUseId of the call that checked it" in text
+    assert "unchecked, with reason tool_missing, auth or error" in text
+    assert "say in your message that you couldn't check it" in text
+    assert "Before you mention an open loop" not in text
 
 
 def test_a_watcher_and_a_brief_without_loops_are_not():
-    assert "Before you mention an open loop" not in render_thread_block(_thread(_loop()), brief=False, timezone_name=TZ)
-    assert "Before you mention an open loop" not in render_thread_block(_thread(), brief=True, timezone_name=TZ)
-    assert "Before you mention an open loop" not in render_thread_block(None, brief=True, timezone_name=TZ)
+    assert "Check the open loops" not in render_thread_block(_thread(_loop()), brief=False, timezone_name=TZ)
+    assert "Check the open loops" not in render_thread_block(_thread(), brief=True, timezone_name=TZ)
+    assert "Check the open loops" not in render_thread_block(None, brief=True, timezone_name=TZ)
 
 
 def test_every_thread_run_is_told_to_name_the_call_an_item_came_from():

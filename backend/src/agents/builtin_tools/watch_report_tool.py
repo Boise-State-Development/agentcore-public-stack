@@ -42,7 +42,8 @@ Design notes
   updates to the thread's notes, and refuses a ``closed`` or ``changed`` one unless the run's
   tool trace has a successful call with that ``toolUseId`` to the loop's source
   (``apis.shared.threads.loop_updates``). Measured on Haiku 4.5 and Sonnet 4.6 CountTokens beside
-  one anchor tool: 654 → 884 tokens (+230).
+  one anchor tool: 654 → 884 tokens (+230), then 898 (+14) when ``loopUpdates`` was told it
+  takes one entry per open loop shown, after two dev briefs sent none.
 """
 
 from __future__ import annotations
@@ -153,6 +154,7 @@ _INPUT_SCHEMA: Dict[str, Any] = {
                     "loopUpdates": {
                         "type": "array",
                         "maxItems": MAX_LOOP_UPDATES,
+                        "description": "One entry per open loop the thread shows you",
                         "items": {
                             "type": "object",
                             "properties": {
