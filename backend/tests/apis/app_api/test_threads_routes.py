@@ -72,6 +72,23 @@ def test_every_route_404s_while_off(repo, monkeypatch, env):
     assert client.get("/threads/ast-1/notes").status_code == 404
     assert client.put("/threads/ast-1/notes", json={"notes": {}, "notesVersion": 0}).status_code == 404
     assert client.delete("/threads/ast-1").status_code == 404
+    assert client.post("/threads/ast-1/loops/loop-0123456789ab/done").status_code == 404
+
+
+def test_done_404s_after_auth_while_off(repo, monkeypatch):
+    """Authentication runs before the flag: a signed-out caller is refused by auth, not the flag."""
+    from fastapi import HTTPException
+
+    monkeypatch.setenv("STANDING_THREADS_ENABLED", "false")
+    app = FastAPI()
+    app.include_router(thread_routes.router)
+    app.dependency_overrides[thread_routes.get_thread_repository] = lambda: repo
+
+    def signed_out():
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
+    app.dependency_overrides[get_current_user_from_session] = signed_out
+    assert TestClient(app).post("/threads/ast-1/loops/loop-0123456789ab/done").status_code == 401
 
 
 # ── list ────────────────────────────────────────────────────────────────
@@ -260,7 +277,7 @@ async def test_open_loops_round_trip_through_the_notes_routes(repo):
     again = client.put("/threads/ast-1/notes", json={"notes": view["notes"], "notesVersion": view["notesVersion"]})
     assert again.status_code == 200 and again.json()["notes"]["openLoops"] == [loop]
 
-    # An explicit empty list is a deliberate close (OL.3's Done uses this route).
+    # An explicit empty list is a deliberate close.
     closed = client.put("/threads/ast-1/notes", json={"notes": {**view["notes"], "openLoops": []}, "notesVersion": 2})
     assert closed.status_code == 200 and closed.json()["notes"]["openLoops"] == []
 
@@ -291,3 +308,151 @@ async def test_a_malformed_loop_is_refused(repo):
         assert client.put("/threads/ast-1/notes", json=body).status_code == 422
     too_many = [{**LOOP, "ref": {**LOOP["ref"], "id": f"k{i}"}} for i in range(16)]
     assert client.put("/threads/ast-1/notes", json={"notes": {"openLoops": too_many}, "notesVersion": 0}).status_code == 422
+
+
+# ── Done (personal-assistants.md §6.4 step 3, OL.3) ─────────────────────
+
+SECOND = {**LOOP, "text": "Send Jordan the room booking", "ref": {"source": "gmail", "kind": "mail_thread", "id": "9f0b1"}}
+
+
+async def _with_loops(repo, user: User = USER, scope: str = "ast-1", **notes):
+    await _thread(repo, user=user, scope=scope)
+    seeded = ThreadNotes.model_validate({"openLoops": [LOOP, SECOND], **notes})
+    return await repo.put_notes(user.user_id, scope, seeded, 0)
+
+
+@pytest.mark.asyncio
+async def test_done_removes_the_loop_and_records_a_what_lands_line(repo, monkeypatch):
+    from datetime import datetime, timezone
+
+    from apis.shared.threads import open_loop_id
+
+    class _Now(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            # 02:30 UTC on Sat Dec 5 is still Fri Dec 4 in the thread's zone (America/Denver).
+            return datetime(2026, 12, 5, 2, 30, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(thread_routes, "datetime", _Now)
+    await _with_loops(repo, whatLands=["Wed Dec 3: approved the deploy"])
+    loop_id = open_loop_id("gmail", "18c2a")
+
+    done = _client(repo).post(f"/threads/ast-1/loops/{loop_id}/done")
+    assert done.status_code == 200
+    body = done.json()
+    assert [loop["ref"]["id"] for loop in body["notes"]["openLoops"]] == ["9f0b1"]
+    assert body["notes"]["whatLands"] == [
+        "Wed Dec 3: approved the deploy",
+        "Fri Dec 4: Marked done: Reply to Sam about the deadline extension",
+    ]
+    assert body["notesVersion"] == 2
+
+    stored = await repo.get(USER.user_id, "ast-1")
+    assert [loop.id for loop in stored.notes.open_loops] == [open_loop_id("gmail", "9f0b1")]
+    # A notes write never moves the pointer's own version, so it can't fail a post.
+    assert stored.version == 1 and stored.notes_version == 2
+
+
+@pytest.mark.asyncio
+async def test_done_on_a_loop_no_longer_open_is_a_no_op(repo):
+    await _with_loops(repo)
+    client = _client(repo)
+    done = client.post("/threads/ast-1/loops/loop-0123456789ab/done")
+    assert done.status_code == 200
+    assert done.json()["notesVersion"] == 1 and len(done.json()["notes"]["openLoops"]) == 2
+    assert done.json()["notes"]["whatLands"] == []
+    # Twice in a row (a retried tap, a second device) writes once.
+    from apis.shared.threads import open_loop_id
+
+    loop_id = open_loop_id("gmail", "18c2a")
+    assert client.post(f"/threads/ast-1/loops/{loop_id}/done").json()["notesVersion"] == 2
+    again = client.post(f"/threads/ast-1/loops/{loop_id}/done").json()
+    assert again["notesVersion"] == 2 and len(again["notes"]["whatLands"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_done_survives_a_concurrent_sweep_write(repo, monkeypatch):
+    """The sweep writes between Done's read and its write: Done re-reads and keeps the sweep's lines."""
+    from apis.shared.threads import open_loop_id
+
+    await _with_loops(repo)
+    real_put = repo.put_notes
+    raced = []
+
+    async def sweep_first(user_id, scope, notes, expected):
+        if not raced:
+            raced.append(True)
+            current = await repo.get(user_id, scope)
+            swept = current.notes.model_copy(update={"talked_through": ["Thu Dec 4: the budget"]})
+            await real_put(user_id, scope, swept, current.notes_version)
+        return await real_put(user_id, scope, notes, expected)
+
+    monkeypatch.setattr(repo, "put_notes", sweep_first)
+    done = _client(repo).post(f"/threads/ast-1/loops/{open_loop_id('gmail', '18c2a')}/done")
+    assert done.status_code == 200
+    notes = done.json()["notes"]
+    assert notes["talkedThrough"] == ["Thu Dec 4: the budget"]
+    assert [loop["ref"]["id"] for loop in notes["openLoops"]] == ["9f0b1"]
+    assert len(notes["whatLands"]) == 1 and done.json()["notesVersion"] == 3
+
+
+@pytest.mark.asyncio
+async def test_done_gives_up_with_409_when_every_attempt_conflicts(repo, monkeypatch):
+    from apis.shared.threads import ThreadConflict, open_loop_id
+
+    await _with_loops(repo)
+    calls = []
+
+    async def always_stale(*args, **kwargs):
+        calls.append(args)
+        raise ThreadConflict("changed")
+
+    monkeypatch.setattr(repo, "put_notes", always_stale)
+    done = _client(repo).post(f"/threads/ast-1/loops/{open_loop_id('gmail', '18c2a')}/done")
+    assert done.status_code == 409 and len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_done_never_reaches_another_users_thread(repo):
+    from apis.shared.threads import open_loop_id
+
+    await _with_loops(repo, user=OTHER)
+    done = _client(repo).post(f"/threads/ast-1/loops/{open_loop_id('gmail', '18c2a')}/done")
+    assert done.status_code == 404
+    untouched = await repo.get(OTHER.user_id, "ast-1")
+    assert len(untouched.notes.open_loops) == 2 and untouched.notes_version == 1
+
+
+def test_done_refuses_an_id_outside_the_pattern(repo):
+    client = _client(repo)
+    assert client.post("/threads/ast-1/loops/not-a-loop/done").status_code == 422
+    assert client.post("/threads/ast-1/loops/loop-0123456789AB/done").status_code == 422
+
+
+def test_mark_loop_done_keeps_the_notes_within_their_caps():
+    """Near the cap the oldest lines go, the sweep's rule; the new line always stays."""
+    from datetime import datetime, timezone
+
+    from apis.shared.threads import NOTES_MAX_CHARS
+    from apis.shared.threads.loop_done import mark_loop_done
+    from apis.shared.threads.models import WHAT_LANDS_MAX
+
+    notes = ThreadNotes.model_validate(
+        {
+            "openLoops": [LOOP],
+            # Exactly at the 6,000-character cap: 20 x 16 + 18 x 300 + 280.
+            "whatLands": [f"Mon Nov {i:02d}: ln{i:02d}" for i in range(1, WHAT_LANDS_MAX + 1)],
+            "talkedThrough": ["t" * 300] * 18,
+            "aboutUser": ["a" * 280],
+        }
+    )
+    closed, loop = mark_loop_done(
+        notes, notes.open_loops[0].id, at=datetime(2026, 12, 4, 18, tzinfo=timezone.utc), timezone_name=None
+    )
+    assert loop is not None and closed.open_loops == []
+    assert len(closed.what_lands) == WHAT_LANDS_MAX
+    assert closed.what_lands[0] == "Mon Nov 02: ln02"
+    assert closed.what_lands[-1] == "Fri Dec 4: Marked done: Reply to Sam about the deadline extension"
+    assert closed.char_count() <= NOTES_MAX_CHARS
+    # The longest section gave up its oldest line; the others are untouched.
+    assert len(closed.talked_through) == 17 and closed.about_user == ["a" * 280]

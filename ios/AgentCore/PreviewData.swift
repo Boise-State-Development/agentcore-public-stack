@@ -48,6 +48,40 @@ enum PreviewData {
         return TodayModel(api: SignedInAPI(client: client, sealed: "preview") {})
     }
 
+    /// A thread's notes with two open loops; Done on either answers with the first one closed.
+    @MainActor
+    static func threadNotes() -> ThreadNotesModel {
+        let client = AgentCoreClient(
+            server: server, transport: PreviewTransport(sessions: sessions, messages: threadMessages))
+        return ThreadNotesModel(scope: "default", api: SignedInAPI(client: client, sealed: "preview") {})
+    }
+
+    private static let loopReply = """
+        {"id": "loop-0123456789ab", "text": "Reply to Sam about the deadline extension",
+         "ref": {"source": "mail", "kind": "mail_thread", "id": "m-1"}, "waitingOn": "user", "since": "2026-11-30"}
+        """
+    private static let loopRoom = """
+        {"id": "loop-ba9876543210", "text": "Jordan to confirm the room booking",
+         "ref": {"source": "mail", "kind": "mail_thread", "id": "m-2"}, "waitingOn": "other",
+         "since": "2026-12-01", "due": "2026-12-05"}
+        """
+
+    static let notes = """
+        {"notes": {"forTheBrief": ["Room booking on Tuesday"], "talkedThrough": ["Wed Dec 2: the budget email"],
+                   "whatLands": ["Thu Dec 3: approved the deploy"], "aboutUser": ["Prefers the brief before 8"],
+                   "requests": ["No bot PRs"], "openLoops": [\(loopReply), \(loopRoom)]},
+         "notesVersion": 3}
+        """
+
+    static let notesAfterDone = """
+        {"notes": {"forTheBrief": ["Room booking on Tuesday"], "talkedThrough": ["Wed Dec 2: the budget email"],
+                   "whatLands": ["Thu Dec 3: approved the deploy",
+                                 "Fri Dec 4: Marked done: Reply to Sam about the deadline extension"],
+                   "aboutUser": ["Prefers the brief before 8"], "requests": ["No bot PRs"],
+                   "openLoops": [\(loopRoom)]},
+         "notesVersion": 4}
+        """
+
     /// Connectors with Drive and Calendar connected.
     @MainActor
     static func connectors() -> ConnectorsModel {
@@ -398,6 +432,10 @@ private struct PreviewTransport: HTTPTransport {
                 #"{"enabled": true}"#
             } else if path.hasSuffix("/threads") {
                 PreviewData.threads
+            } else if path.hasSuffix("/notes") {
+                PreviewData.notes
+            } else if path.hasSuffix("/done") {
+                PreviewData.notesAfterDone
             } else if path.hasSuffix("/messages") {
                 messages
             } else if path.hasSuffix("/prompts") {

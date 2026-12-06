@@ -1,7 +1,19 @@
+import { LiveAnnouncer } from '@angular/cdk/a11y';
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  Injector,
+  OnInit,
+  afterNextRender,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { DialogShellComponent } from '../../components/dialog/dialog-shell.component';
+import { ToastService } from '../../services/toast/toast.service';
 import {
   OpenLoop,
   THREAD_NOTES_MAX_CHARS,
@@ -9,6 +21,7 @@ import {
   THREAD_NOTE_LINE_MAX_CHARS,
   ThreadNotes,
   ThreadNotesSection,
+  ThreadNotesView,
   emptyThreadNotes,
 } from '../thread.models';
 import { ThreadsService } from '../threads.service';
@@ -27,7 +40,7 @@ export function loopStatus(loop: Pick<OpenLoop, 'waitingOn' | 'since' | 'due'>):
 /** `true` when the notes were saved; `undefined` when the dialog was closed without saving. */
 export type ThreadNotesDialogResult = true | undefined;
 
-type Drafts = Record<ThreadNotesSection, string>;
+export type Drafts = Record<ThreadNotesSection, string>;
 
 function toDrafts(notes: ThreadNotes): Drafts {
   return {
@@ -37,6 +50,25 @@ function toDrafts(notes: ThreadNotes): Drafts {
     aboutUser: notes.aboutUser.join('\n'),
     requests: notes.requests.join('\n'),
   };
+}
+
+/**
+ * The drafts after the server answered a Done: a section the user hasn't touched since the last
+ * read takes the server's copy; one they edited keeps their text, plus any line the server added
+ * (the "Marked done" What lands line), so neither their edit nor the record of the Done is lost.
+ */
+export function mergeDrafts(current: Drafts, baseline: Drafts, server: Drafts): Drafts {
+  const merged = { ...current };
+  for (const key of Object.keys(current) as ThreadNotesSection[]) {
+    if (current[key] === baseline[key]) {
+      merged[key] = server[key];
+      continue;
+    }
+    const before = new Set(draftLines(baseline[key]));
+    const added = draftLines(server[key]).filter(line => !before.has(line));
+    if (added.length) merged[key] = [current[key].trimEnd(), ...added].filter(Boolean).join('\n');
+  }
+  return merged;
 }
 
 /** One section's lines, as the backend keeps them: whitespace collapsed, blank lines dropped. */
@@ -113,20 +145,34 @@ export function notesProblem(notes: ThreadNotes): string | null {
               ></textarea>
             </div>
           }
-          @if (loops().length) {
+          @if (loops().length || closedAny()) {
             <section class="flex flex-col gap-1" aria-labelledby="notes-open-loops">
-              <h3 id="notes-open-loops" class="text-sm/6 font-medium text-gray-900 dark:text-white">Open loops</h3>
+              <h3 id="notes-open-loops" tabindex="-1" class="text-sm/6 font-medium text-gray-900 outline-none dark:text-white">Open loops</h3>
               <p class="text-xs/5 text-gray-600 dark:text-gray-400">
-                Who owes what, each tied to the item it came from. Saving your notes keeps them as they are.
+                Who owes what, each tied to the item it came from. Mark one done when you've handled it; it moves to What lands.
               </p>
-              <ul class="flex flex-col divide-y divide-gray-200 rounded-2xl ring-1 ring-gray-300 ring-inset dark:divide-white/10 dark:ring-white/10">
-                @for (loop of loops(); track loop.id) {
-                  <li class="px-3 py-2">
-                    <p class="text-sm/6 text-gray-900 dark:text-white">{{ loop.text }}</p>
-                    <p class="text-xs/5 text-gray-600 dark:text-gray-400">{{ status(loop) }}</p>
-                  </li>
-                }
-              </ul>
+              @if (loops().length) {
+                <ul class="flex flex-col divide-y divide-gray-200 rounded-2xl ring-1 ring-gray-300 ring-inset dark:divide-white/10 dark:ring-white/10">
+                  @for (loop of loops(); track loop.id) {
+                    <li class="flex items-center gap-3 px-3 py-2">
+                      <div class="min-w-0 flex-1">
+                        <p class="text-sm/6 text-gray-900 dark:text-white">{{ loop.text }}</p>
+                        <p class="text-xs/5 text-gray-600 dark:text-gray-400">{{ status(loop) }}</p>
+                      </div>
+                      <button
+                        type="button"
+                        [attr.id]="'loop-done-' + loop.id"
+                        [attr.aria-label]="'Mark done: ' + loop.text"
+                        [disabled]="saving()"
+                        (click)="markDone(loop)"
+                        class="shrink-0 rounded-2xl px-3 py-1.5 text-sm/6 font-medium text-gray-700 ring-1 ring-gray-300 ring-inset hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:opacity-50 dark:text-gray-200 dark:ring-white/10 dark:hover:bg-white/10 dark:hover:text-white"
+                      >Done</button>
+                    </li>
+                  }
+                </ul>
+              } @else {
+                <p class="text-sm/6 text-gray-600 dark:text-gray-400">No open loops.</p>
+              }
             </section>
           }
           @if (problem(); as message) {
@@ -143,7 +189,7 @@ export function notesProblem(notes: ThreadNotes): string | null {
         <button
           type="button"
           (click)="save()"
-          [disabled]="loading() || saving() || !!loadError()"
+          [disabled]="loading() || saving() || !!loadError() || pendingDone().size > 0"
           class="rounded-2xl bg-primary-accessible px-4 py-2 text-sm/6 font-medium text-white hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:opacity-50"
         >{{ saving() ? 'Saving…' : 'Save notes' }}</button>
       </div>
@@ -154,6 +200,10 @@ export class ThreadNotesDialogComponent implements OnInit {
   protected readonly data = inject<ThreadNotesDialogData>(DIALOG_DATA);
   private readonly dialogRef = inject<DialogRef<ThreadNotesDialogResult>>(DialogRef);
   private readonly threads = inject(ThreadsService);
+  private readonly toast = inject(ToastService);
+  private readonly announcer = inject(LiveAnnouncer);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
 
   protected readonly sections = THREAD_NOTES_SECTIONS;
   protected readonly loading = signal(true);
@@ -162,10 +212,19 @@ export class ThreadNotesDialogComponent implements OnInit {
   protected readonly saveError = signal<string | null>(null);
   protected readonly notice = signal<string | null>(null);
   protected readonly drafts = signal<Drafts>(toDrafts(emptyThreadNotes()));
-  /** The loops as read: shown, never edited here, and sent back unchanged so a save never closes one. */
+  /**
+   * The loops as read: never edited here, and sent back unchanged so a save never closes one.
+   * Only Done closes one, through its own route; a Done in flight is already left out.
+   */
   protected readonly loops = signal<OpenLoop[]>([]);
+  /** Loops marked done whose request hasn't answered; Save waits for them. */
+  protected readonly pendingDone = signal<ReadonlySet<string>>(new Set());
+  /** A loop was closed here, so the section stays (saying "No open loops") after the last one. */
+  protected readonly closedAny = signal(false);
   protected readonly status = loopStatus;
   private version = 0;
+  /** The drafts as last read from the server, to tell the user's edits from the server's. */
+  private baseline: Drafts = toDrafts(emptyThreadNotes());
 
   private readonly notes = computed<ThreadNotes>(() => {
     const drafts = this.drafts();
@@ -189,8 +248,9 @@ export class ThreadNotesDialogComponent implements OnInit {
     try {
       const view = await this.threads.getNotes(this.data.scope);
       this.version = view.notesVersion;
-      this.drafts.set(toDrafts(view.notes));
-      this.loops.set(view.notes.openLoops);
+      this.baseline = toDrafts(view.notes);
+      this.drafts.set(this.baseline);
+      this.loops.set(view.notes.openLoops.filter(loop => !this.pendingDone().has(loop.id)));
       this.loadError.set(null);
       return true;
     } catch {
@@ -225,6 +285,59 @@ export class ThreadNotesDialogComponent implements OnInit {
     } finally {
       this.saving.set(false);
     }
+  }
+
+  /**
+   * Close a loop now, optimistically: it leaves the list at once and focus moves to the next
+   * loop's Done (or the section heading). On failure it comes back where it was, with a toast.
+   */
+  async markDone(loop: OpenLoop): Promise<void> {
+    if (this.pendingDone().has(loop.id) || this.saving()) return;
+    const index = this.loops().findIndex(candidate => candidate.id === loop.id);
+    if (index < 0) return;
+    this.pendingDone.update(ids => new Set([...ids, loop.id]));
+    this.loops.update(loops => loops.filter(candidate => candidate.id !== loop.id));
+    this.closedAny.set(true);
+    this.focusAfterRemoval(index);
+    try {
+      const view = await this.threads.markLoopDone(this.data.scope, loop.id);
+      this.pendingDone.update(ids => new Set([...ids].filter(id => id !== loop.id)));
+      this.applyServer(view);
+      this.announcer.announce(`Marked done: ${loop.text}. Moved to What lands.`);
+    } catch {
+      this.pendingDone.update(ids => new Set([...ids].filter(id => id !== loop.id)));
+      this.loops.update(loops => {
+        if (loops.some(candidate => candidate.id === loop.id)) return loops;
+        const next = [...loops];
+        next.splice(Math.min(index, next.length), 0, loop);
+        return next;
+      });
+      this.toast.error("Couldn't mark that done", 'The loop is back in the list. Try again.');
+    }
+  }
+
+  /** The server's notes after a Done; an older answer than the copy held is ignored. */
+  private applyServer(view: ThreadNotesView): void {
+    if (view.notesVersion < this.version) return;
+    const server = toDrafts(view.notes);
+    this.drafts.update(current => mergeDrafts(current, this.baseline, server));
+    this.baseline = server;
+    this.version = view.notesVersion;
+    this.loops.set(view.notes.openLoops.filter(candidate => !this.pendingDone().has(candidate.id)));
+  }
+
+  /** Focus the Done that took the removed one's place, else the one before it, else the heading. */
+  private focusAfterRemoval(index: number): void {
+    const loops = this.loops();
+    const target = loops[Math.min(index, loops.length - 1)];
+    afterNextRender(
+      () => {
+        const root = this.host.nativeElement;
+        const button = target ? root.querySelector<HTMLElement>(`#loop-done-${target.id}`) : null;
+        (button ?? root.querySelector<HTMLElement>('#notes-open-loops'))?.focus();
+      },
+      { injector: this.injector },
+    );
   }
 
   close(): void {

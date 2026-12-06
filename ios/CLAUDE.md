@@ -55,6 +55,7 @@ ios/
 │   ├── ChatView.swift          One conversation to write in: the transcript, the streaming answer, the composer with Send and Stop.
 │   ├── ComposerDock.swift      On iOS 26.1+ phones, the open chat's composer in the tab bar's accessory (beside the tab bar, which minimizes while scrolling up), handed to a floating composer above the keyboard while typing; tap-to-dismiss; the account monogram.
 │   ├── TodayView.swift         The Today tab: a standing thread as bubbles across days, posts with tapbacks and swipe to reply, a waiting run answered from its post.
+│   ├── ThreadNotesSheet.swift  The thread's notes, from the Today header: read-only sections, and open loops with swipe-to-done.
 │   ├── ConnectorsView.swift    What the agent can reach, opened from the Today tab's sparkle: connectors grouped by Files and docs, Mail, Calendar, Team chat, with Connect / Disconnect, search, and Turn on for one connected but turned off. No tools.
 │   ├── TaskCardView.swift      A thread's task cards under their posts (the proposal, Not now / Start, then the task's state) and the Run sheet behind Edit instructions.
 │   ├── TranscriptView.swift    The transcript's pieces (markdown, attachment chips, prompt cards; no tool calls), and the read-only view the Inbox opens.
