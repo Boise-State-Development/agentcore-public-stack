@@ -281,6 +281,12 @@ class StandingThread(BaseModel):
     #: itemKey, createdAt}``. Kept so a card is never offered twice for one item, and so the
     #: open ones can be capped, without a query of every day session.
     task_cards: List[Dict[str, str]] = Field(default_factory=list, alias="taskCards", max_length=TASK_CARDS_KEPT)
+    #: Connection health of each open-loop source (``personal-assistants.md`` §6.4, OL.2):
+    #: ``{source: {unchecked, lastAt, notifiedAt?}}``, runs in a row whose loops of that source
+    #: came back ``unchecked``. Beside the notes, never in them, so no model sees it. Written
+    #: with the loop updates under ``notesVersion`` and its own ``loopHealthRev``.
+    loop_health: Dict[str, Dict[str, Any]] = Field(default_factory=dict, alias="loopHealth")
+    loop_health_rev: int = Field(0, alias="loopHealthRev")
     version: int = 1
     created_at: str = Field(..., alias="createdAt")
     updated_at: str = Field(..., alias="updatedAt")

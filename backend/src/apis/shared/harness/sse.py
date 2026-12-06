@@ -241,7 +241,9 @@ class InvocationStreamAccumulator:
                     ):
                         tool_results.append(block["toolResult"])
             if not tool_results:
-                tool_results.append(payload)
+                # A flat frame names its call inside ``tool_result``; read it there, so the
+                # result and its status land on that call rather than the latest one.
+                tool_results.append(inner if isinstance(inner, dict) and inner else payload)
             for tr in tool_results:
                 tool_use_id = str(
                     tr.get("toolUseId") or tr.get("tool_use_id") or ""
@@ -264,6 +266,11 @@ class InvocationStreamAccumulator:
                 entry.result_preview = str(result or "")[
                     :_TOOL_RESULT_PREVIEW_CHARS
                 ]
+                # The frame's ``source`` names the one call its ``tool_result`` carries.
+                source = payload.get("source")
+                if isinstance(source, str) and source and isinstance(inner, dict):
+                    if str(inner.get("toolUseId") or inner.get("tool_use_id") or "") == entry.tool_use_id:
+                        entry.source = source
                 if name == "tool_error" or tr.get("status") == "error":
                     entry.is_error = True
         elif name == "metadata":

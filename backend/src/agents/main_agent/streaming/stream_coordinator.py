@@ -394,8 +394,12 @@ def reset_stale_interrupt_state(agent: Any, prompt: Any) -> None:
 
 
 def _mark_audited(event: Dict[str, Any], invocation_state: Dict[str, Any]) -> None:
-    """Add ``audited`` to an audited call's ``tool_result`` event data, in place. No I/O."""
-    from agents.main_agent.core.action_audit import audited_class
+    """Add ``audited`` and ``source`` to an unattended call's ``tool_result`` event data, in place. No I/O.
+
+    ``source`` is the catalog tool id behind the call, which the scheduled-runs worker checks a
+    run's open-loop updates against (personal-assistants.md §6.4).
+    """
+    from agents.main_agent.core.action_audit import audited_class, call_source
 
     data = event.get("data")
     if not isinstance(data, dict):
@@ -405,6 +409,9 @@ def _mark_audited(event: Dict[str, Any], invocation_state: Dict[str, Any]) -> No
     call_class = audited_class(invocation_state, str(tool_use_id or ""))
     if call_class:
         data["audited"] = call_class
+    source = call_source(invocation_state, str(tool_use_id or ""))
+    if source:
+        data["source"] = source
 
 
 class StreamCoordinator:
@@ -1678,9 +1685,10 @@ class StreamCoordinator:
                     yield extraction_sse
 
                 # The action audit (proactive-trust §7.3): an audited call's
-                # `tool_result` frame says so, for the harness's write count. The
-                # SPA, the TUI and the iOS app ignore the field. A dictionary
-                # lookup, and only on an unattended run's frames.
+                # `tool_result` frame says so, for the harness's write count, and
+                # every call's frame names its catalog tool (`source`), for the
+                # worker's open-loop check. The SPA, the TUI and the iOS app
+                # ignore both. A dictionary lookup, and only on an unattended run's frames.
                 if event.get("type") == "tool_result" and invocation_state:
                     _mark_audited(event, invocation_state)
 

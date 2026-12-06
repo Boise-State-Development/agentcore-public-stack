@@ -259,6 +259,34 @@ def test_post_items_need_a_key_and_a_real_source_and_take_the_posts_local_day():
     assert sweep_items(posts, TZ) == [SweepItem(day="2026-11-30", source="gmail", key="18c2a", title="Sam")]
 
 
+def test_a_briefs_own_item_never_carries_a_loop():
+    # On dev each brief post carried one item, the brief itself, which no run can open.
+    posts = [
+        {
+            "kind": "brief",
+            "postedAt": "2026-11-30T14:02:00Z",
+            "items": [{"key": "brief-2026-11-30", "source": "brief", "title": "Brief for Monday Nov 30"}],
+        },
+        {
+            "kind": "finding",
+            "postedAt": "2026-11-30T15:00:00Z",
+            "items": [{"key": "18c2a", "source": "gmail", "title": "Sam: deadline extension?"}],
+        },
+    ]
+    assert [item.key for item in sweep_items(posts, TZ)] == ["18c2a"]
+
+
+def test_date_words_never_make_a_loop_describe_an_item():
+    # A Haiku 4.5 run put "Decide on Dec 10 potluck" on a brief's item and matched it on "Dec".
+    brief = SweepItem(
+        day="2026-12-03", source="gmail", key="k1", title="Brief for Thursday Dec 3: keep the quota case open"
+    )
+    assert not loop_describes_item("Decide on Dec 10 potluck by Thursday", brief)
+    assert loop_describes_item("Reply on the quota case by Thursday", brief)
+    # A title of date words alone has nothing to check against, like no title.
+    assert loop_describes_item("Anything", SweepItem(day="2026-12-03", source="gmail", key="k2", title="Thursday, Dec 3"))
+
+
 def test_the_sweep_message_lists_the_post_items():
     request = ThreadSweepRequest(
         thread_session_id="s-mon", day="2026-11-30", notes=ThreadNotes(open_loops=[_loop()]), items=ITEMS

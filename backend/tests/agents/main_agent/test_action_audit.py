@@ -33,6 +33,7 @@ from agents.main_agent.core.action_audit import (
     UnattendedRun,
     approved_tool_use_ids,
     audited_class,
+    call_source,
     classify_call,
 )
 from agents.main_agent.streaming.stream_coordinator import _mark_audited
@@ -285,6 +286,49 @@ async def test_an_audited_calls_tool_result_frame_says_so():
     _mark_audited(other, state)
     assert "audited" not in other["data"]
     assert audited_class({}, "tu-1") is None
+
+
+# --------------------------------------------------------------------------- the call's source
+#
+# personal-assistants.md §6.4 (OL.2): every unattended call's frame names the catalog tool behind
+# it, which the worker holds a run's open-loop closures to. A read-only call is stamped too: that
+# is how a brief checks a loop.
+
+
+def _facts_for(tool_id):
+    return lambda: ToolFacts(tool_id=lambda tool: tool_id)
+
+
+async def test_an_unattended_read_only_call_is_stamped_with_its_catalog_tool(table):
+    run = _run()
+    tool = _mcp_tool("get_thread", read_only=True)
+    await _drain(HeadlessActionAudit(facts=_facts_for("google_workspace_gmail")).middleware,
+                 _context("get_thread", run=run, tool=tool), Chain())
+    assert run.sources == {"tu-1": "google_workspace_gmail"} and run.audited == {} and _rows(table) == []
+    state = {RUN_STATE_KEY: run}
+    event = {"type": "tool_result", "data": {"tool_result": {"toolUseId": "tu-1", "status": "success"}}}
+    _mark_audited(event, state)
+    assert event["data"]["source"] == "google_workspace_gmail" and "audited" not in event["data"]
+    assert call_source(state, "tu-2") is None
+
+
+async def test_an_interactive_turn_and_report_are_never_stamped(table):
+    audit = HeadlessActionAudit(facts=_facts_for("google_workspace_gmail"))
+    await _drain(audit.middleware, _context("get_thread", tool=_mcp_tool("get_thread", read_only=True)), Chain())
+    run = _run()
+    await _drain(audit.middleware, _context("report", run=run), Chain())
+    assert run.sources == {}
+    assert call_source({}, "tu-1") is None
+
+
+async def test_a_lookup_that_raises_leaves_the_call_unstamped_and_running(table):
+    def broken():
+        return ToolFacts(tool_id=lambda tool: (_ for _ in ()).throw(RuntimeError("no")))
+
+    run = _run()
+    chain = Chain()
+    await _drain(HeadlessActionAudit(facts=broken).middleware, _context("whoami", run=run), chain)
+    assert chain.calls == 1 and run.sources == {}
 
 
 async def test_the_recorder_refuses_without_a_table(monkeypatch):
