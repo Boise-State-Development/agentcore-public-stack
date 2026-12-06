@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 import pytest
 
 from apis.shared.harness.models import ToolTraceEntry
-from apis.shared.scheduled_prompts.watch_run import decide_watch_outcome
+from apis.shared.scheduled_prompts.watch_run import build_watch_prompt, decide_watch_outcome
 from apis.shared.threads import OpenLoop, StandingThread, ThreadNotes, ThreadRepository, open_loop_id
 from apis.shared.threads.loop_reconcile import reconcile_loops
 from apis.shared.threads.loop_updates import (
@@ -37,7 +37,7 @@ from apis.shared.threads.loop_updates import (
 )
 from apis.shared.threads.models import NOTES_MAX_CHARS, WHAT_LANDS_MAX
 from apis.shared.threads.repository import ThreadConflict
-from apis.shared.threads.run_block import render_thread_block
+from apis.shared.threads.run_block import render_loop_check, render_thread_block
 from apis.shared.threads.sweep import sweep_items
 
 TZ = "America/Denver"
@@ -586,23 +586,51 @@ def _thread(*loops: OpenLoop) -> StandingThread:
 
 
 def test_a_brief_shown_loops_is_told_to_check_every_one():
-    text = render_thread_block(_thread(_loop()), brief=True, timezone_name=TZ)
-    # Its own paragraph, last, and not gated on raising the loop (two dev runs skipped it when it was).
-    assert text.endswith("raise a changed one with what changed.")
-    assert "\nCheck the open loops before you write: every loop in openLoops, the first 10, whether or not you will raise it." in text
+    text = render_loop_check(_thread(_loop()), brief=True)
+    assert text.startswith("Before you call report, check the open loops in the thread block above.")
+    # It adds to the brief's own report instructions ("exactly one item"), which two dev runs obeyed instead.
+    assert "the report call they describe also carries state.loopUpdates" in text
+    assert "Check every loop in openLoops, the first 10, whether or not you will raise it." in text
     assert "a source the user asked you to leave out of your message is still checked" in text
     assert "open its exact item (ref.kind, ref.id) with a read tool from its ref.source" in text
     assert "user has acted since the other party's last message" in text
     assert "state.loopUpdates with one entry per loop" in text and "toolUseId of the call that checked it" in text
     assert "unchecked, with reason tool_missing, auth or error" in text
     assert "say in your message that you couldn't check it" in text
-    assert "Before you mention an open loop" not in text
+    assert text.endswith("raise a changed one with what changed.")
+    assert "<" not in text
+
+
+def test_the_check_is_not_in_the_thread_block():
+    # It goes after the schedule's prompt (build_watch_prompt), never before it.
+    block = render_thread_block(_thread(_loop()), brief=True, timezone_name=TZ)
+    assert "Check every loop" not in block and "already tracked" in block
 
 
 def test_a_watcher_and_a_brief_without_loops_are_not():
-    assert "Check the open loops" not in render_thread_block(_thread(_loop()), brief=False, timezone_name=TZ)
-    assert "Check the open loops" not in render_thread_block(_thread(), brief=True, timezone_name=TZ)
-    assert "Check the open loops" not in render_thread_block(None, brief=True, timezone_name=TZ)
+    assert render_loop_check(_thread(_loop()), brief=False) == ""
+    assert render_loop_check(_thread(), brief=True) == ""
+    assert render_loop_check(None, brief=True) == ""
+
+
+def test_the_check_comes_last_in_the_runs_message():
+    message = build_watch_prompt(
+        "Write my brief, then call report with exactly one item.",
+        None,
+        thread=render_thread_block(_thread(_loop()), brief=True, timezone_name=TZ),
+        loop_check=render_loop_check(_thread(_loop()), brief=True),
+    )
+    assert message.index("</thread>") < message.index("Write my brief") < message.index("<loop_check>\nBefore you")
+    assert message.endswith("raise a changed one with what changed.\n</loop_check>")
+
+
+def test_no_check_leaves_the_message_as_before():
+    thread = render_thread_block(_thread(_loop()), brief=False, timezone_name=TZ)
+    for check in (None, ""):
+        assert build_watch_prompt("Check my mail", None, thread=thread, loop_check=check) == build_watch_prompt(
+            "Check my mail", None, thread=thread
+        )
+    assert build_watch_prompt("Check my mail", None, thread=thread).endswith("\n\nCheck my mail")
 
 
 def test_every_thread_run_is_told_to_name_the_call_an_item_came_from():

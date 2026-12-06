@@ -145,6 +145,27 @@ async def test_a_watcher_is_not_asked_for_loop_updates(inbox, sessions_metadata_
     assert "sent no update" not in caplog.text
 
 
+async def test_a_brief_reads_the_loop_check_after_its_own_prompt(inbox, sessions_metadata_table, threads_on,
+                                                                   monkeypatch):
+    # Two dev briefs (2026-12-05, 2026-12-06) read it before the prompt and sent no state.
+    _seed_thread()
+    schedule = await _watcher(include_held=True)
+    calls = _stub(monkeypatch, _result(trace=[_report(outcome="nothing_new")]))
+    await _run(schedule)
+    prompt = calls[0].get("message") or calls[0]["prompt"]
+    assert prompt.index("</thread>") < prompt.index("Check my mail") < prompt.index("<loop_check>\n")
+    assert prompt.endswith("</loop_check>")
+
+
+async def test_a_watcher_gets_no_loop_check(inbox, sessions_metadata_table, threads_on, monkeypatch):
+    _seed_thread()
+    schedule = await _watcher(include_held=False)
+    calls = _stub(monkeypatch, _result(trace=[_report(outcome="nothing_new")]))
+    await _run(schedule)
+    prompt = calls[0].get("message") or calls[0]["prompt"]
+    assert "<loop_check>" not in prompt and prompt.endswith("Check my mail")
+
+
 async def test_a_closure_naming_a_made_up_id_lands_on_the_call_that_opened_the_item(
     inbox, sessions_metadata_table, threads_on, monkeypatch, caplog
 ):

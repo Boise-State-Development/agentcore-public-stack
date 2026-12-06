@@ -380,6 +380,14 @@ def render_thread_block(thread, *, brief: bool, timezone_name: Optional[str]) ->
     return render(thread, brief=brief, timezone_name=timezone_name, tasks=standing_thread_tasks_enabled())
 
 
+def render_loop_check(thread, *, brief: bool) -> str:
+    """A brief's open-loop check, put after its prompt (chief-of-staff-thread.md §8.4); see
+    ``threads.run_block.render_loop_check``."""
+    from apis.shared.threads.run_block import render_loop_check as render
+
+    return render(thread, brief=brief)
+
+
 def _thread_title(schedule: ScheduledPrompt, binding: Dict[str, Any]) -> str:
     """The thread's display name: its project's name, else the schedule's label (§4.2).
 
@@ -1156,6 +1164,9 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
                     )
                     if posts
                     else None
+                ),
+                loop_check=(
+                    render_loop_check(standing_thread, brief=bool(schedule.include_held)) if posts else None
                 ),
             )
             # The triage and the full run share one session, so they land on one microVM (§4.1).
