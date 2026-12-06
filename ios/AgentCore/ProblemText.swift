@@ -34,3 +34,19 @@ struct ProblemText: View {
         }
     }
 }
+
+/// `LoadProblem` in words.
+struct LoadProblemText: View {
+    let problem: LoadProblem
+
+    var body: some View {
+        switch problem {
+        case .unreachable:
+            Text("Couldn't reach the server. Check your connection and try again.")
+        case .notFound:
+            Text("This conversation isn't available. It may have been deleted.")
+        case .serverError:
+            Text("The server had a problem. Try again in a moment.")
+        }
+    }
+}

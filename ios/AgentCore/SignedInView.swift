@@ -1,14 +1,13 @@
 import AgentCoreKit
 import SwiftUI
 
-/// The signed-in app: Today (when the user has a standing thread),
-/// Conversations and the Inbox as tabs, each with the account sheet (and Sign
-/// out) one tap away.
+/// The signed-in app: Today, the Inbox and Schedules as tabs, each with the
+/// account sheet (and Sign out) one tap away. The app is the user's one
+/// standing thread, so it lists no other conversations.
 struct SignedInView: View {
     let session: SessionModel
     let user: SessionUser
     let push: PushCenter
-    @State private var list: ConversationListModel?
     @State private var inbox: InboxModel?
     @State private var pushModel: PushModel?
     @State private var today: TodayModel?
@@ -19,7 +18,6 @@ struct SignedInView: View {
         self.session = session
         self.user = user
         self.push = push
-        self._list = State(initialValue: session.makeConversationList())
         self._inbox = State(initialValue: session.makeInbox())
         self._pushModel = State(initialValue: session.makePush(environment: PushCenter.environment))
         self._today = State(initialValue: session.makeToday())
@@ -28,9 +26,9 @@ struct SignedInView: View {
     }
 
     var body: some View {
-        if let list, let inbox, let pushModel, let today, let schedules, let connectors {
+        if let inbox, let pushModel, let today, let schedules, let connectors {
             SignedInTabs(
-                list: list, inbox: inbox, pushModel: pushModel, today: today, schedules: schedules,
+                inbox: inbox, pushModel: pushModel, today: today, schedules: schedules,
                 connectors: connectors, push: push, session: session, user: user)
         } else {
             // Signed in with no stored session can't last: the next check signs out.
@@ -42,12 +40,10 @@ struct SignedInView: View {
 struct SignedInTabs: View {
     enum Section: Hashable {
         case today
-        case conversations
         case inbox
         case schedules
     }
 
-    let list: ConversationListModel
     let inbox: InboxModel
     let pushModel: PushModel
     let today: TodayModel
@@ -58,35 +54,36 @@ struct SignedInTabs: View {
     let push: PushCenter
     let session: SessionModel
     let user: SessionUser
-    @State private var selection: Section = .conversations
+    @State private var selection: Section = .today
     @State private var dock = ComposerDock()
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         TabView(selection: $selection) {
-            // Shown only while the server lists a thread: no build flag, nothing per deployment.
-            if !today.threads.isEmpty {
-                Tab("Today", systemImage: "message", value: Section.today) {
-                    TodayView(
-                        today: today, inbox: inbox, connectors: connectors, pushModel: pushModel, push: push,
-                        session: session, user: user)
-                }
-                .badge(today.unreadCount)
+            // Always here: with no thread yet, Today says so and waits for one.
+            Tab(value: Section.today) {
+                TodayView(
+                    today: today, inbox: inbox, connectors: connectors, pushModel: pushModel, push: push,
+                    session: session, user: user)
+            } label: {
+                TabIcon(title: "Today", symbol: "message", selected: selection == .today)
             }
-            Tab("Conversations", systemImage: "bubble.left.and.bubble.right", value: Section.conversations) {
-                ConversationsView(list: list, pushModel: pushModel, push: push, session: session, user: user)
-            }
-            Tab("Inbox", systemImage: "tray", value: Section.inbox) {
+            .badge(today.unreadCount)
+            Tab(value: Section.inbox) {
                 InboxView(
                     inbox: inbox, pushModel: pushModel, push: push, session: session, user: user,
                     openThread: openThread)
+            } label: {
+                TabIcon(title: "Inbox", symbol: "tray", selected: selection == .inbox)
             }
             .badge(inbox.unreadCount)
             // Hidden only when the server has scheduled runs off.
             if schedules.isAvailable {
-                Tab("Schedules", systemImage: "calendar.badge.clock", value: Section.schedules) {
+                Tab(value: Section.schedules) {
                     SchedulesView(
                         schedules: schedules, pushModel: pushModel, push: push, session: session, user: user)
+                } label: {
+                    TabIcon(title: "Schedules", symbol: "clock", selected: selection == .schedules)
                 }
             }
         }
@@ -99,9 +96,9 @@ struct SignedInTabs: View {
                 await inbox.refresh()
             }
         }
-        // Whether there is a Today tab at all and, once there is, its access
-        // screen's connectors, so the sparkle opens on them. Nobody without a
-        // thread can open that screen, so they don't pay for the status reads.
+        // Whether the user has a thread and, once they do, its access screen's
+        // connectors, so the sparkle opens on them. Nobody without a thread can
+        // open that screen, so they don't pay for the status reads.
         .task {
             await today.refreshThreads()
             if !today.threads.isEmpty {
@@ -113,10 +110,7 @@ struct SignedInTabs: View {
             await schedules.refresh()
         }
         .onChange(of: schedules.isAvailable) { _, available in
-            if !available, selection == .schedules { selection = .conversations }
-        }
-        .onChange(of: today.threads.isEmpty) { _, empty in
-            if empty, selection == .today { selection = .conversations }
+            if !available, selection == .schedules { selection = .today }
         }
         // Push: what the server offers, and what the user already decided.
         .task {
@@ -183,54 +177,18 @@ struct SignedInTabs: View {
     }
 }
 
-struct ConversationsView: View {
-    let list: ConversationListModel
-    let pushModel: PushModel
-    let push: PushCenter
-    let session: SessionModel
-    let user: SessionUser
-    @State private var selection: String?
-    @State private var showingAccount = false
-
-    /// The detail's selection while a new conversation is open. Not a server id.
-    static let newConversation = "new-conversation"
+/// A tab's icon with no title under it: outlined until it is the selected tab,
+/// then filled. The tab bar would fill every icon, so the variant is set here.
+/// The title is still what VoiceOver reads.
+private struct TabIcon: View {
+    let title: LocalizedStringResource
+    let symbol: String
+    let selected: Bool
 
     var body: some View {
-        NavigationSplitView {
-            ConversationListView(list: list, selection: $selection)
-                .navigationTitle("Conversations")
-                .toolbar {
-                    AccountButton(showingAccount: $showingAccount, user: user)
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            selection = Self.newConversation
-                        } label: {
-                            Label("New conversation", systemImage: "square.and.pencil")
-                        }
-                    }
-                }
-        } detail: {
-            if selection == Self.newConversation {
-                ChatView(model: list.newChat())
-                    .id(Self.newConversation)
-            } else if let selection {
-                ChatView(
-                    model: list.chat(for: selection, title: list.conversations.first { $0.id == selection }?.title)
-                )
-                .id(selection)
-            } else {
-                ContentUnavailableView(
-                    "Choose a conversation",
-                    systemImage: "bubble.left.and.bubble.right",
-                    description: Text("Pick one from the list, or start a new one.")
-                )
-            }
-        }
-        .sheet(isPresented: $showingAccount) {
-            AccountView(
-                session: session, user: user, showsDone: true,
-                notifications: AccountNotifications(model: pushModel, center: push))
-        }
+        Image(systemName: symbol)
+            .environment(\.symbolVariants, selected ? .fill : .none)
+            .accessibilityLabel(Text(title))
     }
 }
 
@@ -388,7 +346,7 @@ struct NotificationsSection: View {
 
 #Preview("Signed in") {
     SignedInTabs(
-        list: PreviewData.list(), inbox: PreviewData.inbox(), pushModel: PreviewData.pushModel(),
+        inbox: PreviewData.inbox(), pushModel: PreviewData.pushModel(),
         today: PreviewData.today(), schedules: PreviewData.schedules(), connectors: PreviewData.connectors(),
         push: PushCenter(),
         session: PreviewData.session(), user: PreviewData.user)

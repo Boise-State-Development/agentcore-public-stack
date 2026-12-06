@@ -375,6 +375,19 @@ struct TurnOnNotificationsSection: View {
     }
 }
 
+/// Today's time, this week's weekday, or the date.
+enum RowDate {
+    static func text(for date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        if calendar.isDate(date, inSameDayAs: now) {
+            return date.formatted(date: .omitted, time: .shortened)
+        }
+        if let days = calendar.dateComponents([.day], from: date, to: now).day, days < 7 {
+            return date.formatted(.dateTime.weekday(.abbreviated))
+        }
+        return date.formatted(date: .abbreviated, time: .omitted)
+    }
+}
+
 #Preview("Inbox") {
     InboxView(
         inbox: PreviewData.inbox(), pushModel: PreviewData.pushModel(), push: PushCenter(),
