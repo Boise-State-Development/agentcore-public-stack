@@ -48,6 +48,8 @@ class ReconcileResult:
     written: bool = False
     #: A brief's open loops (the first ``LOOPS_CHECKED_MAX``) its run sent no update for.
     missing: List[str] = field(default_factory=list)
+    #: One line saying what was applied, for the caller to log; empty when nothing was read.
+    summary: str = ""
 
 
 def _emit(result: ReconcileResult, schedule_id: str, run_id: str) -> None:
@@ -62,6 +64,7 @@ def _emit(result: ReconcileResult, schedule_id: str, run_id: str) -> None:
         "LoopUpdatesUnknown": len(applied.unknown),
         "LoopHealthPosts": len(result.notify_sources),
         "LoopUpdatesMissing": len(result.missing),
+        "LoopChecksMatchedByItem": len(applied.by_item),
     }
     if not any(metrics.values()):
         return
@@ -163,11 +166,13 @@ def reconcile_loops(
             logger.warning(
                 f"Loop updates: refused a closure of {loop_id} on schedule {schedule_id} run {run_id} ({reason})"
             )
-        logger.info(
+        by_item = f", {len(applied.by_item)} matched by item ({', '.join(applied.by_item)})" if applied.by_item else ""
+        # Returned rather than logged here: only the worker's own logger is at INFO in its Lambda.
+        result.summary = (
             f"Loop updates: schedule {schedule_id} run {run_id}: {len(applied.closed)} closed, "
             f"{len(applied.changed)} changed, {applied.still_open} still open, "
             f"{len(applied.unchecked_sources)} source(s) unchecked, {len(applied.refused)} refused, "
-            f"{len(applied.unknown)} unknown"
+            f"{len(applied.unknown)} unknown{by_item}"
         )
     _emit(result, schedule_id, run_id)
     return result

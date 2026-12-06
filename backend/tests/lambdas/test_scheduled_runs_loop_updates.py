@@ -143,3 +143,20 @@ async def test_a_watcher_is_not_asked_for_loop_updates(inbox, sessions_metadata_
     caplog.set_level("INFO")
     await _run(schedule)
     assert "sent no update" not in caplog.text
+
+
+async def test_a_closure_naming_a_made_up_id_lands_on_the_call_that_opened_the_item(
+    inbox, sessions_metadata_table, threads_on, monkeypatch, caplog
+):
+    # What a dev brief did (2026-12-06): opened the item, then named "get_thread:<id>" as the call.
+    _seed_thread()
+    schedule = await _watcher(include_held=True)
+    opened = ToolTraceEntry(tool_use_id="tooluse_real", name="get_thread", input={"threadId": "18c2a"},
+                            result_preview="{}", is_error=False, source=MAIL)
+    closed = {**_closed(), "toolUseId": "get_thread:18c2a"}
+    _stub(monkeypatch, _result(trace=[opened, _report(outcome="nothing_new", state={"loopUpdates": [closed]})]))
+    caplog.set_level("INFO")
+    await _run(schedule)
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    assert thread.notes.open_loops == [] and len(thread.notes.what_lands) == 1
+    assert f"1 closed, 0 changed, 0 still open, 0 source(s) unchecked, 0 refused, 0 unknown, 1 matched by item ({LOOP.id})" in caplog.text
