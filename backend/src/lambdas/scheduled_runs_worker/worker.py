@@ -521,6 +521,7 @@ async def _reconcile_thread_loops(schedule: ScheduledPrompt, result: RunResult, 
             now=now.isoformat().replace("+00:00", "Z"),
             schedule_id=schedule.schedule_id,
             run_id=result.run_id,
+            brief=bool(schedule.include_held),
         )
     except Exception:
         logger.warning(f"Schedule {schedule.schedule_id}: could not apply run {result.run_id}'s loop updates", exc_info=True)

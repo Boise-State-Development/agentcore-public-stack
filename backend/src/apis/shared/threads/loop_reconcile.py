@@ -26,6 +26,7 @@ from .loop_updates import (
     reached_sources,
 )
 from .repository import ThreadConflict, ThreadNotFound, ThreadRepository
+from .run_block import LOOPS_CHECKED_MAX
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,8 @@ class ReconcileResult:
     #: Sources the thread should be told it can't reach, once each.
     notify_sources: List[str] = field(default_factory=list)
     written: bool = False
+    #: A brief's open loops (the first ``LOOPS_CHECKED_MAX``) its run sent no update for.
+    missing: List[str] = field(default_factory=list)
 
 
 def _emit(result: ReconcileResult, schedule_id: str, run_id: str) -> None:
@@ -58,6 +61,7 @@ def _emit(result: ReconcileResult, schedule_id: str, run_id: str) -> None:
         "LoopUpdatesMalformed": result.malformed,
         "LoopUpdatesUnknown": len(applied.unknown),
         "LoopHealthPosts": len(result.notify_sources),
+        "LoopUpdatesMissing": len(result.missing),
     }
     if not any(metrics.values()):
         return
@@ -67,6 +71,14 @@ def _emit(result: ReconcileResult, schedule_id: str, run_id: str) -> None:
         emit_emf_metrics(EMF_NAMESPACE, metrics, properties={"scheduleId": schedule_id, "runId": run_id})
     except Exception:  # noqa: BLE001 - metrics never fail a run
         logger.debug("Loop updates: metrics skipped", exc_info=True)
+
+
+def _missing(thread: Any, updates: Sequence[Any]) -> List[str]:
+    """The ids of the loops a brief is shown (``run_block`` shows them all and asks for the
+    first ``LOOPS_CHECKED_MAX``) that ``updates`` says nothing about."""
+    reported = {update.id for update in updates}
+    shown = thread.notes.open_loops[:LOOPS_CHECKED_MAX]
+    return [loop.id for loop in shown if loop.id not in reported]
 
 
 def reconcile_loops(
@@ -80,11 +92,14 @@ def reconcile_loops(
     schedule_id: str = "",
     run_id: str = "",
     threads: Optional[ThreadRepository] = None,
+    brief: bool = False,
 ) -> ReconcileResult:
     """Apply a run's loop updates and health to the thread for ``scope``. Never raises.
 
     ``day`` is the run's local day (``YYYY-MM-DD``), for a What lands line and a changed loop's
-    ``since``; ``now`` an ISO timestamp for the health entries.
+    ``since``; ``now`` an ISO timestamp for the health entries. ``brief``: the run was a brief, so
+    it was asked to check every loop it was shown; any it sent no update for are logged and
+    counted as missing, never applied.
     """
     state = report_input.get("state") if isinstance(report_input, Mapping) else None
     updates, malformed = parse_loop_updates(state)
@@ -98,8 +113,16 @@ def reconcile_loops(
             thread = repo._get(user_id, scope)
             if thread is None:
                 return result
+            if brief and not result.missing:
+                result.missing = _missing(thread, updates)
+                if result.missing:
+                    logger.warning(
+                        f"Loop updates: schedule {schedule_id} run {run_id} sent no update for "
+                        f"{len(result.missing)} open loop(s) it was asked to check: {', '.join(result.missing)}"
+                    )
             if not updates and not (set(thread.loop_health) & reached):
                 # Nothing reported, and no counted source to clear: nothing to write.
+                _emit(result, schedule_id, run_id)
                 return result
             applied = apply_loop_updates(thread.notes, updates, tool_trace, day=day)
             # A loop the run couldn't check is counted only if the notes still hold it.
