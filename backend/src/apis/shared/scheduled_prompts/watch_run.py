@@ -192,9 +192,10 @@ def build_watch_prompt(
     timezone_name: Optional[str] = None,
     held: Optional[HeldItems] = None,
     thread: Optional[str] = None,
+    loop_check: Optional[str] = None,
 ) -> str:
     """The run's user message: ``<watch_state>``, ``<standing_instructions>`` if any,
-    ``<held_items>`` if any, ``<thread>`` if any, then the prompt.
+    ``<held_items>`` if any, ``<thread>`` if any, the prompt, then ``<loop_check>`` if any.
 
     ``feedback`` is ``watch_feedback.feedback_summary``'s list, passed only while the watcher may
     suggest; empty or ``None`` shows none. ``now`` is when the run started, shown in
@@ -207,6 +208,11 @@ def build_watch_prompt(
 
     ``thread`` is ``threads.run_block.render_thread_block``'s text, for a schedule that posts into
     a standing thread (chief-of-staff-thread.md §8.1). ``None`` adds nothing.
+
+    ``loop_check`` is ``threads.run_block.render_loop_check``'s text, for a brief shown open
+    loops (§8.4). It comes after the prompt, the last thing the run reads, because a brief's
+    prompt spells out its ``report`` call and, read before it, the step was dropped. ``None`` or
+    empty adds nothing.
     """
     block: Dict[str, Any] = _clock(now, timezone_name) if now is not None else {}
     block.update(
@@ -239,7 +245,10 @@ def build_watch_prompt(
         # The notes and replies are from the user's thread, and the post titles are model-written:
         # escaped like every block, so none can close it.
         message += f"<thread>\n{_escape(thread)}\n</thread>\n\n"
-    return message + prompt_text
+    message += prompt_text
+    if loop_check:
+        message += f"\n\n<loop_check>\n{_escape(loop_check)}\n</loop_check>"
+    return message
 
 
 def _key(value: Any) -> str:

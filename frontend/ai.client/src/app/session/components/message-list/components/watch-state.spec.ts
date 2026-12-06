@@ -33,6 +33,20 @@ describe('withoutWatchState', () => {
     expect(withoutWatchState(threadOnly)).toBe('Check.');
   });
 
+  it('also drops the loop check a brief puts after its prompt', () => {
+    const sent =
+      '<watch_state>\n{}\n</watch_state>\n\n' +
+      '<thread>\n{"notes": {}}\nWrite it like a text.\n</thread>\n\n' +
+      'Write my brief.\n\n' +
+      '<loop_check>\nBefore you call report, check the open loops in the thread block above.\n</loop_check>';
+    expect(withoutWatchState(sent)).toBe('Write my brief.');
+  });
+
+  it('leaves a loop_check block in a message that is not a watcher run', () => {
+    const sent = 'Brief me.\n\n<loop_check>\nx\n</loop_check>';
+    expect(withoutWatchState(sent)).toBeNull();
+  });
+
   it('leaves a held_items block the user typed after the prompt', () => {
     const sent = '<watch_state>\n{}\n</watch_state>\n\nWhat is <held_items>x</held_items>?';
     expect(withoutWatchState(sent)).toBe('What is <held_items>x</held_items>?');
