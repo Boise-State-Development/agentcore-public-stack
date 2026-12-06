@@ -11,8 +11,12 @@ The scheduled-runs worker applies them to the notes. The model judges a loop; th
 gives its answer somewhere to go and refuses an answer with no check behind it:
 
 - **The guard** (:func:`check_closure`): a ``closed`` or ``changed`` update stands only if the
-  run's tool trace has a successful call with that ``toolUseId`` to a tool of the loop's
-  ``ref.source``. A model that wants a tidy list can't close loops it never looked at.
+  run's tool trace has a successful call to a tool of the loop's ``ref.source`` behind it: the
+  call its ``toolUseId`` names, or else one whose input names the loop's item
+  (:func:`opens_item`). A model that wants a tidy list can't close loops it never looked at. The
+  second path is there because models don't copy ids reliably: a dev brief (2026-12-06, Haiku
+  5.5) opened both its loops' items and judged them right, then reported ``issue_read:2703`` and
+  ``get_thread:<thread id>`` as the ids, and both closures were refused.
 - **One mapping from a call to a source** (:func:`call_source`). A bare MCP tool name doesn't
   say which server it came from, so the Runtime stamps each unattended call's ``tool_result``
   frame with the catalog tool id behind it (``action_audit.call_source``), and the harness keeps
@@ -31,6 +35,7 @@ Pure and stdlib only (plus the thread models), so the worker and tests import it
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
@@ -101,6 +106,50 @@ def item_source(tool_use_id: Any, tool_trace: Iterable[Any]) -> Optional[str]:
     return call_source(entry)
 
 
+#: What splits a loop's item key into the values a call must name: ``owner/repo#2703`` is
+#: ``owner``, ``repo`` and ``2703``; a mail thread id is itself.
+_KEY_SEPARATORS = re.compile(r"[\s/#:?&=,]+")
+
+
+def _input_values(value: Any, out: set, depth: int = 0) -> set:
+    """Every scalar in a call's input, case-folded text; nested objects and lists included."""
+    if depth > 6:
+        return out
+    if isinstance(value, Mapping):
+        for item in value.values():
+            _input_values(item, out, depth + 1)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _input_values(item, out, depth + 1)
+    elif isinstance(value, bool) or value is None:
+        pass
+    elif isinstance(value, (str, int, float)):
+        text = str(value).strip().casefold()
+        if text:
+            out.add(text)
+    return out
+
+
+def opens_item(entry: Any, loop: OpenLoop) -> bool:
+    """Whether a traced call's input names the loop's item: every part of ``ref.id`` is one of
+    its values (``threadId`` = the mail thread's id; ``owner``, ``repo`` and ``issue_number`` =
+    ``owner/repo#2703``). A key whose parts aren't all named, such as a search, doesn't match."""
+    parts = [p.casefold() for p in _KEY_SEPARATORS.split(loop.ref.id) if p]
+    if not parts:
+        return False
+    values = _input_values(getattr(entry, "input", None), set())
+    return all(part in values for part in parts)
+
+
+def item_call(loop: OpenLoop, tool_trace: Iterable[Any]) -> Optional[Any]:
+    """The run's last successful call to the loop's source whose input names its item, or ``None``."""
+    found = None
+    for entry in tool_trace:
+        if _succeeded(entry) and call_source(entry) == loop.ref.source and opens_item(entry, loop):
+            found = entry
+    return found
+
+
 def reached_sources(tool_trace: Iterable[Any]) -> set:
     """Every source the run made a successful call to: a source it could reach this run."""
     return {s for s in (call_source(e) for e in tool_trace if _succeeded(e)) if s}
@@ -136,8 +185,9 @@ def _iso_day(value: Any) -> Optional[str]:
 def parse_loop_updates(state: Any) -> Tuple[List[LoopUpdate], int]:
     """The run's valid loop updates, and how many entries were refused as malformed.
 
-    Refused: not an object, no ``id``, an unknown ``status``, a ``closed`` or ``changed`` with
-    no ``toolUseId``, an ``unchecked`` with no known ``reason``. The first entry for a loop wins;
+    Refused: not an object, no ``id``, an unknown ``status``, an ``unchecked`` with no known
+    ``reason``. A ``closed`` or ``changed`` with no ``toolUseId`` is kept, and stands only if the
+    guard finds the call that opened its item. The first entry for a loop wins;
     at most :data:`LOOP_UPDATES_MAX` are read.
     """
     raw = state.get("loopUpdates") if isinstance(state, Mapping) else None
@@ -157,9 +207,6 @@ def parse_loop_updates(state: Any) -> Tuple[List[LoopUpdate], int]:
             continue
         tool_use_id = str(entry.get("toolUseId") or "").strip() or None
         reason = entry.get("reason") if entry.get("reason") in UNCHECKED_REASONS else None
-        if status in NEEDS_CALL and tool_use_id is None:
-            refused += 1
-            continue
         if status == "unchecked" and reason is None:
             refused += 1
             continue
@@ -184,12 +231,7 @@ def parse_loop_updates(state: Any) -> Tuple[List[LoopUpdate], int]:
 # ── the guard ────────────────────────────────────────────────────────────
 
 
-def check_closure(update: LoopUpdate, loop: OpenLoop, calls: Mapping[str, Any]) -> Optional[str]:
-    """Why a ``closed`` or ``changed`` update is refused (one of :data:`REFUSALS`), or ``None``.
-
-    It stands only when ``calls`` (the run's tool trace by ``toolUseId``) has a successful call
-    with the update's id to a tool of the loop's ``ref.source``.
-    """
+def _named_call_refusal(update: LoopUpdate, loop: OpenLoop, calls: Mapping[str, Any]) -> Optional[str]:
     entry = calls.get(update.tool_use_id or "")
     if entry is None:
         return "no_call"
@@ -201,6 +243,25 @@ def check_closure(update: LoopUpdate, loop: OpenLoop, calls: Mapping[str, Any]) 
     if source != loop.ref.source:
         return "other_source"
     return None
+
+
+def check_closure(
+    update: LoopUpdate, loop: OpenLoop, calls: Mapping[str, Any], tool_trace: Iterable[Any] = ()
+) -> Tuple[Optional[str], bool]:
+    """``(refusal, by_item)`` for a ``closed`` or ``changed`` update.
+
+    It stands (``refusal`` is ``None``) when ``calls`` (the run's tool trace by ``toolUseId``)
+    has a successful call with the update's id to a tool of the loop's ``ref.source``, or else
+    when ``tool_trace`` has a successful call to that source whose input names the loop's item
+    (``by_item`` is then ``True``). Refused, ``refusal`` is why the named call didn't do (one of
+    :data:`REFUSALS`).
+    """
+    refusal = _named_call_refusal(update, loop, calls)
+    if refusal is None:
+        return None, False
+    if item_call(loop, tool_trace) is not None:
+        return None, True
+    return refusal, False
 
 
 # ── applying ─────────────────────────────────────────────────────────────
@@ -236,6 +297,8 @@ class LoopApplyResult:
     unknown: List[str] = field(default_factory=list)
     #: The sources of the loops that came back ``unchecked``.
     unchecked_sources: set = field(default_factory=set)
+    #: Loops whose update stood on the call that opened their item, not the id it named.
+    by_item: List[str] = field(default_factory=list)
 
 
 def apply_loop_updates(
@@ -254,7 +317,8 @@ def apply_loop_updates(
     """
     result = LoopApplyResult()
     loops: Dict[str, OpenLoop] = {loop.id: loop for loop in notes.open_loops}
-    calls = _calls_by_id(tool_trace)
+    trace = list(tool_trace)
+    calls = _calls_by_id(trace)
     removed: set = set()
     replaced: Dict[str, OpenLoop] = {}
     lands: List[str] = []
@@ -269,10 +333,12 @@ def apply_loop_updates(
         if update.status == "unchecked":
             result.unchecked_sources.add(loop.ref.source)
             continue
-        refusal = check_closure(update, loop, calls)
+        refusal, by_item = check_closure(update, loop, calls, trace)
         if refusal is not None:
             result.refused.append((loop.id, refusal))
             continue
+        if by_item:
+            result.by_item.append(loop.id)
         if update.status == "closed":
             removed.add(loop.id)
             result.closed.append(loop.id)
@@ -389,8 +455,10 @@ __all__ = [
     "check_closure",
     "day_label",
     "health_line",
+    "item_call",
     "item_source",
     "next_health",
+    "opens_item",
     "parse_loop_updates",
     "reached_sources",
     "source_words",

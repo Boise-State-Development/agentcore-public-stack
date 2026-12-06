@@ -29,6 +29,7 @@ from apis.shared.threads.loop_updates import (
     health_line,
     item_source,
     next_health,
+    opens_item,
     parse_loop_updates,
     reached_sources,
     source_words,
@@ -58,9 +59,9 @@ def _loop(key: str = "18c2a", source: str = MAIL, **kw: Any) -> OpenLoop:
 
 
 def _call(tool_use_id: str = "t1", source: Optional[str] = MAIL, *, ok: bool = True, result: Optional[str] = "{}",
-          name: str = "get_thread") -> ToolTraceEntry:
+          name: str = "get_thread", input: Optional[Dict[str, Any]] = None) -> ToolTraceEntry:
     return ToolTraceEntry(
-        tool_use_id=tool_use_id, name=name, input={}, result_preview=result, is_error=not ok, source=source
+        tool_use_id=tool_use_id, name=name, input=input or {}, result_preview=result, is_error=not ok, source=source
     )
 
 
@@ -100,8 +101,6 @@ def test_valid_updates_parse_and_bounded_evidence_is_one_line():
 @pytest.mark.parametrize(
     "entry",
     [
-        {"id": "loop-a", "status": "closed", "evidence": "done"},  # no toolUseId
-        {"id": "loop-a", "status": "changed", "toolUseId": "  ", "evidence": "x"},  # blank toolUseId
         {"id": "loop-a", "status": "unchecked", "evidence": "x"},  # no reason
         {"id": "loop-a", "status": "unchecked", "reason": "lazy", "evidence": "x"},  # unknown reason
         {"id": "loop-a", "status": "done", "toolUseId": "t1", "evidence": "x"},  # unknown status
@@ -111,6 +110,14 @@ def test_valid_updates_parse_and_bounded_evidence_is_one_line():
 )
 def test_a_malformed_update_is_refused(entry):
     assert parse_loop_updates({"loopUpdates": [entry]}) == ([], 1)
+
+
+def test_a_closure_with_no_tool_use_id_is_kept_for_the_guard():
+    updates, refused = parse_loop_updates({"loopUpdates": [
+        {"id": "loop-a", "status": "closed", "evidence": "done"},
+        {"id": "loop-b", "status": "changed", "toolUseId": "  ", "evidence": "x"},
+    ]})
+    assert refused == 0 and [(u.id, u.tool_use_id) for u in updates] == [("loop-a", None), ("loop-b", None)]
 
 
 def test_the_first_update_for_a_loop_wins_and_absent_is_none():
@@ -135,7 +142,10 @@ def test_a_bad_since_or_waiting_on_is_dropped_not_the_update():
 
 
 def _guard(loop: OpenLoop, *calls: ToolTraceEntry, tool_use_id: str = "t1") -> Optional[str]:
-    return check_closure(_update(loop, tool_use_id=tool_use_id), loop, {c.tool_use_id: c for c in calls})
+    refusal, by_item = check_closure(_update(loop, tool_use_id=tool_use_id), loop, {c.tool_use_id: c for c in calls},
+                                     calls)
+    assert not by_item
+    return refusal
 
 
 def test_the_guard_accepts_a_successful_call_to_the_loops_source():
@@ -169,6 +179,67 @@ def test_the_guard_refuses_a_call_the_runtime_did_not_stamp():
 def test_a_stamp_compares_as_an_item_source_is_stored():
     """The one mapping: the stamp is normalized like a report item's ``source``."""
     assert _guard(_loop(), _call(source="  Google_Workspace_Gmail ")) is None
+
+
+GH = "github_issues"
+GH_LOOP_KEY = "Boise-State-Development/agentcore-public-stack#2703"
+
+
+def _by_item(loop: OpenLoop, *calls: ToolTraceEntry, tool_use_id: Optional[str] = "issue_read:2703"):
+    return check_closure(_update(loop, tool_use_id=tool_use_id), loop, {c.tool_use_id: c for c in calls}, calls)
+
+
+def test_an_invented_id_stands_on_the_call_that_opened_the_item():
+    # What a dev brief did (2026-12-06): opened both items, then named made-up ids.
+    issue = _loop(key=GH_LOOP_KEY, source=GH)
+    read = _call("tooluse_m5yh", GH, name="issue_read",
+                 input={"method": "get", "owner": "Boise-State-Development", "repo": "agentcore-public-stack",
+                        "issue_number": 2703})
+    assert _by_item(issue, read) == (None, True)
+    thread = _loop(key="1a23366fdecf7080")
+    opened = _call("tooluse_eIf4", MAIL, input={"threadId": "1a23366fdecf7080", "messageFormat": "METADATA_ONLY"})
+    assert _by_item(thread, opened, tool_use_id="get_thread:1a23366fdecf7080") == (None, True)
+    # No id at all, too.
+    assert _by_item(thread, opened, tool_use_id=None) == (None, True)
+
+
+def test_a_named_call_that_checks_out_is_not_counted_as_by_item():
+    loop = _loop(key="1a23366fdecf7080")
+    assert _by_item(loop, _call("t1", input={"threadId": "1a23366fdecf7080"}), tool_use_id="t1") == (None, False)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        _call("c1", MAIL, input={"query": "from:sam deadline"}),  # a search, not the item
+        _call("c1", MAIL, input={"threadId": "1a23366fdecf7081"}),  # another thread
+        _call("c1", GH, input={"threadId": "1a23366fdecf7080"}),  # the right key on another source
+        _call("c1", MAIL, input={"threadId": "1a23366fdecf7080"}, ok=False),  # failed
+        _call("c1", MAIL, input={"threadId": "1a23366fdecf7080"}, result=None),  # never returned
+        _call("c1", None, input={"threadId": "1a23366fdecf7080"}),  # unstamped
+    ],
+    ids=["search", "other_item", "other_source", "failed", "no_result", "unstamped"],
+)
+def test_the_item_path_needs_a_successful_call_to_the_source_that_names_the_item(call):
+    loop = _loop(key="1a23366fdecf7080")
+    assert _by_item(loop, call, tool_use_id="made-up") == ("no_call", False)
+
+
+def test_an_issue_key_needs_every_part_named():
+    issue = _loop(key=GH_LOOP_KEY, source=GH)
+    other_repo = _call("c1", GH, input={"owner": "Boise-State-Development", "repo": "web-team", "issue_number": 2703})
+    assert opens_item(other_repo, issue) is False
+    same = _call("c1", GH, input={"owner": "boise-state-development", "repo": "AgentCore-Public-Stack",
+                                  "issue_number": "2703"})
+    assert opens_item(same, issue) is True
+
+
+def test_a_matched_by_item_closure_is_applied_and_counted():
+    loop = _loop(key="1a23366fdecf7080")
+    trace = [_call("tooluse_x", MAIL, input={"threadId": "1a23366fdecf7080"})]
+    result = apply_loop_updates(_notes(loop), [_update(loop, tool_use_id="get_thread:1a23366fdecf7080")], trace,
+                                day=DAY)
+    assert result.closed == [loop.id] and result.by_item == [loop.id] and result.notes.open_loops == []
 
 
 # ── applying ────────────────────────────────────────────────────────────

@@ -526,6 +526,8 @@ async def _reconcile_thread_loops(schedule: ScheduledPrompt, result: RunResult, 
     except Exception:
         logger.warning(f"Schedule {schedule.schedule_id}: could not apply run {result.run_id}'s loop updates", exc_info=True)
         return
+    if reconciled.summary:
+        logger.info(reconciled.summary)
     for source in reconciled.notify_sources:
         try:
             post = ThreadPost(
