@@ -122,3 +122,24 @@ async def test_a_failure_to_apply_never_costs_the_run(inbox, sessions_metadata_t
     monkeypatch.setattr("apis.shared.threads.loop_reconcile.reconcile_loops", boom)
     _stub(monkeypatch, _result(trace=[_check(), _report(outcome="nothing_new", state={"loopUpdates": [_closed()]})]))
     assert (await _run(schedule))["result"] == "quiet"
+
+
+async def test_a_brief_that_reports_no_loop_updates_is_logged(inbox, sessions_metadata_table, threads_on, monkeypatch,
+                                                              caplog):
+    # What two dev briefs did (2026-12-05): opened the loop's item, then sent report with no state.
+    _seed_thread()
+    schedule = await _watcher(include_held=True)
+    _stub(monkeypatch, _result(trace=[_check(), _report(outcome="nothing_new")]))
+    caplog.set_level("INFO")
+    await _run(schedule)
+    assert f"sent no update for 1 open loop(s) it was asked to check: {LOOP.id}" in caplog.text
+    assert ThreadRepository()._get(USER_ID, DEFAULT_SCOPE).notes.open_loops == [LOOP]
+
+
+async def test_a_watcher_is_not_asked_for_loop_updates(inbox, sessions_metadata_table, threads_on, monkeypatch, caplog):
+    _seed_thread()
+    schedule = await _watcher(include_held=False)
+    _stub(monkeypatch, _result(trace=[_report(outcome="nothing_new")]))
+    caplog.set_level("INFO")
+    await _run(schedule)
+    assert "sent no update" not in caplog.text

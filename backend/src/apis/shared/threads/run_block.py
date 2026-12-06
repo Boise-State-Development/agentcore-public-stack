@@ -82,19 +82,23 @@ _USE_LOOPS = (
     "ref.id is its key. An item whose source and key match an open loop's ref is already "
     "tracked: don't report it as new, and mention it only if something about it changed."
 )
-#: A brief shown loops checks them before it raises them (personal-assistants.md §6.4 step 2).
-#: Each loop's ``ref`` is in the block above, so this text is the same for every brief.
+#: A brief shown loops checks every one of them, raised or not (personal-assistants.md §6.4
+#: step 2). Its own paragraph after the rest, because two dev runs that had it as the last
+#: sentences of the paragraph above sent no ``loopUpdates``: one skipped a loop it chose not to
+#: raise, the other left ``state`` out. Each loop's ``ref`` is in the block above, so this text is
+#: the same for every brief.
 LOOPS_CHECKED_MAX = 10
 _CHECK_LOOPS = (
-    " Before you mention an open loop, check it: open its exact item (ref.kind, ref.id) with a "
-    f"read tool from its ref.source, for at most {LOOPS_CHECKED_MAX} loops, and decide whether the "
-    "user has acted since the other party's last message. Report each loop you checked or tried "
-    "to in report's state.loopUpdates, with its id and the toolUseId of the call that checked it: "
-    "closed when it is done, changed when something new happened since (with waitingOn and since "
-    "as they are now), still_open when nothing changed, and one line of evidence, such as "
-    "\"replied Dec 2, 4:10 PM\". When you can't check a loop because its tool is missing, it "
-    "needs a sign-in or the call failed, report it unchecked with reason tool_missing, auth or "
-    "error, and say in your message that you couldn't check it rather than leaving it out. Don't "
+    "\nCheck the open loops before you write: every loop in openLoops, the first "
+    f"{LOOPS_CHECKED_MAX}, whether or not you will raise it. Reading an item is not raising it, so "
+    "a source the user asked you to leave out of your message is still checked. For each, open its "
+    "exact item (ref.kind, ref.id) with a read tool from its ref.source and decide whether the user "
+    "has acted since the other party's last message. Then send report's state.loopUpdates with one "
+    "entry per loop: its id, a status and one line of evidence, such as \"replied Dec 2, 4:10 PM\". "
+    "closed when it is done and changed when something new happened (with waitingOn and since as "
+    "they are now), each with the toolUseId of the call that checked it; still_open when nothing "
+    "changed; unchecked, with reason tool_missing, auth or error, when its tool is missing, it "
+    "needs a sign-in or the call failed, and say in your message that you couldn't check it. Don't "
     "raise a closed loop, and raise a changed one with what changed."
 )
 
