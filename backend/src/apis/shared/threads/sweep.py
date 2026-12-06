@@ -442,7 +442,8 @@ def _local_iso_day(at: Optional[str], zone: ZoneInfo) -> str:
 
 
 def sweep_items(posts: Sequence[Mapping[str, Any]], timezone_name: Optional[str]) -> List[SweepItem]:
-    """The day's post items that can carry a loop: each with a ``key`` and a real ``source``.
+    """The day's post items that can carry a loop: each with a ``key`` and a real ``source``, on
+    a post that isn't a brief.
 
     A report item's source is already stored normalized (``watch_feedback.normalize_source``),
     and one with no source is stored as ``(none)``, which no loop reference can match. An item
@@ -453,6 +454,10 @@ def sweep_items(posts: Sequence[Mapping[str, Any]], timezone_name: Optional[str]
     out: List[SweepItem] = []
     seen: set = set()
     for post in posts:
+        # A brief's post carries the brief itself as its item ("brief-<date>"), a digest of
+        # things the day's findings already posted, which no run can open and check.
+        if post.get("kind") == "brief":
+            continue
         day = _local_iso_day(post.get("postedAt"), zone)
         if not day:
             continue
@@ -528,18 +533,33 @@ def request_matches_user(line: str, user_texts: Sequence[str]) -> bool:
     return False
 
 
+#: Words a loop can share with any item of the day by coincidence ("Dec 10 potluck" and "Brief for
+#: Thursday Dec 3"), so they never count as describing one.
+_DATE_WORDS = frozenset(
+    "jan january feb february mar march apr april may jun june jul july aug august sep sept "
+    "september oct october nov november dec december mon monday tue tues tuesday wed wednesday "
+    "thu thur thurs thursday fri friday sat saturday sun sunday today tomorrow yesterday tonight "
+    "morning afternoon evening week weekend".split()
+)
+
+
+def _item_words(text: str) -> set:
+    return _words(text) - _DATE_WORDS
+
+
 def loop_describes_item(text: str, item: SweepItem) -> bool:
     """Whether a new loop's text shares a word with the item its ref names (its title or key).
 
     One shared content word is the bar: a loop is a short paraphrase of the item ("Approve the
     lakehouse deploy" for "Production deploy waiting for your approval: campus-lakehouse"),
     so a stricter share would refuse honest loops, while a mis-paired ref usually shares
-    nothing. An item with no title has nothing to check against beyond an opaque key, so its
-    loop is kept on the ref alone.
+    nothing. Month, weekday and other date words don't count, since any two things from one
+    day can share them. An item with no title has nothing to check against beyond an opaque
+    key, so its loop is kept on the ref alone.
     """
-    if not _words(item.title):
+    if not _item_words(item.title):
         return True
-    return bool(_words(text) & (_words(item.title) | _words(item.key)))
+    return bool(_item_words(text) & (_item_words(item.title) | _item_words(item.key)))
 
 
 def _proposed_loop(raw: Mapping[str, Any], since: str) -> Optional[OpenLoop]:
