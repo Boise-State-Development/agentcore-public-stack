@@ -50,8 +50,7 @@ ios/
 │   ├── RootView.swift          Switches screens on SessionModel.phase.
 │   ├── ServerView.swift        Enter and check the server address.
 │   ├── SignInView.swift        Providers and the ASWebAuthenticationSession sheet.
-│   ├── SignedInView.swift      The signed-in tabs, the conversations split view, and the account sheet (notifications on/off, Sign out).
-│   ├── ConversationListView.swift  Conversations, newest first, paged; pull to refresh.
+│   ├── SignedInView.swift      The signed-in tabs (Today, Inbox, Schedules; icons only) and the account sheet (notifications on/off, Sign out).
 │   ├── ChatView.swift          One conversation to write in: the transcript, the streaming answer, the composer with Send and Stop.
 │   ├── ComposerDock.swift      On iOS 26.1+ phones, the open chat's composer in the tab bar's accessory (beside the tab bar, which minimizes while scrolling up), handed to a floating composer above the keyboard while typing; tap-to-dismiss; the account monogram.
 │   ├── TodayView.swift         The Today tab: a standing thread as bubbles across days, posts with tapbacks and swipe to reply, a waiting run answered from its post.
