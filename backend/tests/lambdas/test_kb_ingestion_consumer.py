@@ -13,7 +13,9 @@ The routing is therefore deliberately asymmetric, and both halves are asserted:
 legacy must ingest NOTHING here, managed must ingest here and NOT fall back.
 """
 
+import functools
 import logging
+import math
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
@@ -397,8 +399,11 @@ class TestManagedRouting:
         """Indexed is not retrievable. Claiming success here is the bug."""
         self._seed_managed(table)
 
+        # The signature must match the real search: a fake without
+        # `retrieval_filter` raises TypeError on every probe, which tests the
+        # probe-could-not-run path instead of a true negative.
         class _NeverRetrievable(_FakeBackend):
-            async def search(self, kb_ref, query, top_k=5):
+            async def search(self, kb_ref, query, top_k=5, retrieval_filter=None):
                 return []
 
         # Shrink the poll window: the real 30s default is correct in production
@@ -748,6 +753,207 @@ class TestTheRetrievabilityProbeIsFiltered:
             ic.handle_object(BUCKET, KEY)
 
         assert _doc(table)["status"] == "complete"
+
+
+# ---------------------------------------------------------------------------
+# A probe that cannot run is not a true negative
+# ---------------------------------------------------------------------------
+class InternalServerException(Exception):
+    """Named like botocore's modeled ``Retrieve`` 500; the consumer reports the class name."""
+
+
+#: The exception's message. It stands in for response detail and must never be logged.
+PROBE_ERROR_PAYLOAD = "payload-text-that-must-not-be-logged"
+
+
+class _FakeClock:
+    """Stands in for the consumer's ``time`` module, so no test really sleeps."""
+
+    def __init__(self):
+        self.t = 1000.0
+        self.sleeps = []
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.t += seconds
+
+
+class _FlakyRetrieve(_FakeBackend):
+    """``Retrieve`` raises for the first ``failures`` probes, then answers.
+
+    It answers with the document's chunks, or with nothing when ``empty``. An
+    erroring call advances ``clock`` by ``error_call_seconds``: botocore retries a
+    500 four times before raising, so a failed call is not instant.
+    """
+
+    def __init__(self, failures, empty=False, clock=None, error_call_seconds=0.0):
+        super().__init__(statuses=["INDEXED"])
+        self.failures = failures
+        self.empty = empty
+        self.probes = 0
+        self._clock = clock
+        self._error_call_seconds = error_call_seconds
+
+    async def search(self, kb_ref, query, top_k=5, retrieval_filter=None):
+        self.probes += 1
+        if self.failures > 0:
+            self.failures -= 1
+            if self._clock is not None:
+                self._clock.t += self._error_call_seconds
+            raise InternalServerException(PROBE_ERROR_PAYLOAD)
+        if self.empty:
+            return []
+        return await super().search(kb_ref, query, top_k, retrieval_filter=retrieval_filter)
+
+
+class _Context:
+    """The one method of the Lambda context the consumer reads, on the fake clock."""
+
+    def __init__(self, clock, ends_at):
+        self._clock = clock
+        self._ends_at = ends_at
+
+    def get_remaining_time_in_millis(self):
+        return int((self._ends_at - self._clock.t) * 1000)
+
+
+class TestRetrievabilityProbeOutage:
+    """Prod, 2026-12-07: Bedrock ``Retrieve`` returned ``InternalServerException``
+    for about 70 minutes.
+
+    The probe treated each error as an empty result, gave up after the 30 s
+    true-negative window and raised "not retrievable within the poll window". All
+    three deliveries failed that way and the event dead-lettered, leaving an INDEXED
+    document at ``uploading``. A probe that could not run must keep trying, bounded
+    by the Lambda's remaining time, and must say so when it gives up.
+
+    MUTATION GUARD: test_probe_errors_then_success_within_the_extended_window_completes
+    fails if the extension is removed.
+    """
+
+    @pytest.fixture()
+    def clock(self, monkeypatch):
+        clock = _FakeClock()
+        monkeypatch.setattr(ic, "time", clock)
+        # Production windows, on the fake clock.
+        monkeypatch.setattr(ic, "RETRIEVABLE_POLL_TIMEOUT_SECONDS", 30.0)
+        monkeypatch.setattr(ic, "RETRIEVABLE_POLL_INTERVAL_SECONDS", 0.5)
+        # `sleep` is a default argument bound at import, so patching `ic.time` does
+        # not reach it. Inject it; handle_object looks the name up at call time.
+        monkeypatch.setattr(
+            ic,
+            "wait_until_retrievable",
+            functools.partial(ic.wait_until_retrievable, sleep=clock.sleep),
+        )
+        return clock
+
+    def _seed_managed(self, table):
+        _seed_kb(table, retrievalEngine="managed", awsKbId="KB123", awsDataSourceId="DS456")
+
+    def _handle(self, fake):
+        with patch("apis.shared.kb_backend.managed_backend.ManagedKbBackend", return_value=fake):
+            return ic.handle_object(BUCKET, KEY)
+
+    def _invoke(self, fake, context):
+        with patch("apis.shared.kb_backend.managed_backend.ManagedKbBackend", return_value=fake):
+            return ic.lambda_handler(_eventbridge_event(), context)
+
+    def test_probe_errors_then_success_within_the_extended_window_completes(self, table, clock):
+        self._seed_managed(table)
+        start = clock.t
+        # 8 calls of 4 s plus backoff 0.5, 1, 2, 4, 8, 16, 20, 20: the ninth probe
+        # runs ~104 s in. Without the extension the 30 s window ends first.
+        fake = _FlakyRetrieve(failures=8, clock=clock, error_call_seconds=4.0)
+
+        self._handle(fake)
+
+        item = _doc(table)
+        assert item["status"] == "complete"
+        assert item.get("retrievableAt")
+        assert clock.t - start > 100, "the probe never ran past the 30 s true-negative window"
+        assert fake.probes == 9
+        assert clock.sleeps[:6] == [0.5, 1.0, 2.0, 4.0, 8.0, 16.0]
+        assert max(clock.sleeps) == ic.RETRIEVABLE_PROBE_ERROR_MAX_INTERVAL_SECONDS
+
+    def test_probe_errors_for_the_whole_window_raise_the_outage_error_and_leave_the_row_uploading(self, table, clock, caplog):
+        self._seed_managed(table)
+        start = clock.t
+
+        with caplog.at_level(logging.WARNING):
+            with pytest.raises(ic.IngestionRoutingError, match="retrievability probe could not run") as err:
+                self._handle(_FlakyRetrieve(failures=math.inf))
+
+        message = str(err.value)
+        assert "InternalServerException" in message
+        assert "within the poll window" not in message
+        assert PROBE_ERROR_PAYLOAD not in message
+
+        item = _doc(table)
+        assert item["status"] == "uploading"
+        assert "retrievableAt" not in item
+
+        elapsed = clock.t - start
+        assert 30.0 < elapsed <= ic.RETRIEVABLE_PROBE_ERROR_TIMEOUT_SECONDS
+
+        warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert any("InternalServerException" in w for w in warnings)
+        assert not any(PROBE_ERROR_PAYLOAD in r.getMessage() for r in caplog.records)
+
+    def test_true_empty_results_keep_the_30s_window_and_the_original_message(self, table, clock):
+        """No regression: 15 minutes left must not stretch a true negative."""
+        self._seed_managed(table)
+        start = clock.t
+
+        with pytest.raises(ic.IngestionRoutingError, match="not retrievable within the poll window"):
+            self._invoke(_FlakyRetrieve(failures=0, empty=True), _Context(clock, ends_at=start + 900))
+
+        assert clock.t - start <= 30.0 + 0.5
+        assert set(clock.sleeps) == {0.5}
+        assert _doc(table)["status"] == "uploading"
+
+    def test_errors_then_an_empty_probe_is_a_true_negative(self, table, clock):
+        """One clean probe shows the probe can run, so the 30 s window applies."""
+        self._seed_managed(table)
+        start = clock.t
+
+        with pytest.raises(ic.IngestionRoutingError, match="not retrievable within the poll window"):
+            self._handle(_FlakyRetrieve(failures=2, empty=True))
+
+        assert clock.t - start <= 30.0 + 0.5
+        assert _doc(table)["status"] == "uploading"
+
+    def test_the_lambdas_remaining_time_bounds_the_extended_window(self, table, clock, monkeypatch):
+        self._seed_managed(table)
+        # Only the context can be the bound here.
+        monkeypatch.setattr(ic, "RETRIEVABLE_PROBE_ERROR_TIMEOUT_SECONDS", 10_000.0, raising=False)
+        start = clock.t
+
+        with pytest.raises(ic.IngestionRoutingError, match="retrievability probe could not run"):
+            self._invoke(_FlakyRetrieve(failures=math.inf), _Context(clock, ends_at=start + 300))
+
+        assert clock.t <= start + 300 - ic.RETRIEVABLE_PROBE_ERROR_SAFETY_MARGIN_SECONDS
+        assert clock.t - start > 150
+        assert _doc(table)["status"] == "uploading"
+
+    def test_a_nearly_spent_lambda_neither_extends_nor_shortens_the_30s_window(self, table, clock, monkeypatch):
+        self._seed_managed(table)
+        monkeypatch.setattr(ic, "RETRIEVABLE_PROBE_ERROR_TIMEOUT_SECONDS", 10_000.0, raising=False)
+        start = clock.t
+
+        # 100 s left minus the 120 s margin is a negative budget.
+        with pytest.raises(ic.IngestionRoutingError, match="retrievability probe could not run"):
+            self._invoke(_FlakyRetrieve(failures=math.inf), _Context(clock, ends_at=start + 100))
+
+        assert clock.t - start == pytest.approx(30.0)
+
+    def test_the_probe_returns_a_timestamp_once_it_can_run(self, clock):
+        fake = _FlakyRetrieve(failures=8, clock=clock, error_call_seconds=4.0)
+
+        assert ic.wait_until_retrievable(fake, ASSISTANT_ID, DOCUMENT_ID) is not None
+        assert fake.probes == 9
 
 
 # ---------------------------------------------------------------------------
