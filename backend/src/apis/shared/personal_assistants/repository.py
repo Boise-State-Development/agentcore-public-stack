@@ -176,11 +176,17 @@ class BlueprintRepository:
         version: int,
         actor_id: str,
         actor_email: str,
+        model_provider: Optional[str] = None,
     ) -> BlueprintVersion:
         """Write ``VERSION#{version}`` and move the pointer from ``version - 1``.
 
         The display ``name`` and ``emoji`` on ``METADATA`` follow the published
         version, so the list shows what users are offered, not the draft.
+
+        ``model_provider`` is the catalog row's provider for ``content.modelId``, kept
+        beside the content (never in it, so it is not part of the content hash). A copy
+        carries it in its ``modelConfig`` (PA.2), and adoption in the scheduled-runs
+        worker, which can't read the model catalog, takes it from here.
         """
         now = utc_now_iso()
         version_item = {
@@ -192,6 +198,8 @@ class BlueprintRepository:
             "publishedBy": actor_id,
             "publishedByEmail": actor_email,
         }
+        if model_provider:
+            version_item["modelProvider"] = model_provider
         try:
             self._client.transact_write_items(
                 TransactItems=[

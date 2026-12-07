@@ -257,3 +257,41 @@ class TestScheduleNoLongerActive:
         assert updated.state == state
         assert updated.last_run_status is None
         assert updated.runs_today == 0
+
+
+class TestPersonalAssistantAdoption:
+    """A run of a personal assistant adopts its blueprint's latest version first
+    (personal-assistants §4.3), only while the flag is on and never for a project."""
+
+    async def _run(self, monkeypatch, *, enabled: bool, **schedule_fields):
+        schedule = await _make_schedule(**schedule_fields)
+        adopted = []
+        order = []
+
+        async def fake_adopt(assistant_id):
+            adopted.append(assistant_id)
+            order.append("adopt")
+
+        async def fake_run(**kwargs):
+            order.append("run")
+            return _result("completed")
+
+        monkeypatch.setenv("PERSONAL_ASSISTANTS_ENABLED", "true" if enabled else "")
+        monkeypatch.setenv("STANDING_THREADS_ENABLED", "true")
+        monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "true")
+        monkeypatch.setattr(worker, "adopt_before_run", fake_adopt)
+        monkeypatch.setattr(worker, "run_agent_headless", fake_run)
+        await worker.run_schedule(_payload(schedule))
+        return adopted, order
+
+    async def test_adopts_before_the_run(self, sessions_metadata_table, bff_sessions_table, monkeypatch):
+        adopted, order = await self._run(monkeypatch, enabled=True, assistant_id="AST-copy")
+        assert adopted == ["AST-copy"] and order == ["adopt", "run"]
+
+    async def test_nothing_while_off(self, sessions_metadata_table, bff_sessions_table, monkeypatch):
+        adopted, _ = await self._run(monkeypatch, enabled=False, assistant_id="AST-copy")
+        assert adopted == []
+
+    async def test_nothing_without_an_agent(self, sessions_metadata_table, bff_sessions_table, monkeypatch):
+        adopted, _ = await self._run(monkeypatch, enabled=True)
+        assert adopted == []

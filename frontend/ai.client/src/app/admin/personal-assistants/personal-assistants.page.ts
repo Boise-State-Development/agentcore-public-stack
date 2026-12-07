@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/c
 import { RouterLink } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import { heroPencil, heroPlus } from '@ng-icons/heroicons/outline';
-import { Blueprint } from './models/blueprint.model';
+import { Blueprint, assistantsLabel, copyCount } from './models/blueprint.model';
 import { PersonalAssistantsAdminService } from './services/personal-assistants-admin.service';
 
 /**
@@ -74,6 +74,9 @@ import { PersonalAssistantsAdminService } from './services/personal-assistants-a
                     } @else {
                       Not assigned to any role
                     }
+                    @if (bp.latestVersion > 0) {
+                      · {{ assistantsLabel(copyCount(bp)) }}
+                    }
                   </p>
                 </div>
               </div>
@@ -134,6 +137,8 @@ export class PersonalAssistantsPage {
   private readonly service = inject(PersonalAssistantsAdminService);
 
   protected readonly skeletonRows = [0, 1, 2];
+  protected readonly assistantsLabel = assistantsLabel;
+  protected readonly copyCount = copyCount;
 
   constructor() {
     this.service.ensureLoaded();

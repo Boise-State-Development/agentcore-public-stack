@@ -18,7 +18,9 @@ import {
   IntervalUnit,
   MEMORY_TEMPLATE_OPTIONS,
   ScheduleCadence,
+  assistantsLabel,
   emptyContent,
+  publishPreviewText,
 } from './models/blueprint.model';
 import { PersonalAssistantsAdminService } from './services/personal-assistants-admin.service';
 
@@ -282,12 +284,15 @@ const PRIMARY =
                   {{ publishing() ? 'Publishing…' : 'Publish version ' + (d.blueprint.latestVersion + 1) }}
                 </button>
                 <p [class]="HINT">{{ publishHint() }}</p>
+                @if (previewText(); as preview) {
+                  <p class="mt-2 text-xs/5 text-gray-700 dark:text-gray-300" data-testid="publish-preview">{{ preview }}</p>
+                }
 
                 @if (d.versions.length) {
                   <h3 class="mt-6 text-sm/6 font-semibold text-gray-900 dark:text-white">Versions</h3>
                   <ul class="mt-2 space-y-1 text-xs/5 text-gray-700 dark:text-gray-300">
                     @for (v of d.versions; track v.version) {
-                      <li>Version {{ v.version }} · {{ v.publishedAt.slice(0, 10) }}@if (v.publishedByEmail) { · {{ v.publishedByEmail }} }</li>
+                      <li>Version {{ v.version }} · {{ v.publishedAt.slice(0, 10) }}@if (v.publishedByEmail) { · {{ v.publishedByEmail }} } · {{ assistantsLabel(v.copies ?? 0) }}</li>
                     }
                   </ul>
                 }
@@ -405,6 +410,15 @@ export class BlueprintEditorPage {
     if (d.issues.some(i => i.blocking)) return 'Fix what the draft must fix first.';
     if (!d.hasUnpublishedChanges) return 'The draft matches the live version.';
     return "Each user's assistant adopts the new version the next time it runs or is opened.";
+  });
+
+  protected readonly assistantsLabel = assistantsLabel;
+
+  /** Shown only while there is something to publish (§3.3). */
+  protected readonly previewText = computed(() => {
+    const d = this.detail();
+    if (!d || !d.hasUnpublishedChanges) return null;
+    return publishPreviewText(d.publishPreview);
   });
 
   protected readonly rolesChanged = computed(() => {

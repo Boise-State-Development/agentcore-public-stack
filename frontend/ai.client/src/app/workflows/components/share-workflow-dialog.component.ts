@@ -432,6 +432,7 @@ export class ShareWorkflowDialogComponent {
   protected statusOf(agent: WorkflowAgentShare): string {
     if (agent.reason === 'not_yours') return 'Someone else’s Agent. Ask its owner to share it with these people.';
     if (agent.reason === 'project') return 'A project’s Agent. Only the project’s members can use it.';
+    if (agent.reason === 'personal') return 'Your personal assistant. Only you can use it.';
     if (agent.reason === 'unavailable') return 'You can’t open this Agent, so it can’t be shared from here.';
     if (agent.missing.length) return `${this.peopleCount(agent.missing.length)} here can’t use it yet.`;
     if (agent.visibility === 'PUBLIC') return 'Everyone can use it.';

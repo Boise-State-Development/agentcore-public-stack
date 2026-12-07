@@ -5866,7 +5866,7 @@ async def resolve_turn_agent(
 
     # 2a'. Shared Projects — a project's harness only runs while its project is
     # active. Access (membership) was already settled by the check above.
-    from apis.shared.assistants.service import is_project_harness
+    from apis.shared.assistants.service import is_personal_assistant, is_project_harness
 
     runs_project_harness = is_project_harness(assistant)
     if runs_project_harness:
@@ -5900,11 +5900,15 @@ async def resolve_turn_agent(
     # for the INVOKING user (D5), before the expensive KB search. v1 blocks
     # with a conversational message when the invoker lacks a required model.
     # A project's harness degrades instead (shared-projects §9.6): a member missing
-    # one bound tool still gets to work, and is told what was left out.
+    # one bound tool still gets to work, and is told what was left out. So does a
+    # personal assistant (personal-assistants §5.3): its required tools are the
+    # blueprint's, and an admin removing one from a role must not stop a brief.
     if agents_enabled():
         try:
             agent_plan = await resolve_agent_invocation(
-                assistant, current_user, degrade=runs_project_harness
+                assistant,
+                current_user,
+                degrade=runs_project_harness or is_personal_assistant(assistant),
             )
             agent_model_override = agent_plan.model_override
             agent_tools_override = agent_plan.tools

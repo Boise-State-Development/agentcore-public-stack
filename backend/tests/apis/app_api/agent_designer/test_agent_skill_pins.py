@@ -54,7 +54,7 @@ def stubs(monkeypatch):
     monkeypatch.setattr(skill_pins, "validate_agent_write", validate)
     monkeypatch.setattr(skill_pins, "pin_current", pin)
     monkeypatch.setattr(skill_pins, "update_assistant", update)
-    monkeypatch.setattr(skill_pins, "is_project_harness", lambda a: calls.harness)
+    monkeypatch.setattr(skill_pins, "is_hidden_agent", lambda a: calls.harness)
     calls.checked, calls.recorded, calls.unreviewed = [], [], None
 
     async def check(assistant_id, before, after, binder_id, *, scripts_reviewed=None):

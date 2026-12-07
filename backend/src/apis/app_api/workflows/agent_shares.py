@@ -32,7 +32,8 @@ from apis.app_api.agent_designer.services.share_disclosure import skills_exposed
 from apis.shared.assistants.service import (
     get_assistant,
     get_assistant_with_access_check,
-    is_project_harness,
+    is_hidden_agent,
+    is_personal_assistant,
     list_assistant_shares,
     share_assistant,
     update_assistant,
@@ -42,7 +43,7 @@ from apis.shared.workflows.format import Workflow
 
 logger = logging.getLogger(__name__)
 
-AgentShareBlock = Literal["not_yours", "project", "unavailable"]
+AgentShareBlock = Literal["not_yours", "project", "personal", "unavailable"]
 
 
 class WorkflowAgentShare(BaseModel):
@@ -59,7 +60,7 @@ class WorkflowAgentShare(BaseModel):
     steps: List[str] = Field(default_factory=list, description="The Agent steps it is, in table order")
     can_share: bool = Field(..., alias="canShare", description="The workflow's owner owns it, so the dialog can share it")
     reason: Optional[AgentShareBlock] = Field(
-        None, description="Why it can't be shared from here: someone else's, a project's harness, or unreadable"
+        None, description="Why it can't be shared from here: someone else's, a project's harness, a personal assistant, or unreadable"
     )
     visibility: Optional[str] = Field(None, description="PRIVATE, SHARED or PUBLIC; on the owner's own Agents only")
     missing: List[str] = Field(
@@ -114,9 +115,13 @@ async def workflow_agent_shares(workflow: Workflow, owner: User, people: Sequenc
                     can_share=False,
                     reason="not_yours" if seen is not None else "unavailable",
                 )
-            if is_project_harness(owned):
+            if is_hidden_agent(owned):
                 return WorkflowAgentShare(
-                    **base, name=owned.name or None, emoji=owned.emoji, can_share=False, reason="project"
+                    **base,
+                    name=owned.name or None,
+                    emoji=owned.emoji,
+                    can_share=False,
+                    reason="personal" if is_personal_assistant(owned) else "project",
                 )
             shares, exposed = await asyncio.gather(
                 _share_rows(agent_id, owner.user_id), skills_exposed_by_sharing(owned)
@@ -155,7 +160,7 @@ async def share_workflow_agents(
     if stray:
         raise AgentShareRefused("This workflow doesn't use that Agent")
     owned = await asyncio.gather(*(get_assistant(agent_id, owner.user_id) for agent_id in wanted))
-    if any(agent is None or is_project_harness(agent) for agent in owned):
+    if any(agent is None or is_hidden_agent(agent) for agent in owned):
         raise AgentShareRefused("You can share only Agents you own")
 
     async def one(agent) -> bool:

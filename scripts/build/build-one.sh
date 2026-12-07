@@ -281,6 +281,10 @@ case "$SERVICE" in
             "backend/src/apis/shared/costs/__init__.py"
             "backend/src/apis/shared/costs/models.py"
             "backend/src/apis/shared/costs/calculator.py"
+            # Personal assistants: adoption before a run (personal-assistants.md §4.3).
+            "backend/src/apis/shared/personal_assistants/__init__.py"
+            "backend/src/apis/shared/personal_assistants/adoption.py"
+            "backend/src/apis/shared/personal_assistants/materialize.py"
         )
         # Both scheduled-runs Lambdas are arm64 (see the scheduled-runs
         # CDK construct).

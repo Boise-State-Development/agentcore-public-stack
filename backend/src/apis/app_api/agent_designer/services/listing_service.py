@@ -78,7 +78,8 @@ from apis.shared.assistants.publishers import (
 )
 from apis.shared.assistants.service import (
     _get_assistant_cloud_without_ownership_check,
-    is_project_harness,
+    is_hidden_agent,
+    is_personal_assistant,
     resolve_assistant_permission,
 )
 from apis.shared.auth.models import User
@@ -189,6 +190,16 @@ PROJECT_HARNESS_LISTING_MESSAGE = (
     "This agent belongs to a project and can't be published. "
     "To share it beyond the project, create a separate agent."
 )
+PERSONAL_ASSISTANT_LISTING_MESSAGE = "Your personal assistant is yours alone and can't be published."
+
+
+def _hidden_listing_message(assistant) -> Optional[str]:
+    """Why a hidden Agent can never be listed (shared-projects §3.2, personal-assistants §4.1)."""
+    if not is_hidden_agent(assistant):
+        return None
+    if is_personal_assistant(assistant):
+        return PERSONAL_ASSISTANT_LISTING_MESSAGE
+    return PROJECT_HARNESS_LISTING_MESSAGE
 
 
 def _visibility_block_reason(assistant: Assistant) -> Optional[str]:
@@ -336,7 +347,7 @@ async def preflight_listing(
     requires_public = _visibility_block_reason(assistant) is not None
     # A project's harness is never publishable (shared-projects §3.2): its access is the
     # project's membership, and a listing would hand it to everyone.
-    block_reason = PROJECT_HARNESS_LISTING_MESSAGE if is_project_harness(assistant) else None
+    block_reason = _hidden_listing_message(assistant)
     # An agent that cannot be published at all is not first walked through a
     # skill-exposure confirmation.
     if block_reason:
@@ -359,8 +370,9 @@ async def submit_listing(
     for the whole review; only approval swaps it.
     """
     assistant = await _load_for_author(agent_id, user)
-    if is_project_harness(assistant):
-        raise ListingError(PROJECT_HARNESS_LISTING_MESSAGE, status_code=400)
+    hidden = _hidden_listing_message(assistant)
+    if hidden:
+        raise ListingError(hidden, status_code=400)
     await _validate_category(request.category)
 
     try:

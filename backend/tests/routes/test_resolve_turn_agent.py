@@ -200,3 +200,23 @@ async def test_the_turn_resolves_its_agent_through_the_shared_function():
     assert "stop here" in response.text
     assert resolve.await_count == 1
     assert resolve.await_args.kwargs == {"is_continuation": False, "record_use": True, "pinned_version": None}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fields,degrades",
+    [
+        ({}, False),
+        ({"kind": "personal", "owner_id": "u-1"}, True),
+    ],
+)
+async def test_a_personal_assistant_degrades_with_notice_like_a_harness(make_user, fields, degrades):
+    """A copy's required tools are the blueprint's; one an admin takes from a role must
+    not stop a brief, so the turn runs without it and says so (personal-assistants §5.3)."""
+    agent = _agent(**fields)
+    plan = SimpleNamespace(model_override=None, tools=["calendar"], skills=None, unavailable=None)
+    patches, _, _ = _patched(agent, plan=plan)
+
+    with _Applied(patches):
+        await resolve_turn_agent(_request(), make_user(user_id="u-1"), "u-1", is_continuation=False)
+        assert routes_module.resolve_agent_invocation.await_args.kwargs["degrade"] is degrades

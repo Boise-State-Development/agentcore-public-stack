@@ -5,9 +5,11 @@
  *     beats a cdk.json context;
  *   - it is true only while standing threads are (`personalAssistantsOn`), and
  *     so only while the quiet watcher is;
- *   - app-api gets PERSONAL_ASSISTANTS_ENABLED; in PA.1 nothing else does: the
- *     scheduled-runs worker gets it with PA.2, and the AgentCore Runtime never
- *     does, so the flag spends none of the V2 environment budget.
+ *   - app-api gets PERSONAL_ASSISTANTS_ENABLED, and from PA.2 the scheduled-runs
+ *     worker does too, with the assistants and agent-templates table names and an
+ *     item-level grant on both, only while on (version adoption, §4.3). No other
+ *     Lambda gets it, and the AgentCore Runtime never does, so the flag spends
+ *     none of the V2 environment budget.
  */
 import * as cdk from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
@@ -122,30 +124,78 @@ describe('personal assistants app-api environment', () => {
   });
 });
 
+function synth(config: AppConfig): Template {
+  const app = new cdk.App();
+  mockSsmContext(app, config);
+  const stack = new PlatformStack(app, 'TestPlatformStack', {
+    config,
+    env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
+  });
+  stack.wireCompute();
+  return Template.fromStack(stack);
+}
+
+function lambdaVariables(template: Template): Record<string, string>[] {
+  return (Object.values(template.findResources('AWS::Lambda::Function')) as any[]).map(
+    (fn) => fn.Properties?.Environment?.Variables ?? {},
+  );
+}
+
+function workerVariables(template: Template): Record<string, any> {
+  // The worker is the one function carrying the worker-only failure budget.
+  const workers = lambdaVariables(template).filter((v) => 'SCHEDULED_RUNS_MAX_FAILURES' in v);
+  expect(workers).toHaveLength(1);
+  return workers[0];
+}
+
+function adoptionStatements(template: Template): any[] {
+  const statements: any[] = [];
+  for (const policy of Object.values(template.findResources('AWS::IAM::Policy')) as any[]) {
+    for (const statement of policy.Properties?.PolicyDocument?.Statement ?? []) {
+      if (statement.Sid === 'PersonalAssistantAdoption') statements.push(statement);
+    }
+  }
+  return statements;
+}
+
 describe('personal assistants wiring', () => {
-  let template: Template;
+  let on: Template;
+  let off: Template;
 
   beforeAll(() => {
-    const config = mockConfig(true, true, true);
-    const app = new cdk.App();
-    mockSsmContext(app, config);
-    const stack = new PlatformStack(app, 'TestPlatformStack', {
-      config,
-      env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
-    });
-    stack.wireCompute();
-    template = Template.fromStack(stack);
+    on = synth(mockConfig(true, true, true));
+    off = synth(mockConfig(true, true, false));
   });
 
   it('never reaches the AgentCore Runtime', () => {
-    const runtimes = Object.values(template.findResources('AWS::BedrockAgentCore::Runtime'));
+    const runtimes = Object.values(on.findResources('AWS::BedrockAgentCore::Runtime'));
     expect(runtimes).toHaveLength(1);
     expect((runtimes[0] as any).Properties.EnvironmentVariables).not.toHaveProperty('PERSONAL_ASSISTANTS_ENABLED');
   });
 
-  it('reaches no Lambda in PA.1', () => {
-    for (const fn of Object.values(template.findResources('AWS::Lambda::Function')) as any[]) {
-      expect(fn.Properties?.Environment?.Variables ?? {}).not.toHaveProperty('PERSONAL_ASSISTANTS_ENABLED');
+  it('reaches the scheduled-runs worker, and no other Lambda', () => {
+    const worker = workerVariables(on);
+    expect(worker.PERSONAL_ASSISTANTS_ENABLED).toBe('true');
+    expect(worker).toHaveProperty('DYNAMODB_ASSISTANTS_TABLE_NAME');
+    expect(worker).toHaveProperty('DYNAMODB_AGENT_TEMPLATES_TABLE_NAME');
+    const others = lambdaVariables(on).filter((v) => !('SCHEDULED_RUNS_MAX_FAILURES' in v));
+    for (const variables of others) {
+      expect(variables).not.toHaveProperty('PERSONAL_ASSISTANTS_ENABLED');
     }
+  });
+
+  it('grants the worker item reads and updates on both tables only while on', () => {
+    const statements = adoptionStatements(on);
+    expect(statements).toHaveLength(1);
+    expect(statements[0].Action).toEqual(['dynamodb:GetItem', 'dynamodb:UpdateItem']);
+    expect(statements[0].Resource).toHaveLength(2);
+    expect(adoptionStatements(off)).toHaveLength(0);
+  });
+
+  it('writes false and no table names to the worker while off', () => {
+    const worker = workerVariables(off);
+    expect(worker.PERSONAL_ASSISTANTS_ENABLED).toBe('false');
+    expect(worker).not.toHaveProperty('DYNAMODB_ASSISTANTS_TABLE_NAME');
+    expect(worker).not.toHaveProperty('DYNAMODB_AGENT_TEMPLATES_TABLE_NAME');
   });
 });
