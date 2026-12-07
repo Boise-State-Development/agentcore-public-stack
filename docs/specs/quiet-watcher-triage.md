@@ -1,6 +1,6 @@
 # Quiet Watcher — The Second Triage Stage
 
-**Status:** Design. PR T.1 (record the probe, §8.1) and PR T.2 (tier 1 in shadow, §8.2) are built behind `WATCH_TRIAGE_ENABLED`. The T.2 shadow readout runs until about 2026-12-04 (§8.3). Nothing past it is built.
+**Status:** Design. PR T.1 (record the probe, §8.1) and PR T.2 (tier 1 in shadow, §8.2) are built behind `WATCH_TRIAGE_ENABLED`. The T.2 shadow readout ran 2026-11-27 to 2026-12-07 (§8.3): zero shadow misses, and **T.3 (tier 2) is not built for now** (§8.4). Nothing past T.2 is built.
 **Date:** 2026-11-25
 **Targets branch:** `develop`
 **Parent:** `docs/specs/quiet-watcher.md` (slice 1). This is the "second triage stage" its §5 dev-readout row and its §6 readout leave open. Gap context: `docs/specs/proactive-agent-gaps.md` G2 ("Triage split") and §3's target of under $0.001 per quiet run.
@@ -484,23 +484,23 @@ So the PR plan (§8) builds tier 1 and the shadow first. **Tier 2 is built only 
 - **`WATCH_TRIAGE_MAX_STALENESS_HOURS`** is read by the worker (default 24, kept between 1 hour and 30 days). It isn't wired through CDK, so a deployment changes it on the worker's environment.
 - **The run history** gains `triage` on `ScheduleRun` and on the SPA's `ScheduleRun` type. Nothing renders it while triage runs in shadow.
 
-### 8.3 The T.2 shadow readout (running)
+### 8.3 The T.2 shadow readout
 
-**Started 2026-11-27. The readout and the tier 2 go/no-go are due about 2026-12-04**, when it goes into this section.
+**Ran 2026-11-27 to 2026-12-07** on dev. Results are in §8.4.
 
-Five watchers run on the dev user's own tools. Each prompt is written so that only a real change notifies:
+Five watchers ran on the dev user's own tools. Each prompt is written so that only a real change notifies:
 
 | Watcher | Source | Model, cadence | What it covers |
 |---|---|---|---|
-| account (stable) | `whoami` | Haiku 5.5, 15 min | A result that never changes |
+| account (stable) | `whoami` | Haiku 5.5, 30 min | A result that never changes |
 | static page (stable) | `fetch_url_content`, a static public page | Haiku 4.5, 30 min | A stable web page, and the Haiku 4.5 cost line |
-| random id (volatile) | `fetch_url_content`, a random-id endpoint | Haiku 5.5, 15 min | A result that differs on every call and is never a finding |
-| clock (volatile) | `fetch_url_content`, a public time API | Haiku 5.5, 15 min | The same, from a timestamp |
-| new commits (findings) | `fetch_url_content`, a busy public repo's newest commit | Haiku 5.5, 15 min | Real findings, so the shadow has positives to check against |
+| random id (volatile) | `fetch_url_content`, a random-id endpoint | Haiku 5.5, 30 min | A result that differs on every call and is never a finding |
+| clock (volatile) | `fetch_url_content`, a CDN trace page whose timestamp changes on every call | Haiku 5.5, 30 min | The same, from a timestamp |
+| new commits (findings) | `fetch_url_content`, a busy public repo's newest commit | Haiku 5.5, 30 min | Real findings, so the shadow has positives to check against |
 
 Choices made:
 
-- **The Haiku 4.5 watcher runs at 30 minutes, not 15.** At 15 it alone would cost about $6 for the week. The per-run comparison doesn't need the same cadence, because both cadences are past the 5-minute cache life, so every run on either model is cold.
+- **Every watcher runs at 30 minutes.** The plan was 15 for the Haiku 5.5 watchers, but a 3-hour first readout measured $0.0036–0.0070 a run, about 2.3× the estimate, so all five moved to 30 minutes on 2026-11-27 at 18:46Z. The per-run comparison doesn't depend on cadence, because both are past the 5-minute cache life.
 - **No write-tool watcher.** Every write tool the dev user has would create something real on each run, so `write_tool` is counted only if a natural run makes one.
 - **The estimate is about $6.5 for the week:** about $3.4 for the four Haiku 5.5 watchers and about $3 for the Haiku 4.5 one. The triage itself makes no model call.
 
@@ -515,6 +515,36 @@ Choices made:
 It prints no user, schedule or content ids.
 
 T.1 and T.2 can ship before anyone decides on tier 2. A deployment that never assigns a `watch_triage` model gets tier 1 alone.
+
+### 8.4 The readout, and the tier 2 decision
+
+Read on 2026-12-07 with `watch_triage_readout.py --since 2026-11-27T00:00:00Z --label-prefix "Triage readout:"`, and again from 2026-11-29T00:11Z, after the 1h static-prefix TTL (#2561) went live. Per-run cost is the full runs' model cost at catalog rates.
+
+| Watcher | Runs | Tier 1 settled | Reasons, other than `unchanged` / `changed_no_decider` | Shadow misses | Per run, before → after the TTL |
+|---|---|---|---|---|---|
+| account (stable) | 449 | 100% of 446 | `no_probe` 2, `instructions_changed` 1, `triage_failed` 1 | 0 | $0.0054 → $0.0032 |
+| static page (stable, Haiku 4.5) | 446 | 100% of 443 | `no_probe` 2, `instructions_changed` 1, `probe_error` 1 | 0 | $0.0095 → $0.0061 |
+| new commits (findings) | 449 | 90% of 446 | `no_probe` 2, `instructions_changed` 1 | 0 | $0.0073 → $0.0063 |
+| random id (volatile) | 449 | 0% of 442 | `wake_due` 4, `no_probe` 2, `instructions_changed` 1, `probe_error` 1 | 0 | $0.0044 → $0.0030 |
+| clock (volatile) | 449 | 0% of 427 | `wake_due` 19, `no_probe` 2, `instructions_changed` 1, `probe_error` 1 | 0 | $0.0059 → $0.0040 |
+
+What it shows:
+
+- **Recall held.** No shadow misses in 2,239 triaged runs. All 44 runs that found a new commit were escalated, exactly the notify count. The clock watcher's one notify was the full model's own false positive, and triage had escalated it.
+- **Stable sources settle; volatile ones never do.** Tier 1 escalated a stable source 3 times in about 890 runs (`probe_error` and `triage_failed`). Each cost one full run and missed nothing.
+- **Triage takes 2.7–3.1 s at p50** and 4.7–9.4 s at p95, with no model call.
+- **The full runs cost $10.74** in all, about $1 a day, above the $6.5 estimate because the window ran ten days. Per-run cost fell 14–41% once the 1h TTL let a 30-minute watcher read its tools and system prefix.
+- **Every watcher's full run errored at 2026-12-02 15:36Z and 16:06Z**, the Chief of Staff watchers too. Triage's verdicts were normal on those runs, so the cause is outside triage.
+- `no_probe` 2 and `instructions_changed` 1 per watcher are the first runs and PR 4.4's `report` change (#2560). The one `paused` row each is the cadence change.
+
+**The dev Chief of Staff watchers were never triaged.** In the same window the standing-thread watcher made 254 runs, 195 of them quiet, at $0.034 a run ($8.61), and every one was skipped as `no_probe`. The morning brief's 18 runs were skipped as `held_items` (16) and `no_probe` (2). The worker logs that a run left no probe but not why. `personal-assistants.md` §4 step 4 records that the dev watcher's source tools aren't read-only for triage, which would make every run `write_tool`; that is not yet confirmed from a trace.
+
+**Decision: T.3 is not built for now.** Tier 2 only helps a source whose results change without a finding. On Haiku 5.5 at 30 minutes that saves about $0.06–0.07 a day per volatile watcher, and nothing for a watcher that leaves no probe, which is the case for the one real watcher that feeds a thread. The next steps are:
+
+1. **Find out why the Chief of Staff watcher leaves no probe.** Log the frame's `reason` in the worker, then fix the cause if it is fixable (read-only annotations on its source tools, for example). This is where most of the possible saving is.
+2. **T.5 for tier 1 alone, after the full §6.5 shadow.** This readout is encouraging but narrower than §6.5's bar: natural traffic only, no planted changes (so no P4 case was tested against `wakeAt` or the floor), and fetch and `whoami` sources rather than the GitHub and Drive connectors. T.5 can ship with no `watch_triage` model assigned once that shadow passes.
+
+Revisit T.3 if watchers on volatile sources become common, or if a watcher runs a model well above Haiku 5.5's price (§7 scenario D).
 
 ## 9. Considered and rejected
 
@@ -542,7 +572,7 @@ Rejected. With no full run on a schedule, nothing would ever check the decider a
 
 ## 10. Open questions for the developer
 
-1. **Build tier 2 at all?** §7 says tier 2 adds little once the schedule model is Haiku 5.5 and the source is stable. Should T.3 wait on the T.2 decision point as planned, or is a frontier-model watcher a case you want served now?
+1. **Build tier 2 at all?** *Answered 2026-12-07 (§8.4): not for now.* §7 says tier 2 adds little once the schedule model is Haiku 5.5 and the source is stable. Should T.3 wait on the T.2 decision point as planned, or is a frontier-model watcher a case you want served now?
 2. **The staleness floor.** Is 24 hours the right default for `WATCH_TRIAGE_MAX_STALENESS_HOURS`? Should a user be able to shorten it per watcher ("check fully every 6 hours"), or is it a deployment setting only? Each extra full run a day is one more full run's cost (~$0.0076 on Haiku 4.5).
 3. **Is zero misses the right bar?** §6.3 fails a model on one miss in ~600 trials. A deployment that wants a cheaper watcher might accept a stated miss rate. Is "zero, or not assignable" a platform rule, or a default a deployment may relax?
 4. **A stable Runtime session per watcher?** Minting the run's id per run means a fresh microVM, and a cold start, for each triage. A per-watcher id (`watch-{scheduleId}`) might find a warm microVM, but would pin one watcher's runs to one VM. Should T.2 measure both?
