@@ -58,7 +58,7 @@ export const environment = {
         projectFileReadiness: true,
         // Needs CDK_AWS_LIMITS_ENABLED=true in the `development` GitHub environment.
         awsLimits: true,
-        personalAssistants: false,
+        personalAssistants: true,
         // Needs CDK_ORGANIZE_LISTS_ENABLED=true in the `development` GitHub environment (set 2026-11-23).
         organizeLists: true,
         // Reads app-api's knowledge-base mode, which follows the Runtime's
