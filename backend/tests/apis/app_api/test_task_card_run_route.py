@@ -83,13 +83,40 @@ def test_run_hands_the_card_to_the_worker(make_client, store, seams):
     (payload,) = seams["invoked"]
     assert payload["agentId"] == "rubric"  # the thread's own scope
     assert payload["prompt"] == "Draft a rubric for the lab."
-    assert payload["contextText"].startswith("<conversation_excerpt")
+    # The card, never the thread's excerpt.
+    assert payload["contextText"] == (
+        "The user accepted this task card in their standing thread.\n"
+        "Task: Draft the rubric\n"
+        "Why: It is separate."
+    )
+    assert "<conversation_excerpt" not in payload["contextText"]
     assert (payload["runId"], payload["targetSessionId"]) == (data["runId"], data["targetSessionId"])
     row = store.get("alice", handoff_id)
     assert (row.status, row.agent_id, row.agent_name) == ("open", "rubric", "Rubric Builder")
     assert row.run_claimed_at and row.prompt_edited is False
     (start,) = _Governance.started
     assert (start["trigger"], start["session_id"]) == ("task", data["targetSessionId"])
+
+
+def test_the_task_is_handed_the_proposal_the_user_accepted(make_client, store, seams):
+    # A dev task's instructions said "the body above", and above them sat the thread's excerpt:
+    # the proposal has to be what the task reads there.
+    from apis.shared.handoff.context import context_hash
+
+    handoff_id = _suggest(store)
+    store._require_table().update_item(
+        Key={"PK": "USER#alice", "SK": f"HANDOFF#{handoff_id}"},
+        UpdateExpression="SET taskKind = :k, proposal = :p",
+        ExpressionAttributeValues={":k": "reply", ":p": "Thanks, the lab is Tuesday.\nSee you then."},
+    )
+    assert _run(make_client(), handoff_id).status_code == 202
+
+    (payload,) = seams["invoked"]
+    assert payload["contextText"].endswith("The draft the user accepted:\nThanks, the lab is Tuesday.\nSee you then.")
+    row = store.get("alice", handoff_id)
+    # Its hash is the one Start offered, so the Runtime doesn't read the card as edited.
+    assert row.excerpt_hash == context_hash(payload["contextText"])
+    assert row.turns_covered is None
 
 
 def test_a_second_run_is_refused(make_client, store, seams):
