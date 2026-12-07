@@ -205,6 +205,46 @@ def test_the_invitation_asks_for_a_solution_the_user_can_accept():
     assert "Bring a solution, not only the problem" in text
     assert "the reply's full text" in text and "each event and what happens to it" in text
     assert "must include everything in the proposal" in text
+    # A dev task was handed a message id as a thread id and could not find the thread.
+    assert "name an email by its thread id, never a message id" in text
+
+
+def test_a_task_is_handed_the_card_it_was_accepted_as():
+    from apis.shared.threads.tasks import task_card_context
+
+    text = task_card_context(
+        title="Draft a reply to the billing case",
+        why="They asked for the account's region.",
+        kind="reply",
+        proposal="Hi,\n\nThe account is in us-west-2.\n\nThanks",
+    )
+    assert text.splitlines() == [
+        "The user accepted this task card in their standing thread.",
+        "Task: Draft a reply to the billing case",
+        "Why: They asked for the account's region.",
+        "",
+        "The draft the user accepted:",
+        "Hi,",
+        "",
+        "The account is in us-west-2.",
+        "",
+        "Thanks",
+    ]
+
+
+@pytest.mark.parametrize("kind,heading", [("calendar", "The changes"), ("other", "The plan"), (None, "The plan")])
+def test_the_proposal_is_headed_as_the_card_heads_it(kind, heading):
+    from apis.shared.threads.tasks import task_card_context
+
+    text = task_card_context(title="T", why=None, kind=kind, proposal="Decline the 3pm.")
+    assert f"{heading} the user accepted:\nDecline the 3pm." in text
+
+
+def test_a_card_without_a_proposal_hands_its_title_and_why():
+    from apis.shared.threads.tasks import task_card_context
+
+    text = task_card_context(title="Prepare the agenda", why="  ", kind=None, proposal=None)
+    assert text == "The user accepted this task card in their standing thread.\nTask: Prepare the agenda"
 
 
 @pytest.mark.parametrize(

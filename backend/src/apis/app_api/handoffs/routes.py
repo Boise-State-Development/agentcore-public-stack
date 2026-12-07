@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, List, Literal, Optional, Tuple
@@ -76,7 +77,7 @@ from apis.shared.harness import GovernanceFloor, RunResult
 from apis.shared.scheduled_prompts.models import HEADLESS_SESSION_PREFIX
 from apis.shared.sessions.metadata import get_session_compaction, get_session_metadata, load_session_meta
 from apis.shared.threads.models import DEFAULT_SCOPE
-from apis.shared.threads.tasks import TASK_RUN_PROMPT_MAX_CHARS, invoke_task_run
+from apis.shared.threads.tasks import TASK_RUN_PROMPT_MAX_CHARS, invoke_task_run, task_card_context
 from apis.shared.sessions.rewind import parse_message_index
 from apis.shared.timestamps import utc_now_iso
 
@@ -451,8 +452,9 @@ async def run_task_card(
 
     Before the ``202``: the card (the caller's open suggestion in this thread session, not yet
     run; a second Run is 409), its Agent (``agentId``, else the thread's own scope) with the
-    caller's access to it, the card the target reviews (rendered from the thread as **Start**
-    does, and written onto the row by the same ``start_suggested``), the claim, the headless
+    caller's access to it, the context the task is handed (the card itself: title, why and
+    proposal, ``task_card_context``, never the thread's excerpt; its hash written onto the row by
+    the same ``start_suggested`` as **Start**'s), the claim, the headless
     grant renewed from the caller's session, the start audit row, and the async invoke of the
     scheduled-runs worker. Any failure after the claim gives the card back. The worker runs the
     target's first turn headlessly with ``handoff_context`` and posts the outcome into the thread.
@@ -483,6 +485,8 @@ async def run_task_card(
         raise _task_refused(status.HTTP_404_NOT_FOUND, "Agent not found")
 
     card = await _render_source_card(session_id, user)
+    # The task is handed the card, never the thread's excerpt (``task_card_context``).
+    context_text = task_card_context(title=row.title, why=row.tldr, kind=row.task_kind, proposal=row.proposal)
     started = await asyncio.to_thread(
         store.start_suggested,
         user.user_id,
@@ -491,9 +495,9 @@ async def run_task_card(
         agent_name=agent.name or "",
         source_title=source.title or "",
         source_message_index=card.last_index,
-        excerpt_hash=context_hash(card.excerpt.text),
-        excerpt_tokens=card.excerpt.estimated_tokens,
-        turns_covered=card.turns.model_dump() if card.turns else None,
+        excerpt_hash=context_hash(context_text),
+        excerpt_tokens=math.ceil(len(context_text) / CHARS_PER_TOKEN),
+        turns_covered=None,
         source_project_id=_source_project_id(source),
     )
     if started is None:
@@ -553,7 +557,7 @@ async def run_task_card(
                 "targetSessionId": target_session_id,
                 "agentId": agent_id,
                 "prompt": prompt,
-                "contextText": card.excerpt.text,
+                "contextText": context_text,
                 "title": title,
             },
         )

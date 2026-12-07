@@ -65,6 +65,30 @@ def new_handoff_id() -> str:
     return f"hof-{uuid.uuid4().hex[:16]}"
 
 
+#: The heading over a card's proposal, as the card itself names it (``taskProposalLabel``).
+_PROPOSAL_HEADINGS = {"reply": "The draft", "calendar": "The changes"}
+
+
+def task_card_context(*, title: str, why: Optional[str], kind: Optional[str], proposal: Optional[str]) -> str:
+    """What a task card's run is handed as its ``handoff_context`` text (§9.4, §9.9).
+
+    The card as the user accepted it: its title, its why and its proposal. Never the thread's
+    conversation: a card comes from a watch run, not from what the user talked through that day,
+    and an excerpt of the day put unrelated notes where the task's instructions say "above" (a
+    dev task took them for the body of an email it was to draft). The proposal is here even when
+    the instructions repeat it, because the run that wrote them may only point at it.
+    """
+    lines = ["The user accepted this task card in their standing thread."]
+    if title.strip():
+        lines.append(f"Task: {title.strip()}")
+    if why and why.strip():
+        lines.append(f"Why: {why.strip()}")
+    if proposal and proposal.strip():
+        heading = _PROPOSAL_HEADINGS.get(kind or "", "The plan")
+        lines += ["", f"{heading} the user accepted:", proposal.strip()]
+    return "\n".join(lines)
+
+
 def choose_offers(items: Sequence[Any], thread_task_cards: Sequence[Dict[str, Any]]) -> List[TaskOffer]:
     """The cards a run may write: items with a task, none whose key already had a card, at most two.
 
