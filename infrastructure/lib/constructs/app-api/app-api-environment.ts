@@ -7,7 +7,7 @@
  * objects it can pass to the task definition and IAM grants module.
  */
 
-import { AppConfig, DEFAULT_SCHEDULE_MAX_COST_PER_DAY, agentVersionPinningOn, buildCorsOrigins, checklistStepsOn, promptStepsOn, sessionPrewarmPrepareOn, standingThreadsOn } from '../../config';
+import { AppConfig, DEFAULT_SCHEDULE_MAX_COST_PER_DAY, agentVersionPinningOn, buildCorsOrigins, checklistStepsOn, personalAssistantsOn, promptStepsOn, sessionPrewarmPrepareOn, standingThreadsOn } from '../../config';
 import { managedKbMetricNamespace } from '../managed-kb/managed-kb-role-construct';
 import { PlatformComputeRefs } from '../platform-compute-refs';
 
@@ -425,6 +425,10 @@ export function buildAppApiEnvironment(
     // AWS Limits (opt-in while in development): gates /admin/aws-limits.
     // app-api only; the Runtime never reads Service Quotas.
     AWS_LIMITS_ENABLED: config.awsLimits.enabled ? 'true' : 'false',
+    // Personal assistants (opt-in while in development): gates
+    // /admin/personal-assistants. True only while standing threads are on.
+    // No Runtime copy (docs/specs/personal-assistants.md §11).
+    PERSONAL_ASSISTANTS_ENABLED: personalAssistantsOn(config) ? 'true' : 'false',
     // Push notifications (opt-in while in development): gates
     // /auth/devices/current/push. The APNs ids are not secrets and empty means
     // no iOS push; app-api uses them only to answer `available`. The signing key

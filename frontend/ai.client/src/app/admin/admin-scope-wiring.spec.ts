@@ -76,7 +76,12 @@ describe('admin nav scope wiring', () => {
   let userService: { hasAdminScope: ReturnType<typeof vi.fn>; canAccessAdmin: () => boolean };
 
   // Quota requests on by default here, so the scope-agreement test covers its entry too.
-  function buildNav(hasScope: (scope: string) => boolean, quotaRequests = true, awsLimits = true) {
+  function buildNav(
+    hasScope: (scope: string) => boolean,
+    quotaRequests = true,
+    awsLimits = true,
+    personalAssistants = true,
+  ) {
     TestBed.resetTestingModule();
     userService = {
       hasAdminScope: vi.fn().mockImplementation(hasScope),
@@ -101,7 +106,7 @@ describe('admin nav scope wiring', () => {
           provide: QuotaRequestsAdminService,
           useValue: { pendingCount: signal(2), refreshSummary: vi.fn().mockResolvedValue(undefined) },
         },
-        { provide: FEATURES, useValue: { ...environment.features, quotaRequests, awsLimits } },
+        { provide: FEATURES, useValue: { ...environment.features, quotaRequests, awsLimits, personalAssistants } },
       ],
     });
 
@@ -243,6 +248,20 @@ describe('admin nav scope wiring', () => {
     expect(routes(buildNav(() => true, true, false))).not.toContain('/admin/aws-limits');
     const usage = buildNav(() => true, true, true).navGroups().find(g => g.label === 'Usage & Spend');
     expect(usage?.items.map(i => i.route)).toContain('/admin/aws-limits');
+  });
+
+  it('lists Personal Assistants under AI Configuration only in a build with the feature on', () => {
+    const routes = (nav: AdminNav) => nav.navGroups().flatMap(g => g.items.map(i => i.route));
+
+    expect(routes(buildNav(() => true, true, true, false))).not.toContain('/admin/personal-assistants');
+    const ai = buildNav(() => true).navGroups().find(g => g.label === 'AI Configuration');
+    expect(ai?.items.map(i => i.route)).toContain('/admin/personal-assistants');
+  });
+
+  it('shows an admin holding only personal_assistants exactly one entry', () => {
+    const groups = buildNav(scope => scope === 'admin.personal_assistants').navGroups();
+    expect(groups.length).toBe(1);
+    expect(groups[0].items.map(i => i.route)).toEqual(['/admin/personal-assistants']);
   });
 
   it('shows an admin holding only aws_limits exactly one entry', () => {

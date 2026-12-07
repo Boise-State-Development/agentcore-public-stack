@@ -1026,6 +1026,14 @@ from .aws_limits.routes import router as aws_limits_router
 
 router.include_router(aws_limits_router)
 
+# ========== Include Personal Assistants Subrouter ==========
+# Blueprints for personal assistants (docs/specs/personal-assistants.md §3.3),
+# scope admin.personal_assistants. Mounted always; every handler 404s while
+# PERSONAL_ASSISTANTS_ENABLED is off (checked after the scope dependency).
+from .personal_assistants.routes import router as personal_assistants_router
+
+router.include_router(personal_assistants_router)
+
 # ========== Include Cost Dashboard Subrouter ==========
 from .costs.routes import router as costs_router
 

@@ -207,6 +207,9 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     awsLimits: {
       enabled: false,
     },
+    personalAssistants: {
+      enabled: false,
+    },
     pushNotifications: {
       enabled: false,
       apnsTeamId: '',

@@ -1,0 +1,471 @@
+"""Personal-assistant blueprints, PA.1 (docs/specs/personal-assistants.md §3).
+
+Pinned here:
+  - the one-assistant-per-user rule (§3.2): role priority, then role id, then the
+    blueprint's order within the role, then blueprint id;
+  - the store: drafts, numbered immutable versions, a publish that changes nothing
+    refused, a publish race lost cleanly, assignments written to both tables in one
+    transaction and only for a published blueprint;
+  - the checks: a model needs a usable catalog row by ``grants_model_access``, tools
+    must be catalog tools and never both forbidden and required, role gaps warn;
+  - the flag reader: opt-in, and only while standing threads are on.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Dict, List
+
+import boto3
+import pytest
+
+from apis.shared.auth.models import User
+from apis.shared.feature_flags import personal_assistants_enabled
+from apis.shared.models.retirement import EffectiveModel
+from apis.shared.personal_assistants import checks as checks_module
+from apis.shared.personal_assistants import service as service_module
+from apis.shared.personal_assistants.assignment import (
+    Assignment,
+    RoleRank,
+    list_role_assignments_sync,
+    next_order,
+    offered_blueprint,
+)
+from apis.shared.personal_assistants.models import BlueprintContent, BlueprintSchedule
+from apis.shared.personal_assistants.repository import BlueprintRepository
+from apis.shared.personal_assistants.service import BlueprintError, BlueprintService
+from apis.shared.rbac.models import AppRole, EffectivePermissions
+from apis.shared.tools.models import ToolStatus
+
+AWS_REGION = "us-east-1"
+TEMPLATES = "test-agent-templates"
+ROLES = "test-app-roles"
+MODEL = "us.example.model-a"
+ADMIN = User(email="admin@example.edu", user_id="admin-1", name="Admin", roles=["Admin"])
+
+
+# ── the rule (§3.2) ─────────────────────────────────────────────────────────
+
+
+class TestOfferedBlueprint:
+    def test_none_without_assignments(self):
+        assert offered_blueprint([RoleRank("staff", 10)], []) is None
+
+    def test_ignores_roles_the_user_does_not_hold(self):
+        assignments = [Assignment("faculty", "bp-aaaaaaaaaaaa", 0)]
+        assert offered_blueprint([RoleRank("staff", 10)], assignments) is None
+
+    def test_highest_priority_role_decides(self):
+        roles = [RoleRank("student", 10), RoleRank("faculty", 50)]
+        assignments = [
+            Assignment("student", "bp-aaaaaaaaaaaa", 0),
+            Assignment("faculty", "bp-bbbbbbbbbbbb", 0),
+        ]
+        assert offered_blueprint(roles, assignments) == "bp-bbbbbbbbbbbb"
+
+    def test_equal_priority_breaks_on_role_id(self):
+        roles = [RoleRank("staff", 10), RoleRank("advisor", 10)]
+        assignments = [
+            Assignment("staff", "bp-aaaaaaaaaaaa", 0),
+            Assignment("advisor", "bp-bbbbbbbbbbbb", 5),
+        ]
+        assert offered_blueprint(roles, assignments) == "bp-bbbbbbbbbbbb"
+
+    def test_a_role_without_assignments_falls_through(self):
+        roles = [RoleRank("faculty", 50), RoleRank("student", 10)]
+        assignments = [Assignment("student", "bp-aaaaaaaaaaaa", 0)]
+        assert offered_blueprint(roles, assignments) == "bp-aaaaaaaaaaaa"
+
+    def test_within_a_role_order_then_blueprint_id(self):
+        roles = [RoleRank("staff", 10)]
+        assignments = [
+            Assignment("staff", "bp-cccccccccccc", 1),
+            Assignment("staff", "bp-bbbbbbbbbbbb", 0),
+            Assignment("staff", "bp-aaaaaaaaaaaa", 1),
+        ]
+        assert offered_blueprint(roles, assignments) == "bp-bbbbbbbbbbbb"
+        tied = [Assignment("staff", "bp-cccccccccccc", 0), Assignment("staff", "bp-aaaaaaaaaaaa", 0)]
+        assert offered_blueprint(roles, tied) == "bp-aaaaaaaaaaaa"
+
+    def test_input_order_never_matters(self):
+        roles = [RoleRank("a_role", 5), RoleRank("b_role", 5), RoleRank("c_role", 9)]
+        assignments = [
+            Assignment("a_role", "bp-aaaaaaaaaaaa", 0),
+            Assignment("c_role", "bp-cccccccccccc", 3),
+            Assignment("c_role", "bp-bbbbbbbbbbbb", 2),
+        ]
+        expected = offered_blueprint(roles, assignments)
+        assert expected == "bp-bbbbbbbbbbbb"
+        assert offered_blueprint(list(reversed(roles)), list(reversed(assignments))) == expected
+
+    def test_next_order_goes_after_existing(self):
+        assert next_order([]) == 0
+        assert next_order([Assignment("r", "bp-aaaaaaaaaaaa", 0), Assignment("r", "bp-bbbbbbbbbbbb", 4)]) == 5
+
+
+# ── the flag ────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "threads_on,flag,expected",
+    [
+        (True, None, False),
+        (True, "", False),
+        (True, "false", False),
+        (True, "1", False),
+        (True, "true", True),
+        (True, " TRUE ", True),
+        (False, "true", False),
+    ],
+)
+def test_flag_is_opt_in_and_needs_standing_threads(monkeypatch, threads_on, flag, expected):
+    monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "true")
+    monkeypatch.setenv("STANDING_THREADS_ENABLED", "true" if threads_on else "")
+    if flag is None:
+        monkeypatch.delenv("PERSONAL_ASSISTANTS_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("PERSONAL_ASSISTANTS_ENABLED", flag)
+    assert personal_assistants_enabled() is expected
+
+
+# ── models ──────────────────────────────────────────────────────────────────
+
+
+def _content(**overrides) -> BlueprintContent:
+    base = dict(
+        name="Chief of staff",
+        emoji="🗂️",
+        instructions="Brief the user each morning. Ask before sending anything.",
+        about_prompt="What should your assistant know about your work?",
+        model_id=MODEL,
+        memory_template="chief-of-staff",
+        schedules=[
+            BlueprintSchedule(role="brief", prompt_text="Write the brief.", cadence="weekday", hour_local=7, include_held=True),
+            BlueprintSchedule(
+                role="watch",
+                prompt_text="Check for anything new.",
+                cadence="interval",
+                interval_value=30,
+                interval_unit="minutes",
+                max_cost_per_day="0.50",
+            ),
+        ],
+    )
+    base.update(overrides)
+    return BlueprintContent(**base)
+
+
+class TestContentModel:
+    def test_a_short_interval_needs_a_budget(self):
+        with pytest.raises(ValueError, match="maxCostPerDay"):
+            BlueprintSchedule(role="watch", prompt_text="x", cadence="interval", interval_value=15, interval_unit="minutes")
+
+    def test_a_daily_schedule_needs_an_hour(self):
+        with pytest.raises(ValueError, match="hourLocal"):
+            BlueprintSchedule(role="brief", prompt_text="x", cadence="daily")
+
+    def test_only_one_brief(self):
+        brief = BlueprintSchedule(role="brief", prompt_text="x", cadence="daily", hour_local=7)
+        with pytest.raises(ValueError, match="one brief"):
+            _content(schedules=[brief, brief])
+
+    def test_tool_lists_are_deduped_in_order(self):
+        content = _content(tools={"required": [" b ", "a", "b", ""], "forbidden": []})
+        assert content.tools.required == ["b", "a"]
+
+    def test_act_without_asking_entries_name_a_tool(self):
+        with pytest.raises(ValueError, match="catalogId"):
+            BlueprintSchedule(role="brief", prompt_text="x", cadence="daily", hour_local=7, act_without_asking=["gmail"])
+
+    def test_round_trips_through_camel_case(self):
+        content = _content()
+        assert BlueprintContent.model_validate(content.to_item()).canonical() == content.canonical()
+        assert "aboutPrompt" in content.canonical()
+
+
+# ── checks ──────────────────────────────────────────────────────────────────
+
+
+def _role(role_id: str, *, models=(), tools=(), priority=0, enabled=True) -> AppRole:
+    return AppRole(
+        role_id=role_id,
+        display_name=role_id.title(),
+        description="",
+        effective_permissions=EffectivePermissions(tools=list(tools), models=list(models)),
+        priority=priority,
+        enabled=enabled,
+    )
+
+
+def _record(enabled: bool = True):
+    return SimpleNamespace(enabled=enabled, available_to_roles=[], model_name="Model A")
+
+
+def _tool(tool_id: str, status=ToolStatus.ACTIVE):
+    return SimpleNamespace(tool_id=tool_id, display_name=tool_id, status=status)
+
+
+@pytest.fixture()
+def catalogs(monkeypatch):
+    """Fake model and tool catalogs, editable per test."""
+    state = SimpleNamespace(
+        models={MODEL: _record()},
+        retired={},
+        catalog_read=True,
+        tools={"gmail": _tool("gmail"), "calendar": _tool("calendar"), "send_mail": _tool("send_mail")},
+    )
+
+    async def fake_resolve(model_id):
+        if not state.catalog_read:
+            return EffectiveModel(requested_id=model_id, model_id=model_id, catalog_read=False)
+        if model_id in state.retired:
+            return EffectiveModel(requested_id=model_id, model_id=state.retired[model_id], record=state.models.get(state.retired[model_id]))
+        return EffectiveModel(requested_id=model_id, model_id=model_id, record=state.models.get(model_id))
+
+    async def fake_tools():
+        return dict(state.tools)
+
+    monkeypatch.setattr(checks_module, "resolve_effective_model", fake_resolve)
+    monkeypatch.setattr(checks_module, "_load_tool_catalog", fake_tools)
+    return state
+
+
+def _codes(issues) -> Dict[str, bool]:
+    return {i.code: i.blocking for i in issues}
+
+
+@pytest.mark.asyncio
+class TestChecks:
+    async def test_a_complete_draft_has_no_blocking_findings(self, catalogs):
+        issues = await checks_module.check_blueprint(_content(tools={"required": ["gmail"], "forbidden": ["send_mail"]}))
+        assert not [i for i in issues if i.blocking]
+
+    async def test_missing_pieces_block(self, catalogs):
+        codes = _codes(await checks_module.check_blueprint(_content(instructions=" ", model_id=None, memory_template="nope")))
+        assert codes["instructions_missing"] and codes["model_missing"] and codes["memory_template_unknown"]
+
+    async def test_an_uncataloged_model_blocks(self, catalogs):
+        codes = _codes(await checks_module.check_blueprint(_content(model_id="us.example.unknown")))
+        assert codes == {"model_uncataloged": True}
+
+    async def test_a_disabled_model_blocks(self, catalogs):
+        catalogs.models[MODEL] = _record(enabled=False)
+        assert _codes(await checks_module.check_blueprint(_content()))["model_disabled"] is True
+
+    async def test_a_retired_model_blocks_and_names_its_successor(self, catalogs):
+        catalogs.retired["us.example.old"] = MODEL
+        issues = await checks_module.check_blueprint(_content(model_id="us.example.old"))
+        assert issues[0].code == "model_retired" and MODEL in issues[0].message
+
+    async def test_an_unreadable_catalog_blocks(self, catalogs):
+        catalogs.catalog_read = False
+        assert _codes(await checks_module.check_blueprint(_content()))["catalog_unavailable"] is True
+
+    async def test_a_role_without_the_model_only_warns(self, catalogs):
+        roles = [_role("staff", models=["other"]), _role("faculty", models=["*"])]
+        issues = await checks_module.check_blueprint(_content(), roles)
+        warnings = [i for i in issues if i.code == "role_model_not_granted"]
+        assert len(warnings) == 1 and not warnings[0].blocking and "Staff" in warnings[0].message
+
+    async def test_unknown_and_conflicting_tools_block(self, catalogs):
+        content = _content(tools={"required": ["gmail::get_thread", "nope"], "recommended": ["calendar"], "forbidden": ["gmail"]})
+        codes = _codes(await checks_module.check_blueprint(content))
+        assert codes["tool_unknown"] is True and codes["tool_conflict"] is True
+
+    async def test_a_scoped_ref_resolves_by_its_base_id(self, catalogs):
+        codes = _codes(await checks_module.check_blueprint(_content(tools={"required": ["gmail::get_thread"]})))
+        assert "tool_unknown" not in codes
+
+    async def test_a_disabled_tool_blocks_unless_forbidden(self, catalogs):
+        catalogs.tools["send_mail"] = _tool("send_mail", ToolStatus.DISABLED)
+        assert "tool_disabled" not in _codes(await checks_module.check_blueprint(_content(tools={"forbidden": ["send_mail"]})))
+        assert _codes(await checks_module.check_blueprint(_content(tools={"recommended": ["send_mail"]})))["tool_disabled"]
+
+    async def test_a_role_missing_a_required_tool_only_warns(self, catalogs):
+        roles = [_role("staff", models=["*"], tools=["calendar"])]
+        codes = _codes(await checks_module.check_blueprint(_content(tools={"required": ["gmail"]}), roles))
+        assert codes["role_tool_not_granted"] is False
+
+    async def test_act_without_asking_names_a_catalog_tool(self, catalogs):
+        schedule = BlueprintSchedule(role="brief", prompt_text="x", cadence="daily", hour_local=7, act_without_asking=["nope/send"])
+        assert _codes(await checks_module.check_blueprint(_content(schedules=[schedule])))["tool_unknown"] is True
+
+
+# ── the store (moto) ────────────────────────────────────────────────────────
+
+
+def _create_table(name: str) -> None:
+    boto3.client("dynamodb", region_name=AWS_REGION).create_table(
+        TableName=name,
+        KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
+        AttributeDefinitions=[
+            {"AttributeName": "PK", "AttributeType": "S"},
+            {"AttributeName": "SK", "AttributeType": "S"},
+        ],
+        BillingMode="PAY_PER_REQUEST",
+    )
+
+
+class _Audit:
+    def __init__(self):
+        self.records: List[dict] = []
+
+    def record(self, **kw):
+        self.records.append(kw)
+
+
+@pytest.fixture()
+def store(aws, monkeypatch, catalogs):
+    _create_table(TEMPLATES)
+    _create_table(ROLES)
+    monkeypatch.setenv("DYNAMODB_AGENT_TEMPLATES_TABLE_NAME", TEMPLATES)
+    monkeypatch.setenv("DYNAMODB_APP_ROLES_TABLE_NAME", ROLES)
+    monkeypatch.setenv("AWS_REGION", AWS_REGION)
+
+    roles = {
+        "staff": _role("staff", models=["*"], tools=["*"], priority=10),
+        "faculty": _role("faculty", models=["*"], tools=["*"], priority=50),
+    }
+
+    async def fake_load_roles(role_ids):
+        return {r: roles[r] for r in role_ids if r in roles}
+
+    audit = _Audit()
+    monkeypatch.setattr(service_module, "_load_roles", fake_load_roles)
+    monkeypatch.setattr(service_module, "get_audit_service", lambda: audit)
+    repo = BlueprintRepository(TEMPLATES, ROLES, AWS_REGION)
+    return SimpleNamespace(service=BlueprintService(repo), repo=repo, audit=audit, roles=roles)
+
+
+@pytest.mark.asyncio
+class TestStore:
+    async def test_create_starts_a_draft_with_no_version(self, store):
+        detail = await store.service.create(_content(), ADMIN)
+        blueprint = detail.blueprint
+        assert blueprint.blueprint_id.startswith("bp-") and blueprint.status == "draft"
+        assert blueprint.latest_version == 0 and detail.versions == [] and detail.has_unpublished_changes
+        assert store.audit.records[-1]["action"] == "personal_assistant.blueprint_created"
+        assert "instructions" not in str(store.audit.records[-1]["after"])
+
+    async def test_publish_writes_numbered_immutable_versions(self, store):
+        bp = (await store.service.create(_content(), ADMIN)).blueprint.blueprint_id
+        first = await store.service.publish(bp, ADMIN)
+        assert first.blueprint.latest_version == 1 and first.blueprint.status == "published"
+        assert not first.has_unpublished_changes
+
+        await store.service.save_draft(bp, _content(instructions="Brief me at noon instead."), ADMIN)
+        second = await store.service.publish(bp, ADMIN)
+        assert [v.version for v in second.versions] == [2, 1]
+
+        v1 = await store.service.get_version(bp, 1)
+        assert v1.content.instructions.startswith("Brief the user each morning")
+        assert v1.published_by_email == ADMIN.email
+        assert store.audit.records[-1]["after"]["latestVersion"] == 2
+
+    async def test_a_publish_that_changes_nothing_is_refused(self, store):
+        bp = (await store.service.create(_content(), ADMIN)).blueprint.blueprint_id
+        await store.service.publish(bp, ADMIN)
+        with pytest.raises(BlueprintError) as e:
+            await store.service.publish(bp, ADMIN)
+        assert e.value.status_code == 409
+
+    async def test_a_blocking_finding_refuses_the_publish(self, store):
+        bp = (await store.service.create(_content(model_id=None), ADMIN)).blueprint.blueprint_id
+        with pytest.raises(BlueprintError) as e:
+            await store.service.publish(bp, ADMIN)
+        assert e.value.status_code == 400 and e.value.issues[0].code == "model_missing"
+
+    async def test_a_lost_publish_race_is_a_conflict(self, store):
+        bp = (await store.service.create(_content(), ADMIN)).blueprint.blueprint_id
+        store.repo.publish(bp, _content(), 1, "other-admin", "other@example.edu")
+        from apis.shared.personal_assistants.repository import BlueprintConflict
+
+        with pytest.raises(BlueprintConflict):
+            store.repo.publish(bp, _content(name="Mine"), 1, ADMIN.user_id, ADMIN.email)
+        assert store.repo.get_version(bp, 1).content.name == "Chief of staff"
+
+    async def test_a_no_op_draft_save_writes_nothing(self, store):
+        created = (await store.service.create(_content(), ADMIN)).blueprint
+        audits = len(store.audit.records)
+        again = await store.service.save_draft(created.blueprint_id, _content(), ADMIN)
+        assert again.blueprint.updated_at == created.updated_at and len(store.audit.records) == audits
+
+    async def test_a_draft_save_audits_field_names_not_text(self, store):
+        bp = (await store.service.create(_content(), ADMIN)).blueprint.blueprint_id
+        await store.service.save_draft(bp, _content(instructions="Different."), ADMIN)
+        record = store.audit.records[-1]
+        assert record["action"] == "personal_assistant.blueprint_updated" and record["changes"] == ["instructions"]
+        assert "Different." not in str(record)
+
+    async def test_unknown_or_malformed_ids_are_not_found(self, store):
+        for blueprint_id in ("bp-000000000000", "../TEMPLATE#x", "BLUEPRINT#bp"):
+            with pytest.raises(BlueprintError) as e:
+                await store.service.get(blueprint_id)
+            assert e.value.status_code == 404
+
+    async def test_roles_need_a_published_version(self, store):
+        bp = (await store.service.create(_content(), ADMIN)).blueprint.blueprint_id
+        with pytest.raises(BlueprintError) as e:
+            await store.service.set_roles(bp, ["staff"], ADMIN)
+        assert e.value.status_code == 400
+
+    async def test_unknown_roles_are_refused(self, store):
+        bp = (await store.service.create(_content(), ADMIN)).blueprint.blueprint_id
+        await store.service.publish(bp, ADMIN)
+        with pytest.raises(BlueprintError) as e:
+            await store.service.set_roles(bp, ["staff", "ghost"], ADMIN)
+        assert e.value.status_code == 400 and "ghost" in e.value.message
+
+    async def test_assignment_writes_role_items_and_the_projection(self, store):
+        first = (await store.service.create(_content(name="First"), ADMIN)).blueprint.blueprint_id
+        second = (await store.service.create(_content(name="Second"), ADMIN)).blueprint.blueprint_id
+        for bp in (first, second):
+            await store.service.publish(bp, ADMIN)
+
+        await store.service.set_roles(first, ["staff"], ADMIN)
+        detail = await store.service.set_roles(second, ["staff", "faculty"], ADMIN)
+        assert detail.blueprint.roles == ["faculty", "staff"]
+        assert store.audit.records[-1]["action"] == "personal_assistant.roles_changed"
+
+        staff = list_role_assignments_sync("staff")
+        assert [(a.blueprint_id, a.order) for a in staff] == [(first, 0), (second, 1)]
+        # The first blueprint assigned to a role keeps being what it offers.
+        by_role = {v.role_id: v for v in detail.assignments}
+        assert by_role["staff"].offered_blueprint_id == first
+        assert by_role["staff"].shadowed_blueprint_ids == [second]
+        assert by_role["faculty"].offered_blueprint_id == second
+        # Faculty outranks staff, so someone holding both is offered the faculty one.
+        ranks = [RoleRank(r.role_id, r.priority) for r in store.roles.values()]
+        assert offered_blueprint(ranks, staff + list_role_assignments_sync("faculty")) == second
+
+        listing = await store.service.list()
+        assert [b.name for b in listing.blueprints] == ["First", "Second"]
+        assert [v.role_id for v in listing.assignments] == ["faculty", "staff"]
+
+    async def test_unassigning_deletes_the_role_item(self, store):
+        bp = (await store.service.create(_content(), ADMIN)).blueprint.blueprint_id
+        await store.service.publish(bp, ADMIN)
+        await store.service.set_roles(bp, ["staff", "faculty"], ADMIN)
+        detail = await store.service.set_roles(bp, ["faculty"], ADMIN)
+        assert detail.blueprint.roles == ["faculty"]
+        assert list_role_assignments_sync("staff") == []
+
+    async def test_a_stale_projection_refuses_the_whole_write(self, store):
+        bp = (await store.service.create(_content(), ADMIN)).blueprint.blueprint_id
+        await store.service.publish(bp, ADMIN)
+        from apis.shared.personal_assistants.repository import BlueprintConflict
+
+        with pytest.raises(BlueprintConflict):
+            store.repo.replace_roles(
+                bp, add=[("staff", 0)], remove=[], roles_after=["staff"], roles_before=["faculty"], actor_id="x"
+            )
+        assert list_role_assignments_sync("staff") == []
+
+    async def test_the_template_picker_never_lists_a_blueprint(self, store):
+        from apis.shared.agent_templates.repository import AgentTemplatesRepository
+        from apis.shared.caching import config_cache
+
+        await store.service.create(_content(), ADMIN)
+        config_cache.invalidate(config_cache.AGENT_TEMPLATES)
+        templates = await AgentTemplatesRepository(table_name=TEMPLATES, region=AWS_REGION).list_templates()
+        assert templates == []

@@ -47,6 +47,7 @@ Scope ids come from the closed registry in `apis/shared/rbac/admin_scopes.py`.
 | `quota/` | `/admin/quota` | `admin.quota` |
 | `quota_requests/` | `/admin/quota-requests`, `/admin/quota-extensions` | `admin.quota_requests` |
 | `aws_limits/` | `/admin/aws-limits` | `admin.aws_limits` |
+| `personal_assistants/` | `/admin/personal-assistants` | `admin.personal_assistants` |
 | `costs/` | `/admin/costs` | `admin.costs` |
 | `users/` | `/admin/users` | `admin.users` |
 | `tools/` | `/admin/tools` | `admin.tools` |

@@ -333,6 +333,13 @@ jobs:
       # turn it on there. app-api only; the Service Quotas IAM grants exist only
       # while on. The SPA's matching switch is `features.awsLimits`.
       CDK_AWS_LIMITS_ENABLED: ${{ vars.CDK_AWS_LIMITS_ENABLED }}
+      # Personal assistants (docs/specs/personal-assistants.md §11): admin
+      # blueprints, and from PA.2 each user's copy. Opt-in while in development:
+      # set `CDK_PERSONAL_ASSISTANTS_ENABLED` to "true" in an environment to turn
+      # it on there; true only while CDK_STANDING_THREADS_ENABLED (and so
+      # CDK_PROACTIVE_RUNS_ENABLED) is. app-api only in PA.1; no Runtime copy.
+      # The SPA's matching switch is `features.personalAssistants`.
+      CDK_PERSONAL_ASSISTANTS_ENABLED: ${{ vars.CDK_PERSONAL_ASSISTANTS_ENABLED }}
       # Organizing the Agents and Projects pages: members hide items and set a
       # custom order (docs/specs/agent-project-organization.md). Opt-in while in
       # development: set `CDK_ORGANIZE_LISTS_ENABLED` to "true" in an

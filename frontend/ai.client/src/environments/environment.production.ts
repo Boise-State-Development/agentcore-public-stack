@@ -57,6 +57,7 @@ export const environment = {
         // default; #1798).
         projectFileReadiness: true,
         awsLimits: false,
+        personalAssistants: false,
         organizeLists: true,
         knowledgeBaseMode: true,
         releaseLedger: true,

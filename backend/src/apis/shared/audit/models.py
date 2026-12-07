@@ -165,6 +165,14 @@ class AuditAction:
     # is not an admin mutation and writes no record.
     USER_DEVICES_REVOKED = "user.devices_revoked"
 
+    # Personal-assistant blueprints (docs/specs/personal-assistants.md §3.3), target
+    # ``personal_assistant_blueprint`` keyed by the blueprint id. Ids, version numbers,
+    # field names and content hashes only, never instruction text.
+    PERSONAL_ASSISTANT_BLUEPRINT_CREATED = "personal_assistant.blueprint_created"
+    PERSONAL_ASSISTANT_BLUEPRINT_UPDATED = "personal_assistant.blueprint_updated"
+    PERSONAL_ASSISTANT_BLUEPRINT_PUBLISHED = "personal_assistant.blueprint_published"
+    PERSONAL_ASSISTANT_ROLES_CHANGED = "personal_assistant.roles_changed"
+
 
 ALL_ACTIONS: frozenset[str] = frozenset(
     v for k, v in vars(AuditAction).items() if not k.startswith("_") and isinstance(v, str)
@@ -187,6 +195,7 @@ TARGET_SKILL = "skill"
 TARGET_CONVERSATION = "conversation"
 TARGET_TASK_MODEL = "task_model"
 TARGET_USER = "user"
+TARGET_PERSONAL_ASSISTANT_BLUEPRINT = "personal_assistant_blueprint"
 
 
 @dataclass

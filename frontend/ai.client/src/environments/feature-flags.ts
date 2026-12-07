@@ -281,6 +281,14 @@ export interface FeatureFlags {
    */
   awsLimits: boolean;
   /**
+   * Personal assistants (docs/specs/personal-assistants.md): in PA.1 the
+   * admin's Personal Assistants page, where blueprints are written, versioned
+   * and assigned to roles. Backend: PERSONAL_ASSISTANTS_ENABLED (app-api;
+   * `/admin/personal-assistants` 404s while off), true only while standing
+   * threads are on. In development, so `false` until an environment turns it on.
+   */
+  personalAssistants: boolean;
+  /**
    * Organizing the Agents and Projects pages: Hide, a Hidden filter and a
    * custom order (docs/specs/agent-project-organization.md). Backend:
    * ORGANIZE_LISTS_ENABLED (app-api; `/users/me/arrangements/*` 404s while

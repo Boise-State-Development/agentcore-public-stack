@@ -362,6 +362,28 @@ def standing_threads_enabled() -> bool:
 
 
 
+def personal_assistants_enabled() -> bool:
+    """Whether personal assistants are on: admin blueprints and, from PA.2, each user's copy.
+
+    ``docs/specs/personal-assistants.md`` §11. PA.1 gates app-api's
+    ``/admin/personal-assistants`` routes, which 404 after authentication while off.
+    **Opt-in while in development**: only ``"true"`` enables it; an unset GitHub
+    variable arrives as ``""`` and is off. True only while standing threads are on
+    (``standing_threads_enabled``), here as in CDK (``personalAssistantsOn``), since
+    the assistant's whole surface is the thread.
+
+    **No Runtime copy**: the Runtime will branch on the Agent record (``kind:
+    "personal"``), which only the flagged writer creates, so the flag spends none of
+    the V2 environment budget. The scheduled-runs worker gets a copy with PA.2, the
+    first PR in which it reads one (version adoption, §4.3).
+
+    A **feature switch** once finished: it costs money per user and is a product choice.
+    """
+    if os.environ.get("PERSONAL_ASSISTANTS_ENABLED", "").strip().lower() != "true":
+        return False
+    return standing_threads_enabled()
+
+
 def standing_thread_tasks_enabled() -> bool:
     """Task cards in a standing thread (chief-of-staff-thread.md §9): standing threads **and** handoffs.
 
