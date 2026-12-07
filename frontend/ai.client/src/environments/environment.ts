@@ -41,6 +41,7 @@ export const environment = {
         quotaRequests: false,
         projectFileReadiness: false,
         awsLimits: false,
+        personalAssistants: false,
         organizeLists: false,
         knowledgeBaseMode: false,
         releaseLedger: false,

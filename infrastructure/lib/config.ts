@@ -97,6 +97,7 @@ export interface AppConfig {
   quotaRequests: QuotaRequestsConfig;
   apiKeyGateway: ApiKeyGatewayConfig;
   awsLimits: AwsLimitsConfig;
+  personalAssistants: PersonalAssistantsConfig;
   pushNotifications: PushNotificationsConfig;
   organizeLists: OrganizeListsConfig;
   clientTurnTiming: ClientTurnTimingConfig;
@@ -669,6 +670,21 @@ export interface ApiKeyGatewayConfig {
  * submissions are audited in the existing audit-log table.
  */
 export interface AwsLimitsConfig {
+  enabled: boolean;
+}
+
+/**
+ * Personal assistants (docs/specs/personal-assistants.md §11): admin blueprints
+ * and, from PA.2, each user's copy. **Opt-in while in development**: off unless
+ * CDK_PERSONAL_ASSISTANTS_ENABLED=true (or a `personalAssistants.enabled: true`
+ * cdk.json context), and true only while standing threads are
+ * (`personalAssistantsOn`). Sets PERSONAL_ASSISTANTS_ENABLED on **app-api
+ * only** in PA.1 (`/admin/personal-assistants`); the scheduled-runs worker gets
+ * it with PA.2. No Runtime copy: the Runtime branches on the Agent record the
+ * flagged writer creates. No new resources: blueprints live in the
+ * agent-templates table and assignments on the app-roles table.
+ */
+export interface PersonalAssistantsConfig {
   enabled: boolean;
 }
 
@@ -2416,6 +2432,13 @@ export function loadConfig(scope: cdk.App): AppConfig {
         ? process.env.CDK_AWS_LIMITS_ENABLED.trim().toLowerCase() === 'true'
         : scope.node.tryGetContext('awsLimits')?.enabled ?? false,
     },
+    personalAssistants: {
+      // Opt-in while in development, same parsing as quotaRequests above.
+      // Read through `personalAssistantsOn`, never on its own.
+      enabled: process.env.CDK_PERSONAL_ASSISTANTS_ENABLED
+        ? process.env.CDK_PERSONAL_ASSISTANTS_ENABLED.trim().toLowerCase() === 'true'
+        : scope.node.tryGetContext('personalAssistants')?.enabled ?? false,
+    },
     pushNotifications: {
       // Opt-in while in development, same parsing as quotaRequests above.
       enabled: process.env.CDK_PUSH_NOTIFICATIONS_ENABLED
@@ -3747,6 +3770,15 @@ export function watchTriageOn(config: Pick<AppConfig, 'proactiveRuns'>): boolean
  */
 export function standingThreadsOn(config: Pick<AppConfig, 'proactiveRuns'>): boolean {
   return config.proactiveRuns.enabled && config.proactiveRuns.standingThreadsEnabled;
+}
+
+/**
+ * Whether personal assistants are on: their own switch and standing threads'
+ * whole chain (docs/specs/personal-assistants.md §11), since the assistant's
+ * surface is the thread. The one answer app-api's environment is written from.
+ */
+export function personalAssistantsOn(config: Pick<AppConfig, 'proactiveRuns' | 'personalAssistants'>): boolean {
+  return standingThreadsOn(config) && config.personalAssistants.enabled;
 }
 
 /**

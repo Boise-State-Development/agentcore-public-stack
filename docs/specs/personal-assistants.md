@@ -1,6 +1,6 @@
 # Personal Assistants: A Chief of Staff for Every User, Set Up by an Admin
 
-**Status:** Draft for review. Nothing built.
+**Status:** In progress. PA.1 (flag and blueprints) built; OL.2 and OL.3 built under standing threads.
 **Date:** 2026-12-03
 **Targets branch:** `develop`
 **Builds on:** `docs/specs/chief-of-staff-thread.md` (standing threads, the notes sweep), `docs/specs/quiet-watcher.md` (watch runs, `report`), `docs/specs/quiet-watcher-triage.md` (replaying read-only calls), `docs/specs/proactive-trust.md` (budgets, standing instructions, the action audit), `docs/specs/hold-for-brief-and-daily-limit.md` (`includeHeld`, urgency), `docs/specs/user-markdown-memory.md` (Memory Spaces and their templates), `docs/specs/shared-projects.md` §9.6 (degrade with notice)
@@ -43,6 +43,8 @@ PK = BLUEPRINT#{blueprintId}   SK = METADATA          the live pointer: name, st
 PK = BLUEPRINT#{blueprintId}   SK = VERSION#{n}       one immutable version
 ```
 
+As built (PA.1, `apis/shared/personal_assistants/`): the id is `bp-` and 12 hex digits, and `VERSION#` is zero-padded to six digits so versions sort. `METADATA` also holds the editable `draft` (the same fields as a version), so editing never touches a published version. Publishing checks the draft (§3.3), refuses a draft identical to the live version (409, since a no-op version would cost every copy a cache rewrite on adoption), and writes `VERSION#{n}` and the pointer in one transaction conditioned on `latestVersion = n − 1`, so two publishes never make the same number. `METADATA.name` and `emoji` follow the published version; the draft's show only in the editor. The template picker's scan reads `TEMPLATE#` items only, so a blueprint never reaches it.
+
 | Field (on a version) | Meaning |
 |---|---|
 | `name`, `emoji`, `description` | The assistant's default display name and avatar, which the user may rename |
@@ -60,13 +62,31 @@ PK = BLUEPRINT#{blueprintId}   SK = VERSION#{n}       one immutable version
 
 ### 3.2 Who gets which blueprint
 
-Assignment follows role pins (`apis/shared/assistants/role_pins.py`): `ROLE#{roleId}` / `PA_BLUEPRINT#{blueprintId}` items on the app-roles table, with an `order`. A user is offered the first blueprint, by `order`, across their roles. That gives one assistant per user in v1 (§12 Q1). The same rule as role pins applies: **an assignment is not a permission.** It decides what setup offers and never what a turn may use.
+Assignment follows role pins (`apis/shared/assistants/role_pins.py`): `ROLE#{roleId}` / `PA_BLUEPRINT#{blueprintId}` items on the app-roles table, with an `order`. Each user is offered **one** blueprint (§12 Q1, decided), chosen by one deterministic rule (`apis/shared/personal_assistants/assignment.py`, pinned by `tests/shared/test_personal_assistant_blueprints.py`):
+
+1. Rank the user's roles by `priority`, highest first, then by role id, the tie-break quota tiers use.
+2. The first role in that order with any assignment decides. A lower-priority role's blueprint is never offered to a user who has a higher one with an assignment.
+3. Within that role, the lowest `order` wins, then the lowest blueprint id. A new assignment gets the role's highest `order` plus one, so adding a blueprint to a role never displaces the one it already offers.
+
+Only a published blueprint can be assigned (the roles route refuses a draft), so every assignment names a version. Assignments are not inherited from a parent role, and the rule reads the live role records, so a change to a role's priority or a user's roles moves the offer with no backfill. The role items are authoritative; `METADATA.roles` is a display projection written in the same transaction (one `TransactWriteItems` across both tables, conditioned on the projection it replaces), so one save changes at most 99 roles. A role deleted after it was assigned leaves its id in the projection; the next save drops it rather than refusing it as unknown, and only an unknown id being newly assigned is refused. Deleting a role does not clean up its assignments, as with role pins. The same rule as role pins applies: **an assignment is not a permission.** It decides what setup offers and never what a turn may use.
 
 ### 3.3 Admin surface
 
 `/admin/personal-assistants` under a new delegable scope, `admin.personal_assistants`: list, create, edit a draft, publish a version, assign to roles, and see how many copies each version has. Publishing shows what the change costs: "N assistants will each rewrite their cached prompt once, about $X in all", using the model's cache-write rate and the version's instruction tokens (§9).
 
 Routes: `GET/POST /admin/personal-assistants`, `GET/PUT /admin/personal-assistants/{id}` (the draft), `POST /admin/personal-assistants/{id}/publish`, `PUT /admin/personal-assistants/{id}/roles`. Each is audited (`personal_assistant.blueprint_published`, `…roles_changed`).
+
+As built (PA.1): routes authenticate first (`require_admin_scope("admin.personal_assistants")`) and 404 after that while the flag is off. Also `GET /admin/personal-assistants/{id}/versions/{n}`, one published version. There is no delete in v1. Audited as `personal_assistant.blueprint_created`, `…blueprint_updated`, `…blueprint_published` and `…roles_changed`, with ids, version numbers, content hashes and changed field names only. Every read of a blueprint returns its **checks**, and publish refuses (400, with the list) while any is blocking:
+
+| Check | Blocking |
+|---|---|
+| `modelId` has no enabled catalog row, after retirement (`resolve_effective_model`, then `grants_model_access`, never a second check) | yes |
+| A tool id is not in the catalog, is disabled, or is both forbidden and required or recommended | yes |
+| `memoryTemplate` is not a known template; an `actWithoutAsking` entry names an unknown catalog tool | yes |
+| An assigned role can't use the model, or doesn't grant a required tool (both through the shared predicates) | no: the user gets the drop-with-notice of §5.3 |
+| A tool is deprecated; no brief schedule; an assigned role is disabled | no |
+
+The page lists blueprints with their version and roles, and a "What each role is offered" table that applies the rule within each role and names the blueprints a role holds but doesn't offer. Which role wins across a user's roles depends on that user, so the page states the rule rather than listing users. The publish cost preview and per-version copy counts need copies and land with PA.2.
 
 ## 4. The copy (the user's)
 
@@ -255,7 +275,7 @@ The flow is the same on both clients, and nothing in it is specific to a deploym
 
 ## 11. Flag
 
-`PERSONAL_ASSISTANTS_ENABLED` (app-api and the scheduled-runs worker) / `CDK_PERSONAL_ASSISTANTS_ENABLED`, `features.personalAssistants`. In development: off by default and in prod, `true` only in the `development` GitHub environment and `environment.development.ts` once PA.2 lands. It is true only while `STANDING_THREADS_ENABLED` is on, since the assistant's whole surface is the thread.
+`PERSONAL_ASSISTANTS_ENABLED` (app-api from PA.1, and the scheduled-runs worker from PA.2) / `CDK_PERSONAL_ASSISTANTS_ENABLED`, `features.personalAssistants`. In development: off by default and in prod, `true` only in the `development` GitHub environment and `environment.development.ts` once PA.1 is merged, so the admin page can be checked there; nothing reaches users before PA.2. It is true only while `STANDING_THREADS_ENABLED` is on, since the assistant's whole surface is the thread.
 
 **No Runtime copy.** The Runtime branches on the Agent record (`kind: "personal"`, `personalSpaceId`), which only the flagged writer creates, as standing threads branch on `threadScope`. That spends none of the V2 environment budget.
 
@@ -263,7 +283,7 @@ It is a **feature switch** once finished: it costs money per user and is a produ
 
 ## 12. Open questions
 
-1. **One assistant per user, or several?** v1 offers one blueprint per user. A faculty member who also advises students might want two, but each one doubles their watchers' cost, and the standing thread already supports one thread per scope, so allowing more later is additive.
+1. **One assistant per user, or several?** *Decided (PA.1): one per user, chosen by the rule in §3.2.* v1 offers one blueprint per user. A faculty member who also advises students might want two, but each one doubles their watchers' cost, and the standing thread already supports one thread per scope, so allowing more later is additive.
 2. **Should a version update ask first?** §4.3 adopts silently, because the locked part is the admin's to change. The alternative is a "Your assistant was updated" line in the thread. Recommendation: post one `fyi` line in the thread on adoption, with no push.
 3. **Run windows.** *Addressed.* Duet runs check-ins only in waking hours. Our schedules ran all day, and quiet hours only hold pushes (`notification_prefs`), so night runs still cost money. An `interval` schedule now takes an optional `activeHours: {start, end}` window, `"HH:MM"` in its own `timezone` (it may cross midnight), and a run that would land outside it moves to the window's next opening, so the closed hours cost nothing (`apis/shared/scheduled_prompts/active_hours.py`, `quiet-watcher.md` §3.1). No flag of its own: absent is today's behaviour. A blueprint's schedules (PA.5) should set one, for example 07:00–22:00, which cuts a 30-minute watcher from 48 runs a day to 30.
 4. **The dev chief of staff.** Migrate its project harness, memory and schedules into the first copy (a one-off script), or keep it as the reference and set up a fresh copy beside it. Recommendation: keep it until PA.8's readout, then retire it.
@@ -273,7 +293,7 @@ It is a **feature switch** once finished: it costs money per user and is a produ
 
 | PR | Scope | Depends on |
 |---|---|---|
-| **PA.1: flag and blueprints** | Flag plumbing (app-api, worker, CDK, `platform.yml`, SPA flag); `BLUEPRINT#` store with versions; admin routes and page; role assignment; scope `admin.personal_assistants` | — |
+| **PA.1: flag and blueprints** (built) | Flag plumbing (app-api, worker, CDK, `platform.yml`, SPA flag); `BLUEPRINT#` store with versions; admin routes and page; role assignment; scope `admin.personal_assistants`. As built: the flag reaches app-api only (`personalAssistantsOn`, true only while standing threads are on); the worker gets it with PA.2, the first change that reads it there. The store, checks and the one-assistant rule (§3.2) live in `apis/shared/personal_assistants/`, the routes in `app_api/admin/personal_assistants/`, the page at `/admin/personal-assistants` (admin chrome, `canMatch` on `features.personalAssistants`). The template picker's scan was narrowed to `TEMPLATE#` items. Publish cost preview and copy counts move to PA.2 | — |
 | **PA.2: the copy** | `kind: "personal"` on the Agent model; `is_hidden_agent` and the `is_project_harness` call-site audit (§4.1); the `PERSONAL_ASSISTANT#` pointer; `GET/POST/PATCH/DELETE /assistant`; materialized instructions; version adoption (§4.3) in app-api and the worker | PA.1 |
 | **PA.3: memory** | Space from the template at setup; the `mine`-only scope tools and prompt block for `kind: "personal"`; memory lint; the turn-path measurement | PA.2 |
 | **PA.4: sources** | Required, recommended and forbidden enforced on write; degrade with notice for `kind: "personal"` | PA.2 |

@@ -44,6 +44,7 @@ import {
   heroServerStack,
   heroBeaker,
   heroCommandLine,
+  heroUserCircle,
 } from '@ng-icons/heroicons/outline';
 
 interface NavItem {
@@ -124,6 +125,7 @@ interface NavGroup {
       heroServerStack,
       heroBeaker,
       heroCommandLine,
+      heroUserCircle,
     }),
   ],
   host: { class: 'flex min-h-0 flex-1 flex-col' },
@@ -253,6 +255,18 @@ export class AdminNav implements OnInit {
         { label: 'Skills', icon: 'heroSparkles', route: '/admin/skills', scope: 'admin.skills', notActiveUnder: '/admin/skills/scripts' },
         { label: 'Skill Scripts', icon: 'heroCommandLine', route: '/admin/skills/scripts', scope: 'admin.skill_scripts' },
         { label: 'Agent Templates', icon: 'heroSquares2x2', route: '/admin/agent-templates', scope: 'admin.agent_templates' },
+        // Personal-assistant blueprints (personal-assistants spec §3.3), only in a
+        // build with the feature on.
+        ...(this.features.personalAssistants
+          ? [
+              {
+                label: 'Personal Assistants',
+                icon: 'heroUserCircle',
+                route: '/admin/personal-assistants',
+                scope: 'admin.personal_assistants' as const,
+              },
+            ]
+          : []),
         { label: 'Connectors', icon: 'heroLink', route: '/admin/connectors', scope: 'admin.connectors' },
       ],
     },

@@ -54,6 +54,7 @@ EXPECTED_MODULE_SCOPES = {
     "quota/routes.py": "admin.quota",
     "quota_requests/routes.py": "admin.quota_requests",
     "aws_limits/routes.py": "admin.aws_limits",
+    "personal_assistants/routes.py": "admin.personal_assistants",
     "costs/routes.py": "admin.costs",
     "costs/ledger_routes.py": "admin.costs",  # the release ledger reads the cost rollups
     "feedback/routes.py": "admin.costs",  # eval-sampling queue sits beside the cost rows

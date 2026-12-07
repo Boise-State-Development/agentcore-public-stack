@@ -161,6 +161,7 @@ It records a closed set of actions:
 | Direct user grants | `user_grant.updated`, `user_grant.deleted` |
 | Quota requests and extensions | Approvals, denials, information requests, refused self-decisions, extension grants and revokes, and re-closed chargeback periods |
 | AWS Limits | `aws_limit.increase_requested` |
+| Personal assistant blueprints | `personal_assistant.blueprint_created`, `…blueprint_updated`, `…blueprint_published`, `…roles_changed` |
 
 Edits to the other catalogs (models, tools, conversation modes, user menu links
 and so on) are not in this set.

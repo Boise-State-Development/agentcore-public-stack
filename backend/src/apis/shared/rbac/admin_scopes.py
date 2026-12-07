@@ -125,6 +125,15 @@ ADMIN_SCOPES: tuple[AdminScope, ...] = (
         description="Manage the catalog of agent templates users start new agents from.",
     ),
     AdminScope(
+        id="admin.personal_assistants",
+        label="Personal Assistants",
+        group=GROUP_AI_CONFIG,
+        description=(
+            "Write the blueprints personal assistants are set up from, publish "
+            "versions, and assign them to roles."
+        ),
+    ),
+    AdminScope(
         id="admin.connectors",
         label="Connectors",
         group=GROUP_AI_CONFIG,
