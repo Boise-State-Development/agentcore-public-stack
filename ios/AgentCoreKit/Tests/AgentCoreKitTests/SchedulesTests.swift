@@ -140,6 +140,59 @@ struct SchedulesTests {
         #expect(body["maxCostPerDay"] == nil)
     }
 
+    // MARK: Run window
+
+    static let windowedJSON = """
+        {"scheduleId": "s-2", "label": "Inbox watcher", "promptText": "Anything urgent?",
+         "cadence": "interval", "hourLocal": 0, "intervalValue": 30, "intervalUnit": "minutes",
+         "timezone": "America/Denver", "activeHours": {"start": "07:00", "end": "22:00"}}
+        """
+
+    @Test func decodesARunWindow() throws {
+        let schedule = try Self.decode(Self.windowedJSON)
+        #expect(schedule.activeHours == Schedule.ActiveHours(start: "07:00", end: "22:00"))
+        #expect(ScheduleWording.cadence(of: schedule) == "Every 30 minutes, 7:00 AM–10:00 PM")
+        let malformed = try Self.decode(#"{"scheduleId": "s", "label": "L", "activeHours": {"start": "7"}}"#)
+        #expect(malformed.activeHours == nil)
+    }
+
+    @Test func createSendsTheWindowOnlyWhenOn() {
+        var draft = ScheduleDraft(features: ScheduleFeatures(), timeZone: Self.denver)
+        draft.label = "Watch"
+        draft.promptText = "Go."
+        draft.cadence = .interval
+        #expect(draft.createBody(features: ScheduleFeatures())["activeHours"] == nil)
+        draft.onlyBetween = true
+        draft.activeStart = 8 * 60
+        draft.activeEnd = 20 * 60 + 30
+        #expect(
+            draft.createBody(features: ScheduleFeatures())["activeHours"]
+                == .object(["start": .string("08:00"), "end": .string("20:30")]))
+        draft.cadence = .daily
+        #expect(draft.createBody(features: ScheduleFeatures())["activeHours"] == nil)
+    }
+
+    @Test func aWindowThatOpensAndClosesAtOnceIsRefused() {
+        var draft = ScheduleDraft(features: ScheduleFeatures(), timeZone: Self.denver)
+        draft.cadence = .interval
+        draft.onlyBetween = true
+        draft.activeEnd = draft.activeStart
+        #expect(draft.issues(features: ScheduleFeatures()).contains(.windowEmpty))
+    }
+
+    @Test func anEditKeepsChangesAndClearsTheWindow() throws {
+        let schedule = try Self.decode(Self.windowedJSON)
+        var draft = ScheduleDraft(editing: schedule)
+        #expect(draft.onlyBetween)
+        #expect(draft.editBody(from: schedule, features: ScheduleFeatures()).isEmpty)
+        draft.activeEnd = 21 * 60
+        #expect(
+            draft.editBody(from: schedule, features: ScheduleFeatures())
+                == ["activeHours": .object(["start": .string("07:00"), "end": .string("21:00")])])
+        draft.onlyBetween = false
+        #expect(draft.editBody(from: schedule, features: ScheduleFeatures()) == ["activeHours": .null])
+    }
+
     // MARK: Editing
 
     @Test func anUntouchedEditSendsNothing() throws {

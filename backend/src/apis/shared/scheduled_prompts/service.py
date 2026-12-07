@@ -22,8 +22,10 @@ from decimal import Decimal
 from typing import List, Optional, Tuple, Union
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .active_hours import clamp_iso
 from .models import (
     DUE_INDEX_PK,
+    ActiveHours,
     DeliverTo,
     IntervalUnit,
     ScheduleCadence,
@@ -208,6 +210,7 @@ def compute_next_run_at(
     weekday: Optional[int] = None,
     from_time: Optional[datetime] = None,
     interval_minutes: Optional[int] = None,
+    active_hours: Optional[ActiveHours] = None,
 ) -> str:
     """Compute the next due timestamp (ISO 8601 UTC) for a cadence.
 
@@ -220,12 +223,20 @@ def compute_next_run_at(
     is required for cadence == "weekly"; ignored otherwise. ``interval_minutes``
     is required for cadence == "interval" (a plain delta from ``from_time`` —
     no wall-clock or timezone anchor); ignored otherwise.
+
+    ``active_hours`` (``activeHours``, interval only) moves an interval's next run
+    that falls outside the window, read in ``timezone_name``, to the window's next
+    opening (``active_hours.py``). ``None`` computes exactly what it did before.
     """
     if cadence == "interval":
         if interval_minutes is None or interval_minutes <= 0:
             raise ValueError("interval_minutes is required and must be positive when cadence == 'interval'")
         base_utc = (from_time or datetime.now(timezone.utc)).astimezone(timezone.utc)
-        return _iso(base_utc + timedelta(minutes=interval_minutes))
+        next_run_at = _iso(base_utc + timedelta(minutes=interval_minutes))
+        if active_hours is None:
+            return next_run_at
+        _zone(timezone_name)
+        return clamp_iso(active_hours, timezone_name, next_run_at)
 
     tz = _zone(timezone_name)
     base = (from_time or datetime.now(timezone.utc)).astimezone(tz)
@@ -253,6 +264,23 @@ def compute_next_run_at(
     return _iso(candidate.astimezone(timezone.utc))
 
 
+def next_run_for(schedule: ScheduledPrompt, from_time: Optional[datetime] = None) -> str:
+    """``compute_next_run_at`` with every cadence field of ``schedule``, its run window included.
+
+    The one call the dispatcher, a resume and a project schedule's re-arm share, so none
+    of them can forget the window.
+    """
+    return compute_next_run_at(
+        schedule.cadence,
+        schedule.hour_local,
+        schedule.timezone,
+        weekday=schedule.weekday,
+        from_time=from_time,
+        interval_minutes=interval_to_minutes(schedule.interval_value, schedule.interval_unit),
+        active_hours=schedule.active_hours if schedule.cadence == "interval" else None,
+    )
+
+
 async def create_scheduled_prompt(
     user_id: str,
     label: str,
@@ -278,6 +306,7 @@ async def create_scheduled_prompt(
     standing_instructions: Optional[str] = None,
     include_held: bool = False,
     post_to_thread: bool = False,
+    active_hours: Optional[ActiveHours] = None,
 ) -> ScheduledPrompt:
     """Create an active scheduled prompt, due at the next occurrence of its cadence.
 
@@ -285,7 +314,12 @@ async def create_scheduled_prompt(
     to check it is cheap). ``enabled_tools`` is a snapshot — the caller
     passes the RBAC-resolved tool set at creation time; it is never
     re-resolved lazily at fire time (Phase A punch #7).
+
+    ``active_hours`` is honoured on an ``interval`` cadence only; the caller refuses
+    it on any other.
     """
+    if cadence != "interval":
+        active_hours = None
     _zone(timezone_name)  # an interval cadence never reads it, but stores it
     existing = await list_scheduled_prompts(user_id)
     if len(existing) >= max_schedules_per_user():
@@ -300,6 +334,7 @@ async def create_scheduled_prompt(
         timezone_name,
         weekday=weekday,
         interval_minutes=interval_to_minutes(interval_value, interval_unit),
+        active_hours=active_hours,
     )
     schedule = ScheduledPrompt(
         schedule_id=_generate_schedule_id(),
@@ -313,6 +348,7 @@ async def create_scheduled_prompt(
         interval_value=interval_value,
         interval_unit=interval_unit,
         timezone=timezone_name,
+        active_hours=active_hours,
         state="active",
         next_run_at=next_run_at,
         runs_today=0,
@@ -645,6 +681,7 @@ async def update_scheduled_prompt(
     standing_instructions: Union[str, None, _Unset] = UNSET,
     include_held: Optional[bool] = None,
     post_to_thread: Optional[bool] = None,
+    active_hours: Union[ActiveHours, None, _Unset] = UNSET,
 ) -> Optional[ScheduledPrompt]:
     """Edit a schedule's fields in place.
 
@@ -672,6 +709,11 @@ async def update_scheduled_prompt(
     ``include_held``: ``None`` leaves it, ``True`` sets it, ``False`` removes the attribute,
     so a schedule without it reads as it did before (hold-for-brief-and-daily-limit.md §3.3).
     ``post_to_thread`` follows the same rule (chief-of-staff-thread.md §11).
+
+    ``active_hours`` (the run window) is clearable like ``model_id``. A change to it is a
+    cadence change: an active schedule's ``next_run_at`` is recomputed with the new window.
+    A cadence that is not ``interval`` has no window, so a switch away from ``interval``
+    removes it.
     """
     from .budget import active_hold, respect_hold, spend_for_today, to_usd, utc_now
 
@@ -687,6 +729,9 @@ async def update_scheduled_prompt(
     new_interval_value = interval_value if interval_value is not None else schedule.interval_value
     new_interval_unit = interval_unit if interval_unit is not None else schedule.interval_unit
     new_timezone = timezone_name if timezone_name is not None else schedule.timezone
+    new_active_hours = schedule.active_hours if isinstance(active_hours, _Unset) else active_hours
+    if new_cadence != "interval":
+        new_active_hours = None
 
     cadence_changed = (
         new_cadence != schedule.cadence
@@ -695,6 +740,7 @@ async def update_scheduled_prompt(
         or new_interval_value != schedule.interval_value
         or new_interval_unit != schedule.interval_unit
         or new_timezone != schedule.timezone
+        or new_active_hours != schedule.active_hours
     )
 
     now_dt = utc_now()
@@ -734,9 +780,10 @@ async def update_scheduled_prompt(
                 new_timezone,
                 weekday=new_weekday,
                 interval_minutes=interval_to_minutes(new_interval_value, new_interval_unit),
+                active_hours=new_active_hours,
             )
             if not release_hold:
-                next_run_at = respect_hold(schedule, next_run_at, now_dt)
+                next_run_at = clamp_iso(new_active_hours, new_timezone, respect_hold(schedule, next_run_at, now_dt))
             set_parts += ["nextRunAt = :next", "GSI3_PK = :gsipk", "GSI3_SK = :gsisk"]
             values[":next"] = next_run_at
             values[":gsipk"] = DUE_INDEX_PK
@@ -769,6 +816,12 @@ async def update_scheduled_prompt(
         values[":includeHeld"] = True
     elif include_held is False:
         remove_parts.append("includeHeld")
+    if new_active_hours != schedule.active_hours:
+        if new_active_hours is None:
+            remove_parts.append("activeHours")
+        else:
+            set_parts.append("activeHours = :activeHours")
+            values[":activeHours"] = new_active_hours.model_dump()
     if post_to_thread is True:
         set_parts.append("postToThread = :postToThread")
         values[":postToThread"] = True

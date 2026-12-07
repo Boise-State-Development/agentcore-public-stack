@@ -293,6 +293,19 @@ def _check_post_to_thread(value: Optional[bool], *, mode: Optional[str]) -> None
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=_THREAD_WATCH_ONLY_DETAIL)
 
 
+_WINDOW_INTERVAL_ONLY_DETAIL = "activeHours applies to an interval cadence only"
+
+
+def _check_active_hours(value, *, cadence: str) -> None:
+    """Refuse a run window (``activeHours``) on a cadence that isn't ``interval``.
+
+    A daily, weekday or weekly schedule already names its hour, so a window there could
+    only be ignored or contradict it; refusing says so. Absent and null are always accepted.
+    """
+    if value is not None and cadence != "interval":
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=_WINDOW_INTERVAL_ONLY_DETAIL)
+
+
 def _resume_time(schedule) -> str:
     """A resumed schedule's ``nextRunAt``: its cadence from now, never inside a budget hold.
 
@@ -407,6 +420,7 @@ async def create_schedule(
     instructions = _check_standing_instructions(request.standing_instructions, mode=request.mode)
     _check_include_held(request.include_held, mode=request.mode)
     _check_post_to_thread(request.post_to_thread, mode=request.mode)
+    _check_active_hours(request.active_hours, cadence=request.cadence)
     exemptions = await _check_act_without_asking(user, request.act_without_asking)
     enabled_tools = await _resolve_enabled_tools_snapshot(user, request.enabled_tools)
     try:
@@ -432,6 +446,7 @@ async def create_schedule(
             standing_instructions=instructions,
             include_held=request.include_held,
             post_to_thread=request.post_to_thread,
+            active_hours=request.active_hours,
         )
     except ScheduledPromptLimitExceeded as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -521,6 +536,12 @@ async def update_schedule(
                 detail=f"interval must be at least {MIN_INTERVAL_MINUTES} minutes",
             )
 
+    if "active_hours" in request.model_fields_set:
+        _check_active_hours(request.active_hours, cadence=effective_cadence)
+        window_arg = request.active_hours
+    else:
+        window_arg = UNSET  # a switch away from interval still removes it (the service)
+
     if "act_without_asking" in request.model_fields_set:
         exemptions_arg = await _check_act_without_asking(user, request.act_without_asking or [])
         exemptions_arg = exemptions_arg or None
@@ -609,6 +630,7 @@ async def update_schedule(
             standing_instructions=instructions_arg,
             include_held=held_arg,
             post_to_thread=thread_arg,
+            active_hours=window_arg,
         )
     except InvalidTimezoneError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

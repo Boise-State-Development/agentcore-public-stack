@@ -695,3 +695,109 @@ class TestDeleteSchedule:
         monkeypatch.setattr(schedules_routes, "get_scheduled_prompt", AsyncMock(return_value=None))
 
         assert client.delete(f"/schedules/{SCHEDULE_ID}").status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Run window (activeHours)
+# ---------------------------------------------------------------------------
+
+
+_WINDOW = {"start": "07:00", "end": "22:00"}
+
+
+def _interval_body(**extra) -> dict:
+    body = {
+        "label": "Inbox watcher",
+        "promptText": "Check in",
+        "cadence": "interval",
+        "hourLocal": 9,
+        "timezone": "America/Boise",
+        "intervalValue": 2,
+        "intervalUnit": "hours",
+    }
+    body.update(extra)
+    return body
+
+
+class TestActiveHours:
+    def test_create_passes_and_returns_the_window(self, monkeypatch):
+        client = _make_client(monkeypatch)
+        created = _make_schedule(cadence="interval", intervalValue=2, intervalUnit="hours", activeHours=_WINDOW)
+        create_mock = AsyncMock(return_value=created)
+        monkeypatch.setattr(schedules_routes, "create_scheduled_prompt", create_mock)
+
+        response = client.post("/schedules", json=_interval_body(activeHours=_WINDOW))
+
+        assert response.status_code == 201
+        assert response.json()["activeHours"] == _WINDOW
+        (call,) = create_mock.call_args_list
+        assert call.kwargs["active_hours"].model_dump() == _WINDOW
+
+    def test_create_without_it_passes_none_and_returns_null(self, monkeypatch):
+        client = _make_client(monkeypatch)
+        create_mock = AsyncMock(return_value=_make_schedule(cadence="interval", intervalValue=2, intervalUnit="hours"))
+        monkeypatch.setattr(schedules_routes, "create_scheduled_prompt", create_mock)
+
+        response = client.post("/schedules", json=_interval_body())
+
+        assert response.status_code == 201
+        assert response.json()["activeHours"] is None
+        assert create_mock.call_args.kwargs["active_hours"] is None
+
+    def test_create_on_a_clock_cadence_is_422(self, monkeypatch):
+        client = _make_client(monkeypatch)
+        create_mock = AsyncMock()
+        monkeypatch.setattr(schedules_routes, "create_scheduled_prompt", create_mock)
+
+        response = client.post("/schedules", json=_interval_body(cadence="daily", activeHours=_WINDOW))
+
+        assert response.status_code == 422
+        create_mock.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "window", [{"start": "07:00", "end": "07:00"}, {"start": "7:00", "end": "22:00"}, {"start": "07:00"}]
+    )
+    def test_a_malformed_window_is_422(self, monkeypatch, window):
+        client = _make_client(monkeypatch)
+        monkeypatch.setattr(schedules_routes, "create_scheduled_prompt", AsyncMock())
+
+        response = client.post("/schedules", json=_interval_body(activeHours=window))
+
+        assert response.status_code == 422
+
+    def test_patch_without_it_leaves_it_unset(self, monkeypatch):
+        client = _make_client(monkeypatch)
+        current = _make_schedule(cadence="interval", intervalValue=2, intervalUnit="hours", activeHours=_WINDOW)
+        monkeypatch.setattr(schedules_routes, "get_scheduled_prompt", AsyncMock(return_value=current))
+        update_mock = AsyncMock(return_value=current)
+        monkeypatch.setattr(schedules_routes, "update_scheduled_prompt", update_mock)
+
+        response = client.patch(f"/schedules/{SCHEDULE_ID}", json={"label": "Renamed"})
+
+        assert response.status_code == 200
+        assert response.json()["activeHours"] == _WINDOW
+        assert update_mock.call_args.kwargs["active_hours"] is schedules_routes.UNSET
+
+    def test_patch_sets_and_null_clears(self, monkeypatch):
+        client = _make_client(monkeypatch)
+        current = _make_schedule(cadence="interval", intervalValue=2, intervalUnit="hours")
+        monkeypatch.setattr(schedules_routes, "get_scheduled_prompt", AsyncMock(return_value=current))
+        update_mock = AsyncMock(return_value=current)
+        monkeypatch.setattr(schedules_routes, "update_scheduled_prompt", update_mock)
+
+        assert client.patch(f"/schedules/{SCHEDULE_ID}", json={"activeHours": _WINDOW}).status_code == 200
+        assert update_mock.call_args.kwargs["active_hours"].model_dump() == _WINDOW
+
+        assert client.patch(f"/schedules/{SCHEDULE_ID}", json={"activeHours": None}).status_code == 200
+        assert update_mock.call_args.kwargs["active_hours"] is None
+
+    def test_patch_setting_it_on_a_clock_cadence_is_422(self, monkeypatch):
+        client = _make_client(monkeypatch)
+        monkeypatch.setattr(schedules_routes, "get_scheduled_prompt", AsyncMock(return_value=_make_schedule()))
+        update_mock = AsyncMock()
+        monkeypatch.setattr(schedules_routes, "update_scheduled_prompt", update_mock)
+
+        response = client.patch(f"/schedules/{SCHEDULE_ID}", json={"activeHours": _WINDOW})
+
+        assert response.status_code == 422
+        update_mock.assert_not_called()

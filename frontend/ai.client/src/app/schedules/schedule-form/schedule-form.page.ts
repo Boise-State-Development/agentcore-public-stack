@@ -18,6 +18,7 @@ import { AgentService } from '../../agents/services/agent.service';
 import { Agent } from '../../agents/models/agent.model';
 import { Tool, ToolService, isRetiring, retirementDetail } from '../../services/tool/tool.service';
 import {
+  ActiveHours,
   CreateScheduleRequest,
   IntervalUnit,
   MAX_BUDGET_USD,
@@ -45,10 +46,21 @@ import {
   ProjectSchedule,
   UpdateProjectScheduleRequest,
 } from '../../projects/models/project.model';
-import { WEEKDAY_LABELS, runsPerDay } from '../schedule-wording';
+import { WEEKDAY_LABELS, runsPerDay, windowMinutes } from '../schedule-wording';
 
 /** A watcher this often or more gets the "use a small model" note (quiet-watcher §3.1). */
 const WATCH_NOTE_UNDER_MINUTES = 60;
+
+/** "Only run between"'s first offer: waking hours. */
+const DEFAULT_WINDOW: ActiveHours = { start: '07:00', end: '22:00' };
+/** What `<input type="time">` gives: `HH:MM`, 24-hour. */
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** Whether two run windows are the same (both absent counts). */
+function sameWindow(a: ActiveHours | null, b: ActiveHours | null): boolean {
+  if (!a || !b) return !a && !b;
+  return a.start === b.start && a.end === b.end;
+}
 
 /**
  * A budget field's value as a number: null for empty, NaN for something that isn't a number.
@@ -260,6 +272,10 @@ export class ScheduleFormPage implements OnInit {
     includeHeld: new FormControl<boolean>(false, { nonNullable: true }),
     /** A standing thread (chief-of-staff-thread.md §11): offered under `features.standingThreads`. */
     postToThread: new FormControl<boolean>(false, { nonNullable: true }),
+    // The run window (`activeHours`): a personal interval schedule's "Only run between".
+    onlyBetween: new FormControl<boolean>(false, { nonNullable: true }),
+    activeStart: new FormControl<string>(DEFAULT_WINDOW.start, { nonNullable: true }),
+    activeEnd: new FormControl<string>(DEFAULT_WINDOW.end, { nonNullable: true }),
   });
 
   readonly maxStandingInstructions = MAX_STANDING_INSTRUCTIONS;
@@ -268,6 +284,24 @@ export class ScheduleFormPage implements OnInit {
   private loadedInstructions = '';
   private loadedIncludeHeld = false;
   private loadedPostToThread = false;
+  /** The run window as loaded, so an edit sends only a change. */
+  private loadedActiveHours: ActiveHours | null = null;
+  /** Mirrors of the run-window controls, for the template's computeds. */
+  readonly onlyBetweenValue = signal(false);
+  private readonly windowValue = signal<ActiveHours>(DEFAULT_WINDOW);
+  /** Whether this form offers "Only run between": a personal schedule on an interval cadence. */
+  readonly offersRunWindow = computed(() => !this.isProject() && this.isInterval());
+  /** Set when the window opens and closes at the same time, which says neither always nor never. */
+  readonly windowError = computed(() => {
+    if (!this.offersRunWindow() || !this.onlyBetweenValue()) return null;
+    const { start, end } = this.windowValue();
+    if (!CLOCK.test(start) || !CLOCK.test(end)) return 'Choose a start and an end time.';
+    return start === end ? 'The start and end times must differ.' : null;
+  });
+  /** The window the save sends: null when it is off or doesn't apply. */
+  private readonly activeWindow = computed<ActiveHours | null>(() =>
+    this.offersRunWindow() && this.onlyBetweenValue() ? this.windowValue() : null,
+  );
   /** Mirrors of the budget and instructions controls, for the template's computeds. */
   readonly budgetValue = signal<number | null>(null);
   readonly instructionsLength = signal(0);
@@ -331,6 +365,7 @@ export class ScheduleFormPage implements OnInit {
       runs: this.recentRuns(),
       inputPricePerMillionTokens: model?.inputPricePerMillionTokens ?? null,
       modelName: model ? model.modelName : null,
+      openMinutes: windowMinutes(this.activeWindow()),
     });
   });
 
@@ -362,7 +397,7 @@ export class ScheduleFormPage implements OnInit {
     const minutes = this.intervalMinutes();
     if (minutes === null || minutes < MIN_INTERVAL_MINUTES || minutes >= WATCH_NOTE_UNDER_MINUTES) return null;
     return (
-      `This watcher checks about ${runsPerDay(minutes)} times a day. Each check is a full run, ` +
+      `This watcher checks about ${runsPerDay(minutes, windowMinutes(this.activeWindow()))} times a day. Each check is a full run, ` +
       'so choose a small, inexpensive model under Model to keep it cheap.'
     );
   });
@@ -423,6 +458,13 @@ export class ScheduleFormPage implements OnInit {
     this.form.controls.standingInstructions.valueChanges.subscribe((value) =>
       this.instructionsLength.set((value ?? '').length),
     );
+    this.form.controls.onlyBetween.valueChanges.subscribe((on) => this.onlyBetweenValue.set(!!on));
+    this.form.controls.activeStart.valueChanges.subscribe(() => this.syncWindow());
+    this.form.controls.activeEnd.valueChanges.subscribe(() => this.syncWindow());
+  }
+
+  private syncWindow(): void {
+    this.windowValue.set({ start: this.form.controls.activeStart.value, end: this.form.controls.activeEnd.value });
   }
 
   private syncIntervalMinutes(): void {
@@ -463,12 +505,18 @@ export class ScheduleFormPage implements OnInit {
       this.loadedInstructions = schedule.standingInstructions ?? '';
       this.loadedIncludeHeld = schedule.includeHeld ?? false;
       this.loadedPostToThread = schedule.postToThread ?? false;
+      this.loadedActiveHours = schedule.cadence === 'interval' ? (schedule.activeHours ?? null) : null;
       this.form.patchValue({
         maxCostPerDay: this.loadedBudget,
         standingInstructions: this.loadedInstructions,
         includeHeld: this.loadedIncludeHeld,
         postToThread: this.loadedPostToThread,
+        onlyBetween: this.loadedActiveHours !== null,
+        activeStart: this.loadedActiveHours?.start ?? DEFAULT_WINDOW.start,
+        activeEnd: this.loadedActiveHours?.end ?? DEFAULT_WINDOW.end,
       });
+      this.onlyBetweenValue.set(this.loadedActiveHours !== null);
+      this.syncWindow();
       this.budgetValue.set(this.loadedBudget);
       this.instructionsLength.set(this.loadedInstructions.length);
       this.syncIntervalMinutes();
@@ -681,6 +729,10 @@ export class ScheduleFormPage implements OnInit {
       await this.saveProjectSchedule(value);
       return;
     }
+    if (this.windowError()) {
+      this.form.controls.activeEnd.markAsTouched();
+      return;
+    }
     if (!this.checkBudget()) return;
 
     this.saving.set(true);
@@ -703,6 +755,9 @@ export class ScheduleFormPage implements OnInit {
           assistantId: value.assistantId ?? null,
           enabledTools: toolIds.length > 0 ? toolIds : null,
         };
+        // Sent only when set, so a schedule without a window is created exactly as before.
+        const runWindow = this.activeWindow();
+        if (runWindow) request.activeHours = { ...runWindow };
         if (this.offersWatchFields()) {
           // Only while the flag is on: with it off the backend refuses these (422),
           // and the body stays exactly what it was before watchers existed.
@@ -792,6 +847,12 @@ export class ScheduleFormPage implements OnInit {
       intervalUnit: value.cadence === 'interval' ? value.intervalUnit : null,
       timezone: value.timezone!,
     };
+    // The run window is sent only when it changed: a window sets it and null clears it. A switch
+    // away from the interval cadence clears it on the server, so nothing is sent for that.
+    const runWindow = this.activeWindow();
+    if (value.cadence === 'interval' && !sameWindow(runWindow, this.loadedActiveHours)) {
+      request.activeHours = runWindow ? { ...runWindow } : null;
+    }
     if (this.clearAssistant()) {
       request.clearAssistant = true;
     } else if (value.assistantId) {

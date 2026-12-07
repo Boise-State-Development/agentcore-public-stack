@@ -6,6 +6,7 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from apis.shared.scheduled_prompts.models import (
+    ActiveHours,
     IntervalUnit,
     ScheduleCadence,
     ScheduledPrompt,
@@ -124,6 +125,9 @@ class CreatePersonalScheduleRequest(CreateScheduleRequest):
     #: Standing threads (chief-of-staff-thread.md §11): a notifying run posts into the user's
     #: ongoing thread. Watch mode only, while STANDING_THREADS_ENABLED is on.
     post_to_thread: bool = Field(False, alias="postToThread")
+    #: Run window (``active_hours.py``): an interval schedule runs only between these local
+    #: times. Interval cadence only (422 otherwise). Left out, it runs around the clock.
+    active_hours: Optional[ActiveHours] = Field(None, alias="activeHours")
 
 
 class UpdatePersonalScheduleRequest(UpdateScheduleRequest):
@@ -147,6 +151,9 @@ class UpdatePersonalScheduleRequest(UpdateScheduleRequest):
     include_held: Optional[bool] = Field(None, alias="includeHeld")
     #: Sets or clears it; left out, unchanged. Watch mode only. A switch to standard clears it.
     post_to_thread: Optional[bool] = Field(None, alias="postToThread")
+    #: Replaces the window; an explicit null clears it. Left out, unchanged. Interval cadence
+    #: only; a switch to another cadence clears it.
+    active_hours: Optional[ActiveHours] = Field(None, alias="activeHours")
 
     @model_validator(mode="after")
     def _clear_model_excludes_model(self) -> "UpdatePersonalScheduleRequest":
@@ -170,6 +177,9 @@ class ScheduledPromptResponse(BaseModel):
     interval_value: Optional[int] = Field(None, alias="intervalValue")
     interval_unit: Optional[IntervalUnit] = Field(None, alias="intervalUnit")
     timezone: str
+    active_hours: Optional[ActiveHours] = Field(
+        None, alias="activeHours", description="Local hours an interval schedule runs; null is always"
+    )
     state: ScheduledPromptState
     state_reason: Optional[str] = Field(None, alias="stateReason")
     next_run_at: Optional[str] = Field(None, alias="nextRunAt")
@@ -224,6 +234,7 @@ class ScheduledPromptResponse(BaseModel):
             interval_value=schedule.interval_value,
             interval_unit=schedule.interval_unit,
             timezone=schedule.timezone,
+            active_hours=schedule.active_hours,
             state=schedule.state,
             state_reason=schedule.state_reason,
             next_run_at=schedule.next_run_at,

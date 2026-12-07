@@ -31,6 +31,34 @@ public struct Schedule: Decodable, Sendable, Equatable, Identifiable {
         case watch
     }
 
+    /// A run window (`activeHours`): an interval schedule runs only between these
+    /// local times, in its `timezone`. `"HH:MM"`, `start` inclusive and `end`
+    /// exclusive; an `end` before `start` runs overnight.
+    public struct ActiveHours: Sendable, Equatable, Decodable {
+        public let start: String
+        public let end: String
+
+        public init(start: String, end: String) {
+            self.start = start
+            self.end = end
+        }
+
+        /// Minutes past midnight for `"HH:MM"`, or `nil`.
+        public static func minutes(_ hhmm: String) -> Int? {
+            let parts = hhmm.split(separator: ":")
+            guard parts.count == 2, parts[0].count == 2, parts[1].count == 2,
+                let hour = Int(parts[0]), let minute = Int(parts[1]), (0..<24).contains(hour), (0..<60).contains(minute)
+            else { return nil }
+            return hour * 60 + minute
+        }
+
+        /// `"HH:MM"` for minutes past midnight.
+        public static func clock(_ minutes: Int) -> String {
+            let wrapped = ((minutes % 1440) + 1440) % 1440
+            return String(format: "%02d:%02d", wrapped / 60, wrapped % 60)
+        }
+    }
+
     public let scheduleId: String
     public let label: String
     public let promptText: String
@@ -42,6 +70,8 @@ public struct Schedule: Decodable, Sendable, Equatable, Identifiable {
     public let intervalValue: Int?
     public let intervalUnit: IntervalUnit?
     public let timezone: String
+    /// The run window; `nil` runs around the clock. Read only on an interval cadence.
+    public let activeHours: ActiveHours?
     public let state: State
     public let stateReason: String?
     public let nextRunAt: Date?
@@ -79,6 +109,7 @@ public struct Schedule: Decodable, Sendable, Equatable, Identifiable {
         intervalValue: Int? = nil,
         intervalUnit: IntervalUnit? = nil,
         timezone: String = "UTC",
+        activeHours: ActiveHours? = nil,
         state: State = .active,
         stateReason: String? = nil,
         nextRunAt: Date? = nil,
@@ -106,6 +137,7 @@ public struct Schedule: Decodable, Sendable, Equatable, Identifiable {
         self.intervalValue = intervalValue
         self.intervalUnit = intervalUnit
         self.timezone = timezone
+        self.activeHours = activeHours
         self.state = state
         self.stateReason = stateReason
         self.nextRunAt = nextRunAt
@@ -129,7 +161,7 @@ public struct Schedule: Decodable, Sendable, Equatable, Identifiable {
         case scheduleId, label, promptText, cadence, hourLocal, weekday, intervalValue, intervalUnit, timezone
         case state, stateReason, nextRunAt, lastRunAt, lastRunStatus, lastError, assistantId, projectId, mode
         case modelId, maxCostPerDay, spendToday, spendTodayDate, budgetHoldUntil, standingInstructions
-        case includeHeld, postToThread
+        case includeHeld, postToThread, activeHours
     }
 
     public init(from decoder: any Decoder) throws {
@@ -143,6 +175,9 @@ public struct Schedule: Decodable, Sendable, Equatable, Identifiable {
         intervalValue = c.lenient(Int.self, forKey: .intervalValue)
         intervalUnit = c.lenient(String.self, forKey: .intervalUnit).flatMap(IntervalUnit.init(rawValue:))
         timezone = c.lenient(String.self, forKey: .timezone) ?? "UTC"
+        activeHours = c.lenient(ActiveHours.self, forKey: .activeHours).flatMap { window in
+            ActiveHours.minutes(window.start) != nil && ActiveHours.minutes(window.end) != nil ? window : nil
+        }
         switch c.lenient(String.self, forKey: .state) {
         case "active": state = .active
         case "paused": state = .paused
@@ -255,7 +290,12 @@ public struct ScheduleDraft: Equatable, Sendable {
         case budgetTooLarge
         /// Clearing the budget of a schedule that runs more often than hourly.
         case budgetRequired
+        /// A run window that opens and closes at the same time.
+        case windowEmpty
     }
+
+    /// "Only run between"'s first offer: waking hours.
+    public static let defaultWindow = Schedule.ActiveHours(start: "07:00", end: "22:00")
 
     public var label: String
     public var promptText: String
@@ -269,6 +309,11 @@ public struct ScheduleDraft: Equatable, Sendable {
     public var standingInstructions: String
     public var includeHeld: Bool
     public var postToThread: Bool
+    /// "Only run between" (`activeHours`), on an interval cadence.
+    public var onlyBetween: Bool
+    /// The window's opening and closing, in minutes past local midnight.
+    public var activeStart: Int
+    public var activeEnd: Int
     /// Dollars a day as typed; empty is none (or, on a new schedule under an
     /// hour, the deployment's default).
     public var budgetText: String
@@ -290,6 +335,9 @@ public struct ScheduleDraft: Equatable, Sendable {
         standingInstructions = ""
         includeHeld = false
         postToThread = features.postToThread
+        onlyBetween = false
+        activeStart = Schedule.ActiveHours.minutes(Self.defaultWindow.start) ?? 420
+        activeEnd = Schedule.ActiveHours.minutes(Self.defaultWindow.end) ?? 1320
         budgetText = ""
         assistantId = nil
     }
@@ -308,6 +356,10 @@ public struct ScheduleDraft: Equatable, Sendable {
         standingInstructions = schedule.standingInstructions ?? ""
         includeHeld = schedule.includeHeld
         postToThread = schedule.postToThread
+        let window = schedule.cadence == .interval ? schedule.activeHours : nil
+        onlyBetween = window != nil
+        activeStart = Schedule.ActiveHours.minutes((window ?? Self.defaultWindow).start) ?? 420
+        activeEnd = Schedule.ActiveHours.minutes((window ?? Self.defaultWindow).end) ?? 1320
         budgetText = schedule.maxCostPerDay.map(Self.dollars) ?? ""
         assistantId = schedule.assistantId
     }
@@ -316,6 +368,13 @@ public struct ScheduleDraft: Equatable, Sendable {
     public var intervalMinutes: Int? {
         guard cadence == .interval else { return nil }
         return intervalUnit == .hours ? intervalValue * 60 : intervalValue
+    }
+
+    /// The run window the form would save: `nil` when it is off or the cadence isn't an interval.
+    public var activeHours: Schedule.ActiveHours? {
+        guard cadence == .interval, onlyBetween else { return nil }
+        return Schedule.ActiveHours(
+            start: Schedule.ActiveHours.clock(activeStart), end: Schedule.ActiveHours.clock(activeEnd))
     }
 
     /// Whether it runs more often than hourly, so it always has a daily budget.
@@ -353,6 +412,7 @@ public struct ScheduleDraft: Equatable, Sendable {
         if prompt.isEmpty { issues.append(.promptMissing) }
         if prompt.count > Self.maxPrompt { issues.append(.promptTooLong) }
         if let minutes = intervalMinutes, minutes < Self.minIntervalMinutes { issues.append(.intervalTooShort) }
+        if let window = activeHours, window.start == window.end { issues.append(.windowEmpty) }
         if features.watch, mode == .watch,
             standingInstructions.trimmingCharacters(in: .whitespacesAndNewlines).count > Self.maxInstructions
         {
@@ -377,6 +437,7 @@ public struct ScheduleDraft: Equatable, Sendable {
             "promptText": .string(promptText.trimmingCharacters(in: .whitespacesAndNewlines)),
         ]
         body.merge(cadenceFields) { _, new in new }
+        if let window = activeHours { body["activeHours"] = Self.json(window) }
         if let assistantId { body["assistantId"] = .string(assistantId) }
         guard features.watch else { return body }
         body["mode"] = .string(mode.rawValue)
@@ -399,6 +460,11 @@ public struct ScheduleDraft: Equatable, Sendable {
         let prompt = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
         if prompt != schedule.promptText { body["promptText"] = .string(prompt) }
         if cadenceChanged(from: schedule) { body.merge(cadenceFields) { _, new in new } }
+        // Sent only when it changed; leaving the interval cadence clears it on the server.
+        let storedWindow = schedule.cadence == .interval ? schedule.activeHours : nil
+        if cadence == .interval, activeHours != storedWindow {
+            body["activeHours"] = activeHours.map(Self.json) ?? .null
+        }
         if assistantId != schedule.assistantId {
             if let assistantId {
                 body["assistantId"] = .string(assistantId)
@@ -447,6 +513,10 @@ public struct ScheduleDraft: Equatable, Sendable {
             return true
         }
         return false
+    }
+
+    private static func json(_ window: Schedule.ActiveHours) -> JSONValue {
+        .object(["start": .string(window.start), "end": .string(window.end)])
     }
 
     /// "0.50", "12.00": what a budget reads as in the field.
@@ -506,9 +576,19 @@ public enum ScheduleWording {
     }
 
     public static func cadence(of schedule: Schedule) -> String {
-        cadence(
+        let every = cadence(
             schedule.cadence, hourLocal: schedule.hourLocal, weekday: schedule.weekday,
             intervalValue: schedule.intervalValue, intervalUnit: schedule.intervalUnit)
+        guard schedule.cadence == .interval, let window = schedule.activeHours else { return every }
+        return "\(every), \(clock(window.start))–\(clock(window.end))"
+    }
+
+    /// "07:00" → "7:00 AM", "22:15" → "10:15 PM"; the input unchanged when it isn't `HH:MM`.
+    public static func clock(_ hhmm: String) -> String {
+        guard let minutes = Schedule.ActiveHours.minutes(hhmm) else { return hhmm }
+        let hour = minutes / 60
+        let twelve = hour % 12 == 0 ? 12 : hour % 12
+        return "\(twelve):" + String(format: "%02d", minutes % 60) + (hour < 12 ? " AM" : " PM")
     }
 
     /// Why the platform stopped a schedule, as a sentence, or `nil` for a

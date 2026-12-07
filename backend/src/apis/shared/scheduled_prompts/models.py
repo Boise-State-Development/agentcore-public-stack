@@ -18,7 +18,7 @@ query time (mirrors SyncPolicy's DueSyncIndex discipline exactly).
 from decimal import Decimal
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ScheduleCadence = Literal["daily", "weekday", "weekly", "interval"]
 IntervalUnit = Literal["minutes", "hours"]
@@ -42,6 +42,26 @@ def is_headless_session(session_id: Optional[str]) -> bool:
 #: Sentinel partition key for the sparse due index. Single logical partition
 #: — fine at our scale; shard to SCHEDDUE#{0..N} if writes ever demand it.
 DUE_INDEX_PK = "SCHEDDUE"
+
+
+class ActiveHours(BaseModel):
+    """A run window (``activeHours``): the local hours an ``interval`` schedule may run.
+
+    ``"HH:MM"`` in the schedule's own ``timezone``; ``start`` inclusive, ``end``
+    exclusive, and an ``end`` before ``start`` crosses midnight. The math lives in
+    ``active_hours.py``.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    start: str = Field(..., pattern=r"^([01]\d|2[0-3]):[0-5]\d$", description="Local opening time, HH:MM")
+    end: str = Field(..., pattern=r"^([01]\d|2[0-3]):[0-5]\d$", description="Local closing time, HH:MM (exclusive)")
+
+    @model_validator(mode="after")
+    def _start_differs_from_end(self) -> "ActiveHours":
+        if self.start == self.end:
+            raise ValueError("activeHours start and end must differ")
+        return self
 
 
 class ScheduledPrompt(BaseModel):
@@ -71,6 +91,11 @@ class ScheduledPrompt(BaseModel):
         None, alias="intervalUnit", description="Unit for interval_value ('minutes'|'hours'); required when cadence == 'interval'"
     )
     timezone: str = Field(..., description="IANA timezone, e.g. 'America/Boise'")
+    # Run window (active_hours.py): an ``interval`` schedule runs only between these
+    # local times. None runs around the clock, as every schedule did before it existed.
+    active_hours: Optional[ActiveHours] = Field(
+        None, alias="activeHours", description="Local hours an interval schedule may run; None is always"
+    )
     state: ScheduledPromptState = Field("active", description="Lifecycle state; only 'active' schedules appear in DueScheduleIndex")
     state_reason: Optional[str] = Field(None, alias="stateReason", description="Human-readable reason for a paused state")
     next_run_at: Optional[str] = Field(None, alias="nextRunAt", description="ISO 8601 UTC next due time; drives DueScheduleIndex sort key")
