@@ -52,6 +52,7 @@ from .models import ExportReceipt, MessageMetadata, PausedTurnSnapshot, PendingI
 # is_preview_session, so a lazy import would only defer the crash.
 from .preview import is_preview_session
 from apis.shared.feature_flags import standing_threads_enabled
+from apis.shared.scheduled_prompts.models import is_headless_session
 from .rewind import RewindState
 
 # Stdlib-only normalizer for the conversation-search attributes written beside
@@ -3273,6 +3274,22 @@ async def list_user_sessions(
     )
 
 
+def is_watch_run_row(item: Mapping[str, Any]) -> bool:
+    """Whether a session row is a quiet watcher's run (docs/specs/quiet-watcher.md).
+
+    A watch run is the only conversation that is both headless and incognito: the
+    scheduled-runs worker starts every watch run with ``incognito=True`` and no other
+    headless run asks for it, while a user's own incognito chat never has a headless
+    id. Both facts are on every row a watch run ever wrote, so no backfill is needed.
+    """
+    prefs = item.get("preferences")
+    return (
+        is_headless_session(str(item.get("sessionId") or ""))
+        and isinstance(prefs, Mapping)
+        and prefs.get("incognito") is True
+    )
+
+
 def _item_to_session_metadata(item: Dict[str, Any]) -> Optional[SessionMetadata]:
     """Parse one DynamoDB item into SessionMetadata, or None if it should be skipped.
 
@@ -3292,6 +3309,11 @@ def _item_to_session_metadata(item: Dict[str, Any]) -> Optional[SessionMetadata]
         # sidebar (chief-of-staff-thread.md §4.3 step 5). Gated by the flag, so a
         # deployment that turns threads off sees those runs listed again.
         if item.get('threadRun') and standing_threads_enabled():
+            return None
+
+        # Every quiet watcher run is left out too, threaded or not: it is reached from the
+        # bell's inbox row or the schedule's run history, never the sidebar.
+        if is_watch_run_row(item):
             return None
 
         if "pendingInterrupts" in item:
