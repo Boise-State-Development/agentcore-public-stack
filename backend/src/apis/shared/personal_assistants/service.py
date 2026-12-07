@@ -38,7 +38,7 @@ from .models import (
     BlueprintVersionSummary,
     RoleAssignmentView,
 )
-from .repository import BlueprintConflict, BlueprintRepository, get_blueprint_repository
+from .repository import MAX_TRANSACTION_ITEMS, BlueprintConflict, BlueprintRepository, get_blueprint_repository
 
 logger = logging.getLogger(__name__)
 
@@ -277,17 +277,30 @@ class BlueprintService:
         if blueprint.latest_version < 1:
             raise BlueprintError(400, "Publish a version before assigning roles")
 
-        wanted = list(dict.fromkeys(role_ids))
-        roles = await _load_roles(wanted)
-        unknown = [r for r in wanted if r not in roles]
+        requested = list(dict.fromkeys(role_ids))
+        roles = await _load_roles(requested)
+        current = set(blueprint.roles)
+        # A role deleted after it was assigned leaves its id in the projection.
+        # Sending it back is not adding it: drop it here so the save removes it,
+        # and refuse only an unknown id the save would newly assign.
+        unknown = [r for r in requested if r not in roles and r not in current]
         if unknown:
             raise BlueprintError(400, f"Unknown role: {', '.join(unknown)}")
+        wanted = [r for r in requested if r in roles]
 
-        current = set(blueprint.roles)
         add_ids = [r for r in wanted if r not in current]
         remove_ids = sorted(current - set(wanted))
         if not add_ids and not remove_ids:
             return await self._detail(blueprint)
+        # One TransactWriteItems: a put per added role, a delete per removed one
+        # and the METADATA update, within DynamoDB's 100-item limit.
+        changes = len(add_ids) + len(remove_ids)
+        if changes + 1 > MAX_TRANSACTION_ITEMS:
+            raise BlueprintError(
+                400,
+                f"Too many role changes in one save ({changes}); "
+                f"save at most {MAX_TRANSACTION_ITEMS - 1} at a time",
+            )
 
         add: List[tuple] = []
         for role_id in add_ids:

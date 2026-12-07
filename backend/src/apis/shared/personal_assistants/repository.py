@@ -41,6 +41,10 @@ from .models import (
 
 logger = logging.getLogger(__name__)
 
+# DynamoDB's limit on one TransactWriteItems call.
+MAX_TRANSACTION_ITEMS = 100
+
+
 class BlueprintConflict(Exception):
     """A conditional write lost: the blueprint changed underneath the caller."""
 

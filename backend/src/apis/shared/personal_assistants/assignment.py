@@ -24,7 +24,7 @@ several blueprints is offered exactly one, by this rule:
    until an admin removes it.
 
 The rule is pure (``offered_blueprint``) and pinned by
-``tests/apis/shared/personal_assistants/test_assignment.py``. Resolution is live,
+``tests/shared/test_personal_assistant_blueprints.py``. Resolution is live,
 never materialized: there is no per-user row to backfill.
 """
 

@@ -450,6 +450,42 @@ class TestStore:
         assert detail.blueprint.roles == ["faculty"]
         assert list_role_assignments_sync("staff") == []
 
+    async def test_a_deleted_role_can_be_saved_away(self, store):
+        # Deleting a role leaves its assignment and its id in the projection;
+        # the next save must still go through and drop it.
+        bp = (await store.service.create(_content(), ADMIN)).blueprint.blueprint_id
+        await store.service.publish(bp, ADMIN)
+        await store.service.set_roles(bp, ["staff", "faculty"], ADMIN)
+        del store.roles["faculty"]
+
+        detail = await store.service.set_roles(bp, ["staff", "faculty"], ADMIN)
+        assert detail.blueprint.roles == ["staff"]
+        assert list_role_assignments_sync("faculty") == []
+        # A new unknown id is still refused.
+        with pytest.raises(BlueprintError) as e:
+            await store.service.set_roles(bp, ["staff", "ghost"], ADMIN)
+        assert e.value.status_code == 400 and "ghost" in e.value.message
+
+    async def test_role_changes_stay_within_one_transaction(self, store):
+        for i in range(100):
+            store.roles[f"r{i:03d}"] = _role(f"r{i:03d}", models=["*"], tools=["*"])
+        bp = (await store.service.create(_content(), ADMIN)).blueprint.blueprint_id
+        await store.service.publish(bp, ADMIN)
+        first = [f"r{i:03d}" for i in range(50)]
+        await store.service.set_roles(bp, first, ADMIN)
+
+        # 50 puts + 50 deletes + METADATA = 101 items: refused, nothing written.
+        with pytest.raises(BlueprintError) as e:
+            await store.service.set_roles(bp, [f"r{i:03d}" for i in range(50, 100)], ADMIN)
+        assert e.value.status_code == 400
+        assert (await store.service.get(bp)).blueprint.roles == sorted(first)
+
+        # 49 puts + 50 deletes + METADATA = exactly 100: one transaction.
+        swapped = [f"r{i:03d}" for i in range(50, 99)]
+        detail = await store.service.set_roles(bp, swapped, ADMIN)
+        assert detail.blueprint.roles == sorted(swapped)
+        assert list_role_assignments_sync("r000") == []
+
     async def test_a_stale_projection_refuses_the_whole_write(self, store):
         bp = (await store.service.create(_content(), ADMIN)).blueprint.blueprint_id
         await store.service.publish(bp, ADMIN)
