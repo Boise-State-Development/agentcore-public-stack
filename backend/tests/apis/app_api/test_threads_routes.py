@@ -456,3 +456,24 @@ def test_mark_loop_done_keeps_the_notes_within_their_caps():
     assert closed.char_count() <= NOTES_MAX_CHARS
     # The longest section gave up its oldest line; the others are untouched.
     assert len(closed.talked_through) == 17 and closed.about_user == ["a" * 280]
+
+
+def test_mark_loop_done_drops_the_brief_line_about_the_same_item():
+    """Done also clears For the brief's copy of the item, or the next brief raises it again."""
+    from datetime import datetime, timezone
+
+    from apis.shared.threads.loop_done import mark_loop_done
+
+    notes = ThreadNotes.model_validate(
+        {
+            "openLoops": [LOOP],
+            "forTheBrief": [
+                "Mon Dec 1: Sam asked for a reply about the deadline extension before Friday",
+                "Mon Dec 1: Raise the room booking for Tuesday",
+            ],
+        }
+    )
+    closed, _ = mark_loop_done(
+        notes, notes.open_loops[0].id, at=datetime(2026, 12, 4, 18, tzinfo=timezone.utc), timezone_name=None
+    )
+    assert closed.for_the_brief == ["Mon Dec 1: Raise the room booking for Tuesday"]

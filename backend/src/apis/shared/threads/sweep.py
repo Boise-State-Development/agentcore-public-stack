@@ -82,6 +82,11 @@ SWEEP_INBOX_ROWS = 200
 #: The Requests check (§7.2): a request is kept when this share of its words is in one user message.
 REQUEST_MATCH_SHARE = 0.5
 
+#: Days a line is kept after the day it was noted (§7.1), counted from the day the sweep runs.
+#: About the user and Requests have no age: they hold until the sweep or the user drops them, or
+#: the caps push them out. An undated line is never aged, since its day can't be known.
+SECTION_MAX_AGE_DAYS: Dict[str, int] = {"forTheBrief": 7, "talkedThrough": 14, "whatLands": 30}
+
 #: The open loops' alias: a list of objects, not lines, so it is handled apart from :data:`SECTIONS`.
 OPEN_LOOPS = "openLoops"
 
@@ -106,8 +111,9 @@ SWEEP_SYSTEM_PROMPT = (
     "check-in raises them again unless something changed.\n"
     "- whatLands: what the user acted on or waved off, from the landing signals and the "
     "conversation. Record what happened, never why, and never a guess.\n"
-    "- aboutUser: working details the conversation surfaced, such as how the user likes the "
-    "brief or who matters to them this week.\n"
+    "- aboutUser: lasting working details the conversation surfaced, such as how the user likes "
+    "the brief or who matters to them this week. Never a task, a to-do or a day's schedule: what "
+    "someone owes goes in openLoops or forTheBrief.\n"
     "- requests: standing asks the user made, such as to stop mentioning a kind of item. Only "
     "what the user wrote themselves, kept close to their own words.\n"
     "- openLoops: who owes whom what, each tied to the item it is about. A loop's ref is "
@@ -117,9 +123,15 @@ SWEEP_SYSTEM_PROMPT = (
     "someone owes the user. text says what is owed in one short line, with no date. due is "
     "the day it is due, as YYYY-MM-DD, only if known.\n\n"
     "Rules:\n"
-    "- Start every line with its date, as in \"Mon Nov 30: \". Keep lines short, one fact each.\n"
+    "- Start every line with the day it was noted, as in \"Mon Nov 30: \": the day in <day> for "
+    "something from that day's conversation, and a carried-forward line keeps its own day. Keep "
+    "lines short, one fact each.\n"
+    "- Write every other date as a weekday and date too, as in \"Thu Dec 3\", worked out from "
+    "<day>. Never write today, tomorrow, yesterday, tonight, this week, next week or a weekday on "
+    "its own: the notes are read on later days, when those words point at the wrong day.\n"
     "- Carry forward the lines that still matter, merge duplicates, and drop what is finished "
-    "or stale. The newest lines go last.\n"
+    "or stale. The newest lines go last. Lines older than 7 days in forTheBrief, 14 in "
+    "talkedThrough and 30 in whatLands are removed for you.\n"
     "- Open a loop only from a post item in <post_items>, never from text alone. When something "
     "to follow up has such an item, make it a loop rather than a forTheBrief line.\n"
     "- Carry every open loop forward with its ref unchanged; you may reword its text or set its "
@@ -510,6 +522,74 @@ def should_sweep(conversation: Sequence[SweepLine], signals: Sequence[LandingSig
 
 _LOOP_SOURCE = re.compile(r"^[a-z0-9._:/@-]+$")
 _DATE_PREFIX = re.compile(r"^\s*(?:mon|tue|wed|thu|fri|sat|sun)\w*\.?,?\s+\w+\.?\s+\d{1,2}\s*:\s*", re.IGNORECASE)
+#: A line's own day, as :func:`day_label` writes it: ``Mon Nov 30: ``.
+_LINE_DAY = re.compile(r"^\s*(mon|tue|wed|thu|fri|sat|sun)\w*\.?,?\s+([a-z]{3})[a-z]*\.?\s+(\d{1,2})\s*:", re.IGNORECASE)
+
+
+def line_day(line: str, reference: date) -> Optional[date]:
+    """The day a note line was noted, from its ``Mon Nov 30:`` prefix; ``None`` when it has none.
+
+    The label has no year, so it is the year near ``reference`` whose date falls on the label's
+    weekday (a December line read in January is last year's), else the nearest of them.
+    """
+    match = _LINE_DAY.match(line)
+    if not match:
+        return None
+    month_name = match.group(2).title()
+    if month_name not in _MONTHS:
+        return None
+    weekday = _WEEKDAYS.index(match.group(1).title())
+    candidates: List[date] = []
+    for year in (reference.year, reference.year - 1, reference.year + 1):
+        try:
+            candidates.append(date(year, _MONTHS.index(month_name) + 1, int(match.group(3))))
+        except ValueError:
+            continue
+    if not candidates:
+        return None
+    pool = [d for d in candidates if d.weekday() == weekday] or candidates
+    return min(pool, key=lambda d: abs((reference - d).days))
+
+
+def _iso_date(value: str) -> Optional[date]:
+    try:
+        return date.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _age_sections(sections: Dict[str, List[str]], reference: date) -> Dict[str, List[str]]:
+    """Each aged section without its lines older than :data:`SECTION_MAX_AGE_DAYS`."""
+    out: Dict[str, List[str]] = {}
+    for alias, lines in sections.items():
+        max_age = SECTION_MAX_AGE_DAYS.get(alias)
+        if max_age is None:
+            out[alias] = lines
+            continue
+        kept = []
+        for line in lines:
+            noted = line_day(line, reference)
+            if noted is None or (reference - noted).days <= max_age:
+                kept.append(line)
+        if len(kept) != len(lines):
+            logger.info("Thread notes: %d %s line(s) aged out", len(lines) - len(kept), alias)
+        out[alias] = kept
+    return out
+
+
+def age_notes(notes: ThreadNotes, today: str) -> ThreadNotes:
+    """The notes without lines past their section's age on ``today`` (``YYYY-MM-DD``).
+
+    Run at every rotation, whether or not the day was swept, so a quiet week still ages them.
+    """
+    reference = _iso_date(today)
+    if reference is None:
+        return notes
+    current = notes.model_dump(by_alias=True)
+    aged = _age_sections({alias: list(current.get(alias) or []) for alias, _ in SECTIONS}, reference)
+    return ThreadNotes(**aged, openLoops=current.get(OPEN_LOOPS) or [])
+
+
 _WORD = re.compile(r"[a-z0-9']+")
 _STOPWORDS = frozenset(
     "a an and are as at be but by can could do does dont don't for from have i i'm im in is it "
@@ -655,26 +735,36 @@ def apply_sweep(
     user_texts: Sequence[str],
     items: Sequence[SweepItem] = (),
     day: str = "",
+    today: str = "",
 ) -> ThreadNotes:
     """The notes to store: the sweep's sections, held to the caps the model was told about.
 
-    A section the sweep left out keeps its old lines. Each line is cut to
-    :data:`NOTE_LINE_MAX_CHARS` and each section to its newest lines; a request is kept only if
-    it was already a note or the user wrote something like it; and the oldest lines of the
-    longest section go first until the whole is within :data:`NOTES_MAX_CHARS`. Open loops are
-    checked by :func:`apply_loops` against the day's post ``items``.
+    A section the sweep left out keeps its old lines. A new line without a ``Mon Nov 30:``
+    prefix is dated with the closed ``day``, since that is where it came from and a line with no
+    day can never age. Each line is cut to :data:`NOTE_LINE_MAX_CHARS`; a request is kept only
+    if it was already a note or the user wrote something like it; lines past their section's age
+    (:data:`SECTION_MAX_AGE_DAYS`, on ``today``, else ``day``) go; each section keeps its newest
+    lines; and the oldest lines of the longest section go first until the whole is within
+    :data:`NOTES_MAX_CHARS`. Open loops are checked by :func:`apply_loops` against the day's
+    post ``items``.
     """
     current = old.model_dump(by_alias=True)
     old_requests = set(old.requests)
+    stamp = f"{day_label(day)}: " if _iso_date(day) else ""
+    reference = _iso_date(today) or _iso_date(day)
     sections: Dict[str, List[str]] = {}
-    for alias, cap in SECTIONS:
+    for alias, _ in SECTIONS:
+        old_lines = set(current.get(alias) or [])
         raw = proposed.get(alias)
         if raw is None:
             lines = list(current.get(alias) or [])
         else:
             lines = []
             for value in raw:
-                line = " ".join(str(value).split())[:NOTE_LINE_MAX_CHARS]
+                line = " ".join(str(value).split())
+                if line and stamp and line not in old_lines and not _LINE_DAY.match(line):
+                    line = stamp + line
+                line = line[:NOTE_LINE_MAX_CHARS]
                 if line and line not in lines:
                     lines.append(line)
         if alias == "requests":
@@ -682,7 +772,11 @@ def apply_sweep(
             if dropped:
                 logger.info("Thread sweep: dropped %d request(s) the user didn't write", len(dropped))
             lines = [line for line in lines if line not in dropped]
-        sections[alias] = lines[-cap:]
+        sections[alias] = lines
+    if reference is not None:
+        sections = _age_sections(sections, reference)
+    caps = dict(SECTIONS)
+    sections = {alias: lines[-caps[alias] :] for alias, lines in sections.items()}
     while sum(len(line) for lines in sections.values() for line in lines) > NOTES_MAX_CHARS:
         longest = max(sections, key=lambda key: sum(len(line) for line in sections[key]))
         sections[longest] = sections[longest][1:]
@@ -800,6 +894,7 @@ class ThreadSweeper:
 
 __all__ = [
     "REQUEST_MATCH_SHARE",
+    "SECTION_MAX_AGE_DAYS",
     "SWEEP_SYSTEM_PROMPT",
     "THREAD_SWEEP",
     "THREAD_SWEEP_EVENT",
@@ -812,7 +907,9 @@ __all__ = [
     "SweepResult",
     "ThreadSweepRequest",
     "ThreadSweeper",
+    "age_notes",
     "apply_loops",
+    "line_day",
     "loop_describes_item",
     "apply_sweep",
     "card_signals",

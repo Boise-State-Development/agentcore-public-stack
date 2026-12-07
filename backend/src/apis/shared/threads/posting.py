@@ -613,7 +613,7 @@ class ThreadPoster:
 
         rotated = self.threads._get(user_id, thread.scope) or thread
         messages = self._messages(user_id, old_session_id)
-        swept = self._swept(user_id, thread, old_session_id, messages)
+        swept = self._swept(user_id, thread, old_session_id, messages, today)
         if swept is None and self._sweep is not None:
             # The sweep wrote nothing, but it took a while: a user's edit made meanwhile seeds the day.
             swept = self.threads._get(user_id, thread.scope)
@@ -637,25 +637,35 @@ class ThreadPoster:
             return []
 
     def _swept(
-        self, user_id: str, thread: StandingThread, closed_session_id: str, messages: List[Dict[str, Any]]
+        self,
+        user_id: str,
+        thread: StandingThread,
+        closed_session_id: str,
+        messages: List[Dict[str, Any]],
+        today: str = "",
     ) -> Optional[StandingThread]:
         """Sweep the closed day into the notes (§7). The pointer with the new notes, or ``None``.
 
-        Written on ``notesVersion`` as it was before the sweep, so a user's edit made meanwhile
-        wins and the seed carries it. Never raises: a failed sweep keeps the notes as they were.
+        Lines past their section's age on ``today`` go whether or not the day was swept
+        (``sweep.age_notes``), so a week with nothing to sweep still ages the notes; a sweep that
+        failed keeps every other line as it was. Written on ``notesVersion`` as it was before the
+        sweep, so a user's edit made meanwhile wins and the seed carries it. Never raises.
         """
         if self._sweep is None:
             return None
         from .repository import ThreadConflict
-        from .sweep import SweepContext, apply_sweep
+        from .sweep import SweepContext, age_notes, apply_sweep
 
         try:
             result = self._sweep(
                 SweepContext(user_id=user_id, thread=thread, closed_session_id=closed_session_id, messages=messages)
             )
             if result is None:
-                return None
-            notes = apply_sweep(thread.notes, result.proposed, result.user_texts, result.items, result.day)
+                notes = age_notes(thread.notes, today)
+            else:
+                notes = apply_sweep(
+                    thread.notes, result.proposed, result.user_texts, result.items, result.day, today
+                )
             if notes == thread.notes:
                 return None
             updated = self.threads._put_notes(user_id, thread.scope, notes, thread.notes_version)
