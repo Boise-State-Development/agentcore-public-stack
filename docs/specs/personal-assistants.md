@@ -1,6 +1,6 @@
 # Personal Assistants: A Chief of Staff for Every User, Set Up by an Admin
 
-**Status:** In progress. PA.1 (flag and blueprints) built; OL.2 and OL.3 built under standing threads.
+**Status:** In progress. PA.1 (flag and blueprints) and PA.2 (the copy) built; OL.2 and OL.3 built under standing threads.
 **Date:** 2026-12-03
 **Targets branch:** `develop`
 **Builds on:** `docs/specs/chief-of-staff-thread.md` (standing threads, the notes sweep), `docs/specs/quiet-watcher.md` (watch runs, `report`), `docs/specs/quiet-watcher-triage.md` (replaying read-only calls), `docs/specs/proactive-trust.md` (budgets, standing instructions, the action audit), `docs/specs/hold-for-brief-and-daily-limit.md` (`includeHeld`, urgency), `docs/specs/user-markdown-memory.md` (Memory Spaces and their templates), `docs/specs/shared-projects.md` §9.6 (degrade with notice)
@@ -86,7 +86,7 @@ As built (PA.1): routes authenticate first (`require_admin_scope("admin.personal
 | An assigned role can't use the model, or doesn't grant a required tool (both through the shared predicates) | no: the user gets the drop-with-notice of §5.3 |
 | A tool is deprecated; no brief schedule; an assigned role is disabled | no |
 
-The page lists blueprints with their version and roles, and a "What each role is offered" table that applies the rule within each role and names the blueprints a role holds but doesn't offer. Which role wins across a user's roles depends on that user, so the page states the rule rather than listing users. The publish cost preview and per-version copy counts need copies and land with PA.2.
+The page lists blueprints with their version and roles, and a "What each role is offered" table that applies the rule within each role and names the blueprints a role holds but doesn't offer. Which role wins across a user's roles depends on that user, so the page states the rule rather than listing users. As built (PA.2): each blueprint's `METADATA` counts its copies per version as `copiesV{n}`, moved in the same transaction as every setup, adoption and delete (§4.3), so the list shows each blueprint's assistants and the editor each version's. While the draft differs from the live version, the editor states the preview: "N assistants will each rewrite their cached prompt once, about $X", from `publishPreview` on the detail response (`copies`, `instructionTokens` at four characters a token, the draft model's cache-write rate, or 1.25× its input rate when the row has none). An unreadable catalog still shows the count, without a price.
 
 ## 4. The copy (the user's)
 
@@ -105,7 +105,17 @@ The copy is an Agent record with `kind: "personal"`, next to today's `kind: "pro
 | `bindings` | The user's sources plus the required tools (§5) |
 | `personalSpaceId` | The user's Memory Space for this assistant, created at setup (§6) |
 
-Like a project harness, it never appears in agent lists, pins, the store or Agent Designer. That is more than one more value in a filter: `is_project_harness` (`apis/shared/assistants/service.py`) has about 34 call sites, and some of them mean "hidden from Agent surfaces" while others mean "access resolves through project membership", which must never apply to a personal copy. PA.2 adds `is_hidden_agent` (either kind) and sorts each call site into one meaning or the other, with a test per site that a personal copy takes the right branch. A user has at most one copy per blueprint, guarded by a conditional write on a `USER#{userId}` / `PERSONAL_ASSISTANT#{blueprintId}` pointer in the assistants table.
+Like a project harness, it never appears in agent lists, pins, the store or Agent Designer. That is more than one more value in a filter: `is_project_harness` (`apis/shared/assistants/service.py`) has about 34 call sites, and some of them mean "hidden from Agent surfaces" while others mean "access resolves through project membership", which must never apply to a personal copy. PA.2 adds `is_hidden_agent` (either kind) and sorts each call site into one meaning or the other, with a test per site that a personal copy takes the right branch. A user has at most one copy, guarded by a conditional write on a `USER#{userId}` / `PERSONAL_ASSISTANT` pointer in the assistants table.
+
+As built (PA.2, `apis/shared/personal_assistants/{adoption,copies,materialize}.py`): the pointer carries `assistantId` and `blueprintId`; its SK has no blueprint id because §12 Q1 settled one assistant per user. The table's scans filter on `SK = METADATA` or `KB#`, so the pointer reaches none of them. The copy's owner resolves as **`viewer`**, not `owner`, in `get_assistant_with_access_check` and `resolve_assistant_permission`, and anyone else gets nothing whatever the visibility. The owner can run it, and every generic Agent write path, which needs `owner` or `editor`, refuses it without a check of its own. The copy also stores `sources` (the user's picks, in their order) beside `bindings`, so an edit or an adoption can recompute the bindings without telling a source from a required tool. `modelConfig` is `{modelId, provider}`, the provider read from the catalog at publish and kept on the version as `modelProvider` (outside the content hash), since the worker can't read the catalog. The call sites, as sorted:
+
+| Meaning | Sites |
+|---|---|
+| Hidden from Agent surfaces (`is_hidden_agent`) | Agent update (both route families), Agent delete and `assert_deletable`, share / update share / unshare, `list_shared_with_user`, pin and the pin list, duplicate, skill pins, marketplace listing, share disclosure, a workflow's Agent shares (reason `personal`) |
+| Access through project membership (`is_project_harness`, unchanged) | the access check and permission resolution (a copy has its own owner-only branch beside them), `is_disabled_project_harness`, the project turn's activity check, harness bindings writes, `projects/harness_gateway.py` |
+| Degrade with notice (§5.3) | the turn's `resolve_agent_invocation(degrade=…)`: a harness **or** a copy |
+
+`list_user_assistants` already filtered out any record with a `kind`, and skill reach (`skills/reach.py`) is untouched, since a copy binds no skills.
 
 ### 4.2 Why the instructions are materialized
 
@@ -119,6 +129,8 @@ A copy adopts the blueprint's `latestVersion` at the first of these that happens
 - The scheduled-runs worker, before it invokes a run of the copy, does the same check.
 
 Adoption is one conditional `UpdateItem` on `blueprintVersion`, so two adopters converge. It rewrites `instructions`, `modelConfig` and the required tools. It never touches `aboutUser`, the user's sources or the memory space. A forbidden tool the user had added is removed, and the next `GET /assistant` says so once. There is no fan-out job: a copy nobody opens and no schedule runs stays on its old version, which costs nothing.
+
+As built (PA.2): adoption is one `TransactWriteItems`, an `UpdateItem` on the copy conditioned on `blueprintVersion = :current AND kind = personal` and an `ADD` that moves one from `copiesV{current}` to `copiesV{latest}`; the loser of a race re-reads the copy and writes nothing. It also rewrites `bindings` and `sources` (a forbidden source dropped) and removes `modelConfig` if the version names no model. The notice is `adoptionNotice` on the copy, `{fromVersion, toVersion, removedSources, at}`; an adoption before the last one was shown folds into it, and `GET /assistant` returns it and removes it conditioned on its `at`, so a newer one is kept for the next read. The worker calls `adopt_before_run` for a personal schedule with an Agent and no project, while the flag is on: one `GetItem`, and a run whose adoption fails still runs, on the old version. Its grant is `GetItem` and `UpdateItem` on the assistants and agent-templates tables, present only while `personalAssistantsOn`.
 
 ### 4.4 Setup
 
@@ -134,6 +146,8 @@ It returns the copy and the list of sources that need an OAuth sign-in, which th
 
 `GET /assistant` returns the caller's copy (or the blueprint they're offered, if none). `PATCH /assistant` edits `name`, `aboutUser` and `sources`. `DELETE /assistant` deletes the copy, its schedules and its thread pointer, and offers to export the memory space first (the existing space export).
 
+As built (PA.2, `app_api/personal_assistant/`): the routes authenticate first and 404 while the flag is off. `POST` takes `{blueprintId, name?, aboutUser?, sources[]}`; the memory space, schedules and grant (steps 3–5) arrive with PA.3 and PA.5. A blueprint other than the one the rule offers is 403, a second copy 409 (the pointer's conditional put), and a forbidden source 400. Sources go through `validate_agent_write` as the caller. The blueprint's model and required tools are never refused: every response carries `access` (`modelAvailable`, `unavailableTools`), checked with `grants_model_access` and the caller's tool grants, so a client can say what a turn will leave out. The copy, its pointer and its count are one transaction. `PATCH` adopts first, then checks only the sources it adds; a save that changes nothing writes nothing, so the cached prefix stays. `DELETE` removes the pointer, the copy and its count in one transaction, then the thread pointer; a pointer whose copy is gone is removed on the next read, and setup is offered again. Every response is `{assistant?, offer?, notice?, access?}`.
+
 ## 5. Sources (tools)
 
 ### 5.1 The rule
@@ -148,7 +162,7 @@ Scoped refs (`toolId::mcpToolName`) work as on any Agent, so a blueprint can rec
 
 ### 5.3 When access changes
 
-A copy resolves with **degrade with notice**, as a project harness does (`agent_binding_resolver`, `degrade=True`): a tool the user's role no longer grants is dropped, the turn continues, and `agent_notice` says what was dropped. Block-with-message would stop a morning brief because an admin removed one tool from a role. That is the one resolver change: `degrade` is true for `kind in ("project", "personal")`.
+A copy resolves with **degrade with notice**, as a project harness does (`agent_binding_resolver`, `degrade=True`): a tool the user's role no longer grants is dropped, the turn continues, and `agent_notice` says what was dropped. Block-with-message would stop a morning brief because an admin removed one tool from a role. That is the one resolver change: `degrade` is true for `kind in ("project", "personal")`. Built in PA.2 rather than PA.4, since it is one boolean and a copy that blocked would be the worse default.
 
 A headless run that needs a sign-in the user hasn't given pauses with `oauth_required` and is reconnected the way personal schedules already are (`reconnect.py`). That works because the copy's schedules are personal.
 
@@ -294,9 +308,9 @@ It is a **feature switch** once finished: it costs money per user and is a produ
 | PR | Scope | Depends on |
 |---|---|---|
 | **PA.1: flag and blueprints** (built) | Flag plumbing (app-api, worker, CDK, `platform.yml`, SPA flag); `BLUEPRINT#` store with versions; admin routes and page; role assignment; scope `admin.personal_assistants`. As built: the flag reaches app-api only (`personalAssistantsOn`, true only while standing threads are on); the worker gets it with PA.2, the first change that reads it there. The store, checks and the one-assistant rule (§3.2) live in `apis/shared/personal_assistants/`, the routes in `app_api/admin/personal_assistants/`, the page at `/admin/personal-assistants` (admin chrome, `canMatch` on `features.personalAssistants`). The template picker's scan was narrowed to `TEMPLATE#` items. Publish cost preview and copy counts move to PA.2 | — |
-| **PA.2: the copy** | `kind: "personal"` on the Agent model; `is_hidden_agent` and the `is_project_harness` call-site audit (§4.1); the `PERSONAL_ASSISTANT#` pointer; `GET/POST/PATCH/DELETE /assistant`; materialized instructions; version adoption (§4.3) in app-api and the worker | PA.1 |
+| **PA.2: the copy** (built) | `kind: "personal"` on the Agent model; `is_hidden_agent` and the `is_project_harness` call-site audit (§4.1); the `PERSONAL_ASSISTANT` pointer; `GET/POST/PATCH/DELETE /assistant`; materialized instructions; version adoption (§4.3) in app-api and the worker. As built: the owner resolves as `viewer`, so generic Agent writes refuse the copy; one pointer per user (SK `PERSONAL_ASSISTANT`); per-version counts `copiesV{n}` on the blueprint, moved in every setup, adoption and delete transaction; `modelProvider` kept on each version for the worker; degrade with notice for a copy (moved here from PA.4); the worker gets the flag, the two table names and a `GetItem`/`UpdateItem` grant only while `personalAssistantsOn`; the publish cost preview and copy counts on the admin page | PA.1 |
 | **PA.3: memory** | Space from the template at setup; the `mine`-only scope tools and prompt block for `kind: "personal"`; memory lint; the turn-path measurement | PA.2 |
-| **PA.4: sources** | Required, recommended and forbidden enforced on write; degrade with notice for `kind: "personal"` | PA.2 |
+| **PA.4: sources** | Required, recommended and forbidden enforced on write (PA.2 already refuses a forbidden source and drops one on adoption); degrade with notice moved to PA.2 | PA.2 |
 | **PA.5: schedules** | Schedules created at setup; `blueprintScheduleRole` and `blueprintPromptHash`; updates on adoption | PA.2 |
 | **PA.6: notes and memory split** | The sweep skips "About the user" for scopes with a memory space; repeated Requests proposed as standing instructions | PA.3, standing threads ST.5 |
 | **OL.1: open loops in the notes** (standing threads, any scope) | The `openLoops` section and its validation; the sweep opens loops only from posts with a reference; `openLoops` in the brief's and the watcher's `<thread>` block with ids and refs; the chief-of-staff memory template drops its open-loops page | ST.5 |

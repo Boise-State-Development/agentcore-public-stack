@@ -23,7 +23,7 @@ from typing import List
 
 from apis.app_api.agent_designer.services.listing_service import exposed_skills
 from apis.shared.assistants.models import Assistant, SkillExposure
-from apis.shared.assistants.service import is_project_harness
+from apis.shared.assistants.service import is_hidden_agent
 from apis.shared.assistants.version_resolution import (
     AgentVersionUnavailableError,
     resolve_invocation_agent,
@@ -47,7 +47,7 @@ async def skills_exposed_by_sharing(assistant: Assistant) -> List[SkillExposure]
     over-disclosing to the owner is the safe direction for a warning, and the draft is the
     best available answer to "what will they get once it loads".
     """
-    if is_project_harness(assistant):
+    if is_hidden_agent(assistant):
         return []
     try:
         # ``user_id=None`` asks the question as a recipient: only the owner runs the draft.

@@ -505,3 +505,65 @@ class TestStore:
         config_cache.invalidate(config_cache.AGENT_TEMPLATES)
         templates = await AgentTemplatesRepository(table_name=TEMPLATES, region=AWS_REGION).list_templates()
         assert templates == []
+
+
+# ── the publish preview and copy counts (PA.2, §3.3) ────────────────────────
+
+
+def _priced(cache_write=None, input_rate=None):
+    return SimpleNamespace(
+        enabled=True,
+        available_to_roles=[],
+        model_name="Model A",
+        cache_write_price_per_million_tokens=cache_write,
+        input_price_per_million_tokens=input_rate,
+    )
+
+
+@pytest.mark.asyncio
+class TestPublishPreview:
+    def _blueprint(self, copies, instructions="x" * 4_000):
+        from apis.shared.personal_assistants.models import Blueprint
+
+        item = {
+            "PK": "BLUEPRINT#bp-aaaaaaaaaaaa",
+            "SK": "METADATA",
+            "blueprintId": "bp-aaaaaaaaaaaa",
+            "name": "Chief of staff",
+            "draft": _content(instructions=instructions).to_item(),
+            "latestVersion": 2,
+            "createdAt": "2026-12-07T00:00:00Z",
+            "updatedAt": "2026-12-07T00:00:00Z",
+            **{f"copiesV{v}": n for v, n in copies.items()},
+        }
+        return Blueprint.from_item(item)
+
+    async def test_copy_counts_ignore_zero_and_junk(self):
+        blueprint = self._blueprint({1: 0, 2: 3})
+        assert blueprint.copies == {"2": 3} and blueprint.copy_count == 3
+
+    async def test_priced_at_the_cache_write_rate(self, monkeypatch):
+        async def resolve(model_id):
+            return EffectiveModel(requested_id=model_id, model_id=model_id, record=_priced(cache_write=3.75))
+
+        monkeypatch.setattr(service_module, "resolve_effective_model", resolve)
+        preview = await service_module.publish_preview(self._blueprint({1: 2, 2: 8}))
+        assert preview.copies == 10 and preview.instruction_tokens == 1_000
+        assert preview.cache_write_usd_per_million == 3.75
+        assert preview.estimated_usd == round(10 * 1_000 * 3.75 / 1_000_000, 4)
+
+    async def test_falls_back_to_the_input_rate_times_the_write_premium(self, monkeypatch):
+        async def resolve(model_id):
+            return EffectiveModel(requested_id=model_id, model_id=model_id, record=_priced(input_rate=4.0))
+
+        monkeypatch.setattr(service_module, "resolve_effective_model", resolve)
+        preview = await service_module.publish_preview(self._blueprint({2: 1}))
+        assert preview.cache_write_usd_per_million == 5.0
+
+    async def test_an_unreadable_catalog_still_counts_copies(self, monkeypatch):
+        async def resolve(model_id):
+            raise RuntimeError("catalog down")
+
+        monkeypatch.setattr(service_module, "resolve_effective_model", resolve)
+        preview = await service_module.publish_preview(self._blueprint({2: 4}))
+        assert preview.copies == 4 and preview.estimated_usd is None

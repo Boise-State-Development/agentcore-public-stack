@@ -1180,6 +1180,8 @@ export class PlatformStack extends cdk.Stack {
       workloadIdentityName: this.platformWorkloadIdentity.name,
       inferenceApiRuntimeEndpointUrl: inferenceApi.runtimeEndpointUrl,
       cognitoRegion: this._config.awsRegion,
+      assistantsTable: this.ragAssistantsTable,
+      agentTemplatesTable: this.agentTemplatesTable,
     });
 
     // Answering a scheduled run's pause from the inbox (docs/specs/answer-from-inbox.md §3.5):

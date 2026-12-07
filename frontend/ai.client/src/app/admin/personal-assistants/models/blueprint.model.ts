@@ -51,6 +51,8 @@ export interface Blueprint {
   createdAt: string;
   updatedAt: string;
   publishedAt?: string | null;
+  /** Users' assistants on each version, keyed by version number (`copiesV{n}`, §4.3). Zero counts are left out. */
+  copies?: Record<string, number>;
 }
 
 export interface BlueprintIssue {
@@ -66,6 +68,8 @@ export interface BlueprintVersionSummary {
   modelId?: string | null;
   publishedAt: string;
   publishedByEmail?: string | null;
+  /** Users' assistants currently on this version. */
+  copies?: number;
 }
 
 export interface BlueprintVersion {
@@ -85,12 +89,47 @@ export interface RoleAssignmentView {
   shadowedBlueprintIds: string[];
 }
 
+/**
+ * What publishing the draft would cost (§3.3): every assistant adopts the new version,
+ * so each rewrites its cached prompt once. Estimated from the instructions at four
+ * characters a token and the draft model's cache-write rate; `estimatedUsd` is absent
+ * when the model has no price.
+ */
+export interface PublishPreview {
+  copies: number;
+  instructionTokens: number;
+  modelId?: string | null;
+  cacheWriteUsdPerMillion?: number | null;
+  estimatedUsd?: number | null;
+}
+
 export interface BlueprintDetail {
   blueprint: Blueprint;
   issues: BlueprintIssue[];
   hasUnpublishedChanges: boolean;
   versions: BlueprintVersionSummary[];
   assignments: RoleAssignmentView[];
+  publishPreview?: PublishPreview | null;
+}
+
+/** Users' assistants on any version of `blueprint`. */
+export function copyCount(blueprint: Blueprint): number {
+  return Object.values(blueprint.copies ?? {}).reduce((sum, n) => sum + Math.max(n, 0), 0);
+}
+
+/** "1 assistant" / "3 assistants". */
+export function assistantsLabel(count: number): string {
+  return count === 1 ? '1 assistant' : `${count} assistants`;
+}
+
+/** The publish preview as one sentence, or `null` when no assistant would be affected. */
+export function publishPreviewText(preview: PublishPreview | null | undefined): string | null {
+  if (!preview || preview.copies < 1) return null;
+  const each = preview.copies === 1 ? 'will rewrite its' : 'will each rewrite their';
+  const sentence = `${assistantsLabel(preview.copies)} ${each} cached prompt once`;
+  if (preview.estimatedUsd == null) return `${sentence}.`;
+  const usd = preview.estimatedUsd < 0.01 ? 'under $0.01' : `about $${preview.estimatedUsd.toFixed(2)}`;
+  return `${sentence}, ${usd}.`;
 }
 
 export interface BlueprintListResponse {

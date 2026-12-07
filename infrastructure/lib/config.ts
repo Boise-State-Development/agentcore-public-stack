@@ -678,11 +678,14 @@ export interface AwsLimitsConfig {
  * and, from PA.2, each user's copy. **Opt-in while in development**: off unless
  * CDK_PERSONAL_ASSISTANTS_ENABLED=true (or a `personalAssistants.enabled: true`
  * cdk.json context), and true only while standing threads are
- * (`personalAssistantsOn`). Sets PERSONAL_ASSISTANTS_ENABLED on **app-api
- * only** in PA.1 (`/admin/personal-assistants`); the scheduled-runs worker gets
- * it with PA.2. No Runtime copy: the Runtime branches on the Agent record the
- * flagged writer creates. No new resources: blueprints live in the
- * agent-templates table and assignments on the app-roles table.
+ * (`personalAssistantsOn`). Sets PERSONAL_ASSISTANTS_ENABLED on app-api
+ * (`/admin/personal-assistants`, `/assistant`) and, from PA.2, the scheduled-runs
+ * worker, which adopts a copy's latest blueprint version before its run and gets
+ * GetItem/UpdateItem on the assistants and agent-templates tables only while on.
+ * No Runtime copy: the Runtime branches on the Agent record the flagged writer
+ * creates. No new resources: blueprints live in the agent-templates table,
+ * assignments on the app-roles table, and copies and their pointers in the
+ * assistants table.
  */
 export interface PersonalAssistantsConfig {
   enabled: boolean;

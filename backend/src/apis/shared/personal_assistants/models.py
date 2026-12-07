@@ -34,6 +34,8 @@ from pydantic.alias_generators import to_camel
 from apis.shared.assistants.models import MAX_AGENT_INSTRUCTIONS_CHARS
 from apis.shared.scheduled_prompts.models import IntervalUnit, ScheduleCadence
 
+from .materialize import COPIES_ATTRIBUTE_PREFIX, MAX_ABOUT_USER_CHARS, MAX_SOURCES
+
 BLUEPRINT_PK_PREFIX = "BLUEPRINT#"
 METADATA_SK = "METADATA"
 VERSION_SK_PREFIX = "VERSION#"
@@ -222,6 +224,12 @@ class Blueprint(_Camel):
     updated_by: Optional[str] = None
     published_at: Optional[str] = None
     published_by: Optional[str] = None
+    #: Copies on each version, keyed by the version number as a string (PA.2, §3.3).
+    copies: Dict[str, int] = Field(default_factory=dict)
+
+    @property
+    def copy_count(self) -> int:
+        return sum(max(n, 0) for n in self.copies.values())
 
     @classmethod
     def from_item(cls, item: Dict[str, Any]) -> "Blueprint":
@@ -239,7 +247,19 @@ class Blueprint(_Camel):
             updated_by=item.get("updatedBy"),
             published_at=item.get("publishedAt"),
             published_by=item.get("publishedBy"),
+            copies=_copy_counts(item),
         )
+
+
+def _copy_counts(item: Dict[str, Any]) -> Dict[str, int]:
+    """``copiesV{n}`` attributes on ``METADATA``, the counts adoption and setup keep (§4.3)."""
+    counts: Dict[str, int] = {}
+    for key, value in item.items():
+        if key.startswith(COPIES_ATTRIBUTE_PREFIX):
+            suffix = key[len(COPIES_ATTRIBUTE_PREFIX):]
+            if suffix.isdigit() and int(value or 0) > 0:
+                counts[str(int(suffix))] = int(value)
+    return counts
 
 
 class BlueprintVersion(_Camel):
@@ -270,6 +290,8 @@ class BlueprintVersionSummary(_Camel):
     model_id: Optional[str] = None
     published_at: str
     published_by_email: Optional[str] = None
+    #: Users' assistants on this version now (PA.2).
+    copies: int = 0
 
 
 class BlueprintIssue(_Camel):
@@ -306,9 +328,142 @@ class BlueprintDetail(_Camel):
     has_unpublished_changes: bool = False
     versions: List[BlueprintVersionSummary] = Field(default_factory=list)
     assignments: List[RoleAssignmentView] = Field(default_factory=list)
+    #: What publishing the draft would cost the copies (PA.2, §3.3).
+    publish_preview: Optional["PublishPreview"] = None
 
 
 class BlueprintListResponse(_Camel):
     blueprints: List[Blueprint]
     #: Every role with at least one assignment, and what it resolves to.
     assignments: List[RoleAssignmentView] = Field(default_factory=list)
+
+
+# ── the copy (PA.2, §4) ─────────────────────────────────────────────────────
+
+
+def _clean_sources(values: Optional[List[str]]) -> Optional[List[str]]:
+    if values is None:
+        return None
+    return _clean_ids(values)
+
+
+class AssistantSetupRequest(_Camel):
+    """``POST /assistant`` (§4.4). Schedules (``brief``, ``timezone``) arrive with PA.5."""
+
+    blueprint_id: str = Field(..., max_length=64)
+    name: Optional[str] = Field(None, max_length=MAX_NAME_LENGTH)
+    about_user: str = Field("", max_length=MAX_ABOUT_USER_CHARS)
+    sources: List[str] = Field(default_factory=list, max_length=MAX_SOURCES)
+
+    @field_validator("sources")
+    @classmethod
+    def _sources(cls, values: List[str]) -> List[str]:
+        return _clean_ids(values)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, value: Optional[str]) -> Optional[str]:
+        value = (value or "").strip()
+        return value or None
+
+
+class AssistantUpdateRequest(_Camel):
+    """``PATCH /assistant``: only the fields sent change (§4.4)."""
+
+    name: Optional[str] = Field(None, max_length=MAX_NAME_LENGTH)
+    about_user: Optional[str] = Field(None, max_length=MAX_ABOUT_USER_CHARS)
+    sources: Optional[List[str]] = Field(None, max_length=MAX_SOURCES)
+
+    @field_validator("sources")
+    @classmethod
+    def _sources(cls, values: Optional[List[str]]) -> Optional[List[str]]:
+        return _clean_sources(values)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("name can't be blank")
+        return value
+
+
+class AdoptionNotice(_Camel):
+    """Shown once by ``GET /assistant`` after the copy adopted a new version (§4.3)."""
+
+    from_version: int
+    to_version: int
+    removed_sources: List[str] = Field(default_factory=list)
+    at: Optional[str] = None
+
+
+class AssistantAccess(_Camel):
+    """What of the blueprint the caller can't use (§3.2: an assignment is not a permission).
+
+    A turn drops these with notice (§5.3): an unavailable model falls through to the
+    user's default, an unavailable required tool is left out.
+    """
+
+    model_available: bool = True
+    unavailable_tools: List[str] = Field(default_factory=list)
+
+
+class PersonalAssistantView(_Camel):
+    """The caller's copy, as ``/assistant`` returns it. Never its materialized instructions."""
+
+    assistant_id: str
+    blueprint_id: str
+    blueprint_version: int
+    name: str
+    emoji: str = ""
+    description: str = ""
+    about_user: str = ""
+    sources: List[str] = Field(default_factory=list)
+    required_tools: List[str] = Field(default_factory=list)
+    model_id: Optional[str] = None
+    created_at: str
+    updated_at: str
+
+
+class AssistantOffer(_Camel):
+    """The blueprint the caller is offered by the one-assistant rule (§3.2), for setup."""
+
+    blueprint_id: str
+    version: int
+    name: str
+    emoji: str = ""
+    description: str = ""
+    about_prompt: str = ""
+    model_id: Optional[str] = None
+    required_tools: List[str] = Field(default_factory=list)
+    recommended_tools: List[str] = Field(default_factory=list)
+    forbidden_tools: List[str] = Field(default_factory=list)
+
+
+class AssistantStateResponse(_Camel):
+    """``GET/POST/PATCH /assistant``: the copy, or the offer when there is none."""
+
+    assistant: Optional[PersonalAssistantView] = None
+    offer: Optional[AssistantOffer] = None
+    notice: Optional[AdoptionNotice] = None
+    access: Optional[AssistantAccess] = None
+
+
+class PublishPreview(_Camel):
+    """What publishing the draft costs every copy (§3.3, §9): one cache write each.
+
+    An estimate: the instructions' tokens at four characters a token, at the model's
+    cache-write rate (1.25x its input rate when the row names none). The real rewrite
+    also re-writes what follows the system prompt in each conversation, so it is a floor.
+    """
+
+    copies: int = 0
+    instruction_tokens: int = 0
+    model_id: Optional[str] = None
+    cache_write_usd_per_million: Optional[float] = None
+    estimated_usd: Optional[float] = None
+
+
+BlueprintDetail.model_rebuild()

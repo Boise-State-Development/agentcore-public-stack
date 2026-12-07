@@ -112,6 +112,11 @@ class AgentModelConfig(BaseModel):
 # agent is never truncated. Prod's longest was 32,887 on 2026-09-24.
 MAX_AGENT_INSTRUCTIONS_CHARS = 100_000
 
+#: What an Agent record's ``kind`` may be. Absent for an ordinary Agent; ``project`` for a
+#: Shared Project's harness; ``personal`` for a user's personal assistant (personal-assistants
+#: §4.1). Both are hidden from every Agent surface (``is_hidden_agent``).
+AgentKind = Literal["project", "personal"]
+
 
 class AgentBinding(BaseModel):
     """A single primitive binding on an Agent (D3).
@@ -484,11 +489,30 @@ class Assistant(BaseModel):
     # Shared Projects (docs/specs/shared-projects.md §3.2). A project's harness is an
     # ordinary Agent record marked with the project that owns it: access resolves through
     # project membership, and it never appears in agent lists, pins or the store.
-    kind: Optional[Literal["project"]] = Field(
-        None, description="'project' for a Shared Project's hidden harness; absent for every other agent"
+    #
+    # Personal assistants (docs/specs/personal-assistants.md §4.1): ``"personal"`` marks a
+    # user's copy of an admin blueprint. It is hidden like a harness, but access is its
+    # owner's alone (``is_personal_assistant``), and only ``/assistant`` writes it.
+    kind: Optional[AgentKind] = Field(
+        None,
+        description="'project' for a Shared Project's hidden harness, 'personal' for a user's "
+        "personal assistant; absent for every other agent",
     )
     project_id: Optional[str] = Field(
         None, alias="projectId", description="The owning project when kind == 'project'"
+    )
+    # The personal copy's own fields (kind == "personal"); absent on every other agent.
+    blueprint_id: Optional[str] = Field(
+        None, alias="blueprintId", description="The blueprint a personal assistant follows"
+    )
+    blueprint_version: Optional[int] = Field(
+        None, alias="blueprintVersion", description="The blueprint version its instructions were materialized from"
+    )
+    about_user: Optional[str] = Field(
+        None, alias="aboutUser", description="The user's own part of a personal assistant's instructions"
+    )
+    sources: Optional[List[str]] = Field(
+        None, description="Tool refs the user chose for their personal assistant (bindings add the required ones)"
     )
 
 
@@ -637,8 +661,10 @@ class AssistantResponse(BaseModel):
 
     # Shared Projects: a project task binds the project's harness, and the chat's crumb
     # renders it as the project (not an Agent with Edit / Share, which the harness refuses).
-    kind: Optional[Literal["project"]] = Field(
-        None, description="'project' for a Shared Project's hidden harness; absent for every other agent"
+    kind: Optional[AgentKind] = Field(
+        None,
+        description="'project' for a Shared Project's hidden harness, 'personal' for a user's "
+        "personal assistant; absent for every other agent",
     )
     project_id: Optional[str] = Field(
         None, alias="projectId", description="The owning project when kind == 'project'"

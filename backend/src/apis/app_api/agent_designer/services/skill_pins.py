@@ -30,8 +30,8 @@ from typing import Dict, List, Optional, Tuple
 
 from apis.shared.assistants.models import AgentBinding, Assistant
 from apis.shared.assistants.service import (
-    PROJECT_HARNESS_EDIT_MESSAGE,
-    is_project_harness,
+    hidden_agent_edit_message,
+    is_hidden_agent,
     resolve_assistant_permission,
     update_assistant,
 )
@@ -95,8 +95,8 @@ async def pin_agent_skill(
         raise AgentSkillPinError(f"Agent not found: {agent_id}", 404)
     if permission not in ("owner", "editor"):
         raise AgentSkillPinError("You do not have permission to edit this agent", 403)
-    if is_project_harness(assistant):
-        raise AgentSkillPinError(PROJECT_HARNESS_EDIT_MESSAGE, 409)
+    if is_hidden_agent(assistant):
+        raise AgentSkillPinError(hidden_agent_edit_message(assistant), 409)
     binding = _skill_binding(assistant, skill_id)
     if binding is None:
         raise AgentSkillPinError("That skill is not one of this agent's skills", 404)

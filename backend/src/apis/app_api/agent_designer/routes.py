@@ -84,13 +84,13 @@ from apis.shared.assistants.version_resolution import (
     resolve_invocation_agent,
 )
 from apis.shared.assistants.service import (
-    PROJECT_HARNESS_EDIT_MESSAGE,
     assistant_exists,
     create_assistant,
     create_assistant_draft,
     AssistantListedError,
     get_assistant_with_access_check,
-    is_project_harness,
+    hidden_agent_edit_message,
+    is_hidden_agent,
     list_assistant_shares,
     list_shared_with_user,
     list_user_assistants,
@@ -714,9 +714,10 @@ async def update_agent_endpoint(
             raise HTTPException(status_code=403, detail="You do not have permission to edit this agent")
         if permission == "editor" and request.visibility is not None and request.visibility != assistant.visibility:
             raise HTTPException(status_code=400, detail="Only the owner can change agent visibility")
-        # A project's harness is edited only through the project, which versions every save.
-        if is_project_harness(assistant):
-            raise HTTPException(status_code=409, detail=PROJECT_HARNESS_EDIT_MESSAGE)
+        # A project's harness is edited only through the project, which versions every save;
+        # a personal assistant only through /assistant (personal-assistants §4.1).
+        if is_hidden_agent(assistant):
+            raise HTTPException(status_code=409, detail=hidden_agent_edit_message(assistant))
 
         try:
             await validate_agent_write(

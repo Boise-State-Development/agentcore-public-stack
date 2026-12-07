@@ -41,7 +41,7 @@ export interface WorkflowShareEntry {
 }
 
 /** Why the share dialog can't share one of a workflow's Agents: someone else's, a project's, or unreadable. */
-export type WorkflowAgentShareBlock = 'not_yours' | 'project' | 'unavailable';
+export type WorkflowAgentShareBlock = 'not_yours' | 'project' | 'personal' | 'unavailable';
 
 /**
  * One Agent a workflow uses, as its owner's share dialog shows it (workflow-designer §11.2): the

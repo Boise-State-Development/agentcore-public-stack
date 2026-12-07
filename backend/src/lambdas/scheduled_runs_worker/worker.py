@@ -127,7 +127,13 @@ from apis.shared.harness import (
     run_thread_sweep,
     run_watch_triage,
 )
-from apis.shared.feature_flags import proactive_runs_enabled, standing_threads_enabled, watch_triage_enabled
+from apis.shared.feature_flags import (
+    personal_assistants_enabled,
+    proactive_runs_enabled,
+    standing_threads_enabled,
+    watch_triage_enabled,
+)
+from apis.shared.personal_assistants.adoption import adopt_before_run
 from apis.shared.projects.schedule_delivery import ScheduleDelivery
 from apis.shared.projects.schedules import ProjectSchedules
 from apis.shared.scheduled_prompts.conversation_resume import WATCH_RESUME_REPORT_ATTR, apply_conversation_resume
@@ -1122,6 +1128,11 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
         if await reconcile_pending_costs(schedule) is not None:
             logger.info(f"Scheduled-runs worker: schedule {schedule_id} reached its budget; not running")
             return {"scheduleId": schedule_id, "result": "held_budget"}
+    if personal_assistants_enabled() and schedule.assistant_id and not schedule.project_id:
+        # A personal assistant adopts its blueprint's latest version before it runs
+        # (personal-assistants §4.3), so a publish reaches a copy nobody opens. One read
+        # of the Agent record; a copy already current, or any other Agent, writes nothing.
+        await adopt_before_run(schedule.assistant_id)
 
     run_config: Dict[str, Any] = {}
     if schedule.model_id:

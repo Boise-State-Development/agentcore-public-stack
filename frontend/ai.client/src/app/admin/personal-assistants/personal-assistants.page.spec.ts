@@ -67,6 +67,14 @@ describe('PersonalAssistantsPage', () => {
     expect(el.querySelector('table')?.textContent).toContain('Faculty assistant');
   });
 
+  it('counts the assistants on a published blueprint', () => {
+    const { el } = render({
+      blueprints: [bp({ name: 'Faculty assistant', latestVersion: 2, copies: { '1': 2, '2': 5 } })],
+      assignments: [],
+    });
+    expect(el.textContent).toContain('7 assistants');
+  });
+
   it('names a shadowed blueprint in the resolution table', () => {
     const { el } = render({
       blueprints: [

@@ -24,6 +24,7 @@ from apis.shared.audit.models import (
 )
 from apis.shared.audit.service import get_audit_service
 from apis.shared.auth.models import User
+from apis.shared.models.retirement import resolve_effective_model
 from apis.shared.rbac.models import AppRole
 
 from .assignment import Assignment, list_role_assignments_sync, next_order, role_order
@@ -36,6 +37,7 @@ from .models import (
     BlueprintListResponse,
     BlueprintVersion,
     BlueprintVersionSummary,
+    PublishPreview,
     RoleAssignmentView,
 )
 from .repository import MAX_TRANSACTION_ITEMS, BlueprintConflict, BlueprintRepository, get_blueprint_repository
@@ -94,7 +96,7 @@ async def _load_roles(role_ids: Sequence[str]) -> Dict[str, AppRole]:
     return roles
 
 
-def _summaries(versions: Sequence[BlueprintVersion]) -> List[BlueprintVersionSummary]:
+def _summaries(versions: Sequence[BlueprintVersion], copies: Dict[str, int]) -> List[BlueprintVersionSummary]:
     return [
         BlueprintVersionSummary(
             version=v.version,
@@ -102,9 +104,50 @@ def _summaries(versions: Sequence[BlueprintVersion]) -> List[BlueprintVersionSum
             model_id=v.content.model_id,
             published_at=v.published_at,
             published_by_email=v.published_by_email,
+            copies=copies.get(str(v.version), 0),
         )
         for v in versions
     ]
+
+
+#: Characters per token for the publish preview: the estimate memory hydration uses.
+_CHARS_PER_TOKEN = 4
+#: Cache writes cost 1.25x the model's input rate at the 5-minute TTL (CLAUDE.md).
+_CACHE_WRITE_MULTIPLIER = 1.25
+
+
+async def publish_preview(blueprint: Blueprint) -> PublishPreview:
+    """What publishing ``blueprint``'s draft costs its copies: one cache write each (§3.3, §9).
+
+    Every copy re-materializes on its next adoption, so each rewrites its cached
+    prompt once. Priced from the draft model's catalog row; the instructions'
+    tokens are estimated at four characters a token, which is close enough to
+    decide on and costs no ``CountTokens`` call per page load.
+    """
+    content = blueprint.draft
+    preview = PublishPreview(
+        copies=blueprint.copy_count,
+        instruction_tokens=(len(content.instructions) + _CHARS_PER_TOKEN - 1) // _CHARS_PER_TOKEN,
+        model_id=content.model_id,
+    )
+    if not content.model_id:
+        return preview
+    try:
+        effective = await resolve_effective_model(content.model_id)
+    except Exception:
+        logger.warning("Model catalog unavailable for a publish preview", exc_info=True)
+        return preview
+    record = effective.record if effective else None
+    if record is None:
+        return preview
+    rate = record.cache_write_price_per_million_tokens
+    if rate is None and record.input_price_per_million_tokens is not None:
+        rate = record.input_price_per_million_tokens * _CACHE_WRITE_MULTIPLIER
+    if rate is None:
+        return preview
+    preview.cache_write_usd_per_million = float(rate)
+    preview.estimated_usd = round(preview.copies * preview.instruction_tokens * float(rate) / 1_000_000, 4)
+    return preview
 
 
 async def _assignment_views(role_ids: Sequence[str]) -> List[RoleAssignmentView]:
@@ -134,6 +177,14 @@ async def _assignment_views(role_ids: Sequence[str]) -> List[RoleAssignmentView]
     return views
 
 
+async def _model_provider(model_id: Optional[str]) -> Optional[str]:
+    """The catalog row's provider for ``model_id``, carried onto the version for its copies."""
+    if not model_id:
+        return None
+    effective = await resolve_effective_model(model_id)
+    return effective.provider if effective else None
+
+
 class BlueprintService:
     def __init__(self, repository: Optional[BlueprintRepository] = None):
         self._repository = repository
@@ -160,8 +211,9 @@ class BlueprintService:
             blueprint=blueprint,
             issues=issues,
             has_unpublished_changes=latest is None or content_hash(latest.content) != content_hash(blueprint.draft),
-            versions=_summaries(versions),
+            versions=_summaries(versions, blueprint.copies),
             assignments=await _assignment_views(blueprint.roles),
+            publish_preview=await publish_preview(blueprint),
         )
 
     # ── reads ────────────────────────────────────────────────────────────────
@@ -242,7 +294,13 @@ class BlueprintService:
         version = blueprint.latest_version + 1
         try:
             await asyncio.to_thread(
-                self.repository.publish, blueprint_id, blueprint.draft, version, actor.user_id, actor.email
+                self.repository.publish,
+                blueprint_id,
+                blueprint.draft,
+                version,
+                actor.user_id,
+                actor.email,
+                await _model_provider(blueprint.draft.model_id),
             )
         except BlueprintConflict as e:
             raise BlueprintError(409, str(e))
