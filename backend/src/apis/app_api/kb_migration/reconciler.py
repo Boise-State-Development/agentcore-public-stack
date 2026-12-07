@@ -479,7 +479,7 @@ def refresh_stored_bytes(assistant_id: str, app_kb_id: str, stored_bytes: int) -
     )
 
 
-def _refused_version_bytes(row: Dict[str, Any]) -> Optional[int]:
+def _refused_version_bytes(row: Dict[str, Any], assistant_id: str) -> Optional[int]:
     """The ledger size to charge a counted row, or ``None`` to size it from S3.
 
     A KB sync writes ``stagedContentHash`` and then overwrites the document's own
@@ -502,18 +502,23 @@ def _refused_version_bytes(row: Dict[str, Any]) -> Optional[int]:
     A non-numeric ``committedBytes`` falls back to the S3 size, because one
     malformed row must not change what the whole pass does. ``committedBytes``
     cannot be absent here — membership already requires it — and a legitimate
-    ``0`` must be honoured, which is why this never tests it for truthiness.
+    ``0`` must be honoured, which is why this never tests it for truthiness. A
+    negative value is clamped to ``0``, matching the clamp
+    ``ingestion_consumer._claim_reingest`` applies to a staged version's growth:
+    no writer produces one today, and if one ever did, anchoring the document at
+    zero costs its owner nothing, while a negative anchor would quietly refund
+    bytes the owner's other documents are still using.
     """
     staged = row.get("stagedContentHash")
     if not staged or staged == row.get("ingestedContentHash"):
         return None
     committed = row.get("committedBytes")
     try:
-        return int(committed)
+        return max(int(committed), 0)
     except (TypeError, ValueError):
         logger.warning(
-            f"document row {row.get('SK')!r} is counted but its committedBytes "
-            f"{committed!r} is not a number; sizing it from S3"
+            f"document row {row.get('SK')!r} on AST#{assistant_id} is counted but "
+            f"its committedBytes {committed!r} is not a number; sizing it from S3"
         )
         return None
 
@@ -570,7 +575,7 @@ def counted_document_anchors(assistant_id: str, table=None) -> Optional[Dict[str
             for row in response.get("Items") or []:
                 if row.get("committedBytes") is not None and not row.get("byteCapRefunded"):
                     document_id = str(row["SK"])[len("DOC#") :]
-                    counted[document_id] = _refused_version_bytes(row)
+                    counted[document_id] = _refused_version_bytes(row, assistant_id)
             start = response.get("LastEvaluatedKey")
             if not start:
                 return counted

@@ -803,7 +803,14 @@ class TestARefusedVersionIsAnchoredOnTheLedger:
     it to every counted document instead of only to a pending staged version and
     ``test_sizes_come_from_s3_not_the_row`` and
     ``test_only_ledger_counted_documents_reach_the_anchor`` fail. The hashes are
-    literals because the reconciler only ever compares them."""
+    literals because the reconciler only ever compares them.
+
+    MUTATION GUARD: drop the ``max(..., 0)`` clamp and
+    ``test_a_negative_committed_size_anchors_at_zero_not_below`` and
+    ``test_a_negative_committed_size_never_lowers_stored_bytes`` fail; drop the
+    assistant id from the malformed-value warning and
+    ``test_a_malformed_committed_size_names_the_document_and_the_assistant``
+    fails."""
 
     #: The state `_record_reingest_over_cap` leaves: committed at 1000, S3 at
     #: 1500, g = 500 bytes staged and refused. No `ingestedContentHash` at all.
@@ -846,6 +853,71 @@ class TestARefusedVersionIsAnchoredOnTheLedger:
         record = _record(table, "ast-s3")
         assert int(record["storedBytes"]) == 1000
         assert int(record["totalBytes"]) == 1000
+
+    #: No writer produces this today. If one ever did, an unclamped anchor would
+    #: not merely mis-size this document: it would subtract from the total and
+    #: refund bytes the owner's *other* documents are still using.
+    NEGATIVE = {
+        "committedBytes": -500,
+        "stagedContentHash": "h-v2",
+    }
+
+    def test_a_negative_committed_size_anchors_at_zero_not_below(self, table):
+        _seed_doc(table, "ast-s3", "doc-synced", **self.NEGATIVE)
+        s3 = FakeS3({"doc-synced/report.pdf": 1500})
+
+        assert rec.stored_bytes_from_s3("ast-s3", bucket="b", s3_client=s3) == 0
+        # Still a *member*: clamping must not be "fixed" by dropping the row
+        # from the ledger, which would under-count instead.
+        assert rec.counted_document_ids("ast-s3", table=table) == {"doc-synced"}
+
+    def test_a_negative_committed_size_never_lowers_stored_bytes(self, table):
+        """The clamp has to reach the counter the byte cap reads, not just the
+        anchor. Seeded at 1000 so the write is observable: the anchor moves, so
+        the record is refreshed, and an unclamped anchor lands -500 here."""
+        _seed_record(
+            table, "ast-s3", aws_kb_id="KBS3",
+            storedBytes=1000, reservedBytes=0, totalBytes=1000,
+        )
+        _seed_doc(table, "ast-s3", "doc-synced", **self.NEGATIVE)
+        s3 = FakeS3({"doc-synced/report.pdf": 1500})
+        client = FakeBedrockAgent(
+            knowledge_bases=[_aws_kb("KBS3", NOW - timedelta(days=8))],
+            tags=_ours("KBS3", "ast-s3"),
+        )
+
+        report = _run(
+            client, table, armed=False,
+            stored_bytes_resolver=lambda a: rec.stored_bytes_from_s3(a, bucket="b", s3_client=s3),
+        )
+
+        assert report.refreshed_bytes == ["ast-s3"]
+        record = _record(table, "ast-s3")
+        assert int(record["storedBytes"]) == 0
+        assert int(record["totalBytes"]) == 0
+
+    def test_a_malformed_committed_size_names_the_document_and_the_assistant(
+        self, table, caplog
+    ):
+        """One warning has to be enough to find the row: the sort key alone does
+        not say which assistant's ledger holds it."""
+        import logging
+
+        _seed_doc(
+            table, "ast-s3", "doc-synced",
+            committedBytes="lots", stagedContentHash="h-v2",
+        )
+        s3 = FakeS3({"doc-synced/report.pdf": 1500})
+
+        with caplog.at_level(logging.WARNING):
+            total = rec.stored_bytes_from_s3("ast-s3", bucket="b", s3_client=s3)
+
+        # The malformed row falls back to its S3 size; the pass is unchanged.
+        assert total == 1500
+        assert any(
+            "AST#ast-s3" in r.message and "DOC#doc-synced" in r.message
+            for r in caplog.records
+        ), f"the warning did not name both ids: {[r.message for r in caplog.records]}"
 
     def test_a_completed_reingest_still_anchors_on_s3(self, table):
         """The other direction. ``_complete_reingest`` writes both hashes in one
