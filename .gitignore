@@ -169,4 +169,6 @@ audit-*.md
 # backend/scripts/audit_user_duplicates.py reports (contain email addresses)
 user-duplicates-*.json
 user-duplicates-*.md
-review-*.pdf.agent-pipeline/qa/
+review-*.pdf
+.agent-pipeline/qa/
+

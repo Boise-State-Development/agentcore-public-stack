@@ -789,6 +789,102 @@ class TestStoredBytesAnchorCountsTheLedger:
         assert int(record["totalBytes"]) == 600
 
 
+# ── Issue #1372: S3 bytes the knowledge base never ingested ──────────────────
+class TestARefusedVersionIsAnchoredOnTheLedger:
+    """A KB sync overwrites the document's own S3 object BEFORE the ingestion
+    consumer decides, so when the consumer refuses the growth on the byte cap
+    (``ingestion_consumer._record_reingest_over_cap``) S3 is left holding a
+    version the knowledge base never ingested: the row stays ``complete`` with
+    its old ``committedBytes`` and never gets an ``ingestedContentHash``. Sizing
+    that document from S3 charges its owner for growth that was never indexed,
+    and the retry then needs room for it twice.
+
+    MUTATION GUARD: drop the ledger override and the first two tests fail; apply
+    it to every counted document instead of only to a pending staged version and
+    ``test_sizes_come_from_s3_not_the_row`` and
+    ``test_only_ledger_counted_documents_reach_the_anchor`` fail. The hashes are
+    literals because the reconciler only ever compares them."""
+
+    #: The state `_record_reingest_over_cap` leaves: committed at 1000, S3 at
+    #: 1500, g = 500 bytes staged and refused. No `ingestedContentHash` at all.
+    REFUSED = {
+        "committedBytes": 1000,
+        "stagedContentHash": "h-v2",
+        "ingestionError": (
+            "the updated source exceeds the knowledge base's storage limit; delete "
+            "unused documents or request an elevated storage tier"
+        ),
+    }
+
+    def test_a_version_refused_on_the_cap_is_charged_at_its_committed_size(self, table):
+        _seed_doc(table, "ast-s3", "doc-synced", **self.REFUSED)
+        s3 = FakeS3({"doc-synced/report.pdf": 1500})
+
+        assert rec.stored_bytes_from_s3("ast-s3", bucket="b", s3_client=s3) == 1000
+        # And it is still a *member*: a "fix" that dropped the row from the
+        # ledger's membership would under-count instead of over-counting.
+        assert rec.counted_document_ids("ast-s3", table=table) == {"doc-synced"}
+
+    def test_the_refused_growth_never_reaches_stored_bytes(self, table):
+        _seed_record(
+            table, "ast-s3", aws_kb_id="KBS3",
+            storedBytes=1000, reservedBytes=0, totalBytes=1000,
+        )
+        _seed_doc(table, "ast-s3", "doc-synced", **self.REFUSED)
+        s3 = FakeS3({"doc-synced/report.pdf": 1500})
+        client = FakeBedrockAgent(
+            knowledge_bases=[_aws_kb("KBS3", NOW - timedelta(days=8))],
+            tags=_ours("KBS3", "ast-s3"),
+        )
+
+        report = _run(
+            client, table, armed=False,
+            stored_bytes_resolver=lambda a: rec.stored_bytes_from_s3(a, bucket="b", s3_client=s3),
+        )
+
+        assert report.refreshed_bytes == []
+        record = _record(table, "ast-s3")
+        assert int(record["storedBytes"]) == 1000
+        assert int(record["totalBytes"]) == 1000
+
+    def test_a_completed_reingest_still_anchors_on_s3(self, table):
+        """The other direction. ``_complete_reingest`` writes both hashes in one
+        write, so equal hashes mean S3 and the knowledge base agree. The stale
+        1000 here is deliberate: only a read of S3 can return 1500."""
+        _seed_doc(
+            table, "ast-s3", "doc-synced",
+            committedBytes=1000, stagedContentHash="h-v2", ingestedContentHash="h-v2",
+        )
+        s3 = FakeS3({"doc-synced/report.pdf": 1500})
+
+        assert rec.stored_bytes_from_s3("ast-s3", bucket="b", s3_client=s3) == 1500
+
+    def test_a_completed_reingest_refreshes_the_record_to_the_new_size(self, table):
+        _seed_record(
+            table, "ast-s3", aws_kb_id="KBS3",
+            storedBytes=1000, reservedBytes=0, totalBytes=1000,
+        )
+        _seed_doc(
+            table, "ast-s3", "doc-synced",
+            committedBytes=1000, stagedContentHash="h-v2", ingestedContentHash="h-v2",
+        )
+        s3 = FakeS3({"doc-synced/report.pdf": 1500})
+        client = FakeBedrockAgent(
+            knowledge_bases=[_aws_kb("KBS3", NOW - timedelta(days=8))],
+            tags=_ours("KBS3", "ast-s3"),
+        )
+
+        report = _run(
+            client, table, armed=False,
+            stored_bytes_resolver=lambda a: rec.stored_bytes_from_s3(a, bucket="b", s3_client=s3),
+        )
+
+        assert report.refreshed_bytes == ["ast-s3"]
+        record = _record(table, "ast-s3")
+        assert int(record["storedBytes"]) == 1500
+        assert int(record["totalBytes"]) == 1500
+
+
 # ── Requirement 14.8: bounded per-run action limit ───────────────────────────
 class TestPerRunActionLimit:
     def _five_orphans(self):
