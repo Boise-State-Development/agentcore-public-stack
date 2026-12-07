@@ -121,7 +121,7 @@ The worker sends the full run directly, with no triage invocation, when any of t
 | Condition | Why |
 |---|---|
 | The watcher has no probe | Nothing to replay: the first run, or the last full run wasn't probeable |
-| `now ≥ wakeAt` | The model said, on its last full run, that something comes due then (§3.3) |
+| `now ≥ wakeAt` | The model said, on its last full run, that something comes due then (§3.3). A `wakeAt` inside the schedule's closed run window (`activeHours`, `quiet-watcher.md` §3.1) waits for the opening: nothing runs while it is closed, and the opening's run is the first to see `now ≥ wakeAt` |
 | `now − lastFullRunAt ≥ WATCH_TRIAGE_MAX_STALENESS_HOURS` (default **24**) | A floor that bounds any blind spot tier 1 or tier 2 might have. It costs one full run a day (§7) |
 | The probe's `fingerprintVersion` is not the current one | The normalization changed (§3.2), so the old baseline can't be compared |
 | `WATCH_TRIAGE_ENABLED` is off, or the Runtime's copy is | As slice 1 runs today |

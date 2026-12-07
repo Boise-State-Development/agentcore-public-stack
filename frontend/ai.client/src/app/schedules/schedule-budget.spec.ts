@@ -65,6 +65,7 @@ describe('runsOnARunDay', () => {
     expect(runsOnARunDay('interval', 15)).toBe(96);
     expect(runsOnARunDay('weekly', null)).toBe(1);
     expect(runsOnARunDay('interval', null)).toBe(0);
+    expect(runsOnARunDay('interval', 30, 15 * 60)).toBe(30);
   });
 });
 

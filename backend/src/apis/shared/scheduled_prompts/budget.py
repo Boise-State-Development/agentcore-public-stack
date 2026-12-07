@@ -25,6 +25,11 @@ under 60 minutes must (``requires_budget``). Every part of it runs only while
 The dispatcher's guard 2b (``budget_hold_end``) is the backstop before a run: it
 honours the hold, and holds a schedule whose budget was lowered below today's spend.
 
+A schedule with a run window (``activeHours``, ``active_hours.py``) whose hold ends
+while the window is closed resumes at the window's next opening instead: the hold's
+end, the re-armed ``nextRunAt`` and the bell row's ``resumesAt`` are all moved there.
+``budgetHoldUntil`` stays the local midnight, so the streak reads as before.
+
 Blocking DynamoDB calls, like ``runs``; async callers use ``asyncio.to_thread``.
 """
 
@@ -38,6 +43,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 
 from . import service as _service
+from .active_hours import clamp_for_schedule
 from .models import ScheduledPrompt
 
 logger = logging.getLogger(__name__)
@@ -185,8 +191,12 @@ def budget_hold_end(schedule: ScheduledPrompt, now: datetime) -> Optional[str]:
 
 
 def respect_hold(schedule: ScheduledPrompt, next_run_at: str, now: datetime) -> str:
-    """An edit's or a resume's new ``nextRunAt``, never before the schedule's budget hold ends."""
-    return later(next_run_at, active_hold(schedule, now)) or next_run_at
+    """An edit's or a resume's new ``nextRunAt``, never before the schedule's budget hold ends.
+
+    A hold that ends while the schedule's run window is closed moves to its next opening.
+    """
+    target = later(next_run_at, active_hold(schedule, now)) or next_run_at
+    return target if target == next_run_at else (clamp_for_schedule(schedule, target) or target)
 
 
 # --------------------------------------------------------------------------- the count
@@ -328,7 +338,8 @@ def budget_payload(schedule: ScheduledPrompt, trip: BudgetTrip) -> Dict[str, Any
         "daysAtLimit": trip.days_at_limit,
     }
     if trip.action == "held":
-        payload["resumesAt"] = trip.until
+        # When it actually runs again: the hold's end, or the run window's next opening after it.
+        payload["resumesAt"] = clamp_for_schedule(schedule, trip.until) or trip.until
     return payload
 
 
@@ -358,7 +369,7 @@ async def apply_budget(schedule: ScheduledPrompt, now: Optional[datetime] = None
                 f"Schedule {schedule.schedule_id}: budget reached {trip.days_at_limit} days in a row; pausing"
             )
             return trip
-        target = later(trip.until, schedule.next_run_at) or trip.until
+        target = clamp_for_schedule(schedule, later(trip.until, schedule.next_run_at)) or trip.until
         if schedule.next_run_at and target != schedule.next_run_at:
             await _service.rearm_schedule(schedule.user_id, schedule.schedule_id, schedule.next_run_at, target)
         await asyncio.to_thread(notify_schedule_paused, schedule, BUDGET_REASON, None, details)

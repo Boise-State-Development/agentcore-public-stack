@@ -191,6 +191,11 @@ enum PreviewData {
         mode: .watch, maxCostPerDay: 0.5, spendToday: 0.04, spendTodayDate: nil,
         standingInstructions: "Never tell me about newsletters.", includeHeld: true, postToThread: true)
 
+    static let windowedWatcher = Schedule(
+        scheduleId: "sched-2", label: "Inbox watcher", promptText: "Anything urgent?",
+        cadence: .interval, hourLocal: 0, intervalValue: 30, intervalUnit: .minutes, timezone: "America/Denver",
+        activeHours: Schedule.ActiveHours(start: "07:00", end: "22:00"), mode: .watch, maxCostPerDay: 0.5)
+
     static let pausedSchedule = Schedule(
         scheduleId: "sched-2", label: "Grant deadlines", promptText: "List grant deadlines in the next two weeks.",
         cadence: .weekly, hourLocal: 9, weekday: 0, timezone: "America/Denver", state: .paused,
@@ -205,7 +210,7 @@ enum PreviewData {
           {"scheduleId": "sched-2", "label": "Inbox watcher", "promptText": "Anything urgent?",
            "cadence": "interval", "intervalValue": 30, "intervalUnit": "minutes", "hourLocal": 0,
            "timezone": "America/Denver", "state": "active", "nextRunAt": "\(iso(1200))", "mode": "watch",
-           "maxCostPerDay": 0.5},
+           "maxCostPerDay": 0.5, "activeHours": {"start": "07:00", "end": "22:00"}},
           {"scheduleId": "sched-3", "label": "Grant deadlines", "promptText": "List deadlines.",
            "cadence": "weekly", "weekday": 0, "hourLocal": 9, "timezone": "America/Denver",
            "state": "paused", "stateReason": "Paused by user"},

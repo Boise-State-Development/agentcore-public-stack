@@ -20,6 +20,16 @@ export type ScheduleMode = 'standard' | 'watch';
 /** Floor for the custom "every N" cadence (mirrors backend MIN_INTERVAL_MINUTES). */
 export const MIN_INTERVAL_MINUTES = 15;
 
+/**
+ * A run window (`activeHours`): an interval schedule runs only between these local times, in its
+ * `timezone`. `"HH:MM"`; `start` inclusive, `end` exclusive, and an `end` before `start` crosses
+ * midnight. Interval cadence only. Closed hours are skipped, not run and held.
+ */
+export interface ActiveHours {
+  start: string;
+  end: string;
+}
+
 /** Public view of a scheduled prompt (backend ScheduledPromptResponse). */
 export interface ScheduledPrompt {
   scheduleId: string;
@@ -32,6 +42,8 @@ export interface ScheduledPrompt {
   intervalValue?: number | null;
   intervalUnit?: IntervalUnit | null;
   timezone: string;
+  /** The run window; null or absent runs around the clock. Interval cadence only. */
+  activeHours?: ActiveHours | null;
   state: ScheduledPromptState;
   stateReason?: string | null;
   nextRunAt?: string | null;
@@ -110,6 +122,8 @@ export interface CreateScheduleRequest {
   includeHeld?: boolean;
   /** Watch mode only, under `features.standingThreads`; sent only when true. */
   postToThread?: boolean;
+  /** Interval cadence only; sent only when set, so every other request is unchanged. */
+  activeHours?: ActiveHours;
 }
 
 /**
@@ -158,6 +172,8 @@ export interface UpdateScheduleRequest {
   includeHeld?: boolean;
   /** Sets or clears it; left out, unchanged. Watch mode only: leaving watch mode clears it. */
   postToThread?: boolean;
+  /** A window sets it and null clears it; left out, unchanged. Leaving the interval cadence clears it. */
+  activeHours?: ActiveHours | null;
 }
 
 /** The longest standing instructions a watcher takes (backend `MAX_INSTRUCTIONS_CHARS`). */

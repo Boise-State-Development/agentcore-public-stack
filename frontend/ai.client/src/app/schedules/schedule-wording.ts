@@ -7,7 +7,7 @@
 
 import { parseIso } from '../utils/date';
 import { decisionLine } from '../services/notifications/needs-user';
-import { IntervalUnit, ScheduleCadence } from './models/schedule.model';
+import { ActiveHours, IntervalUnit, ScheduleCadence } from './models/schedule.model';
 
 /**
  * Day names indexed by a schedule's `weekday`, which is the backend's
@@ -24,6 +24,8 @@ export interface ScheduleCadenceFields {
   weekday?: number | null;
   intervalValue?: number | null;
   intervalUnit?: IntervalUnit | null;
+  /** The run window, read only on an interval cadence. */
+  activeHours?: ActiveHours | null;
 }
 
 /** "7:00 AM", "12:00 PM". */
@@ -34,7 +36,34 @@ export function formatHour(hour: number): string {
   return `${hour - 12}:00 PM`;
 }
 
-/** "Every day at 7:00 AM", "Every Monday at 9:00 AM", "Every 6 hours". */
+/** "07:00" → "7:00 AM", "22:30" → "10:30 PM"; the input unchanged when it isn't `HH:MM`. */
+export function formatClock(hhmm: string): string {
+  const match = /^(\d{2}):(\d{2})$/.exec(hhmm ?? '');
+  if (!match) return hhmm;
+  const hour = Number(match[1]);
+  const suffix = hour < 12 ? 'AM' : 'PM';
+  const twelve = hour % 12 === 0 ? 12 : hour % 12;
+  return `${twelve}:${match[2]} ${suffix}`;
+}
+
+/** Minutes past midnight for `HH:MM`, or null. */
+function clockMinutes(hhmm: string | undefined): number | null {
+  const match = /^(\d{2}):(\d{2})$/.exec(hhmm ?? '');
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
+/**
+ * How many minutes a day a run window is open: 15 hours for 07:00–22:00, 8 for 22:00–06:00
+ * (it crosses midnight). A whole day (1440) for no window or a malformed one.
+ */
+export function windowMinutes(activeHours: ActiveHours | null | undefined): number {
+  const start = clockMinutes(activeHours?.start);
+  const end = clockMinutes(activeHours?.end);
+  if (start === null || end === null || start === end) return 24 * 60;
+  return start < end ? end - start : 24 * 60 - start + end;
+}
+
+/** "Every day at 7:00 AM", "Every Monday at 9:00 AM", "Every 6 hours", "Every 30 minutes, 7:00 AM–10:00 PM". */
 export function cadenceSummary(schedule: ScheduleCadenceFields): string {
   const time = formatHour(schedule.hourLocal);
   switch (schedule.cadence) {
@@ -50,7 +79,9 @@ export function cadenceSummary(schedule: ScheduleCadenceFields): string {
       const value = schedule.intervalValue ?? 0;
       const unit = schedule.intervalUnit ?? 'hours';
       const singular = value === 1 ? unit.replace(/s$/, '') : unit;
-      return value === 1 ? `Every ${singular}` : `Every ${value} ${singular}`;
+      const every = value === 1 ? `Every ${singular}` : `Every ${value} ${singular}`;
+      const runWindow = schedule.activeHours;
+      return runWindow ? `${every}, ${formatClock(runWindow.start)}–${formatClock(runWindow.end)}` : every;
     }
     default:
       return time;
@@ -237,7 +268,10 @@ export function lastDayRunSummary(runs: readonly RunSummaryFields[], watching: b
   return `Checked ${times(finished)} · found something ${times(found)}${tail}`;
 }
 
-/** How many runs a day an interval of `minutes` makes (a 15-minute interval is 96). */
-export function runsPerDay(minutes: number): number {
-  return minutes > 0 ? Math.floor((24 * 60) / minutes) : 0;
+/**
+ * How many runs a day an interval of `minutes` makes (a 15-minute interval is 96), or within a run
+ * window open `openMinutes` a day (a 30-minute interval from 7:00 AM to 10:00 PM is 30).
+ */
+export function runsPerDay(minutes: number, openMinutes = 24 * 60): number {
+  return minutes > 0 ? Math.floor(openMinutes / minutes) : 0;
 }

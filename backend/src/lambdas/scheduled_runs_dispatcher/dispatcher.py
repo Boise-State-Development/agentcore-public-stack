@@ -31,6 +31,17 @@ order, mirroring the KB-sync dispatcher
                        **re-armed** to the hold's end, never just skipped: a
                        skipped schedule stays most-overdue, and twenty of them
                        would fill every tick's sweep and starve the rest.
+                       A hold that ends while the run window is closed re-arms
+                       to the window's next opening instead.
+2c. Run window        — an `interval` schedule with `activeHours` whose window
+                       is closed now (a late tick, a hold that ended at
+                       midnight) is **re-armed** to the window's next opening,
+                       never run and never paused. Nothing is counted against
+                       `runs_today`, the budget or the run history: a closed
+                       hour is not a skipped or failed run. `_next_run_at`
+                       already lands every ordinary re-arm inside the window,
+                       so this is the backstop (apis/shared/scheduled_prompts/
+                       active_hours.py).
 3. Re-arm BEFORE work — `next_run_at` advances via a conditional write
                        (`rearm_schedule`) before the worker is invoked, so
                        a double-fired tick is idempotent: the second
@@ -56,6 +67,7 @@ from apis.shared.scheduled_prompts.service import (
     runaway_ceiling,
 )
 from apis.shared.feature_flags import proactive_runs_enabled
+from apis.shared.scheduled_prompts.active_hours import clamp_for_schedule, is_open, next_opening, schedule_window
 from apis.shared.scheduled_prompts.budget import budget_hold_end, later
 from apis.shared.scheduled_prompts.models import ScheduledPrompt
 from apis.shared.scheduled_prompts.pausing import pause_schedule
@@ -114,20 +126,14 @@ def _next_run_at(schedule: ScheduledPrompt, now: datetime) -> str:
     """Recompute the next due timestamp using the schedule's own cadence.
 
     Reuses the exact cadence math the schedule was created with
-    (`compute_next_run_at`) so a daily/weekday/weekly schedule advances
+    (`compute_next_run_at`, through `next_run_for`, which also applies an
+    interval's run window) so a daily/weekday/weekly schedule advances
     correctly — no cron strings, no engine-side interval table.
     """
-    from apis.shared.scheduled_prompts.service import compute_next_run_at, interval_to_minutes
+    from apis.shared.scheduled_prompts.service import next_run_for
 
     try:
-        return compute_next_run_at(
-            schedule.cadence,
-            schedule.hour_local,
-            schedule.timezone,
-            weekday=schedule.weekday,
-            from_time=now,
-            interval_minutes=interval_to_minutes(schedule.interval_value, schedule.interval_unit),
-        )
+        return next_run_for(schedule, from_time=now)
     except Exception as e:
         # Defensive fallback — should never trigger for a valid schedule,
         # but a wedged schedule is worse than a slightly-off re-arm.
@@ -182,11 +188,23 @@ async def _dispatch_schedule(schedule: ScheduledPrompt, now: datetime, counts: D
         hold_end = budget_hold_end(schedule, now)
         if hold_end is not None:
             rearm_to = later(hold_end, _next_run_at(schedule, now)) or hold_end
+            rearm_to = clamp_for_schedule(schedule, rearm_to) or rearm_to
             won = await rearm_schedule(schedule.user_id, schedule.schedule_id, schedule.next_run_at, rearm_to)
             counts["HeldBudget" if won else "RearmLost"] += 1
             if won:
                 logger.info(f"Schedule {schedule.schedule_id}: over its daily budget; re-armed to {rearm_to}")
             return
+
+    # Guard 2c — the run window. A closed window re-arms to its next opening, so a
+    # deferred run is neither a run, a skip nor a failure: nothing else is written.
+    window = schedule_window(schedule)
+    if window is not None and not is_open(window, schedule.timezone, now):
+        opening = next_opening(window, schedule.timezone, now).isoformat().replace("+00:00", "Z")
+        won = await rearm_schedule(schedule.user_id, schedule.schedule_id, schedule.next_run_at, opening)
+        counts["HeldWindow" if won else "RearmLost"] += 1
+        if won:
+            logger.info(f"Schedule {schedule.schedule_id}: outside its run window; re-armed to {opening}")
+        return
 
     # Guard 3 — re-arm before work; losing the conditional write means
     # another dispatcher tick already claimed this schedule.
@@ -215,6 +233,7 @@ async def dispatch_once() -> Dict[str, int]:
         "PausedRunaway": 0,
         "PausedProject": 0,
         "HeldBudget": 0,
+        "HeldWindow": 0,
         "RearmLost": 0,
     }
 

@@ -26,7 +26,7 @@ from typing import List, Optional
 
 from .budget import respect_hold, utc_now
 from .models import ScheduledPrompt
-from .service import compute_next_run_at, interval_to_minutes, list_scheduled_prompts, set_schedule_state
+from .service import list_scheduled_prompts, next_run_for, set_schedule_state
 
 logger = logging.getLogger(__name__)
 
@@ -34,15 +34,8 @@ _PROVIDER_FIELD = re.compile(r"(?:^|\s)provider=(\S+)")
 
 
 def resume_next_run_at(schedule: ScheduledPrompt) -> str:
-    """A resumed schedule's ``nextRunAt``: its cadence from now, never inside a budget hold."""
-    next_run_at = compute_next_run_at(
-        schedule.cadence,
-        schedule.hour_local,
-        schedule.timezone,
-        weekday=schedule.weekday,
-        interval_minutes=interval_to_minutes(schedule.interval_value, schedule.interval_unit),
-    )
-    return respect_hold(schedule, next_run_at, utc_now())
+    """A resumed schedule's ``nextRunAt``: its cadence from now, inside its run window, never inside a budget hold."""
+    return respect_hold(schedule, next_run_for(schedule), utc_now())
 
 
 def paused_for_provider(schedule: ScheduledPrompt, provider_id: str) -> bool:

@@ -26,9 +26,9 @@ export function budgetRequired(cadence: ScheduleCadence, intervalMinutes: number
  * Runs on a day the schedule runs: 96 for every 15 minutes, 1 for daily, weekday and weekly. A
  * budget is per day, so a weekly schedule spends one run's cost on its day.
  */
-export function runsOnARunDay(cadence: ScheduleCadence, intervalMinutes: number | null): number {
+export function runsOnARunDay(cadence: ScheduleCadence, intervalMinutes: number | null, openMinutes = 24 * 60): number {
   if (cadence !== 'interval') return 1;
-  return intervalMinutes && intervalMinutes > 0 ? (24 * 60) / intervalMinutes : 0;
+  return intervalMinutes && intervalMinutes > 0 ? openMinutes / intervalMinutes : 0;
 }
 
 /** "$0.04", "$1.20", "less than $0.01" for a cost too small to show in cents. */
@@ -78,8 +78,10 @@ export function projectDailyCost(input: {
   runs: readonly ScheduleRun[];
   inputPricePerMillionTokens: number | null;
   modelName: string | null;
+  /** Minutes a day the run window is open (`windowMinutes`); a whole day when left out. */
+  openMinutes?: number;
 }): DailyProjection | null {
-  const runs = runsOnARunDay(input.cadence, input.intervalMinutes);
+  const runs = runsOnARunDay(input.cadence, input.intervalMinutes, input.openMinutes);
   if (runs <= 0) return null;
   const when = input.cadence === 'interval' ? 'a day at this interval' : 'on each day it runs';
   const median = medianRunCost(input.runs);

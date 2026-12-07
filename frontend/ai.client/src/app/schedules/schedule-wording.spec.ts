@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { WEEKDAY_LABELS, cadenceSummary, lastDayRunSummary, pausedRunLabel, runStatusLabel, runsPerDay } from './schedule-wording';
+import {
+  WEEKDAY_LABELS,
+  cadenceSummary,
+  formatClock,
+  lastDayRunSummary,
+  pausedRunLabel,
+  runStatusLabel,
+  runsPerDay,
+  windowMinutes,
+} from './schedule-wording';
 
 describe('cadenceSummary', () => {
   // `weekday` is the backend's 0=Monday..6=Sunday (`compute_next_run_at` in
@@ -139,5 +148,31 @@ describe('runsPerDay', () => {
     expect(runsPerDay(15)).toBe(96);
     expect(runsPerDay(45)).toBe(32);
     expect(runsPerDay(0)).toBe(0);
+  });
+});
+
+describe('run window wording', () => {
+  it('formats a clock time', () => {
+    expect(formatClock('07:00')).toBe('7:00 AM');
+    expect(formatClock('00:30')).toBe('12:30 AM');
+    expect(formatClock('12:00')).toBe('12:00 PM');
+    expect(formatClock('22:15')).toBe('10:15 PM');
+  });
+
+  it('names the window in an interval summary only', () => {
+    const window = { start: '07:00', end: '22:00' };
+    expect(
+      cadenceSummary({ cadence: 'interval', hourLocal: 9, intervalValue: 30, intervalUnit: 'minutes', activeHours: window }),
+    ).toBe('Every 30 minutes, 7:00 AM–10:00 PM');
+    expect(cadenceSummary({ cadence: 'interval', hourLocal: 9, intervalValue: 30, intervalUnit: 'minutes' })).toBe(
+      'Every 30 minutes',
+    );
+  });
+
+  it('counts the open minutes, across midnight too', () => {
+    expect(windowMinutes({ start: '07:00', end: '22:00' })).toBe(15 * 60);
+    expect(windowMinutes({ start: '22:00', end: '06:00' })).toBe(8 * 60);
+    expect(windowMinutes(null)).toBe(24 * 60);
+    expect(runsPerDay(30, windowMinutes({ start: '07:00', end: '22:00' }))).toBe(30);
   });
 });

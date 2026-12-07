@@ -138,6 +138,13 @@ struct ScheduleFormView: View {
                     Text("Hours").tag(Schedule.IntervalUnit.hours)
                 }
                 .pickerStyle(.segmented)
+                Toggle("Only run between", isOn: $draft.onlyBetween)
+                if draft.onlyBetween {
+                    DatePicker("From", selection: clockBinding(\.activeStart), displayedComponents: .hourAndMinute)
+                        .environment(\.timeZone, Self.clockZone)
+                    DatePicker("To", selection: clockBinding(\.activeEnd), displayedComponents: .hourAndMinute)
+                        .environment(\.timeZone, Self.clockZone)
+                }
             } else {
                 Picker("At", selection: $draft.hourLocal) {
                     ForEach(0..<24, id: \.self) { hour in
@@ -161,8 +168,13 @@ struct ScheduleFormView: View {
                         intervalValue: draft.intervalValue, intervalUnit: draft.intervalUnit))
                 if draft.cadence == .interval {
                     Text("At least every \(ScheduleDraft.minIntervalMinutes) minutes.")
+                    if draft.onlyBetween {
+                        Text(
+                            "Outside these hours, in its time zone, it doesn’t run at all, so they cost nothing. An end before the start runs overnight."
+                        )
+                    }
                 }
-                issueText([.intervalTooShort])
+                issueText([.intervalTooShort, .windowEmpty])
             }
         }
     }
@@ -279,7 +291,25 @@ struct ScheduleFormView: View {
         case .budgetUnreadable: "Enter the budget in dollars, like 0.50."
         case .budgetTooLarge: "The budget can be at most $1,000 a day."
         case .budgetRequired: "It runs more often than hourly, so it can’t be left without a budget."
+        case .windowEmpty: "The start and end times must differ."
         }
+    }
+
+    /// The zone the window's pickers show their clock in. The window is wall-clock
+    /// minutes in the schedule's own zone, so the pickers read and write it in a
+    /// fixed zone that never shifts the hour.
+    private static let clockZone = TimeZone(identifier: "UTC") ?? .gmt
+
+    /// A picker's `Date` for minutes past midnight, on a fixed day in ``clockZone``.
+    private func clockBinding(_ keyPath: WritableKeyPath<ScheduleDraft, Int>) -> Binding<Date> {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = Self.clockZone
+        return Binding(
+            get: { Date(timeIntervalSinceReferenceDate: TimeInterval(draft[keyPath: keyPath] * 60)) },
+            set: { date in
+                let parts = calendar.dateComponents([.hour, .minute], from: date)
+                draft[keyPath: keyPath] = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+            })
     }
 
     private func save() async {
@@ -301,4 +331,8 @@ struct ScheduleFormView: View {
 
 #Preview("Edit") {
     ScheduleFormView(schedules: PreviewData.schedules(), editing: PreviewData.watcher)
+}
+
+#Preview("Edit, with a run window") {
+    ScheduleFormView(schedules: PreviewData.schedules(), editing: PreviewData.windowedWatcher)
 }
