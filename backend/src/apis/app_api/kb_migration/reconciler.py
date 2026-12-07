@@ -479,8 +479,47 @@ def refresh_stored_bytes(assistant_id: str, app_kb_id: str, stored_bytes: int) -
     )
 
 
-def counted_document_ids(assistant_id: str, table=None) -> Optional[Set[str]]:
-    """The ids of the documents whose bytes the ledger holds in ``storedBytes``.
+def _refused_version_bytes(row: Dict[str, Any]) -> Optional[int]:
+    """The ledger size to charge a counted row, or ``None`` to size it from S3.
+
+    A KB sync writes ``stagedContentHash`` and then overwrites the document's own
+    S3 object, and only a *completed* re-ingest stamps the same hash as
+    ``ingestedContentHash`` (``ingestion_consumer._complete_reingest``, which
+    re-stamps ``committedBytes`` in the same write). So a difference between the
+    two means the object in S3 holds a version the knowledge base never ingested
+    — the state ``_record_reingest_over_cap`` leaves behind when the growth was
+    refused on the byte cap. Sizing that document from S3 charges its owner for
+    bytes the ledger never took, and the retry then needs room for the growth
+    twice (issue #1372). The same comparison, and for the same reason, as
+    ``ingestion_consumer.staged_version_to_reingest``.
+
+    The ``status`` is deliberately **not** consulted, unlike that function: it is
+    deciding whether to re-ingest, whereas the only fact that matters here is
+    that S3 holds uningested bytes, which is equally true of a counted
+    ``deleting`` row between its status write and its refund. Gating on
+    ``complete`` would re-open the over-count for exactly that row.
+
+    A non-numeric ``committedBytes`` falls back to the S3 size, because one
+    malformed row must not change what the whole pass does. ``committedBytes``
+    cannot be absent here — membership already requires it — and a legitimate
+    ``0`` must be honoured, which is why this never tests it for truthiness.
+    """
+    staged = row.get("stagedContentHash")
+    if not staged or staged == row.get("ingestedContentHash"):
+        return None
+    committed = row.get("committedBytes")
+    try:
+        return int(committed)
+    except (TypeError, ValueError):
+        logger.warning(
+            f"document row {row.get('SK')!r} is counted but its committedBytes "
+            f"{committed!r} is not a number; sizing it from S3"
+        )
+        return None
+
+
+def counted_document_anchors(assistant_id: str, table=None) -> Optional[Dict[str, Optional[int]]]:
+    """The documents whose bytes the ledger holds, mapped to how to size each one.
 
     A ``DOC#`` row is counted from the moment ``committedBytes`` is stamped on it
     (``byte_cap.record_commit``, or ``settle_as_committed`` for an adopted
@@ -501,24 +540,37 @@ def counted_document_ids(assistant_id: str, table=None) -> Optional[Set[str]]:
     would charge the owner for bytes the ledger has already given back, or has
     never taken.
 
+    The value says how to *size* that membership. ``None`` means "take the size
+    from S3", which is every ordinary document. An ``int`` is the ledger's own
+    ``committedBytes``, used for a document whose S3 object holds a staged
+    version the knowledge base never ingested (:func:`_refused_version_bytes`,
+    issue #1372). As a side effect it also stops an in-flight re-ingest being
+    counted twice — once as growth in ``reservedBytes`` and again in an
+    S3-sized anchor — until ``_complete_reingest`` settles it.
+
     Returns ``None`` when the rows cannot be read, and the caller leaves
-    ``storedBytes`` alone.
+    ``storedBytes`` alone. The sizing decision is made inside the guarded loop
+    so an unexpected failure degrades to that same ``None`` rather than to a
+    partial total.
     """
     from boto3.dynamodb.conditions import Key
 
     if table is None:
         table = _table()
-    counted: Set[str] = set()
+    counted: Dict[str, Optional[int]] = {}
     kwargs: Dict[str, Any] = {
         "KeyConditionExpression": Key("PK").eq(f"AST#{assistant_id}") & Key("SK").begins_with("DOC#"),
-        "ProjectionExpression": "SK, committedBytes, byteCapRefunded",
+        "ProjectionExpression": (
+            "SK, committedBytes, byteCapRefunded, stagedContentHash, ingestedContentHash"
+        ),
     }
     try:
         while True:
             response = table.query(**kwargs)
             for row in response.get("Items") or []:
                 if row.get("committedBytes") is not None and not row.get("byteCapRefunded"):
-                    counted.add(str(row["SK"])[len("DOC#") :])
+                    document_id = str(row["SK"])[len("DOC#") :]
+                    counted[document_id] = _refused_version_bytes(row)
             start = response.get("LastEvaluatedKey")
             if not start:
                 return counted
@@ -526,6 +578,18 @@ def counted_document_ids(assistant_id: str, table=None) -> Optional[Set[str]]:
     except Exception as exc:  # noqa: BLE001 - an unreadable ledger must not zero the quota
         logger.warning(f"could not read document rows for {assistant_id}: {exc}")
         return None
+
+
+def counted_document_ids(assistant_id: str, table=None) -> Optional[Set[str]]:
+    """The ids of the documents whose bytes the ledger holds in ``storedBytes``.
+
+    The membership half of :func:`counted_document_anchors` — see it for what
+    counts and why — for callers that only need to know *which* documents the
+    ledger holds, not how to size them. Returns ``None`` when the rows cannot be
+    read, and the caller leaves ``storedBytes`` alone.
+    """
+    anchors = counted_document_anchors(assistant_id, table=table)
+    return None if anchors is None else set(anchors)
 
 
 def stored_bytes_from_s3(
@@ -539,11 +603,20 @@ def stored_bytes_from_s3(
     service holding the bytes.
 
     The *sizes* come from S3; *which* objects count comes from the ledger
-    (:func:`counted_document_ids`). A bare total of the prefix would charge
+    (:func:`counted_document_anchors`). A bare total of the prefix would charge
     owners for ``failed`` documents, stuck legacy rows and orphaned uploads, and
     would count every in-flight upload twice (here and in ``reservedBytes``).
     An object belongs to the document named by the first path segment under the
     prefix: ``assistants/{assistant_id}/documents/{document_id}/{filename}``.
+
+    One exception to "sizes come from S3": a document whose S3 object holds a
+    staged version the knowledge base never ingested is charged the ledger's
+    ``committedBytes`` instead. A KB sync overwrites the document's own object
+    *before* the consumer decides, so when the growth is refused on the byte cap
+    S3 holds bytes the ledger never took, and sizing from S3 would charge the
+    owner for them and make the retry need room for the growth twice (issue
+    #1372). S3 still decides whether the document exists at all; only its size
+    comes from the ledger, and only once per document.
 
     Returns ``None`` when no bucket is configured or either read fails, and the
     caller then leaves ``storedBytes`` alone. Writing a zero on a failed read
@@ -553,10 +626,12 @@ def stored_bytes_from_s3(
     if not bucket:
         return None
 
-    counted = counted_document_ids(assistant_id, table=table)
-    if counted is None:
+    anchors = counted_document_anchors(assistant_id, table=table)
+    # Order matters: `not None` is also true, so testing emptiness first would
+    # turn an unreadable ledger into a zero and hand back the whole allowance.
+    if anchors is None:
         return None
-    if not counted:
+    if not anchors:
         return 0
 
     if s3_client is None:
@@ -566,6 +641,9 @@ def stored_bytes_from_s3(
 
     prefix = f"assistants/{assistant_id}/documents/"
     total = 0
+    #: Documents already charged at the ledger's size rather than S3's, so a
+    #: second object under the same document folder cannot charge it twice.
+    charged_from_ledger: Set[str] = set()
     token: Optional[str] = None
     try:
         while True:
@@ -575,8 +653,14 @@ def stored_bytes_from_s3(
             response = s3_client.list_objects_v2(**kwargs)
             for obj in response.get("Contents") or []:
                 document_id, sep, _ = str(obj.get("Key") or "")[len(prefix) :].partition("/")
-                if sep and document_id in counted:
+                if not sep or document_id not in anchors:
+                    continue
+                ledger_bytes = anchors[document_id]
+                if ledger_bytes is None:
                     total += int(obj.get("Size") or 0)
+                elif document_id not in charged_from_ledger:
+                    charged_from_ledger.add(document_id)
+                    total += ledger_bytes
             if not response.get("IsTruncated"):
                 return total
             token = response.get("NextContinuationToken")
@@ -985,6 +1069,7 @@ __all__ = [
     "parse_aws_timestamp",
     "reconcile",
     "reconciler_armed",
+    "counted_document_anchors",
     "counted_document_ids",
     "refresh_stored_bytes",
     "stored_bytes_from_s3",
