@@ -715,7 +715,7 @@ async def update_scheduled_prompt(
     A cadence that is not ``interval`` has no window, so a switch away from ``interval``
     removes it.
     """
-    from .budget import active_hold, respect_hold, spend_for_today, to_usd, utc_now
+    from .budget import active_hold, later, spend_for_today, to_usd, utc_now
 
     if timezone_name is not None:
         _zone(timezone_name)  # a paused schedule stores it unread until it resumes
@@ -779,11 +779,15 @@ async def update_scheduled_prompt(
                 new_hour_local,
                 new_timezone,
                 weekday=new_weekday,
+                from_time=now_dt,
                 interval_minutes=interval_to_minutes(new_interval_value, new_interval_unit),
                 active_hours=new_active_hours,
             )
             if not release_hold:
-                next_run_at = clamp_iso(new_active_hours, new_timezone, respect_hold(schedule, next_run_at, now_dt))
+                # The hold's raw end, then one clamp against the edit's own window and zone:
+                # respect_hold would clamp it against the stored window first.
+                held = later(next_run_at, active_hold(schedule, now_dt)) or next_run_at
+                next_run_at = clamp_iso(new_active_hours, new_timezone, held)
             set_parts += ["nextRunAt = :next", "GSI3_PK = :gsipk", "GSI3_SK = :gsisk"]
             values[":next"] = next_run_at
             values[":gsipk"] = DUE_INDEX_PK

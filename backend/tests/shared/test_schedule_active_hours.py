@@ -220,3 +220,67 @@ class TestServiceCreateAndEdit:
         schedule = await self._interval(active_hours=DAY)
         updated = await update_scheduled_prompt(USER_ID, schedule.schedule_id, cadence="daily", hour_local=8)
         assert updated.active_hours is None
+
+
+@pytest.mark.asyncio
+class TestEditUnderABudgetHold:
+    """An edit under an active budget hold lands at the NEW window's opening, in the new zone.
+
+    The hold's end is clamped once, against the edit's own window and zone; clamping it
+    against the stored window first would land the run at the old opening.
+    """
+
+    MORNING = ActiveHours(start="09:00", end="17:00")
+    #: 12:00 in Boise (MST), with both windows open, so the edit's own next run is
+    #: before the hold and the hold decides.
+    NOON = datetime(2026, 12, 2, 19, 0, tzinfo=timezone.utc)
+
+    @pytest.fixture(autouse=True)
+    def _noon(self, monkeypatch):
+        from apis.shared.scheduled_prompts import budget
+
+        monkeypatch.setattr(budget, "utc_now", lambda: self.NOON)
+
+    async def _held(self, table, timezone_name=TZ):
+        from apis.shared.scheduled_prompts.budget import next_local_midnight
+
+        schedule = await create_scheduled_prompt(
+            user_id=USER_ID,
+            label="Inbox watcher",
+            prompt_text="Check my inbox",
+            cadence="interval",
+            hour_local=9,
+            timezone_name=timezone_name,
+            interval_value=30,
+            interval_unit="minutes",
+            active_hours=self.MORNING,
+        )
+        hold = next_local_midnight(timezone_name, self.NOON)
+        opening = _iso(next_opening(self.MORNING, timezone_name, datetime.fromisoformat(hold.replace("Z", "+00:00"))))
+        table.update_item(
+            Key={"PK": f"USER#{USER_ID}", "SK": f"SCHEDPROMPT#{schedule.schedule_id}"},
+            UpdateExpression="SET budgetHoldUntil = :h, nextRunAt = :n",
+            ExpressionAttributeValues={":h": hold, ":n": opening},
+        )
+        return schedule, hold
+
+    async def test_an_earlier_opening_is_honoured_at_once(self, sessions_metadata_table):
+        schedule, hold = await self._held(sessions_metadata_table)
+        earlier = ActiveHours(start="06:00", end="17:00")
+
+        updated = await update_scheduled_prompt(USER_ID, schedule.schedule_id, active_hours=earlier)
+
+        hold_dt = datetime.fromisoformat(hold.replace("Z", "+00:00"))
+        assert updated.next_run_at == "2026-12-03T13:00:00Z"  # 06:00 Boise, not 09:00
+        assert updated.next_run_at != _iso(next_opening(self.MORNING, TZ, hold_dt))
+        assert updated.budget_hold_until == hold  # the edit releases nothing
+
+    async def test_a_zone_change_opens_in_the_new_zone(self, sessions_metadata_table):
+        schedule, hold = await self._held(sessions_metadata_table)
+        east = "America/New_York"
+
+        updated = await update_scheduled_prompt(USER_ID, schedule.schedule_id, timezone_name=east)
+
+        hold_dt = datetime.fromisoformat(hold.replace("Z", "+00:00"))
+        assert updated.next_run_at == "2026-12-03T14:00:00Z"  # 09:00 New York, not 09:00 Boise
+        assert updated.next_run_at != _iso(next_opening(self.MORNING, TZ, hold_dt))
