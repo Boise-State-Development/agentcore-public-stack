@@ -18,6 +18,11 @@ final class ComposerDock {
     /// The user is typing in the chat's floating composer.
     var isEditing = false
 
+    /// The composer is in the tab bar's accessory right now.
+    var showsAccessory: Bool {
+        chat != nil && !isEditing
+    }
+
     func show(_ chat: ChatModel) {
         self.chat = chat
     }
@@ -82,7 +87,7 @@ private struct DockingComposer: ViewModifier {
                 // is: the bar shrinks while the user scrolls up into history
                 // and comes back when they reach the newest message.
                 .tabBarMinimizeBehavior(.onScrollUp)
-                .tabViewBottomAccessory(isEnabled: dock.chat != nil && !dock.isEditing) {
+                .tabViewBottomAccessory(isEnabled: dock.showsAccessory) {
                     if let chat = dock.chat {
                         DockedComposer(model: chat, dock: dock)
                     }

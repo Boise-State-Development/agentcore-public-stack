@@ -66,7 +66,7 @@ struct SignedInTabs: View {
                     today: today, inbox: inbox, connectors: connectors, pushModel: pushModel, push: push,
                     session: session, user: user)
             } label: {
-                TabIcon(title: "Today", symbol: "message", selected: selection == .today)
+                TabIcon(title: "Today", symbol: "message", selected: selection == .today, width: tabIconWidth)
             }
             .badge(today.unreadCount)
             Tab(value: Section.inbox) {
@@ -74,7 +74,7 @@ struct SignedInTabs: View {
                     inbox: inbox, pushModel: pushModel, push: push, session: session, user: user,
                     openThread: openThread)
             } label: {
-                TabIcon(title: "Inbox", symbol: "tray", selected: selection == .inbox)
+                TabIcon(title: "Inbox", symbol: "tray", selected: selection == .inbox, width: tabIconWidth)
             }
             .badge(inbox.unreadCount)
             // Hidden only when the server has scheduled runs off.
@@ -83,7 +83,7 @@ struct SignedInTabs: View {
                     SchedulesView(
                         schedules: schedules, pushModel: pushModel, push: push, session: session, user: user)
                 } label: {
-                    TabIcon(title: "Schedules", symbol: "clock", selected: selection == .schedules)
+                    TabIcon(title: "Schedules", symbol: "clock", selected: selection == .schedules, width: tabIconWidth)
                 }
             }
         }
@@ -145,6 +145,18 @@ struct SignedInTabs: View {
         }
     }
 
+    /// How wide each tab's icon is drawn, so that on a phone the floating tab bar
+    /// (iOS 26 and later) spans the screen on every tab, as it does on Today while
+    /// the composer is docked beside it. The bar sizes itself to its items, so a few
+    /// bare icons leave it a narrow capsule. 360 points across the tabs is more than
+    /// the widest phone's bar holds, and the bar caps anything wider at its full
+    /// width. `nil` keeps the system's own icons: on iOS 18's full-width bar, on an
+    /// iPad, and while the docked composer already stretches the bar.
+    private var tabIconWidth: CGFloat? {
+        guard #available(iOS 26.0, *), sizeClass == .compact, !dock.showsAccessory else { return nil }
+        return 360 / CGFloat(schedules.isAvailable ? 3 : 2)
+    }
+
     /// A tapped notification: a finding posted to a thread opens Today at its
     /// post; anything else goes to the Inbox, as before. The push carries ids
     /// only, so the row is read to learn where it was posted.
@@ -184,11 +196,47 @@ private struct TabIcon: View {
     let title: LocalizedStringResource
     let symbol: String
     let selected: Bool
+    /// Draw the icon on a canvas this wide, to widen its tab; `nil` for the system's own.
+    var width: CGFloat?
+    @Environment(\.legibilityWeight) private var legibilityWeight
 
     var body: some View {
-        Image(systemName: symbol)
-            .environment(\.symbolVariants, selected ? .fill : .none)
+        icon
             .accessibilityLabel(Text(title))
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        if let width,
+            let image = WideTabSymbol.image(
+                named: selected ? "\(symbol).fill" : symbol, width: width, bold: legibilityWeight == .bold)
+        {
+            Image(uiImage: image)
+        } else {
+            Image(systemName: symbol)
+                .environment(\.symbolVariants, selected ? .fill : .none)
+        }
+    }
+}
+
+/// An SF Symbol at the tab bar's icon size, on a wider transparent canvas. The
+/// floating tab bar sizes each item to its image, so the canvas widens the item.
+/// The extra width is all on the leading side and outside the image's alignment
+/// rect, so the bar still centres the symbol in its slot (and in the minimized
+/// bar's button) and pins the badge to the symbol's corner, not the canvas's.
+private enum WideTabSymbol {
+    static func image(named name: String, width: CGFloat, bold: Bool) -> UIImage? {
+        // The size the tab bar draws its own symbol icons at, measured on iOS 27.
+        let configuration = UIImage.SymbolConfiguration(
+            pointSize: 18, weight: bold ? .semibold : .regular, scale: .large)
+        guard let symbol = UIImage(systemName: name, withConfiguration: configuration) else { return nil }
+        let pad = max(0, width - symbol.size.width)
+        let canvas = CGSize(width: symbol.size.width + pad, height: symbol.size.height)
+        let wide = UIGraphicsImageRenderer(size: canvas).image { _ in
+            symbol.draw(at: CGPoint(x: pad, y: 0))
+        }
+        let centred = wide.withAlignmentRectInsets(UIEdgeInsets(top: 0, left: pad, bottom: 0, right: 0))
+        return centred.withRenderingMode(.alwaysTemplate)
     }
 }
 
