@@ -48,7 +48,7 @@ MONDAY = datetime(2026, 11, 30, 17, 0, tzinfo=timezone.utc)
 TUESDAY = datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)
 
 #: Moves only when the sweep's prefix changes on purpose: one prefix per deployment.
-PREFIX_DIGEST = "cd03c2dd68cb0749"
+PREFIX_DIGEST = "dc8a732ae152ad90"
 
 
 def _digest() -> str:
@@ -348,3 +348,84 @@ def test_a_failed_sweep_still_rotates_with_the_old_notes(sessions_metadata_table
     assert tuesday.rotated
     thread = repo._get(USER, SCOPE)
     assert thread.notes.about_user == ["Sun Nov 29: likes short briefs"] and thread.notes_version == 1
+
+
+# ── dates and age (§7.1) ─────────────────────────────────────────────────
+
+
+def test_a_new_undated_line_is_dated_with_the_closed_day():
+    old = ThreadNotes(talked_through=["the budget email"])
+    proposed = {
+        "talkedThrough": ["the budget email", "the walkthrough moved to 4:00pm", "Sun Nov 29: the room booking"],
+        "forTheBrief": ["Raise the room booking"],
+    }
+    notes = apply_sweep(old, proposed, [], day="2026-11-30")
+    # A line the notes already held is left as it was: its day can't be known.
+    assert notes.talked_through == [
+        "the budget email",
+        "Mon Nov 30: the walkthrough moved to 4:00pm",
+        "Sun Nov 29: the room booking",
+    ]
+    assert notes.for_the_brief == ["Mon Nov 30: Raise the room booking"]
+
+
+def test_lines_past_their_sections_age_go():
+    proposed = {
+        "forTheBrief": ["Sun Nov 22: eight days old", "Mon Nov 23: seven days old"],
+        "talkedThrough": ["Sun Nov 15: fifteen days old", "Mon Nov 16: fourteen days old", "undated, kept"],
+        "whatLands": ["Fri Oct 30: thirty-one days old", "Sat Oct 31: thirty days old"],
+        "aboutUser": ["Mon Jun 1: about the user never ages"],
+    }
+    notes = apply_sweep(ThreadNotes(), proposed, [], day="2026-11-29", today="2026-11-30")
+    assert notes.for_the_brief == ["Mon Nov 23: seven days old"]
+    assert notes.talked_through == ["Mon Nov 16: fourteen days old", "Sun Nov 29: undated, kept"]
+    assert notes.what_lands == ["Sat Oct 31: thirty days old"]
+    assert notes.about_user == ["Mon Jun 1: about the user never ages"]
+
+
+def test_a_line_day_takes_the_year_its_weekday_falls_in():
+    from datetime import date
+
+    from apis.shared.threads.sweep import line_day
+
+    assert line_day("Thu Dec 31: year end", date(2027, 1, 5)) == date(2026, 12, 31)
+    assert line_day("Mon Nov 30: the budget", date(2026, 12, 7)) == date(2026, 11, 30)
+    assert line_day("Monday, Nov. 30: the budget", date(2026, 12, 7)) == date(2026, 11, 30)
+    assert line_day("Moved it to Thu Dec 3: noon", date(2026, 12, 7)) is None
+    assert line_day("Mon Foo 30: not a month", date(2026, 12, 7)) is None
+
+
+def test_age_notes_leaves_the_loops_and_undated_lines():
+    from apis.shared.threads.sweep import age_notes
+
+    notes = ThreadNotes.model_validate(
+        {
+            "forTheBrief": ["Mon Nov 16: old", "fresh, undated"],
+            "openLoops": [
+                {
+                    "text": "Reply to Sam",
+                    "ref": {"source": "gmail", "kind": "mail_thread", "id": "18c2a"},
+                    "waitingOn": "user",
+                    "since": "2026-10-01",
+                }
+            ],
+        }
+    )
+    aged = age_notes(notes, "2026-12-01")
+    assert aged.for_the_brief == ["fresh, undated"] and aged.open_loops == notes.open_loops
+    assert age_notes(notes, "") == notes
+
+
+def test_a_rotation_with_nothing_to_sweep_still_ages_the_notes(sessions_metadata_table):
+    _post_on(_poster(Clock(MONDAY)), "run-1")
+    repo = ThreadRepository()
+    repo._put_notes(
+        USER,
+        SCOPE,
+        ThreadNotes(for_the_brief=["Thu Nov 19: twelve days old"], about_user=["Thu Nov 19: likes short briefs"]),
+        0,
+    )
+    tuesday = _post_on(_poster(Clock(TUESDAY), lambda ctx: None), "run-2")
+    assert tuesday.rotated
+    thread = repo._get(USER, SCOPE)
+    assert thread.notes.for_the_brief == [] and thread.notes.about_user == ["Thu Nov 19: likes short briefs"]
