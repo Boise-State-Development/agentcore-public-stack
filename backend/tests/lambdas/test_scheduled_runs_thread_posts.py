@@ -314,17 +314,25 @@ async def test_a_rotation_sweeps_the_closed_day_on_the_runs_session(
     await _run(schedule)
     repo = ThreadRepository()
     first = repo._get(USER_ID, DEFAULT_SCOPE)
-    # Yesterday's thread: the next post rotates it.
+    # Yesterday's thread: the next post rotates it. Really yesterday, in the thread's zone, since
+    # the rotation ages the notes on today's date (a Talked through line keeps 14 days).
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from apis.shared.threads.sweep import day_label
+
+    yesterday = (datetime.now(ZoneInfo("America/Boise")).date() - timedelta(days=1)).isoformat()
+    line = f"{day_label(yesterday)}: the budget email"
     repo.table.update_item(
         Key=repo.key(USER_ID, DEFAULT_SCOPE), UpdateExpression="SET #d = :d",
-        ExpressionAttributeNames={"#d": "day"}, ExpressionAttributeValues={":d": "2026-01-01"},
+        ExpressionAttributeNames={"#d": "day"}, ExpressionAttributeValues={":d": yesterday},
     )
 
     sent = []
 
     async def fake_sweep(*, user_id, session_id, request, auth, **_kw):
         sent.append((user_id, session_id, request))
-        return {"status": "ok", "notes": {"talkedThrough": ["Thu Jan 1: the budget email"]}}
+        return {"status": "ok", "notes": {"talkedThrough": [line]}}
 
     monkeypatch.setattr(worker, "run_thread_sweep", fake_sweep)
     fresh = [{**ITEMS[0], "key": "k2", "title": "Room booking"}]
@@ -338,7 +346,7 @@ async def test_a_rotation_sweeps_the_closed_day_on_the_runs_session(
     assert [s.signal for s in request.signals] == ["not opened"]
     thread = repo._get(USER_ID, DEFAULT_SCOPE)
     assert thread.current_session_id != first.current_session_id
-    assert thread.notes.talked_through == ["Thu Jan 1: the budget email"]
+    assert thread.notes.talked_through == [line]
 
 
 # ── ST.8: task cards (§9) ──────────────────────────────────────────────
