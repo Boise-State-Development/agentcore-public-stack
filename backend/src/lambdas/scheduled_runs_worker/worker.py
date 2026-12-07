@@ -344,6 +344,25 @@ async def _save_watch_state(
         logger.warning(f"Schedule {schedule.schedule_id}: could not save watcher state", exc_info=True)
 
 
+def _create_watch_run_row(schedule: ScheduledPrompt, session_id: str) -> None:
+    """Create a watch run's conversation row before the run starts, marked ``runMode: "watch"``.
+
+    The mark is what keeps the run out of the sidebar (it is reached from the bell and the
+    schedule's run history), so it is written with the row rather than after it. The row is
+    incognito because the run is, and the Runtime reads that from an existing row, never the
+    request. Raises on a failed write.
+    """
+    from apis.shared.sessions.metadata import WATCH_RUN_MODE, create_session_row
+
+    create_session_row(
+        session_id,
+        schedule.user_id,
+        title=schedule.label,
+        preferences={"incognito": True},
+        extra={"runMode": WATCH_RUN_MODE},
+    )
+
+
 def _soft_delete_quiet_session(user_id: str, session_id: str) -> None:
     """Soft-delete a quiet run's conversation, keeping its C# cost rows. Never raises."""
     from apis.shared.sessions.soft_delete import soft_delete_session_row
@@ -1172,6 +1191,9 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
             # The triage and the full run share one session, so they land on one microVM (§4.1).
             run_config["session_id"] = f"{HEADLESS_SESSION_PREFIX}{uuid.uuid4().hex[:16]}"
             _RUN_TRIAGE.set(await _shadow_triage(schedule, watch_state, run_config["session_id"]))
+            # Inside the try: a run whose row can't say it's a watch run is a failed run, not one
+            # that lands in the sidebar.
+            await asyncio.to_thread(_create_watch_run_row, schedule, run_config["session_id"])
         result: RunResult = await run_agent_headless(
             user_id=user_id,
             prompt=prompt,

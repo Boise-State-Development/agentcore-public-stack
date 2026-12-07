@@ -1,8 +1,8 @@
 """A quiet watcher's run conversation is never listed in the sidebar.
 
-A watch run is the only conversation that is both headless and incognito, so the rows every
-watch run already wrote are left out with no backfill, threaded or not and whatever the flags.
-It is still reached from the bell's inbox row or the schedule's run history.
+The scheduled-runs worker writes a watch run's row itself, before the run starts, marked
+``runMode: "watch"``; the list leaves out every row so marked, threaded or not and whatever
+the flags. It is still reached from the bell's inbox row or the schedule's run history.
 """
 
 import pytest
@@ -15,17 +15,20 @@ INCOGNITO = {"incognito": True}
 @pytest.fixture()
 def rows(sessions_metadata_table):
     _put_migrated_row(sessions_metadata_table, "plain", "2026-01-01T00:00:00Z")
-    # The user's own incognito chat: not headless, so it stays listed.
+    # The user's own incognito chat stays listed.
     _put_migrated_row(sessions_metadata_table, "own-incognito", "2026-01-02T00:00:00Z", preferences=INCOGNITO)
     # A headless run that isn't a watcher (a plain schedule, Run now, a handoff, a thread task).
     _put_migrated_row(sessions_metadata_table, "headless-plain", "2026-01-03T00:00:00Z")
     # Watch runs: one that notified, one that posted into a thread.
-    _put_migrated_row(sessions_metadata_table, "headless-watch", "2026-01-04T00:00:00Z", preferences=INCOGNITO)
+    _put_migrated_row(
+        sessions_metadata_table, "headless-watch", "2026-01-04T00:00:00Z", preferences=INCOGNITO, runMode="watch"
+    )
     _put_migrated_row(
         sessions_metadata_table,
         "headless-watch-threaded",
         "2026-01-05T00:00:00Z",
         preferences=INCOGNITO,
+        runMode="watch",
         threadRun={"scope": "ast-1", "postId": "p1"},
     )
     return sessions_metadata_table
@@ -61,8 +64,8 @@ async def test_a_pinned_watch_run_is_not_listed_either(rows):
 def test_is_watch_run_row():
     from apis.shared.sessions.metadata import is_watch_run_row
 
-    assert is_watch_run_row({"sessionId": "headless-abc", "preferences": INCOGNITO})
-    assert not is_watch_run_row({"sessionId": "headless-abc"})
-    assert not is_watch_run_row({"sessionId": "headless-abc", "preferences": {"incognito": False}})
-    assert not is_watch_run_row({"sessionId": "abc", "preferences": INCOGNITO})
+    assert is_watch_run_row({"sessionId": "headless-abc", "runMode": "watch"})
+    assert not is_watch_run_row({"sessionId": "headless-abc", "runMode": "task"})
+    # Headless and incognito is not enough: only the worker's mark counts.
+    assert not is_watch_run_row({"sessionId": "headless-abc", "preferences": INCOGNITO})
     assert not is_watch_run_row({})

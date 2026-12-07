@@ -1,8 +1,8 @@
 """A run conversation that posted into a standing thread is left out of the sidebar (chief-of-staff-thread.md §4.3 step 5).
 
 It is reached from its post instead. The `threadRun` skip follows the flag. A real thread run
-is a watch run, which `test_session_list_watch_runs.py` shows is never listed whatever the flag;
-these rows carry no incognito preference, so they exercise the `threadRun` skip alone.
+is a watch run, marked `runMode: "watch"`, which `test_session_list_watch_runs.py` shows is never
+listed whatever the flag; these rows carry no mark, so they exercise the `threadRun` skip alone.
 """
 
 import pytest

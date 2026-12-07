@@ -52,7 +52,6 @@ from .models import ExportReceipt, MessageMetadata, PausedTurnSnapshot, PendingI
 # is_preview_session, so a lazy import would only defer the crash.
 from .preview import is_preview_session
 from apis.shared.feature_flags import standing_threads_enabled
-from apis.shared.scheduled_prompts.models import is_headless_session
 from .rewind import RewindState
 
 # Stdlib-only normalizer for the conversation-search attributes written beside
@@ -3274,20 +3273,15 @@ async def list_user_sessions(
     )
 
 
-def is_watch_run_row(item: Mapping[str, Any]) -> bool:
-    """Whether a session row is a quiet watcher's run (docs/specs/quiet-watcher.md).
+#: ``runMode`` on a conversation's row: the scheduled-runs worker creates a quiet watcher run's
+#: row itself, before the run starts, with this value (quiet-watcher.md), so the row says what
+#: it is from its first write.
+WATCH_RUN_MODE = "watch"
 
-    A watch run is the only conversation that is both headless and incognito: the
-    scheduled-runs worker starts every watch run with ``incognito=True`` and no other
-    headless run asks for it, while a user's own incognito chat never has a headless
-    id. Both facts are on every row a watch run ever wrote, so no backfill is needed.
-    """
-    prefs = item.get("preferences")
-    return (
-        is_headless_session(str(item.get("sessionId") or ""))
-        and isinstance(prefs, Mapping)
-        and prefs.get("incognito") is True
-    )
+
+def is_watch_run_row(item: Mapping[str, Any]) -> bool:
+    """Whether a session row is a quiet watcher's run: the worker stamped it ``runMode: "watch"``."""
+    return item.get("runMode") == WATCH_RUN_MODE
 
 
 def _item_to_session_metadata(item: Dict[str, Any]) -> Optional[SessionMetadata]:
