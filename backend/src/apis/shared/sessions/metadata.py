@@ -3273,6 +3273,17 @@ async def list_user_sessions(
     )
 
 
+#: ``runMode`` on a conversation's row: the scheduled-runs worker creates a quiet watcher run's
+#: row itself, before the run starts, with this value (quiet-watcher.md), so the row says what
+#: it is from its first write.
+WATCH_RUN_MODE = "watch"
+
+
+def is_watch_run_row(item: Mapping[str, Any]) -> bool:
+    """Whether a session row is a quiet watcher's run: the worker stamped it ``runMode: "watch"``."""
+    return item.get("runMode") == WATCH_RUN_MODE
+
+
 def _item_to_session_metadata(item: Dict[str, Any]) -> Optional[SessionMetadata]:
     """Parse one DynamoDB item into SessionMetadata, or None if it should be skipped.
 
@@ -3292,6 +3303,11 @@ def _item_to_session_metadata(item: Dict[str, Any]) -> Optional[SessionMetadata]
         # sidebar (chief-of-staff-thread.md §4.3 step 5). Gated by the flag, so a
         # deployment that turns threads off sees those runs listed again.
         if item.get('threadRun') and standing_threads_enabled():
+            return None
+
+        # Every quiet watcher run is left out too, threaded or not: it is reached from the
+        # bell's inbox row or the schedule's run history, never the sidebar.
+        if is_watch_run_row(item):
             return None
 
         if "pendingInterrupts" in item:

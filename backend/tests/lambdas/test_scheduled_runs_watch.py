@@ -188,6 +188,47 @@ class TestRequest:
         (call,) = calls
         assert call["run_mode"] == "watch" and "static_prefix_ttl" not in call
 
+    async def test_a_watch_runs_row_is_marked_before_the_run_starts(
+        self, inbox, sessions_metadata_table, monkeypatch
+    ):
+        """The worker writes the row, so it says it's a watch run from its first write."""
+        from apis.shared.sessions.metadata import list_user_sessions
+
+        schedule = await _schedule()
+        rows_at_start = []
+
+        async def fake_run(**kwargs):
+            rows_at_start.append(_session_row(sessions_metadata_table, kwargs["session_id"]))
+            return _result(session_id=kwargs["session_id"], trace=[_report(outcome="new_items", items=[
+                {"key": "k1", "title": "A new thing"}
+            ])])
+
+        monkeypatch.setattr(worker, "run_agent_headless", fake_run)
+        result = await _run(schedule)
+
+        (row,) = rows_at_start
+        assert row["runMode"] == "watch" and row["preferences"] == {"incognito": True}
+        assert row["title"] == "Inbox watcher" and row["status"] == "active"
+        # A notifying run keeps its conversation, and the sidebar still leaves it out.
+        assert result["result"] == "notify"
+        sessions, _ = await list_user_sessions(USER_ID)
+        assert row["sessionId"] not in {s.session_id for s in sessions}
+
+    async def test_a_watch_run_whose_row_cant_be_written_does_not_run(
+        self, inbox, sessions_metadata_table, monkeypatch
+    ):
+        schedule = await _schedule()
+        calls = _stub(monkeypatch, _result(trace=[_report(outcome="nothing_new")]))
+
+        def refuse(*_args, **_kwargs):
+            raise RuntimeError("DynamoDB said no")
+
+        monkeypatch.setattr(worker, "_create_watch_run_row", refuse)
+        result = await _run(schedule)
+
+        assert calls == []
+        assert result["result"] == "error"
+
     async def test_a_standard_schedule_is_unchanged(self, inbox, sessions_metadata_table, monkeypatch):
         schedule = await _schedule(mode="standard")
         calls = _stub(monkeypatch, _result(final_message="Here is your day"))
