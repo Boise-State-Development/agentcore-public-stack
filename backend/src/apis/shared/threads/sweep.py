@@ -11,6 +11,14 @@ the new day's seed is built from them. Two halves:
   (``personal-assistants.md`` §6.4), which keeps a new loop only if its ``ref`` names an item one
   of the day's posts carried. It writes the notes conditionally on ``notesVersion``, so a
   user's edit made meanwhile wins.
+- **A scope with a memory space** (a personal assistant's copy, ``personal-assistants.md``
+  §6.2) keeps lasting facts about the user in that space, which the assistant writes itself
+  with ``memory_save``. Its sweep is told so and sent no "About the user" lines, and the worker
+  keeps the section exactly as it was whatever comes back (:func:`apply_sweep`'s
+  ``keep_about_user``): the sweep can't add, change or drop a line there, and the user still can
+  in Notes. Every other scope keeps the section as before.
+- **Requests that last** become a standing-instruction suggestion (§6.3,
+  ``request_suggestions.py``), after the notes are written.
 - **The Runtime** makes the model call (``inference_api/chat/thread_sweep.py``), on the
   ``thread_sweep`` Task-models slot, metered as a side call. It runs there because the Runtime
   already holds Bedrock, the model catalog and the cost tables; the worker holds none of them.
@@ -245,6 +253,10 @@ class ThreadSweepRequest(BaseModel):
     signals: List[LandingSignal] = Field(default_factory=list, max_length=SWEEP_SIGNALS_MAX)
     #: The day's post items with a reference, the only things a loop may be opened from.
     items: List[SweepItem] = Field(default_factory=list, max_length=SWEEP_ITEMS_MAX)
+    #: The scope keeps lasting facts in a memory space of its own (``personal-assistants.md``
+    #: §6.2), so the sweep writes no "About the user" lines. A Runtime from before this field
+    #: ignores it; the worker drops the section's proposal either way.
+    memory_space: bool = Field(False, alias="memorySpace")
 
 
 # ── the model's message (Runtime) ────────────────────────────────────────
@@ -267,6 +279,15 @@ def _dumps(value: Any) -> str:
     return _escape(json.dumps(value, ensure_ascii=False, separators=(", ", ": ")))
 
 
+#: Said in the user message, never the system prompt, for a scope with a memory space (§6.2), so
+#: every other thread's request is byte-for-byte as before and the prefix stays one constant.
+MEMORY_SPACE_NOTE = (
+    "<memory_space>This assistant keeps lasting facts about the user in a memory of its own, "
+    "which it writes itself. Return aboutUser as an empty list, and put no such fact in another "
+    "section.</memory_space>\n\n"
+)
+
+
 def render_sweep_message(request: ThreadSweepRequest) -> str:
     """The sweep's one user message: the notes, the day, the signals, the conversation."""
     notes = request.notes.model_dump(by_alias=True)
@@ -275,7 +296,8 @@ def render_sweep_message(request: ThreadSweepRequest) -> str:
     items = [{"source": i.source, "key": i.key, "title": i.title, "day": i.day} for i in request.items]
     return (
         f"<notes>\n{_dumps(notes)}\n</notes>\n\n"
-        f"<day>{_escape(day_label(request.day))}</day>\n\n"
+        + (MEMORY_SPACE_NOTE if request.memory_space else "")
+        + f"<day>{_escape(day_label(request.day))}</day>\n\n"
         f"<landing_signals>\n{_dumps(signals)}\n</landing_signals>\n\n"
         f"<post_items>\n{_dumps(items)}\n</post_items>\n\n"
         f"<conversation>\n{_dumps(conversation)}\n</conversation>\n\n"
@@ -736,6 +758,7 @@ def apply_sweep(
     items: Sequence[SweepItem] = (),
     day: str = "",
     today: str = "",
+    keep_about_user: bool = False,
 ) -> ThreadNotes:
     """The notes to store: the sweep's sections, held to the caps the model was told about.
 
@@ -747,6 +770,10 @@ def apply_sweep(
     lines; and the oldest lines of the longest section go first until the whole is within
     :data:`NOTES_MAX_CHARS`. Open loops are checked by :func:`apply_loops` against the day's
     post ``items``.
+
+    ``keep_about_user``: the scope keeps lasting facts in its own memory space (§6.2), so About
+    the user stays exactly as the notes held it, whatever the sweep proposed. Lines the user
+    wrote there before are theirs to edit or clear in Notes; the sweep never adds one.
     """
     current = old.model_dump(by_alias=True)
     old_requests = set(old.requests)
@@ -756,6 +783,10 @@ def apply_sweep(
     for alias, _ in SECTIONS:
         old_lines = set(current.get(alias) or [])
         raw = proposed.get(alias)
+        if alias == "aboutUser" and keep_about_user:
+            if raw:
+                logger.info("Thread sweep: dropped %d About the user line(s) for a scope with a memory space", len(raw))
+            raw = None
         if raw is None:
             lines = list(current.get(alias) or [])
         else:
@@ -811,6 +842,12 @@ class SweepResult:
     items: List[SweepItem] = field(default_factory=list)
     #: The closed session's local day, ``YYYY-MM-DD``.
     day: str = ""
+    #: The scope has a memory space (§6.2): About the user stays as the notes held it.
+    keep_about_user: bool = False
+    #: Called with the notes as stored once the sweep's notes are written (or were unchanged),
+    #: never after a user's edit won: what lasts in Requests becomes a suggestion (§6.3).
+    #: Must not raise; the poster guards it anyway.
+    after_write: Optional[Callable[[ThreadNotes], None]] = None
 
 
 class ThreadSweeper:
@@ -819,6 +856,13 @@ class ThreadSweeper:
     ``invoke`` sends a :class:`ThreadSweepRequest` and returns the Runtime's
     ``thread_sweep_result`` frame (``None`` when there was none). ``list_posts`` and
     ``list_inbox`` are injectable for tests.
+
+    ``memory_space`` says whether the thread's scope keeps lasting facts in a memory space of
+    its own (``personal-assistants.md`` §6.2). It is asked only once the day is worth sweeping,
+    so a caller that has to read the Agent record to answer reads it at most once a rotation;
+    one that raises counts as no space, which is today's behaviour. ``after_write`` is handed to
+    the poster on the result (:class:`SweepResult`), with the user and the thread as they were
+    before the sweep.
     """
 
     def __init__(
@@ -829,9 +873,13 @@ class ThreadSweeper:
         list_posts: Optional[Callable[[str, str], List[Dict[str, Any]]]] = None,
         list_inbox: Optional[Callable[[str], List[Any]]] = None,
         list_cards: Optional[Callable[[str, str], List[Any]]] = None,
+        memory_space: Optional[Callable[[], bool]] = None,
+        after_write: Optional[Callable[[str, StandingThread, str, ThreadNotes], None]] = None,
     ):
         self.owner_email = owner_email
         self._invoke = invoke
+        self._memory_space = memory_space
+        self._after_write = after_write
         self._list_posts = list_posts
         self._list_inbox = list_inbox
         self._list_cards = list_cards
@@ -860,6 +908,15 @@ class ThreadSweeper:
         rows, _ = NotificationService().list(self.owner_email, limit=SWEEP_INBOX_ROWS)
         return rows
 
+    def _has_memory_space(self, scope: str) -> bool:
+        if self._memory_space is None:
+            return False
+        try:
+            return bool(self._memory_space())
+        except Exception:
+            logger.warning("Thread %s: could not tell whether its scope has a memory space", scope, exc_info=True)
+            return False
+
     def __call__(self, ctx: SweepContext) -> Optional[SweepResult]:
         try:
             conversation = conversation_from_messages(ctx.messages)
@@ -872,13 +929,18 @@ class ThreadSweeper:
                 logger.info("Thread %s: nothing to sweep from the closed day", ctx.thread.scope)
                 return None
             items = sweep_items(posts, ctx.thread.timezone)
+            memory_space = self._has_memory_space(ctx.thread.scope)
+            # A scope with its own memory sends no About the user lines: the sweep would only
+            # carry them forward or fold them into other sections, and the worker keeps them anyway.
+            notes = ctx.thread.notes.model_copy(update={"about_user": []}) if memory_space else ctx.thread.notes
             request = ThreadSweepRequest(
                 thread_session_id=ctx.closed_session_id,
                 day=ctx.thread.day,
-                notes=ctx.thread.notes,
+                notes=notes,
                 conversation=conversation,
                 signals=signals,
                 items=items,
+                memory_space=memory_space,
             )
             proposed = notes_from_frame(self._invoke(request))
         except Exception:
@@ -887,8 +949,20 @@ class ThreadSweeper:
         if proposed is None:
             logger.info("Thread %s: the sweep proposed nothing; the notes stay as they were", ctx.thread.scope)
             return None
+        after_write = None
+        if self._after_write is not None:
+            hook, user_id, thread = self._after_write, ctx.user_id, ctx.thread
+
+            def after_write(stored: ThreadNotes) -> None:
+                hook(user_id, thread, thread.day, stored)
+
         return SweepResult(
-            proposed=proposed, user_texts=user_texts_from(conversation), items=items, day=ctx.thread.day
+            proposed=proposed,
+            user_texts=user_texts_from(conversation),
+            items=items,
+            day=ctx.thread.day,
+            keep_about_user=memory_space,
+            after_write=after_write,
         )
 
 
@@ -901,6 +975,7 @@ __all__ = [
     "OPEN_LOOPS",
     "WRITE_NOTES_TOOL",
     "LandingSignal",
+    "MEMORY_SPACE_NOTE",
     "SweepContext",
     "SweepItem",
     "SweepLine",

@@ -37,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Union
 from zoneinfo import ZoneInfo
 
-from .models import RECENT_MAX, RECENT_TEXT_MAX_CHARS, RecentLine, StandingThread
+from .models import RECENT_MAX, RECENT_TEXT_MAX_CHARS, RecentLine, StandingThread, ThreadNotes
 from .repository import ThreadRepository, _is_conditional_failure
 
 if TYPE_CHECKING:
@@ -649,7 +649,11 @@ class ThreadPoster:
         Lines past their section's age on ``today`` go whether or not the day was swept
         (``sweep.age_notes``), so a week with nothing to sweep still ages the notes; a sweep that
         failed keeps every other line as it was. Written on ``notesVersion`` as it was before the
-        sweep, so a user's edit made meanwhile wins and the seed carries it. Never raises.
+        sweep, so a user's edit made meanwhile wins and the seed carries it. When the sweep
+        changed nothing, the pointer as it stands now. Never raises.
+
+        The sweep's follow-up (``SweepResult.after_write``) runs on the notes as stored, and
+        never when a user's edit won.
         """
         if self._sweep is None:
             return None
@@ -664,12 +668,24 @@ class ThreadPoster:
                 notes = age_notes(thread.notes, today)
             else:
                 notes = apply_sweep(
-                    thread.notes, result.proposed, result.user_texts, result.items, result.day, today
+                    thread.notes,
+                    result.proposed,
+                    result.user_texts,
+                    result.items,
+                    result.day,
+                    today,
+                    keep_about_user=result.keep_about_user,
                 )
             if notes == thread.notes:
-                return None
+                # Nothing to write. Read the pointer as it stands (the rotation would, for the
+                # seed), so the follow-up sees a user's edit made meanwhile, or is skipped for it.
+                current = self.threads._get(user_id, thread.scope)
+                if current is not None and current.notes_version == thread.notes_version:
+                    self._after_sweep(result, current.notes)
+                return current
             updated = self.threads._put_notes(user_id, thread.scope, notes, thread.notes_version)
             logger.info("Thread %s: the closed day was swept into the notes", thread.scope)
+            self._after_sweep(result, updated.notes)
             return updated
         except ThreadConflict:
             logger.info("Thread %s: the notes were edited during the sweep; the edit stands", thread.scope)
@@ -677,6 +693,16 @@ class ThreadPoster:
         except Exception:
             logger.warning("Thread %s: the sweep's notes were not written", thread.scope, exc_info=True)
             return None
+
+    @staticmethod
+    def _after_sweep(result: Optional["SweepResult"], notes: ThreadNotes) -> None:
+        """The sweep's follow-up on the notes as stored (§6.3 suggestions). Never raises."""
+        if result is None or result.after_write is None:
+            return
+        try:
+            result.after_write(notes)
+        except Exception:
+            logger.warning("Thread rotation: the sweep's follow-up failed", exc_info=True)
 
     def _take_pending(self, user_id: str, session_id: str) -> List[Dict[str, Any]]:
         """Move the closed session's unanswered posts across (§6.2 step 3). Best-effort.

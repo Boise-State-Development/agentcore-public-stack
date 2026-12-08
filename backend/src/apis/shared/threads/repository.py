@@ -274,6 +274,19 @@ class ThreadRepository:
             raise ThreadConflict("the thread's notes or loop health changed since they were read") from e
         return self._parse(response["Attributes"])
 
+    def _put_request_sweeps(self, user_id: str, scope: str, request_sweeps: Dict[str, Any]) -> None:
+        """Store the requests' sweep counts (``request_suggestions.py``). Touches nothing else.
+
+        Unconditional beyond the pointer existing: only a rotation's sweep writes them, and
+        rotation is single-flight on ``version`` and ``day``, so no two writers race.
+        """
+        self.table.update_item(
+            Key=self.key(user_id, scope),
+            UpdateExpression="SET requestSweeps = :counts",
+            ConditionExpression="attribute_exists(PK)",
+            ExpressionAttributeValues={":counts": request_sweeps},
+        )
+
     def _delete(self, user_id: str, scope: str) -> bool:
         response = self.table.delete_item(Key=self.key(user_id, scope), ReturnValues="ALL_OLD")
         return bool(response.get("Attributes"))

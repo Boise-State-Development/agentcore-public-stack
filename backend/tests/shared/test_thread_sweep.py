@@ -429,3 +429,150 @@ def test_a_rotation_with_nothing_to_sweep_still_ages_the_notes(sessions_metadata
     assert tuesday.rotated
     thread = repo._get(USER, SCOPE)
     assert thread.notes.for_the_brief == [] and thread.notes.about_user == ["Thu Nov 19: likes short briefs"]
+
+
+# ── PA.6: a scope with a memory space keeps no About the user (personal-assistants.md §6.2) ──
+
+
+def _thread(notes: ThreadNotes = ThreadNotes()):
+    from apis.shared.threads.models import StandingThread
+
+    return StandingThread(
+        scope=SCOPE, current_session_id="s-mon", day="2026-11-30", timezone=TZ, notes=notes, createdAt="t", updatedAt="t"
+    )
+
+
+def test_a_memory_scopes_message_says_so_and_no_other_does():
+    from apis.shared.threads.sweep import MEMORY_SPACE_NOTE
+
+    plain = ThreadSweepRequest(thread_session_id="s", day="2026-11-30")
+    assert "<memory_space>" not in render_sweep_message(plain)
+    scoped = plain.model_copy(update={"memory_space": True})
+    message = render_sweep_message(scoped)
+    assert MEMORY_SPACE_NOTE in message
+    # Between the notes and the day, and a field the Runtime reads by its alias.
+    assert message.index("</notes>") < message.index("<memory_space>") < message.index("<day>")
+    assert ThreadSweepRequest.model_validate(scoped.model_dump(by_alias=True)).memory_space is True
+    # Unchanged for every other thread: the prefix digest is pinned above, and the message here.
+    assert render_sweep_message(plain) == render_sweep_message(ThreadSweepRequest.model_validate(plain.model_dump(by_alias=True)))
+
+
+def test_apply_sweep_keeps_about_user_as_it_was_for_a_memory_scope():
+    old = ThreadNotes(about_user=["Sun Nov 29: likes short briefs"], requests=["Sun Nov 29: no bot PRs"])
+    proposed = {
+        "aboutUser": ["Mon Nov 30: Sam runs the budget office"],
+        "talkedThrough": ["the budget email"],
+        "requests": ["Sun Nov 29: no bot PRs"],
+    }
+    kept = apply_sweep(old, proposed, [], day="2026-11-30", keep_about_user=True)
+    assert kept.about_user == ["Sun Nov 29: likes short briefs"]
+    assert kept.talked_through == ["Mon Nov 30: the budget email"]
+    # A proposal that empties the section can't clear it either: the user's lines are theirs.
+    assert apply_sweep(old, {"aboutUser": []}, [], day="2026-11-30", keep_about_user=True).about_user == old.about_user
+    # Any other scope writes the section exactly as before.
+    plain = apply_sweep(old, proposed, [], day="2026-11-30")
+    assert plain.about_user == ["Mon Nov 30: Sam runs the budget office"]
+
+
+def test_the_sweeper_sends_a_memory_scope_no_about_user_and_asks_only_when_sweeping():
+    from apis.shared.threads.sweep import SweepContext
+
+    sent: List[ThreadSweepRequest] = []
+    asked: List[bool] = []
+
+    def memory_space():
+        asked.append(True)
+        return True
+
+    def invoke(request):
+        sent.append(request)
+        return {"status": "ok", "notes": {"aboutUser": ["Mon Nov 30: invented"]}}
+
+    sweeper = ThreadSweeper(
+        owner_email=None, invoke=invoke, list_posts=lambda sid, uid: [], memory_space=memory_space
+    )
+    notes = ThreadNotes(about_user=["Sun Nov 29: likes short briefs"], talked_through=["Sun Nov 29: budget"])
+    # Nothing from the user and no posts: not swept, and the Agent record isn't asked about.
+    quiet = SweepContext(user_id=USER, thread=_thread(notes), closed_session_id="s-mon", messages=[])
+    assert sweeper(quiet) is None and asked == []
+
+    result = sweeper(SweepContext(user_id=USER, thread=_thread(notes), closed_session_id="s-mon", messages=MESSAGES))
+    (request,) = sent
+    assert asked == [True] and request.memory_space is True
+    assert request.notes.about_user == [] and request.notes.talked_through == ["Sun Nov 29: budget"]
+    assert result.keep_about_user is True
+
+
+@pytest.mark.parametrize("answer", [False, "raises", None])
+def test_any_other_scope_sends_its_about_user(answer):
+    from apis.shared.threads.sweep import SweepContext
+
+    sent: List[ThreadSweepRequest] = []
+
+    def memory_space():
+        if answer == "raises":
+            raise RuntimeError("table down")
+        return answer
+
+    sweeper = ThreadSweeper(
+        owner_email=None,
+        invoke=lambda request: sent.append(request) or {"status": "ok", "notes": {"talkedThrough": []}},
+        list_posts=lambda sid, uid: [],
+        memory_space=None if answer is None else memory_space,
+    )
+    notes = ThreadNotes(about_user=["Sun Nov 29: likes short briefs"])
+    result = sweeper(SweepContext(user_id=USER, thread=_thread(notes), closed_session_id="s-mon", messages=MESSAGES))
+    (request,) = sent
+    assert request.memory_space is False and request.notes.about_user == ["Sun Nov 29: likes short briefs"]
+    assert result.keep_about_user is False
+
+
+def test_a_rotation_on_a_memory_scope_keeps_the_existing_about_user(sessions_metadata_table):
+    _post_on(_poster(Clock(MONDAY)), "run-1")
+    repo = ThreadRepository()
+    repo._put_notes(USER, SCOPE, ThreadNotes(about_user=["Sun Nov 29: likes short briefs"]), 0)
+
+    def sweep(ctx):
+        return SweepResult(
+            proposed={"aboutUser": ["Mon Nov 30: Sam runs the budget office"], "talkedThrough": ["the budget"]},
+            user_texts=[],
+            day="2026-11-30",
+            keep_about_user=True,
+        )
+
+    _post_on(_poster(Clock(TUESDAY), sweep), "run-2")
+    thread = repo._get(USER, SCOPE)
+    assert thread.notes.about_user == ["Sun Nov 29: likes short briefs"]
+    assert thread.notes.talked_through == ["Mon Nov 30: the budget"]
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_the_sweeps_follow_up_sees_the_stored_notes_and_never_breaks_a_rotation(sessions_metadata_table, changed):
+    _post_on(_poster(Clock(MONDAY)), "run-1")
+    seen: List[ThreadNotes] = []
+
+    def after_write(notes):
+        seen.append(notes)
+        raise RuntimeError("the follow-up failed")
+
+    def sweep(ctx):
+        proposed = {"talkedThrough": ["Mon Nov 30: the budget"]} if changed else {}
+        return SweepResult(proposed=proposed, user_texts=[], day="2026-11-30", after_write=after_write)
+
+    tuesday = _post_on(_poster(Clock(TUESDAY), sweep), "run-2")
+    assert tuesday.rotated
+    (notes,) = seen
+    assert notes.talked_through == (["Mon Nov 30: the budget"] if changed else [])
+
+
+def test_a_users_edit_during_the_sweep_skips_its_follow_up(sessions_metadata_table):
+    _post_on(_poster(Clock(MONDAY)), "run-1")
+    repo = ThreadRepository()
+    seen: List[ThreadNotes] = []
+
+    def sweep(ctx):
+        repo._put_notes(USER, SCOPE, ThreadNotes(requests=["Mon Nov 30: my own edit"]), ctx.thread.notes_version)
+        return SweepResult(proposed={"requests": []}, user_texts=[], after_write=seen.append)
+
+    _post_on(_poster(Clock(TUESDAY), sweep), "run-2")
+    assert seen == []
