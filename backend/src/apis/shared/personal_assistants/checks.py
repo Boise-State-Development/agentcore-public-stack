@@ -29,6 +29,7 @@ from apis.shared.rbac.models import AppRole
 from apis.shared.tools.models import ToolDefinition, ToolStatus
 from apis.shared.tools.scoped_ids import base_tool_id
 
+from .materialize import is_forbidden
 from .models import BlueprintContent, BlueprintIssue
 
 logger = logging.getLogger(__name__)
@@ -150,10 +151,11 @@ async def check_tools(content: BlueprintContent, roles: Sequence[AppRole]) -> Li
                     )
                 )
 
-    forbidden_bases = {base_tool_id(t) for t in tools.forbidden}
+    # The copy's own rule (``materialize.is_forbidden``), so a blueprint can never
+    # require or recommend what every copy would then refuse to bind.
     for list_name, ids in (("required", tools.required), ("recommended", tools.recommended)):
         for tool_id in ids:
-            if tool_id in tools.forbidden or tool_id in forbidden_bases or base_tool_id(tool_id) in tools.forbidden:
+            if is_forbidden(tool_id, tools.forbidden):
                 issues.append(
                     _issue(
                         "tool_conflict",

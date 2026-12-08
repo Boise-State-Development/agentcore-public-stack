@@ -158,8 +158,12 @@ class UnavailableCapabilities:
     def __bool__(self) -> bool:
         return bool(self.model_id or self.tools or self.skills)
 
-    def notice(self) -> str:
-        """One plain-language sentence naming everything that was left out."""
+    def notice(self, subject: str = "this project's") -> str:
+        """One plain-language sentence naming everything that was left out.
+
+        ``subject`` names whose setup it is: a project harness's, or "your assistant's"
+        for a personal copy (personal-assistants §5.3).
+        """
         parts: List[str] = []
         if self.model_id:
             parts.append(f"the model {self.model_id} (your default model is used instead)")
@@ -168,7 +172,7 @@ class UnavailableCapabilities:
         if self.skills:
             parts.append(("the skill " if len(self.skills) == 1 else "the skills ") + ", ".join(self.skills))
         return (
-            "Some of this project's setup isn't available to your account, so this "
+            f"Some of {subject} setup isn't available to your account, so this "
             f"conversation runs without {'; '.join(parts)}. Ask an administrator for access."
         )
 
@@ -195,13 +199,19 @@ class AgentNoticeEvent(BaseModel):
 
     @classmethod
     def from_unavailable(
-        cls, dropped: "UnavailableCapabilities", *, session_id: str, agent_id: str, project_id: Optional[str]
+        cls,
+        dropped: "UnavailableCapabilities",
+        *,
+        session_id: str,
+        agent_id: str,
+        project_id: Optional[str],
+        personal: bool = False,
     ) -> "AgentNoticeEvent":
         return cls(
             session_id=session_id,
             agent_id=agent_id,
             project_id=project_id,
-            message=dropped.notice(),
+            message=dropped.notice("your assistant's") if personal else dropped.notice(),
             unavailable_model_id=dropped.model_id,
             unavailable_tools=list(dropped.tools),
             unavailable_skills=list(dropped.skills),
