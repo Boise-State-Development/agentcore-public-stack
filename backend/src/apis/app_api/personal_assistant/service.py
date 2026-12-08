@@ -16,6 +16,14 @@ rule picks for the caller, and still checks the caller's own access:
 
 Nothing here is on the turn path. The copy's instructions are materialized on every
 write (§4.2), so the Runtime reads the Agent record exactly as it does for any Agent.
+
+**Memory** (§6.1, PA.3). Setup creates the user's Memory Space from the blueprint's
+``memoryTemplate`` and names it on the copy (``personalSpaceId``), which is all the
+Runtime needs to give a turn its ``mine`` block and tools. The space is the user's own
+(it lists on their Memory page) but marked with the copy, so its saves are linted, it
+can't be shared, and it is deleted with the copy. A space that can't be created doesn't
+stop setup: ``GET /assistant`` creates it later, as it does for a copy set up while
+Memory Spaces were off.
 """
 
 from __future__ import annotations
@@ -28,6 +36,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from apis.shared.assistants.models import AgentBinding, Assistant
 from apis.shared.assistants.service import assistant_item, new_assistant_id
 from apis.shared.auth.models import User
+from apis.shared.feature_flags import memory_spaces_enabled
 from apis.shared.personal_assistants import copies
 from apis.shared.personal_assistants.adoption import (
     PERSONAL_KIND,
@@ -79,6 +88,7 @@ def _view(item: Dict[str, Any], required: List[str]) -> PersonalAssistantView:
         sources=list(item.get("sources") or []),
         required_tools=required,
         model_id=model.get("modelId"),
+        personal_space_id=item.get("personalSpaceId"),
         created_at=item.get("createdAt") or "",
         updated_at=item.get("updatedAt") or "",
     )
@@ -151,6 +161,54 @@ async def _validate_sources(user: User, sources: List[str], forbidden: List[str]
         raise PersonalAssistantError(e.status_code, e.message)
 
 
+# ── memory (§6.1) ────────────────────────────────────────────────────────────
+
+
+async def _create_space(user: User, assistant_id: str, name: str, template: str) -> Optional[str]:
+    """Create the copy's Memory Space from the blueprint's template; its id, or ``None``.
+
+    ``None`` while Memory Spaces are off, or when the space can't be created: setup goes
+    on without it, and ``GET /assistant`` tries again.
+    """
+    if not memory_spaces_enabled():
+        return None
+    from apis.shared.memory.service import MemorySpaceService
+
+    try:
+        space = await asyncio.to_thread(
+            MemorySpaceService().create_assistant_space,
+            assistant_id=assistant_id,
+            owner_id=user.user_id,
+            owner_email=user.email or "",
+            name=name,
+            template=template,
+        )
+    except Exception:
+        logger.error("Couldn't create a personal assistant's memory space", exc_info=True)
+        return None
+    return space.space_id
+
+
+async def _purge_space(user: User, assistant_id: str, space_id: Optional[str]) -> None:
+    """Delete the copy's space; best effort, after the copy itself is gone or never written."""
+    if not space_id:
+        return
+    from apis.shared.memory.service import MemorySpaceService
+
+    try:
+        await asyncio.to_thread(
+            MemorySpaceService().purge_assistant_space, space_id, assistant_id=assistant_id, owner_id=user.user_id
+        )
+    except Exception:
+        logger.warning("Couldn't delete a personal assistant's memory space", exc_info=True)
+
+
+def _memory_template(version_item: Dict[str, Any]) -> str:
+    from apis.shared.memory.templates import DEFAULT_TEMPLATE_ID
+
+    return str((version_item.get("content") or {}).get("memoryTemplate") or DEFAULT_TEMPLATE_ID)
+
+
 # ── the service ──────────────────────────────────────────────────────────────
 
 
@@ -201,9 +259,42 @@ class PersonalAssistantService:
         _pointer, item = await self._copy(user)
         if item is not None:
             adoption = await asyncio.to_thread(adopt_latest_sync, item)
-            return await self._state(user, adoption.item, show_notice=True)
+            fresh = await self._ensure_space(user, adoption.item)
+            return await self._state(user, fresh, show_notice=True)
         offer = await self._offer(user)
         return AssistantStateResponse(offer=offer)
+
+    async def _ensure_space(self, user: User, item: Dict[str, Any]) -> Dict[str, Any]:
+        """Give a copy without a Memory Space one (§6.1); the copy as it now stands.
+
+        For a copy set up while Memory Spaces were off, or whose space couldn't be
+        created at setup. Two readers race on one conditional write; the loser deletes
+        the space it made and reads the winner's.
+        """
+        if item.get("personalSpaceId") or not memory_spaces_enabled():
+            return item
+        assistant_id = str(item["assistantId"])
+        version_item = await asyncio.to_thread(
+            read_version_item, str(item["blueprintId"]), int(item["blueprintVersion"])
+        )
+        template = _memory_template(version_item or {})
+        space_id = await _create_space(user, assistant_id, item.get("name") or "Assistant", template)
+        if space_id is None:
+            return item
+        try:
+            await asyncio.to_thread(copies.set_space, assistant_id, user_id=user.user_id, space_id=space_id)
+        except copies.CopyConflict:
+            await _purge_space(user, assistant_id, space_id)
+            return await asyncio.to_thread(read_copy_item, assistant_id) or item
+        except Exception:
+            logger.error("Couldn't name a personal assistant's memory space", exc_info=True)
+            await _purge_space(user, assistant_id, space_id)
+            return item
+        logger.info(
+            "Personal assistant memory created",
+            extra={"event": "personal_assistant_memory_created", "assistant_id": assistant_id, "template": template},
+        )
+        return {**item, "personalSpaceId": space_id}
 
     async def _offer(self, user: User) -> Optional[AssistantOffer]:
         blueprint_id = await resolve_blueprint_for_user(user)
@@ -237,12 +328,17 @@ class PersonalAssistantService:
         await _validate_sources(user, body.sources, forbidden)
 
         fields = copy_fields_for_version(version_item, about_user=body.about_user, sources=body.sources)
+        assistant_id = new_assistant_id()
+        name = body.name or content.get("name") or "Assistant"
+        # The space before the copy, so the copy is written naming it; a copy that
+        # loses its transaction takes the space with it.
+        space_id = await _create_space(user, assistant_id, name, _memory_template(version_item))
         now = utc_now_iso()
         assistant = Assistant(
-            assistant_id=new_assistant_id(),
+            assistant_id=assistant_id,
             owner_id=user.user_id,
             owner_name=user.name or user.email or user.user_id,
-            name=body.name or content.get("name") or "Assistant",
+            name=name,
             description=content.get("description") or "",
             instructions=fields["instructions"],
             vector_index_id=os.environ.get("S3_ASSISTANTS_VECTOR_STORE_INDEX_NAME", ""),
@@ -258,6 +354,7 @@ class PersonalAssistantService:
             blueprint_version=version,
             about_user=body.about_user,
             sources=fields["sources"],
+            personal_space_id=space_id,
         )
         item = assistant_item(assistant)
         try:
@@ -265,7 +362,11 @@ class PersonalAssistantService:
                 copies.create_copy, item, user_id=user.user_id, blueprint_id=offered, version=version
             )
         except copies.CopyConflict:
+            await _purge_space(user, assistant_id, space_id)
             raise PersonalAssistantError(409, "You already have an assistant.")
+        except Exception:
+            await _purge_space(user, assistant_id, space_id)
+            raise
         logger.info(
             "Personal assistant set up",
             extra={
@@ -274,6 +375,7 @@ class PersonalAssistantService:
                 "blueprint_id": offered,
                 "version": version,
                 "sources": len(fields["sources"]),
+                "memory": space_id is not None,
             },
         )
         return await self._state(user, item, show_notice=False)
@@ -342,9 +444,11 @@ class PersonalAssistantService:
     # ── DELETE ───────────────────────────────────────────────────────────────
 
     async def delete(self, user: User) -> bool:
-        """Delete the caller's copy and its thread pointer (§4.4). ``False`` if there was none.
+        """Delete the caller's copy, its memory space and its thread pointer (§4.4). ``False`` if there was none.
 
-        Schedules (PA.5) and the memory space (PA.3) are removed by the PRs that create them.
+        The space goes after the copy, so a failure leaves an orphaned space rather than a
+        copy whose memory is gone; a client offers the space's export before this (§4.4).
+        Schedules (PA.5) are removed by the PR that creates them.
         """
         _pointer, item = await self._copy(user)
         if item is None:
@@ -360,6 +464,7 @@ class PersonalAssistantService:
             )
         except copies.CopyConflict:
             return False
+        await _purge_space(user, assistant_id, item.get("personalSpaceId"))
         await _delete_thread_pointer(user.user_id, assistant_id)
         logger.info(
             "Personal assistant deleted",

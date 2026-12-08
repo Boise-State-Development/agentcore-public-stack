@@ -10,8 +10,10 @@ are about to share.
 
 ``MEMORY_LINT_MODE`` picks what a finding does: ``warn`` (the default) saves
 and reports it, ``block`` refuses the save, ``off`` skips the check. It applies
-to project scopes only (a project's shared space and a member's own space in
-it); personal spaces and Agent memory are untouched.
+to project scopes (a project's shared space and a member's own space in it)
+and to a personal assistant's space (personal-assistants §6.1), whose headless
+runs read untrusted text (mail, issues) and then save; other personal spaces
+and Agent memory are untouched.
 
 **What is checked.** Every item whose text a save adds or changes, on every
 write path; an item the file already holds, word for word, is not read again.
@@ -355,13 +357,16 @@ def lint_settings() -> LintSettings:
         return settings
 
 
-def lint_mode_for(scope: Optional[str], settings: Optional[LintSettings] = None) -> LintMode:
-    """The mode a space's saves run under: ``off`` outside a project's scopes.
+def lint_mode_for(
+    scope: Optional[str], settings: Optional[LintSettings] = None, *, assistant: bool = False
+) -> LintMode:
+    """The mode a space's saves run under: ``off`` outside a project's scopes and an assistant's space.
 
-    The seam for Phase 4.2, whose regulated-data designation forces ``block``
-    for one project.
+    ``assistant`` marks a personal assistant's space (``MemorySpace.is_assistant_space``),
+    which is linted like project memory. The seam for Phase 4.2, whose regulated-data
+    designation forces ``block`` for one project.
     """
-    if scope not in PROJECT_SCOPES:
+    if scope not in PROJECT_SCOPES and not assistant:
         return "off"
     return (settings or lint_settings()).mode
 

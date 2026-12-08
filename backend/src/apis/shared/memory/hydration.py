@@ -169,12 +169,22 @@ _SCOPE_INTROS = {
         "it. Follow the preferences listed here, and read a file with `memory_read` when its "
         'line may bear on the request. List its files with `memory_list(scope="mine")`.'
     ),
+    # A personal assistant's one space (personal-assistants §6.1). Its tools take no
+    # scope, so the intro names none; it names the user, for the reason above.
+    "assistant": (
+        "The memory of the user you work for: their people, priorities and preferences. "
+        "Only they can see it. Follow the preferences listed here, and read a file with "
+        "`memory_read` when its line may bear on the request. List its files with `memory_list`."
+    ),
 }
 
 # Per-scope budgets for a project harness (Shared Projects §4.5), in tokens
 # estimated at 4 characters each. Each block is its space's MEMORY.md.
 PROJECT_MEMORY_MAX_TOKENS = 2_000
 MINE_MEMORY_MAX_TOKENS = 1_000
+# A personal assistant's one space holds everything durable about its user, so it
+# gets the project space's budget rather than a member's notes' (§6.1).
+ASSISTANT_MEMORY_MAX_TOKENS = 2_000
 
 
 def _escape_attr(value: str) -> str:
@@ -194,7 +204,11 @@ def _neutralize_close_tag(text: str) -> str:
 
 
 def render_memory_block(
-    space_name: Optional[str], fragments: List[LoadedFragment], scope: str = "agent"
+    space_name: Optional[str],
+    fragments: List[LoadedFragment],
+    scope: str = "agent",
+    *,
+    intro: Optional[str] = None,
 ) -> str:
     """Render resolved fragments as one tagged, data-not-instructions block.
 
@@ -202,6 +216,8 @@ def render_memory_block(
     is sent after the system prompt, outside ``<user_instructions>``, behind its
     own prompt-cache point (Shared Projects 2.2). ``scope`` is ``agent`` for an
     Agent's bound space, and ``project`` or ``mine`` for a project harness.
+    ``intro`` picks the line under the tag when it is not the scope's own (a
+    personal assistant's ``mine`` block takes the ``assistant`` intro).
     ``space_name`` may be None: a project's blocks are labelled by scope alone,
     because a personal space keeps its creation-time name when the project is
     renamed.
@@ -212,7 +228,7 @@ def render_memory_block(
     parts = [
         f'<{MEMORY_BLOCK_TAG} scope="{_escape_attr(scope)}"{name_attr} '
         f'note="{_escape_attr(_MEMORY_NOTE)}">',
-        _SCOPE_INTROS.get(scope, _SCOPE_INTROS["agent"]),
+        _SCOPE_INTROS.get(intro or scope, _SCOPE_INTROS["agent"]),
     ]
     for frag in fragments:
         parts.append(f"### {_neutralize_close_tag(frag.label)}\n{_neutralize_close_tag(frag.text)}")
@@ -267,3 +283,16 @@ def render_project_memory(project_index: Optional[str], mine_index: Optional[str
         if fragment is not None:
             blocks.append(render_memory_block(None, [fragment], scope=scope))
     return "\n\n".join(blocks)
+
+
+def render_assistant_memory(index_text: Optional[str]) -> str:
+    """A personal assistant's memory context: its space's ``MEMORY.md`` as one ``mine`` block.
+
+    Sent behind the memory cache point, as a project harness's blocks are, so a
+    save rewrites only this block. Empty while the space says nothing (a new
+    space's starter index), so an unused space costs no tokens.
+    """
+    fragment = index_fragment(index_text, ASSISTANT_MEMORY_MAX_TOKENS)
+    if fragment is None:
+        return ""
+    return render_memory_block(None, [fragment], scope="mine", intro="assistant")

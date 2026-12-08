@@ -546,6 +546,13 @@ class MemorySpaceService:
                 "This memory belongs to a project. Its access follows the project's "
                 "members, and it is deleted with the project."
             )
+        if space is not None and space.is_assistant_space:
+            # Only its owner reads it, and their assistant writes it (§6.1); a share
+            # would let someone else write what every turn and headless run reads.
+            raise MemorySpaceError(
+                "This memory belongs to your personal assistant. It can't be shared, "
+                "and it is deleted with the assistant."
+            )
         return self._require(space_id, user_id, user_email, min_role)
 
     def _require(
@@ -625,6 +632,36 @@ class MemorySpaceService:
             user_id=user_id if scope == "personal_in_project" else None,
         )
 
+    def create_assistant_space(
+        self,
+        *,
+        assistant_id: str,
+        owner_id: str,
+        owner_email: str,
+        name: str,
+        template: str,
+    ) -> MemorySpace:
+        """Create a personal assistant's space (personal-assistants §6.1). No permission check.
+
+        Called by ``/assistant`` setup only, for the caller's own copy. The space is
+        the owner's ``personal`` space, ``canonical`` like a project's (its tools are
+        the project harness's ``mine`` tools), and marked with the copy, so its saves
+        are linted and it can't be shared or deleted on its own. An unknown template
+        (a blueprint published before a template was removed) starts blank.
+        """
+        if not assistant_id or not owner_id:
+            raise MemorySpaceError("assistant_id and owner_id are required for an assistant's space")
+        if not name or not name.strip():
+            raise MemorySpaceError("a memory space name is required")
+        return self._create(
+            owner_id,
+            owner_email,
+            name,
+            template if is_valid_template(template) else DEFAULT_TEMPLATE_ID,
+            "canonical",
+            assistant_id=assistant_id,
+        )
+
     def _create(
         self,
         owner_id: str,
@@ -636,6 +673,7 @@ class MemorySpaceService:
         scope: MemoryScope = "personal",
         project_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        assistant_id: Optional[str] = None,
     ) -> MemorySpace:
         tmpl = get_template(template)
         space_id = _new_space_id()
@@ -661,6 +699,7 @@ class MemorySpaceService:
             scope=scope,
             project_id=project_id,
             user_id=user_id,
+            assistant_id=assistant_id,
         )
         self.repository.put_space(space)
         self.repository.put_index(MemoryIndex(space_id=space_id, entries=[], version=0))
@@ -770,6 +809,20 @@ class MemorySpaceService:
             raise MemorySpaceError(f"memory space '{space_id}' does not belong to a project")
         self._purge(space_id)
         logger.info("memory-spaces: purged project space=%s project=%s", space_id, space.project_id)
+
+    def purge_assistant_space(self, space_id: str, *, assistant_id: str, owner_id: str) -> bool:
+        """Delete a personal assistant's space with its copy (``DELETE /assistant``).
+
+        No role check beyond the match: the caller has just deleted their own copy,
+        and the space must be that copy's and theirs. ``False`` when it is not (or is
+        already gone), and nothing is deleted.
+        """
+        space = self.repository.get_space(space_id)
+        if space is None or space.assistant_id != assistant_id or space.owner_id != owner_id:
+            return False
+        self._purge(space_id)
+        logger.info("memory-spaces: purged assistant space=%s assistant=%s", space_id, assistant_id)
+        return True
 
     def rename_project_space(self, space_id: str, name: str) -> None:
         """Give a project's shared space the project's new name (no permission check)."""
@@ -1009,6 +1062,27 @@ class MemorySpaceService:
             return ""
         return self.store.get(space.index_s3_key).decode("utf-8")
 
+    def read_assistant_space_index(self, space_id: str, *, assistant_id: str, user_id: str) -> str:
+        """A personal assistant's ``MEMORY.md`` for its owner's turn (personal-assistants §6.1).
+
+        The turn path, which has already resolved the caller as the copy's owner
+        (only its owner can run it). Like :meth:`read_project_space_index` it skips
+        :meth:`resolve_permission` and checks the space instead: it must be marked
+        with this copy and owned by ``user_id``. Anything else reads as not found.
+        One ``GetItem`` and one ``GetObject``.
+        """
+        space = self.repository.get_space(space_id)
+        if (
+            space is None
+            or space.assistant_id != assistant_id
+            or space.owner_id != user_id
+            or space.is_project_space
+        ):
+            raise MemorySpaceNotFoundError(f"Memory space '{space_id}' not found")
+        if not space.index_s3_key:
+            return ""
+        return self.store.get(space.index_s3_key).decode("utf-8")
+
     def update_index(
         self,
         space_id: str,
@@ -1050,7 +1124,7 @@ class MemorySpaceService:
                 raise moved
         lint: List[LintFinding] = []
         settings = lint_settings()
-        mode = lint_mode_for(space.scope, settings)
+        mode = lint_mode_for(space.scope, settings, assistant=space.is_assistant_space)
         if space.file_format == "canonical" or mode != "off":
             previous = self.store.get(space.index_s3_key).decode("utf-8") if space.index_s3_key else ""
             if space.file_format == "canonical":
@@ -1741,7 +1815,7 @@ class MemorySpaceService:
     ) -> List[LintFinding]:
         """Step 6: the content check over what this save adds or changes. Raises in ``block`` mode."""
         settings = lint_settings()
-        mode = lint_mode_for(space.scope, settings)
+        mode = lint_mode_for(space.scope, settings, assistant=space.is_assistant_space)
         if mode == "off":
             return []
         previous = {i.anchor: i.text for i in (current.items if current else ()) if i.anchor}

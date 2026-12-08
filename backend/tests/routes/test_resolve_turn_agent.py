@@ -220,3 +220,35 @@ async def test_a_personal_assistant_degrades_with_notice_like_a_harness(make_use
     with _Applied(patches):
         await resolve_turn_agent(_request(), make_user(user_id="u-1"), "u-1", is_continuation=False)
         assert routes_module.resolve_agent_invocation.await_args.kwargs["degrade"] is degrades
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fields,flag,starts",
+    [
+        ({"kind": "personal", "owner_id": "u-1", "personal_space_id": "space-a"}, "true", True),
+        ({"kind": "personal", "owner_id": "u-1", "personal_space_id": "space-a"}, "false", False),
+        ({"kind": "personal", "owner_id": "u-1", "personal_space_id": None}, "true", False),
+        ({"personal_space_id": "space-a"}, "true", False),
+    ],
+)
+async def test_a_personal_assistant_starts_its_memory_load(make_user, monkeypatch, fields, flag, starts):
+    """A copy's space is named on the record just read, so the load starts with no other read,
+    as a task the turn awaits at prompt assembly (personal-assistants §6.1). Only a copy has one."""
+    monkeypatch.setenv("MEMORY_SPACES_ENABLED", flag)
+    load = AsyncMock(return_value=SimpleNamespace(memory_context=""))
+    agent = _agent(**fields)
+    patches, _, _ = _patched(agent)
+    patches.append(patch("apis.inference_api.chat.personal_memory.load_personal_memory", load))
+
+    with _Applied(patches):
+        resolved = await resolve_turn_agent(_request(), make_user(user_id="u-1"), "u-1", is_continuation=False)
+        if resolved.personal_memory_task is not None:
+            await resolved.personal_memory_task
+
+    assert (resolved.personal_memory_task is not None) is starts
+    assert resolved.project_memory_task is None
+    if starts:
+        load.assert_awaited_once_with("ast-1", "space-a", "u-1")
+    else:
+        load.assert_not_awaited()

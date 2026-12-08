@@ -206,6 +206,7 @@ from apis.shared.security.log_sanitize import scrub_log
 
 if TYPE_CHECKING:
     from agents.main_agent.session.hooks.watch_probe import WatchProbeRecorder
+    from apis.inference_api.chat.personal_memory import PersonalMemoryTurn
     from apis.inference_api.chat.project_memory import ProjectMemoryTurn
     from apis.shared.handoff.models import Handoff
     from apis.shared.handoff.runs import WorkflowRun
@@ -4956,6 +4957,7 @@ async def _build_turn_tools(
     effective_enabled_tools: Optional[list],
     *,
     project_memory,
+    personal_memory: Optional["PersonalMemoryTurn"] = None,
     turn_has_document: bool,
     turn_has_image: bool = False,
     text_only_model: bool = False,
@@ -4971,7 +4973,8 @@ async def _build_turn_tools(
     tools' connector lookup, served from the catalog snapshot already in
     memory. ``turn_project_id`` marks a project-harness turn, which also gets
     ``project_files``; any other Agent turn gets ``knowledge_files`` while
-    ``AGENT_KNOWLEDGE_FILES_ENABLED`` is on."""
+    ``AGENT_KNOWLEDGE_FILES_ENABLED`` is on. ``personal_memory`` marks a personal
+    assistant's turn, which gets its one space's memory tools in the harness's slot."""
     # Whose review of a skill's scripts counts on this turn: the Agent's or
     # the project's (skill-code-sandbox §8). Wording only; the id decides.
     script_scope_kind = "project" if turn_project_id else "agent"
@@ -5043,6 +5046,12 @@ async def _build_turn_tools(
             + build_project_memory_tools(project_memory, current_user)
             + build_shared_task_tools(project_memory.project_id, current_user)
         )
+    # A personal assistant addresses its user's one space (personal-assistants §6.1),
+    # in the same slot: a copy is never a harness, so the two never both fire.
+    elif personal_memory is not None:
+        from apis.inference_api.chat.personal_memory import build_personal_memory_tools
+
+        extra_tools = extra_tools + build_personal_memory_tools(personal_memory, current_user)
 
     # A project harness lists the project's Files and reads one by name
     # (`project_files`). Retrieval sees passages, never files, so "grade
@@ -5102,10 +5111,15 @@ async def _build_turn_tools(
     extra_tools_key_described = not watch_report_tools and injected_tools_are_key_described(
         enabled_tools=effective_enabled_tools,
     )
-    # Memory tools close over the project's resolved spaces, so the binding is
-    # a cache-key element (Shared Projects 2.1). Only set when the tools were
-    # built, so the key and the toolset cannot disagree.
-    memory_binding_key = project_memory.binding_key() if project_memory is not None else None
+    # Memory tools close over the resolved spaces, so the binding is a
+    # cache-key element (Shared Projects 2.1; a personal copy's space, PA.3).
+    # Each key comes from the object its tools were built from, so the key
+    # and the toolset cannot disagree.
+    memory_binding_key = None
+    if project_memory is not None:
+        memory_binding_key = project_memory.binding_key()
+    elif personal_memory is not None:
+        memory_binding_key = personal_memory.binding_key()
 
     return TurnTools(
         extra_tools=extra_tools,
@@ -5190,6 +5204,25 @@ def _project_memory_from_snapshot(snapshot) -> Optional["ProjectMemoryTurn"]:
     )
 
 
+def _personal_memory_from_snapshot(snapshot) -> Optional["PersonalMemoryTurn"]:
+    """A personal assistant's space, from the binding the paused turn keyed on, or None.
+
+    The personal shape (``assistantId``, no ``projectId``). The tools close over the
+    space alone and the block rides the snapshot as ``memory_context``, so nothing is
+    re-read.
+    """
+    binding = snapshot.memory_binding or {}
+    if binding.get("projectId") or not binding.get("assistantId") or not binding.get("personalSpaceId"):
+        return None
+    from apis.inference_api.chat.personal_memory import PersonalMemoryTurn
+
+    return PersonalMemoryTurn(
+        assistant_id=binding["assistantId"],
+        personal_space_id=binding["personalSpaceId"],
+        memory_context=snapshot.memory_context or "",
+    )
+
+
 def _project_id_from_snapshot(snapshot) -> Optional[str]:
     """The paused turn's project, or None: recorded since this field, else the memory binding's."""
     return snapshot.project_id or (snapshot.memory_binding or {}).get("projectId") or None
@@ -5222,6 +5255,7 @@ async def _build_resume_tools(
         user_id,
         snapshot.enabled_tools,
         project_memory=project_memory,
+        personal_memory=_personal_memory_from_snapshot(snapshot),
         # The gate is monotonic and asked with no turn kind, as the resume always asked it.
         turn_has_document=False,
         text_only_model=bool(snapshot.text_only_model),
@@ -5613,6 +5647,8 @@ class ResolvedTurnAgent:
     project_member_note: Optional[str] = None
     project_files_note_task: Optional["asyncio.Task[Optional[str]]"] = None
     project_memory_task: Optional["asyncio.Task[ProjectMemoryTurn]"] = None
+    #: A personal assistant's memory load (personal-assistants §6.1), started like a harness's.
+    personal_memory_task: Optional["asyncio.Task[PersonalMemoryTurn]"] = None
     model_override: Any = None
     tools_override: Any = None
     skills_override: Any = None
@@ -5684,6 +5720,7 @@ async def resolve_turn_agent(
     project_member_note: Optional[str] = None
     project_files_note_task = None
     project_memory_task = None
+    personal_memory_task = None
     agent_model_override = None
     agent_tools_override = None
     agent_skills_override = None
@@ -5895,6 +5932,20 @@ async def resolve_turn_agent(
             project_memory_task = asyncio.create_task(
                 load_project_memory(turn_project_id, turn_project.shared_space_id, user_id)
             )
+    # Personal assistants §6.1: the copy's one space, named on the record just read, so
+    # the only read is the space's META and MEMORY.md. Started here and awaited at prompt
+    # assembly (5b), exactly as a harness's, so it overlaps binding resolution and the
+    # knowledge-base search.
+    elif (
+        is_personal_assistant(assistant)
+        and getattr(assistant, "personal_space_id", None)
+        and memory_spaces_enabled()
+    ):
+        from apis.inference_api.chat.personal_memory import load_personal_memory
+
+        personal_memory_task = asyncio.create_task(
+            load_personal_memory(input_data.rag_assistant_id, assistant.personal_space_id, user_id)
+        )
 
     # 2b. Agent Designer Phase 3 — resolve the Agent's governed capabilities
     # for the INVOKING user (D5), before the expensive KB search. v1 blocks
@@ -5949,6 +6000,7 @@ async def resolve_turn_agent(
         project_member_note=project_member_note,
         project_files_note_task=project_files_note_task,
         project_memory_task=project_memory_task,
+        personal_memory_task=personal_memory_task,
         model_override=agent_model_override,
         tools_override=agent_tools_override,
         skills_override=agent_skills_override,
@@ -6219,6 +6271,7 @@ async def _watch_triage_tool_inputs(input_data: InvocationRequest, current_user:
         for task in (
             resolved.project_files_note_task,
             resolved.project_memory_task,
+            resolved.personal_memory_task,
             resolved.kb_full_context_task,
         ):
             if task is not None:
@@ -7000,6 +7053,9 @@ async def _run_invocation(
     # memory tools and their cache-key element.
     project_memory_task: Optional["asyncio.Task[ProjectMemoryTurn]"] = None
     project_memory: Optional["ProjectMemoryTurn"] = None
+    # Personal assistants §6.1: a copy's memory load and its result, the same three uses.
+    personal_memory_task: Optional["asyncio.Task[PersonalMemoryTurn]"] = None
+    personal_memory: Optional["PersonalMemoryTurn"] = None
 
     logger.info(
         "Invocation request - processing with assistant context"
@@ -7145,6 +7201,7 @@ async def _run_invocation(
         project_member_note = resolved_agent.project_member_note
         project_files_note_task = resolved_agent.project_files_note_task
         project_memory_task = resolved_agent.project_memory_task
+        personal_memory_task = resolved_agent.personal_memory_task
         agent_model_override = resolved_agent.model_override
         agent_tools_override = resolved_agent.tools_override
         agent_skills_override = resolved_agent.skills_override
@@ -7194,6 +7251,12 @@ async def _run_invocation(
 
             project_memory = await await_project_memory(project_memory_task)
             memory_context = project_memory.memory_context or None
+        # A personal assistant's one `mine` block, read by the task started at 2a'.
+        elif personal_memory_task is not None:
+            from apis.inference_api.chat.personal_memory import await_personal_memory
+
+            personal_memory = await await_personal_memory(personal_memory_task)
+            memory_context = personal_memory.memory_context or None
 
         # 6. Save assistant_id to session preferences (persist for future loads)
         # Skip persistence for preview sessions and for continuations (a continuation
@@ -7586,6 +7649,7 @@ async def _run_invocation(
                 user_id,
                 effective_enabled_tools,
                 project_memory=project_memory,
+                personal_memory=personal_memory,
                 turn_has_document=attachments.turn_has_document,
                 turn_has_image=attachments.turn_has_image,
                 text_only_model=turn_model.text_only,

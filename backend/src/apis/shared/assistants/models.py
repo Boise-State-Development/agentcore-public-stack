@@ -514,6 +514,11 @@ class Assistant(BaseModel):
     sources: Optional[List[str]] = Field(
         None, description="Tool refs the user chose for their personal assistant (bindings add the required ones)"
     )
+    personal_space_id: Optional[str] = Field(
+        None,
+        alias="personalSpaceId",
+        description="A personal assistant's Memory Space, created at setup (personal-assistants §6.1)",
+    )
 
 
 class CreateAssistantDraftRequest(BaseModel):

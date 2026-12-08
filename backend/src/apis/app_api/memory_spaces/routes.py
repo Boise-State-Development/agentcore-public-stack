@@ -177,6 +177,7 @@ def get_space(
         file_format=space.file_format,
         scope=space.scope,
         project_id=space.project_id,
+        assistant_id=space.assistant_id,
         index=index_text,
         entries=[EntryRefResponse.from_ref(r, people) for r in entries],
     )

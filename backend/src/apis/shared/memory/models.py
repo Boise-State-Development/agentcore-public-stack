@@ -523,7 +523,15 @@ class MemorySpace(BaseModel):
     # ``personal_in_project`` space belongs to.
     project_id: Optional[str] = Field(None, alias="projectId")
     user_id: Optional[str] = Field(None, alias="userId")
+    # Set on a personal assistant's space (personal-assistants §6.1): the copy it
+    # belongs to. The space stays ``personal`` and its owner's, so it lists on the
+    # owner's Memory page, but it is linted, never shared, and deleted with the copy.
+    assistant_id: Optional[str] = Field(None, alias="assistantId")
 
     @property
     def is_project_space(self) -> bool:
         return self.scope in PROJECT_SCOPES
+
+    @property
+    def is_assistant_space(self) -> bool:
+        return bool(self.assistant_id)

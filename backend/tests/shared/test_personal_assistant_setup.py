@@ -238,3 +238,120 @@ class TestService:
         again = await svc.service.get(USER)
         assert again.assistant is None and again.offer is not None
         assert copies.read_pointer(USER.user_id) is None
+
+
+# ── memory (PA.3, §6.1) ─────────────────────────────────────────────────────
+
+MEMORY_BUCKET = "test-assistant-memory"
+
+
+@pytest.fixture()
+def memory(svc, monkeypatch):
+    """A moto-backed ``MemorySpaceService`` that setup, GET and DELETE construct by default."""
+    from apis.shared.memory.repository import MemorySpaceRepository
+    from apis.shared.memory.service import MemorySpaceService
+    from apis.shared.memory.store import MemorySpaceStore
+    from apis.shared.memory.tokens import TokenCount
+    from tests.shared.test_memory_spaces import TABLE as MEMORY_TABLE
+    from tests.shared.test_project_memory_spaces import _make_memory_table
+
+    _make_memory_table()
+    s3 = boto3.client("s3", region_name=AWS_REGION)
+    s3.create_bucket(Bucket=MEMORY_BUCKET)
+    service = MemorySpaceService(
+        repository=MemorySpaceRepository(table_name=MEMORY_TABLE),
+        store=MemorySpaceStore(bucket_name=MEMORY_BUCKET, s3_client=s3),
+        token_counter=lambda text: TokenCount(len(text) // 4, "count"),
+    )
+    monkeypatch.setenv("MEMORY_SPACES_ENABLED", "true")
+    monkeypatch.setattr("apis.shared.memory.service.MemorySpaceService", lambda: service)
+    return service
+
+
+@pytest.mark.asyncio
+class TestMemory:
+    async def test_set_up_creates_the_users_space_from_the_template(self, svc, memory):
+        svc.publish(_content(memory_template="chief-of-staff"))
+        state = await svc.service.set_up(USER, _setup(name="Max"))
+        space_id = state.assistant.personal_space_id
+        item = read_copy_item(state.assistant.assistant_id)
+        assert space_id and item["personalSpaceId"] == space_id
+        space = memory.get_space(space_id, USER.user_id, USER.email)
+        assert space.assistant_id == state.assistant.assistant_id and space.owner_id == USER.user_id
+        assert space.scope == "personal" and space.file_format == "canonical"
+        assert space.template == "chief-of-staff" and space.name == "Max"
+        assert "## Key people" in memory.read_index(space_id, USER.user_id, USER.email)
+        # It is the user's own: it lists on their Memory page.
+        assert [s.space_id for s, role in memory.list_spaces_for_user(USER.user_id, USER.email)] == [space_id]
+
+    async def test_without_memory_spaces_setup_makes_no_space(self, svc, memory, monkeypatch):
+        monkeypatch.setenv("MEMORY_SPACES_ENABLED", "false")
+        svc.publish(_content())
+        state = await svc.service.set_up(USER, _setup())
+        assert state.assistant.personal_space_id is None
+        assert "personalSpaceId" not in read_copy_item(state.assistant.assistant_id)
+        assert memory.list_spaces_for_user(USER.user_id, USER.email) == []
+
+    async def test_a_setup_that_loses_its_transaction_takes_its_space_with_it(self, svc, memory, monkeypatch):
+        svc.publish(_content())
+
+        def lost(*_a, **_kw):
+            raise copies.CopyConflict("You already have an assistant")
+
+        monkeypatch.setattr(copies, "create_copy", lost)
+        with pytest.raises(PersonalAssistantError) as e:
+            await svc.service.set_up(USER, _setup())
+        assert e.value.status_code == 409
+        assert memory.list_spaces_for_user(USER.user_id, USER.email) == []
+
+    async def test_a_space_that_cant_be_made_doesnt_stop_setup_and_get_makes_it(self, svc, memory, monkeypatch):
+        svc.publish(_content(memory_template="research-notebook"))
+        real = memory.create_assistant_space
+
+        def down(**_kw):
+            raise RuntimeError("bucket unavailable")
+
+        monkeypatch.setattr(memory, "create_assistant_space", down)
+        state = await svc.service.set_up(USER, _setup())
+        assert state.assistant.personal_space_id is None
+
+        monkeypatch.setattr(memory, "create_assistant_space", real)
+        again = await svc.service.get(USER)
+        space_id = again.assistant.personal_space_id
+        assert space_id and read_copy_item(state.assistant.assistant_id)["personalSpaceId"] == space_id
+        assert memory.get_space(space_id, USER.user_id, USER.email).template == "research-notebook"
+        # Once named, a later GET makes nothing more.
+        await svc.service.get(USER)
+        assert len(memory.list_spaces_for_user(USER.user_id, USER.email)) == 1
+
+    async def test_two_backfills_keep_one_space(self, svc, memory, monkeypatch):
+        monkeypatch.setenv("MEMORY_SPACES_ENABLED", "false")
+        svc.publish(_content())
+        state = await svc.service.set_up(USER, _setup())
+        monkeypatch.setenv("MEMORY_SPACES_ENABLED", "true")
+        item = read_copy_item(state.assistant.assistant_id)
+        first = await svc.service._ensure_space(USER, item)
+        # A second reader that read the copy before the first one wrote.
+        second = await svc.service._ensure_space(USER, item)
+        assert first["personalSpaceId"] == second["personalSpaceId"]
+        assert [s.space_id for s, _ in memory.list_spaces_for_user(USER.user_id, USER.email)] == [
+            first["personalSpaceId"]
+        ]
+
+    async def test_an_adoption_and_an_edit_keep_the_space(self, svc, memory):
+        svc.publish(_content())
+        state = await svc.service.set_up(USER, _setup())
+        space_id = state.assistant.personal_space_id
+        svc.publish(_content(instructions="Brief the user twice a day."))
+        adopted = await svc.service.get(USER)
+        assert adopted.assistant.blueprint_version == 2 and adopted.assistant.personal_space_id == space_id
+        edited = await svc.service.update(USER, AssistantUpdateRequest(about_user="I run the lab."))
+        assert edited.assistant.personal_space_id == space_id
+
+    async def test_delete_removes_the_space_with_the_copy(self, svc, memory):
+        svc.publish(_content())
+        state = await svc.service.set_up(USER, _setup())
+        space_id = state.assistant.personal_space_id
+        assert await svc.service.delete(USER) is True
+        assert memory.repository.get_space(space_id) is None
+        assert memory.list_spaces_for_user(USER.user_id, USER.email) == []

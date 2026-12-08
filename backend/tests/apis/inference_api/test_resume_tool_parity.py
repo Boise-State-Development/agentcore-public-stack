@@ -46,7 +46,9 @@ def _digest(tools) -> str:
     return hashlib.sha256(json.dumps(specs, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-async def _pause(request: InvocationRequest, enabled_tools: list, *, project_memory=None, project_id=None):
+async def _pause(
+    request: InvocationRequest, enabled_tools: list, *, project_memory=None, project_id=None, personal_memory=None
+):
     """The paused turn's tools and the snapshot its pause writes."""
     from agents.main_agent.streaming.stream_coordinator import StreamCoordinator
 
@@ -56,6 +58,7 @@ async def _pause(request: InvocationRequest, enabled_tools: list, *, project_mem
         USER.user_id,
         enabled_tools,
         project_memory=project_memory,
+        personal_memory=personal_memory,
         turn_has_document=False,
         turn_project_id=project_id,
     )
@@ -66,7 +69,9 @@ async def _pause(request: InvocationRequest, enabled_tools: list, *, project_mem
         "enabled_tools": enabled_tools,
         "assistant_id": request.rag_assistant_id,
         "memory_binding": paused.memory_binding_key,
-        "memory_context": project_memory.memory_context if project_memory else None,
+        "memory_context": (project_memory or personal_memory).memory_context
+        if (project_memory or personal_memory)
+        else None,
     }
     wrapper = SimpleNamespace(_construction_snapshot=construction)
     routes._record_client_tools_on(wrapper, request)
@@ -169,6 +174,28 @@ async def test_a_project_harness_with_memory_resumes_with_its_memory_tools():
     _, resumed = await routes._build_resume_tools(_inbox_resume(HEADLESS), snapshot, USER, USER.user_id)
 
     assert resumed.memory_binding_key == paused.memory_binding_key == snapshot.memory_binding
+    assert _names(resumed.extra_tools) == _names(paused_tools)
+    assert _digest(resumed.extra_tools) == _digest(paused_tools)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_documents")
+async def test_a_personal_assistant_resumes_with_its_memory_tools():
+    """A brief that paused (an approval, a sign-in) resumes with its `mine` tools (personal-assistants §6.1)."""
+    from apis.inference_api.chat.personal_memory import PersonalMemoryTurn
+
+    memory = PersonalMemoryTurn(assistant_id="copy-1", personal_space_id="space-a", memory_context="# memory")
+    paused, paused_tools, snapshot = await _pause(
+        InvocationRequest(session_id=HEADLESS, rag_assistant_id="copy-1"),
+        ["create_artifact"],
+        personal_memory=memory,
+    )
+
+    _, resumed = await routes._build_resume_tools(_inbox_resume(HEADLESS), snapshot, USER, USER.user_id)
+
+    assert "memory_save" in _names(paused_tools)
+    assert resumed.memory_binding_key == paused.memory_binding_key == snapshot.memory_binding
+    assert snapshot.memory_binding == {"assistantId": "copy-1", "personalSpaceId": "space-a"}
     assert _names(resumed.extra_tools) == _names(paused_tools)
     assert _digest(resumed.extra_tools) == _digest(paused_tools)
 

@@ -111,6 +111,8 @@ class SpaceSummaryResponse(BaseModel):
     file_format: FileFormat = Field("freeform", alias="fileFormat")
     scope: MemoryScope = "personal"
     project_id: Optional[str] = Field(None, alias="projectId")
+    #: Set on a personal assistant's space, which can't be shared or deleted on its own.
+    assistant_id: Optional[str] = Field(None, alias="assistantId")
 
     @classmethod
     def from_space(cls, space: MemorySpace, role: Role) -> "SpaceSummaryResponse":
@@ -125,6 +127,7 @@ class SpaceSummaryResponse(BaseModel):
             file_format=space.file_format,
             scope=space.scope,
             project_id=space.project_id,
+            assistant_id=space.assistant_id,
         )
 
 
@@ -243,6 +246,7 @@ class SpaceDetailResponse(BaseModel):
     file_format: FileFormat = Field("freeform", alias="fileFormat")
     scope: MemoryScope = "personal"
     project_id: Optional[str] = Field(None, alias="projectId")
+    assistant_id: Optional[str] = Field(None, alias="assistantId")
     index: str = Field("", description="The MEMORY.md index text")
     entries: List[EntryRefResponse] = Field(default_factory=list)
 
