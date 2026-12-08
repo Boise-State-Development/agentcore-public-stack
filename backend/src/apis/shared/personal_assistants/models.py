@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from pydantic.alias_generators import to_camel
 
 from apis.shared.assistants.models import MAX_AGENT_INSTRUCTIONS_CHARS
-from apis.shared.scheduled_prompts.models import IntervalUnit, ScheduleCadence
+from apis.shared.scheduled_prompts.models import ActiveHours, IntervalUnit, ScheduleCadence
 
 from .materialize import COPIES_ATTRIBUTE_PREFIX, MAX_ABOUT_USER_CHARS, MAX_SOURCES, canonical_ref
 
@@ -101,15 +101,36 @@ class BlueprintTools(_Camel):
         return _clean_ids(values)
 
 
-class BlueprintSchedule(_Camel):
-    """One default schedule (§3.1). Every one is a watch schedule that posts to the thread."""
+#: A blueprint schedule's id: ``s-`` and eight hex characters.
+SCHEDULE_ID_RE = r"^s-[a-f0-9]{8}$"
 
+
+def new_schedule_id() -> str:
+    import uuid
+
+    return f"s-{uuid.uuid4().hex[:8]}"
+
+
+class BlueprintSchedule(_Camel):
+    """One default schedule (§3.1). Every one is a watch schedule that posts to the thread.
+
+    ``id`` names the schedule across drafts and versions (PA.5, §7): a user's copy of it
+    follows the schedule with the same id in a later version, wherever it sits in the
+    list, and stops following when the id is gone. It is assigned when a draft is saved
+    without one and kept by every later save.
+    """
+
+    id: Optional[str] = Field(None, pattern=SCHEDULE_ID_RE)
     role: BlueprintScheduleRole
     prompt_text: str = Field(..., min_length=1, max_length=MAX_PROMPT_TEXT_LENGTH)
     cadence: ScheduleCadence
     hour_local: Optional[int] = Field(None, ge=0, le=23)
+    #: 0 = Monday … 6 = Sunday, for a weekly cadence; a copy's schedule runs on Monday without one.
+    weekday: Optional[int] = Field(None, ge=0, le=6)
     interval_value: Optional[int] = Field(None, ge=1)
     interval_unit: Optional[IntervalUnit] = None
+    #: The local hours an interval schedule may run (``activeHours``), read in the user's time zone.
+    active_hours: Optional[ActiveHours] = None
     include_held: bool = False
     max_cost_per_day: Optional[Decimal] = Field(None, gt=0, le=100)
     act_without_asking: List[str] = Field(default_factory=list, max_length=MAX_ACT_WITHOUT_ASKING)
@@ -128,19 +149,25 @@ class BlueprintSchedule(_Camel):
     @model_validator(mode="after")
     def _cadence_fields(self) -> "BlueprintSchedule":
         from apis.shared.scheduled_prompts.budget import requires_budget
-        from apis.shared.scheduled_prompts.service import interval_to_minutes
+        from apis.shared.scheduled_prompts.service import MIN_INTERVAL_MINUTES, interval_to_minutes
 
         if self.cadence == "interval":
             if self.interval_value is None or self.interval_unit is None:
                 raise ValueError("An interval schedule needs intervalValue and intervalUnit")
             minutes = interval_to_minutes(self.interval_value, self.interval_unit)
+            if minutes < MIN_INTERVAL_MINUTES:
+                raise ValueError(f"An interval schedule runs at most every {MIN_INTERVAL_MINUTES} minutes")
             if requires_budget(self.cadence, minutes) and self.max_cost_per_day is None:
                 raise ValueError("A schedule under 60 minutes needs maxCostPerDay")
         else:
             if self.hour_local is None:
                 raise ValueError("A daily, weekday or weekly schedule needs hourLocal")
+            if self.active_hours is not None:
+                raise ValueError("Only an interval schedule has a run window (activeHours)")
             self.interval_value = None
             self.interval_unit = None
+        if self.cadence != "weekly":
+            self.weekday = None
         if self.include_held and self.role != "brief":
             raise ValueError("Only the brief schedule can include held items")
         return self
@@ -182,7 +209,31 @@ class BlueprintContent(_Camel):
     def _one_brief(self) -> "BlueprintContent":
         if sum(1 for s in self.schedules if s.role == "brief") > 1:
             raise ValueError("A blueprint has at most one brief schedule")
+        ids = [s.id for s in self.schedules if s.id]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Each schedule in a blueprint needs its own id")
         return self
+
+    def with_schedule_ids(self, previous: Optional["BlueprintContent"] = None) -> "BlueprintContent":
+        """This content with an id on every schedule, keeping the ones it has (PA.5, §7).
+
+        A schedule sent without one, from a client that never had ids, takes the id of
+        ``previous``'s schedule in the same place with the same role, so re-saving the
+        same content keeps its schedules' identity (and stays a no-op). Anything else is new.
+        """
+        if all(s.id for s in self.schedules):
+            return self
+        taken = {s.id for s in self.schedules if s.id}
+        before = previous.schedules if previous is not None else []
+        schedules = []
+        for i, s in enumerate(self.schedules):
+            if not s.id:
+                old = before[i] if i < len(before) else None
+                inherit = old is not None and old.id and old.role == s.role and old.id not in taken
+                s = s.model_copy(update={"id": old.id if inherit else new_schedule_id()})
+                taken.add(s.id)
+            schedules.append(s)
+        return self.model_copy(update={"schedules": schedules})
 
     def to_item(self) -> Dict[str, Any]:
         """The DynamoDB map: camelCase, ``Decimal`` amounts, no ``None`` values."""
@@ -351,13 +402,39 @@ def _clean_sources(values: Optional[List[str]]) -> Optional[List[str]]:
     return _clean_ids(values)
 
 
+class BriefChoice(_Camel):
+    """When the user wants the morning brief (§4.4): an hour of the day in their time zone."""
+
+    hour_local: int = Field(..., ge=0, le=23)
+
+
 class AssistantSetupRequest(_Camel):
-    """``POST /assistant`` (§4.4). Schedules (``brief``, ``timezone``) arrive with PA.5."""
+    """``POST /assistant`` (§4.4).
+
+    ``timezone`` (IANA) is what every schedule the setup creates runs in, and is required
+    when the blueprint has schedules. ``brief`` replaces the blueprint's hour for its brief.
+    """
 
     blueprint_id: str = Field(..., max_length=64)
     name: Optional[str] = Field(None, max_length=MAX_NAME_LENGTH)
     about_user: str = Field("", max_length=MAX_ABOUT_USER_CHARS)
     sources: List[str] = Field(default_factory=list, max_length=MAX_SOURCES)
+    brief: Optional[BriefChoice] = None
+    timezone: Optional[str] = Field(None, max_length=64)
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone(cls, value: Optional[str]) -> Optional[str]:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        value = (value or "").strip()
+        if not value:
+            return None
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError(f"Unknown time zone: {value}")
+        return value
 
     @field_validator("sources")
     @classmethod
@@ -457,6 +534,26 @@ class AssistantOffer(_Camel):
     forbidden_tools: List[str] = Field(default_factory=list)
 
 
+class AssistantScheduleView(_Camel):
+    """One of the copy's schedules (§7), as ``/assistant`` lists them. Edited on ``/schedules``."""
+
+    schedule_id: str
+    label: str
+    #: ``brief`` or ``watch`` for a schedule setup made; ``None`` for one the user added.
+    role: Optional[str] = None
+    cadence: str
+    hour_local: Optional[int] = None
+    interval_value: Optional[int] = None
+    interval_unit: Optional[str] = None
+    timezone: str
+    state: str
+    next_run_at: Optional[str] = None
+    #: The user has edited the prompt or standing instructions, so a new version leaves them.
+    customized: bool = False
+    #: A new version can still change it; ``False`` once the blueprint dropped this schedule.
+    follows_blueprint: bool = False
+
+
 class SourceServerTool(_Camel):
     """One tool of an MCP server on the Sources screen (§5.2), pickable by its scoped ref."""
 
@@ -506,6 +603,10 @@ class AssistantStateResponse(_Camel):
     offer: Optional[AssistantOffer] = None
     notice: Optional[AdoptionNotice] = None
     access: Optional[AssistantAccess] = None
+    schedules: List[AssistantScheduleView] = Field(default_factory=list)
+    #: Set by ``POST``: whether the user can be acted for while away (a headless grant).
+    #: ``False`` means the schedules exist but won't run until scheduled runs are turned on.
+    scheduled_runs_enabled: Optional[bool] = None
 
 
 class PublishPreview(_Camel):

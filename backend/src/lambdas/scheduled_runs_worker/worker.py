@@ -134,6 +134,7 @@ from apis.shared.feature_flags import (
     watch_triage_enabled,
 )
 from apis.shared.personal_assistants.adoption import adopt_before_run
+from apis.shared.personal_assistants.schedules import sync_before_run
 from apis.shared.projects.schedule_delivery import ScheduleDelivery
 from apis.shared.projects.schedules import ProjectSchedules
 from apis.shared.scheduled_prompts.conversation_resume import WATCH_RESUME_REPORT_ATTR, apply_conversation_resume
@@ -1132,7 +1133,11 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
         # A personal assistant adopts its blueprint's latest version before it runs
         # (personal-assistants §4.3), so a publish reaches a copy nobody opens. One read
         # of the Agent record; a copy already current, or any other Agent, writes nothing.
-        await adopt_before_run(schedule.assistant_id)
+        adoption = await adopt_before_run(schedule.assistant_id)
+        if adoption is not None:
+            # Then this schedule follows the copy's version, unless the user edited its
+            # text (§7), so this run already uses the new prompt.
+            schedule = await sync_before_run(schedule, adoption.item)
 
     run_config: Dict[str, Any] = {}
     if schedule.model_id:

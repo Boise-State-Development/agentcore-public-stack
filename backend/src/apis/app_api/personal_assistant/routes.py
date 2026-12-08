@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 
 from botocore.exceptions import BotoCoreError, ClientError
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from apis.shared.auth.dependencies import get_current_user_from_session
 from apis.shared.auth.models import User
@@ -74,10 +74,12 @@ async def list_assistant_sources(user: User = Depends(require_assistant_user)):
 
 
 @router.post("", response_model=None, status_code=status.HTTP_201_CREATED)
-async def set_up_assistant(body: AssistantSetupRequest, user: User = Depends(require_assistant_user)):
-    """Set up the caller's assistant from the blueprint they are offered."""
+async def set_up_assistant(
+    body: AssistantSetupRequest, request: Request, user: User = Depends(require_assistant_user)
+):
+    """Set up the caller's assistant and its schedules from the blueprint they are offered."""
     try:
-        return _dump(await get_personal_assistant_service().set_up(user, body))
+        return _dump(await get_personal_assistant_service().set_up(user, body, request))
     except PersonalAssistantError as e:
         raise _refuse(e)
     except (ClientError, BotoCoreError) as e:

@@ -295,3 +295,35 @@ class TestPersonalAssistantAdoption:
     async def test_nothing_without_an_agent(self, sessions_metadata_table, bff_sessions_table, monkeypatch):
         adopted, _ = await self._run(monkeypatch, enabled=True)
         assert adopted == []
+
+    async def test_the_run_uses_the_schedule_synced_to_the_adopted_version(
+        self, sessions_metadata_table, bff_sessions_table, monkeypatch
+    ):
+        """PA.5 (§7): after adoption the schedule follows the copy's version, and this run
+        already sends the new prompt."""
+        from apis.shared.personal_assistants.adoption import Adoption
+
+        schedule = await _make_schedule(assistant_id="AST-copy")
+        copy_item = {"assistantId": "AST-copy", "kind": "personal", "blueprintId": "bp-x", "blueprintVersion": 2}
+        synced_with = []
+        prompts = []
+
+        async def fake_adopt(assistant_id):
+            return Adoption(adopted=True, from_version=1, to_version=2, item=copy_item)
+
+        async def fake_sync(sched, item):
+            synced_with.append(item)
+            return sched.model_copy(update={"prompt_text": "The version 2 brief"})
+
+        async def fake_run(**kwargs):
+            prompts.append(kwargs["prompt"])
+            return _result("completed")
+
+        monkeypatch.setenv("PERSONAL_ASSISTANTS_ENABLED", "true")
+        monkeypatch.setenv("STANDING_THREADS_ENABLED", "true")
+        monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "true")
+        monkeypatch.setattr(worker, "adopt_before_run", fake_adopt)
+        monkeypatch.setattr(worker, "sync_before_run", fake_sync)
+        monkeypatch.setattr(worker, "run_agent_headless", fake_run)
+        await worker.run_schedule(_payload(schedule))
+        assert synced_with == [copy_item] and prompts == ["The version 2 brief"]

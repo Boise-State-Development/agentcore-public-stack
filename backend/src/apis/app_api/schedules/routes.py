@@ -75,6 +75,7 @@ from apis.shared.scheduled_prompts.budget import (
     requires_budget,
 )
 from apis.shared.scheduled_prompts.actions import list_schedule_actions
+from apis.shared.scheduled_prompts.models import exemption_granted
 from apis.shared.scheduled_prompts.runs import list_schedule_runs
 from apis.shared.scheduled_prompts.watch_feedback import (
     SuggestionReplaced,
@@ -221,8 +222,7 @@ async def _check_act_without_asking(user: User, entries: Optional[List[str]]) ->
     permissions = await get_app_role_service().resolve_user_permissions(user)
     granted = set(permissions.tools or [])
     for entry in cleaned:
-        catalog_id, tool_name = entry.split("/", 1)
-        if "*" in granted or catalog_id in granted or f"{catalog_id}::{tool_name}" in granted:
+        if exemption_granted(entry, granted):
             continue
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
