@@ -264,7 +264,9 @@ enum PreviewData {
     private static let assistantJSON = """
         {"assistantId": "ast-1", "blueprintId": "bp-1", "blueprintVersion": 3, "name": "Chief of staff",
          "emoji": "🗂️", "description": "A morning brief, check-ins during the day, and a memory of your people.",
-         "aboutUser": "I teach two classes and run a small lab.", "sources": ["google_calendar", "gmail::read"],
+         "aboutUser": "I teach two classes and run a small lab.",
+         "aboutPrompt": "What should your assistant know about your work?",
+         "sources": ["google_calendar", "gmail::read"],
          "requiredTools": ["web_search"], "personalSpaceId": "ms-1",
          "createdAt": "2026-12-01T08:00:00Z", "updatedAt": "2026-12-02T08:00:00Z"}
         """
@@ -292,6 +294,11 @@ enum PreviewData {
          "missingSchedules": [
            {"id": "s-9c8d7e6f", "role": "watch", "label": "Evening wrap-up", "cadence": "weekday", "hourLocal": 17}]}
         """
+
+    /// Device setup for an assistant made on the web: everything it can say.
+    static let deviceSetup = AssistantDeviceSetup(
+        name: "Chief of staff", emoji: "🗂️", offersNotifications: true,
+        signIns: ["google-calendar", "google-gmail"], scheduledRunsOff: true, otherTimeZone: "America/Denver")
 
     static let assistantSchedules = [
         AssistantSchedule(

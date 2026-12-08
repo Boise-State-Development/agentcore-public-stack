@@ -2,10 +2,13 @@ import AgentCoreKit
 import SwiftUI
 
 /// The assistant's settings, from the Today header (docs/specs/personal-assistants.md
-/// §8): name and about you, Sources, its schedules with Add it back for one
-/// the user doesn't have, the adoption notice once, and Delete.
+/// §8, §8.1): name and about you, Sources, its schedules with Add it back for
+/// one the user doesn't have, this phone's notifications, how it works, the
+/// adoption notice once, and Delete.
 struct AssistantSettingsView: View {
     let model: PersonalAssistantModel
+    let pushModel: PushModel
+    let push: PushCenter
     @State private var edit: AssistantEdit?
     @State private var saving = false
     @State private var problem: AssistantProblem?
@@ -83,7 +86,7 @@ struct AssistantSettingsView: View {
                 }
             }
 
-            AboutYouSection(question: model.offer?.aboutPrompt ?? "", text: edit.aboutUser)
+            AboutYouSection(question: assistant.aboutPrompt, text: edit.aboutUser)
 
             if let selection = Binding(edit.selection) {
                 AssistantSourcesSection(
@@ -107,6 +110,16 @@ struct AssistantSettingsView: View {
             }
 
             AssistantSchedulesSection(model: model)
+
+            if pushModel.available {
+                NotificationsSection(model: pushModel, center: push)
+            }
+
+            Section {
+                NavigationLink("How it works") {
+                    AssistantHowItWorksView()
+                }
+            }
 
             Section {
                 Button("Delete assistant", role: .destructive) { deleting = true }
@@ -214,10 +227,13 @@ struct AssistantSchedulesSection: View {
                         .font(.footnote)
                         .foregroundStyle(Color.statusDanger)
                 }
+                if model.scheduledRunsEnabled == false, !schedules.isEmpty {
+                    ScheduledRunsOffLabel()
+                }
             } header: {
-                Text("Schedules")
+                Text("Brief and check-ins")
             } footer: {
-                Text("Change times, pause or delete them on the Schedules tab.")
+                Text("They post to the Today tab. Change times, pause or delete them on the Schedules tab.")
             }
         }
     }
@@ -389,7 +405,7 @@ struct DeleteAssistantSheet: View {
 
 #Preview("Settings") {
     let model = PreviewData.personalAssistant(state: PreviewData.assistantWithNotice)
-    AssistantSettingsView(model: model)
+    AssistantSettingsView(model: model, pushModel: PreviewData.pushModel(), push: PushCenter())
 }
 
 #Preview("Schedule rows") {

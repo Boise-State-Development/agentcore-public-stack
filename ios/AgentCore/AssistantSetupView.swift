@@ -2,8 +2,8 @@ import AgentCoreKit
 import SwiftUI
 
 /// The Today tab's empty state while a blueprint is offered and the user has no
-/// assistant yet (docs/specs/personal-assistants.md §8): the offer's emoji, name
-/// and pitch, and the way in.
+/// assistant yet (docs/specs/personal-assistants.md §8.1): Create a personal
+/// assistant, a line under it, and the way into the onboarding.
 struct AssistantOfferView: View {
     let offer: AssistantOffer
     let setUp: () -> Void
@@ -12,16 +12,15 @@ struct AssistantOfferView: View {
         ContentUnavailableView {
             VStack(spacing: 12) {
                 AssistantEmoji(emoji: offer.emoji, size: 56)
-                Text("Set up your assistant")
+                Text("Create a personal assistant")
                     .font(.title2.weight(.semibold))
             }
         } description: {
             VStack(spacing: 6) {
-                Text(offer.name)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                if !offer.description.isEmpty {
-                    Text(offer.description)
+                Text("A morning brief and check-ins in one thread")
+                if !offer.name.isEmpty {
+                    Text(offer.name)
+                        .font(.footnote)
                 }
             }
         } actions: {
@@ -53,10 +52,17 @@ struct AssistantEmoji: View {
     }
 }
 
-/// Set up your assistant (§4.4, §8): name and pitch, the blueprint's question
-/// about the user, Sources, the brief's time in the phone's time zone; then the
-/// sign-ins the sources need and, from here only, Turn on notifications.
+/// The assistant's onboarding (§4.4, §8.1): a welcome that says what the
+/// assistant is, then its name, the blueprint's question about the user,
+/// Sources and the brief's time in the phone's time zone; then what happens
+/// next, the sign-ins the sources need and Turn on notifications.
 struct AssistantSetupView: View {
+    private enum Phase {
+        case welcome
+        case form
+        case ready
+    }
+
     let model: PersonalAssistantModel
     let offer: AssistantOffer
     let connectors: ConnectorsModel
@@ -65,7 +71,7 @@ struct AssistantSetupView: View {
     @State private var draft: AssistantSetupDraft
     @State private var saving = false
     @State private var problem: AssistantProblem?
-    @State private var finished = false
+    @State private var phase: Phase = .welcome
     @Environment(\.dismiss) private var dismiss
 
     init(
@@ -82,12 +88,19 @@ struct AssistantSetupView: View {
 
     var body: some View {
         NavigationStack {
-            if finished {
+            switch phase {
+            case .welcome:
+                AssistantWelcomeView(offer: offer) {
+                    withAnimation { phase = .form }
+                } notNow: {
+                    dismiss()
+                }
+            case .form:
+                form
+            case .ready:
                 AssistantReadyView(model: model, connectors: connectors, pushModel: pushModel, push: push) {
                     dismiss()
                 }
-            } else {
-                form
             }
         }
         .interactiveDismissDisabled(saving)
@@ -115,7 +128,7 @@ struct AssistantSetupView: View {
                 TextField("Name", text: $draft.name)
                     .textInputAutocapitalization(.words)
             } header: {
-                Text("Name")
+                Text("Its name")
             } footer: {
                 Text("You can change it later.")
             }
@@ -137,9 +150,11 @@ struct AssistantSetupView: View {
                         LabeledContent(schedule.label, value: schedule.cadenceText)
                     }
                 } header: {
-                    Text("When it checks in")
+                    Text("Brief and check-ins")
                 } footer: {
-                    Text("Times are in \(draft.timeZone). Change them later on the Schedules tab.")
+                    Text(
+                        "They post to the Today tab. A check-in stays quiet unless it finds something you should see. Times are in \(draft.timeZone); change them later on the Schedules tab."
+                    )
                 }
             }
 
@@ -157,7 +172,7 @@ struct AssistantSetupView: View {
                         if saving {
                             ProgressView()
                         } else {
-                            Text("Set up")
+                            Text("Create assistant")
                                 .font(.headline)
                         }
                         Spacer()
@@ -175,8 +190,10 @@ struct AssistantSetupView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { dismiss() }
-                    .disabled(saving)
+                Button("Back") {
+                    withAnimation { phase = .welcome }
+                }
+                .disabled(saving)
             }
         }
         .task {
@@ -192,7 +209,8 @@ struct AssistantSetupView: View {
         if let selection = Binding($draft.selection) {
             AssistantSourcesSection(
                 selection: selection,
-                footer: "Your assistant reads only what you tick. Required sources are always on."
+                footer:
+                    "It reads only what you tick, and required sources are always on. Some ask you to sign in, which you'll do at the end."
             )
         } else if let sourcesProblem = model.sourcesProblem {
             Section("Sources") {
@@ -225,7 +243,7 @@ struct AssistantSetupView: View {
             defer { saving = false }
             do throws(AssistantProblem) {
                 try await model.setUp(draft)
-                withAnimation { finished = true }
+                withAnimation { phase = .ready }
             } catch {
                 problem = error
             }
@@ -247,8 +265,10 @@ struct AboutYouSection: View {
                 .textCase(nil)
         } footer: {
             let count = text.count
-            Text("\(count) of \(AssistantSetupDraft.maxAbout) characters. Only your assistant reads this.")
-                .foregroundStyle(count > AssistantSetupDraft.maxAbout ? Color.statusDanger : .secondary)
+            Text(
+                "\(count) of \(AssistantSetupDraft.maxAbout) characters. This is where its memory starts; only your assistant reads it."
+            )
+            .foregroundStyle(count > AssistantSetupDraft.maxAbout ? Color.statusDanger : .secondary)
         }
     }
 }
@@ -337,8 +357,9 @@ private struct SourceLabel: View {
     }
 }
 
-/// Setup's last screen: the sign-ins the sources need, whether scheduled runs
-/// are on, and Turn on notifications through the push permission path.
+/// The onboarding's last screen: when the first brief arrives, Turn on
+/// notifications through the push permission path, the sign-ins the sources
+/// need, and whether scheduled runs are on.
 struct AssistantReadyView: View {
     let model: PersonalAssistantModel
     let connectors: ConnectorsModel
@@ -356,33 +377,30 @@ struct AssistantReadyView: View {
                         .font(.system(size: 48))
                         .foregroundStyle(Color.statusSuccess)
                         .accessibilityHidden(true)
-                    Text("\(name) is set up")
+                    Text("\(name) is ready")
                         .font(.title2.weight(.semibold))
                         .multilineTextAlignment(.center)
-                    Text("Its briefs and check-ins post to the Today tab.")
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+                    Group {
+                        if let next = model.state?.nextBrief {
+                            Text(
+                                "Your first brief arrives \(next.formatted(.dateTime.weekday(.wide).hour().minute())). It starts your thread in the Today tab."
+                            )
+                        } else {
+                            Text("Its brief and check-ins post to the Today tab.")
+                        }
+                    }
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
             }
 
+            AssistantNotificationsSection(pushModel: pushModel, push: push)
+
             if model.scheduledRunsEnabled == false {
                 Section {
-                    Label {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Scheduled runs aren't on yet")
-                                .font(.headline)
-                            Text(
-                                "Its schedules are ready, but they won't run until you turn on scheduled runs on the Schedules page in the web app."
-                            )
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(Color.statusWarning)
-                    }
+                    ScheduledRunsOffLabel()
                 }
             }
 
@@ -396,10 +414,6 @@ struct AssistantReadyView: View {
                 } footer: {
                     Text("You can connect these later from the sparkle on the Today tab.")
                 }
-            }
-
-            if pushModel.offersTurnOn {
-                TurnOnNotificationsSection(push: push)
             }
         }
         .navigationTitle("Ready")

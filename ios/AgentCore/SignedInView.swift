@@ -53,22 +53,28 @@ struct SignedInTabs: View {
     /// The access screen's model, loaded in the background so the sparkle opens
     /// on the list.
     let connectors: ConnectorsModel
-    /// The personal assistant: Today's Set up your assistant while one is offered.
+    /// The personal assistant: its onboarding while one is offered, and device
+    /// setup for one made somewhere else (docs/specs/personal-assistants.md §8.1).
     let assistant: PersonalAssistantModel
     let push: PushCenter
     let session: SessionModel
     let user: SessionUser
     @State private var selection: Section = .today
+    /// The assistant sheet that is up: the onboarding, or device setup.
+    @State private var assistantFlow: AssistantFlow?
+    /// The first-run check ran for this sign-in, so it never interrupts twice.
+    @State private var checkedOnboarding = false
     @State private var dock = ComposerDock()
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         TabView(selection: $selection) {
-            // Always here: with no thread yet, Today offers Set up your assistant
+            // Always here: with no thread yet, Today offers Create a personal assistant
             // when a blueprint is offered, and otherwise says so and waits for one.
             Tab(value: Section.today) {
                 TodayView(
-                    today: today, inbox: inbox, connectors: connectors, assistant: assistant, pushModel: pushModel,
+                    today: today, inbox: inbox, connectors: connectors, assistant: assistant,
+                    createAssistant: { assistantFlow = .onboarding }, pushModel: pushModel,
                     push: push, session: session, user: user)
             } label: {
                 TabIcon(title: "Today", symbol: "message", selected: selection == .today, width: tabIconWidth)
@@ -111,6 +117,7 @@ struct SignedInTabs: View {
             if !today.threads.isEmpty || assistant.hasAssistant {
                 await connectors.refresh()
             }
+            checkOnboarding()
         }
         // Whether there is a Schedules tab, and its list ready when it's opened.
         .task {
@@ -123,6 +130,20 @@ struct SignedInTabs: View {
         .task {
             await pushModel.refreshStatus()
             await push.refreshAuthorization()
+            checkOnboarding()
+        }
+        .sheet(item: $assistantFlow, onDismiss: { Task { await today.refresh() } }) { flow in
+            switch flow {
+            case .onboarding:
+                if let offer = assistant.offer {
+                    AssistantSetupView(
+                        model: assistant, offer: offer, connectors: connectors, pushModel: pushModel, push: push)
+                }
+            case .deviceSetup(let setup):
+                AssistantDeviceSetupView(setup: setup, connectors: connectors, pushModel: pushModel, push: push) {
+                    assistantFlow = nil
+                }
+            }
         }
         .onChange(of: push.authorization, initial: true) { _, authorization in
             pushModel.authorization = authorization
@@ -149,6 +170,33 @@ struct SignedInTabs: View {
             guard let route else { return }
             push.pendingRoute = nil
             Task { await follow(route) }
+        }
+    }
+
+    /// The first run after sign-in (§8.1), once the assistant, push and (for an
+    /// assistant) the connectors have answered: the onboarding the first time a
+    /// blueprint is offered on this phone, or device setup for an assistant made
+    /// somewhere else. Each is remembered when shown. A tapped notification goes
+    /// first; the check then waits for the next launch.
+    private func checkOnboarding() {
+        guard !checkedOnboarding, assistant.hasLoaded, pushModel.hasLoaded else { return }
+        if assistant.hasAssistant, !connectors.hasLoaded { return }
+        checkedOnboarding = true
+        guard assistantFlow == nil, push.pendingRoute == nil else { return }
+        let prompt = assistant.onboardingPrompt(
+            offersNotifications: pushModel.available && push.authorization == .notDetermined,
+            isSignedIn: { provider in
+                connectors.connectors(for: [provider]).allSatisfy { connectors.state(of: $0) == .connected }
+            })
+        switch prompt {
+        case .none:
+            break
+        case .intro:
+            assistant.onboardingShown()
+            assistantFlow = .onboarding
+        case .deviceSetup(let setup):
+            assistant.deviceSetUp()
+            assistantFlow = .deviceSetup(setup)
         }
     }
 
@@ -187,6 +235,18 @@ struct SignedInTabs: View {
         selection = .today
         Task { await today.show(postId: link.postId, inSession: link.sessionId) }
         return true
+    }
+
+    private enum AssistantFlow: Identifiable {
+        case onboarding
+        case deviceSetup(AssistantDeviceSetup)
+
+        var id: String {
+            switch self {
+            case .onboarding: "onboarding"
+            case .deviceSetup: "deviceSetup"
+            }
+        }
     }
 
     private struct Registration: Equatable {
