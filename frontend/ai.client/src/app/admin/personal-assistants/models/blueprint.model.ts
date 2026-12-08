@@ -14,6 +14,11 @@ export interface BlueprintActiveHours {
 }
 
 export interface BlueprintSchedule {
+  /**
+   * Stable across drafts and versions; assigned by the server to a schedule saved
+   * without one. Send it back unchanged: users' copies follow a schedule by its id.
+   */
+  id?: string | null;
   role: BlueprintScheduleRole;
   promptText: string;
   cadence: ScheduleCadence;

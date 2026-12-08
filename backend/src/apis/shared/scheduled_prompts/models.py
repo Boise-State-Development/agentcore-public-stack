@@ -37,12 +37,23 @@ HEADLESS_SESSION_PREFIX = "headless-"
 
 #: The ``ScheduledPrompt`` attributes that tie a schedule to a personal assistant's blueprint.
 BLUEPRINT_LINK_ATTRIBUTES = (
+    "blueprintScheduleId",
     "blueprintScheduleRole",
-    "blueprintScheduleSlot",
     "blueprintVersion",
     "blueprintPromptHash",
+    "blueprintPromptVersion",
     "blueprintInstructionsHash",
+    "blueprintInstructionsVersion",
 )
+
+
+def exemption_granted(entry: str, granted_tools) -> bool:
+    """Whether a role granting ``granted_tools`` may exempt ``entry`` (``{catalogId}/{toolName}``).
+
+    The server's id, the scoped ``id::tool`` or the wildcard grants it (proactive-trust §7.5).
+    """
+    catalog_id, _, tool_name = entry.partition("/")
+    return "*" in granted_tools or catalog_id in granted_tools or f"{catalog_id}::{tool_name}" in granted_tools
 
 
 def is_headless_session(session_id: Optional[str]) -> bool:
@@ -202,16 +213,19 @@ class ScheduledPrompt(BaseModel):
     post_to_thread: bool = Field(
         False, alias="postToThread", description="Post what a run finds into the user's ongoing thread"
     )
-    # A personal assistant's schedule (docs/specs/personal-assistants.md §7): which of its
-    # blueprint's schedules it was made from (``role`` and its place among that role's,
-    # ``slot``), the version it follows, and a hash of the prompt and standing instructions
-    # that version gave it. Adoption updates a text only while it still hashes to what the
-    # blueprint gave, so a user's edit wins. Absent on every other schedule.
+    # A personal assistant's schedule (docs/specs/personal-assistants.md §7): the blueprint
+    # schedule it was made from (``blueprintScheduleId``, stable across versions, and its
+    # ``role``), the version it was last reconciled with, and for each of its two texts a
+    # hash of what the blueprint gave it and the version that came from. Adoption updates a
+    # text only while it still hashes to what the blueprint gave, so a user's edit wins.
+    # The hashes are removed when the blueprint drops the schedule. Absent on every other schedule.
+    blueprint_schedule_id: Optional[str] = Field(None, alias="blueprintScheduleId")
     blueprint_schedule_role: Optional[str] = Field(None, alias="blueprintScheduleRole")
-    blueprint_schedule_slot: Optional[int] = Field(None, alias="blueprintScheduleSlot")
     blueprint_version: Optional[int] = Field(None, alias="blueprintVersion")
     blueprint_prompt_hash: Optional[str] = Field(None, alias="blueprintPromptHash")
+    blueprint_prompt_version: Optional[int] = Field(None, alias="blueprintPromptVersion")
     blueprint_instructions_hash: Optional[str] = Field(None, alias="blueprintInstructionsHash")
+    blueprint_instructions_version: Optional[int] = Field(None, alias="blueprintInstructionsVersion")
     #: Run rows whose cost never arrived (``costPending``), for the next run to fill in
     #: from their sessions' ``C#`` rows. Only a run after a failure pays that read.
     cost_pending_runs: int = Field(0, alias="costPendingRuns")

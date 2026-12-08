@@ -97,9 +97,26 @@ class BlueprintTools(_Camel):
         return _clean_ids(values)
 
 
-class BlueprintSchedule(_Camel):
-    """One default schedule (§3.1). Every one is a watch schedule that posts to the thread."""
+#: A blueprint schedule's id: ``s-`` and eight hex characters.
+SCHEDULE_ID_RE = r"^s-[a-f0-9]{8}$"
 
+
+def new_schedule_id() -> str:
+    import uuid
+
+    return f"s-{uuid.uuid4().hex[:8]}"
+
+
+class BlueprintSchedule(_Camel):
+    """One default schedule (§3.1). Every one is a watch schedule that posts to the thread.
+
+    ``id`` names the schedule across drafts and versions (PA.5, §7): a user's copy of it
+    follows the schedule with the same id in a later version, wherever it sits in the
+    list, and stops following when the id is gone. It is assigned when a draft is saved
+    without one and kept by every later save.
+    """
+
+    id: Optional[str] = Field(None, pattern=SCHEDULE_ID_RE)
     role: BlueprintScheduleRole
     prompt_text: str = Field(..., min_length=1, max_length=MAX_PROMPT_TEXT_LENGTH)
     cadence: ScheduleCadence
@@ -128,12 +145,14 @@ class BlueprintSchedule(_Camel):
     @model_validator(mode="after")
     def _cadence_fields(self) -> "BlueprintSchedule":
         from apis.shared.scheduled_prompts.budget import requires_budget
-        from apis.shared.scheduled_prompts.service import interval_to_minutes
+        from apis.shared.scheduled_prompts.service import MIN_INTERVAL_MINUTES, interval_to_minutes
 
         if self.cadence == "interval":
             if self.interval_value is None or self.interval_unit is None:
                 raise ValueError("An interval schedule needs intervalValue and intervalUnit")
             minutes = interval_to_minutes(self.interval_value, self.interval_unit)
+            if minutes < MIN_INTERVAL_MINUTES:
+                raise ValueError(f"An interval schedule runs at most every {MIN_INTERVAL_MINUTES} minutes")
             if requires_budget(self.cadence, minutes) and self.max_cost_per_day is None:
                 raise ValueError("A schedule under 60 minutes needs maxCostPerDay")
         else:
@@ -186,7 +205,31 @@ class BlueprintContent(_Camel):
     def _one_brief(self) -> "BlueprintContent":
         if sum(1 for s in self.schedules if s.role == "brief") > 1:
             raise ValueError("A blueprint has at most one brief schedule")
+        ids = [s.id for s in self.schedules if s.id]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Each schedule in a blueprint needs its own id")
         return self
+
+    def with_schedule_ids(self, previous: Optional["BlueprintContent"] = None) -> "BlueprintContent":
+        """This content with an id on every schedule, keeping the ones it has (PA.5, §7).
+
+        A schedule sent without one, from a client that never had ids, takes the id of
+        ``previous``'s schedule in the same place with the same role, so re-saving the
+        same content keeps its schedules' identity (and stays a no-op). Anything else is new.
+        """
+        if all(s.id for s in self.schedules):
+            return self
+        taken = {s.id for s in self.schedules if s.id}
+        before = previous.schedules if previous is not None else []
+        schedules = []
+        for i, s in enumerate(self.schedules):
+            if not s.id:
+                old = before[i] if i < len(before) else None
+                inherit = old is not None and old.id and old.role == s.role and old.id not in taken
+                s = s.model_copy(update={"id": old.id if inherit else new_schedule_id()})
+                taken.add(s.id)
+            schedules.append(s)
+        return self.model_copy(update={"schedules": schedules})
 
     def to_item(self) -> Dict[str, Any]:
         """The DynamoDB map: camelCase, ``Decimal`` amounts, no ``None`` values."""
@@ -492,6 +535,8 @@ class AssistantScheduleView(_Camel):
     next_run_at: Optional[str] = None
     #: The user has edited the prompt or standing instructions, so a new version leaves them.
     customized: bool = False
+    #: A new version can still change it; ``False`` once the blueprint dropped this schedule.
+    follows_blueprint: bool = False
 
 
 class AssistantStateResponse(_Camel):

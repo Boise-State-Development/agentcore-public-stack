@@ -145,6 +145,15 @@ def _get_table():
     return boto3.resource("dynamodb").Table(_table_name())
 
 
+def schedules_table():
+    """The sessions-metadata table schedules live in, for a writer outside this module.
+
+    ``personal_assistants.schedules`` makes the one conditional write this module has no
+    function for (a sync that must lose to a concurrent edit).
+    """
+    return _get_table()
+
+
 def _due_sort_key(next_run_at: str, schedule_id: str) -> str:
     return f"{next_run_at}#{schedule_id}"
 
@@ -326,6 +335,11 @@ async def create_scheduled_prompt(
     """
     if cadence != "interval":
         active_hours = None
+    else:
+        minutes = interval_to_minutes(interval_value, interval_unit)
+        if minutes is not None and minutes < MIN_INTERVAL_MINUTES:
+            # The routes refuse it first; this keeps any other caller to the same floor.
+            raise ValueError(f"An interval schedule runs at most every {MIN_INTERVAL_MINUTES} minutes")
     _zone(timezone_name)  # an interval cadence never reads it, but stores it
     existing = await list_scheduled_prompts(user_id)
     if len(existing) >= max_schedules_per_user():

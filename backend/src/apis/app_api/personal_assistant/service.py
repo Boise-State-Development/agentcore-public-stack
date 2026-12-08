@@ -57,7 +57,7 @@ from apis.shared.personal_assistants.models import (
     PersonalAssistantView,
 )
 from apis.shared.personal_assistants.repository import get_blueprint_repository
-from apis.shared.scheduled_prompts.models import ScheduledPrompt
+from apis.shared.scheduled_prompts.models import ScheduledPrompt, exemption_granted
 from apis.shared.timestamps import utc_now_iso
 from apis.shared.tools.scoped_ids import base_tool_id
 
@@ -95,10 +95,6 @@ def _view(item: Dict[str, Any], required: List[str]) -> PersonalAssistantView:
 
 
 def _schedule_view(schedule: ScheduledPrompt) -> AssistantScheduleView:
-    customized = schedule.blueprint_schedule_role is not None and (
-        copy_schedules.text_hash(schedule.prompt_text) != schedule.blueprint_prompt_hash
-        or copy_schedules.text_hash(schedule.standing_instructions) != schedule.blueprint_instructions_hash
-    )
     interval = schedule.cadence == "interval"
     return AssistantScheduleView(
         schedule_id=schedule.schedule_id,
@@ -111,7 +107,8 @@ def _schedule_view(schedule: ScheduledPrompt) -> AssistantScheduleView:
         timezone=schedule.timezone,
         state=schedule.state,
         next_run_at=schedule.next_run_at,
-        customized=customized,
+        customized=copy_schedules.is_customized(schedule),
+        follows_blueprint=copy_schedules.follows_blueprint(schedule),
     )
 
 
@@ -282,6 +279,8 @@ class PersonalAssistantService:
         await _validate_sources(user, body.sources, forbidden)
         with_schedules = bool(content.get("schedules")) and _scheduled_runs_enabled()
         if with_schedules:
+            # Schedules a failed delete left behind would only run a deleted Agent and use up room.
+            await _sweep_setup_schedules(user.user_id)
             await _check_schedule_room(user, body, len(content.get("schedules") or []))
 
         fields = copy_fields_for_version(version_item, about_user=body.about_user, sources=body.sources)
@@ -351,6 +350,7 @@ class PersonalAssistantService:
         from apis.shared.scheduled_prompts.budget import default_max_cost_per_day
         from apis.shared.scheduled_prompts.service import create_scheduled_prompt
 
+        granted = await _granted_tools(user)
         args = copy_schedules.setup_schedule_args(
             version_item,
             assistant_id=str(item["assistantId"]),
@@ -358,6 +358,8 @@ class PersonalAssistantService:
             timezone_name=str(body.timezone),
             brief_hour=body.brief.hour_local if body.brief else None,
             default_budget=default_max_cost_per_day(),
+            # As POST /schedules refuses them: an exemption for a tool the role lacks.
+            may_exempt=lambda entry: exemption_granted(entry, granted),
         )
         made: List[ScheduledPrompt] = []
         try:
@@ -461,6 +463,8 @@ class PersonalAssistantService:
         """
         _pointer, item = await self._copy(user)
         if item is None:
+            # A delete that failed after removing the copy may have left its schedules.
+            await _sweep_setup_schedules(user.user_id)
             return False
         assistant_id = str(item["assistantId"])
         try:
@@ -484,9 +488,46 @@ class PersonalAssistantService:
 
 
 def _scheduled_runs_enabled() -> bool:
-    from apis.shared.feature_flags import scheduled_runs_enabled
+    """Whether setup can make the copy's schedules: watch schedules that post to a thread."""
+    from apis.shared.feature_flags import (
+        proactive_runs_enabled,
+        scheduled_runs_enabled,
+        standing_threads_enabled,
+    )
 
-    return scheduled_runs_enabled()
+    return scheduled_runs_enabled() and proactive_runs_enabled() and standing_threads_enabled()
+
+
+async def _granted_tools(user: User) -> set:
+    from apis.shared.rbac.service import get_app_role_service
+
+    permissions = await get_app_role_service().resolve_user_permissions(user)
+    return set(permissions.tools or [])
+
+
+async def _sweep_setup_schedules(user_id: str, keep_assistant_id: Optional[str] = None) -> None:
+    """Remove the user's setup-made schedules for any copy but ``keep_assistant_id``. Never raises.
+
+    The user has at most one copy, so a setup-made schedule for another Agent was left by
+    a delete that failed partway.
+    """
+    from apis.shared.scheduled_prompts.service import list_scheduled_prompts
+
+    try:
+        stale = [
+            s
+            for s in await list_scheduled_prompts(user_id)
+            if copy_schedules.is_setup_schedule(s) and s.assistant_id != keep_assistant_id
+        ]
+    except Exception:
+        logger.warning("Couldn't list schedules left by a personal assistant", exc_info=True)
+        return
+    if stale:
+        logger.info(
+            "Removing schedules left by a deleted personal assistant",
+            extra={"event": "personal_assistant_schedules_swept", "count": len(stale)},
+        )
+        await _delete_schedules(user_id, stale)
 
 
 async def _check_schedule_room(user: User, body: AssistantSetupRequest, count: int) -> None:
@@ -506,12 +547,12 @@ async def _check_schedule_room(user: User, body: AssistantSetupRequest, count: i
 
 async def _enable_scheduled_runs(user: User, request: Any) -> bool:
     """Turn scheduled runs on as the Schedules page does (§4.4 step 5): ``True`` once they are."""
-    from apis.app_api.runs.routes import enable_grant_if_possible
+    from apis.app_api.runs import grant_access
 
     if request is None:
         return False
     try:
-        return await enable_grant_if_possible(request, user) is not None
+        return await grant_access.enable_grant_if_possible(request, user) is not None
     except Exception:
         # The copy and its schedules stand; the response says runs aren't on yet.
         logger.warning("Couldn't turn on scheduled runs for a personal assistant", exc_info=True)

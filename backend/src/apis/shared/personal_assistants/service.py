@@ -236,6 +236,7 @@ class BlueprintService:
     # ── writes ───────────────────────────────────────────────────────────────
 
     async def create(self, content: BlueprintContent, actor: User) -> BlueprintDetail:
+        content = content.with_schedule_ids()
         blueprint_id = new_blueprint_id()
         try:
             blueprint = await asyncio.to_thread(self.repository.create, blueprint_id, content, actor.user_id)
@@ -251,7 +252,9 @@ class BlueprintService:
         return await self._detail(blueprint)
 
     async def save_draft(self, blueprint_id: str, content: BlueprintContent, actor: User) -> BlueprintDetail:
+        # The editor sends back the ids it was given; a client without ids keeps the draft's.
         before = await self._get(blueprint_id)
+        content = content.with_schedule_ids(previous=before.draft)
         old, new = before.draft.canonical(), content.canonical()
         changes = [f for f in _DRAFT_FIELDS if old.get(f) != new.get(f)]
         if not changes:
@@ -285,6 +288,10 @@ class BlueprintService:
         blocking = [i for i in issues if i.blocking]
         if blocking:
             raise BlueprintError(400, "Fix the draft before publishing", issues=blocking)
+        if any(not s.id for s in blueprint.draft.schedules):
+            # A draft saved before schedules had ids: name them once, so every version does.
+            draft = blueprint.draft.with_schedule_ids()
+            blueprint = await asyncio.to_thread(self.repository.save_draft, blueprint_id, draft, actor.user_id)
 
         if blueprint.latest_version:
             live = await asyncio.to_thread(self.repository.get_version, blueprint_id, blueprint.latest_version)

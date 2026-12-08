@@ -225,9 +225,9 @@ def _get_user_sync_service() -> Optional[UserSyncService]:
 
 def _get_grant_service():
     """The headless-grant service, shared with ``/runs`` so tests patch one factory."""
-    from apis.app_api.runs.routes import get_headless_grant_service
+    from apis.app_api.runs import grant_access
 
-    return get_headless_grant_service()
+    return grant_access.get_headless_grant_service()
 
 
 async def _repin_grant_after_web_sign_in(config: BFFAuthConfig, record: SessionRecord, email: Optional[str] = None) -> None:

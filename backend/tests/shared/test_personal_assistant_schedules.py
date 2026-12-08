@@ -21,7 +21,7 @@ import pytest
 from apis.app_api.agent_designer.services import binding_validation
 from apis.app_api.personal_assistant import service as pa_service
 from apis.app_api.personal_assistant.service import PersonalAssistantError, PersonalAssistantService
-from apis.app_api.runs import routes as runs_routes
+from apis.app_api.runs import grant_access
 from apis.shared.auth.models import User
 from apis.shared.personal_assistants import copies
 from apis.shared.personal_assistants import schedules as pa_schedules
@@ -36,9 +36,7 @@ from apis.shared.personal_assistants.models import (
 from apis.shared.personal_assistants.repository import BlueprintRepository, reset_blueprint_repository
 from apis.shared.personal_assistants.schedules import (
     apply_sync,
-    blueprint_slots,
     plan_sync,
-    schedule_label,
     setup_schedule_args,
     sync_before_run,
     text_hash,
@@ -59,6 +57,7 @@ BP = "bp-aaaaaaaaaaaa"
 USER = User(email="member@example.edu", user_id="user-1", name="Member", roles=["Staff"])
 
 BRIEF = {
+    "id": "s-0000000b",
     "role": "brief",
     "promptText": "Write the morning brief.",
     "cadence": "daily",
@@ -67,6 +66,7 @@ BRIEF = {
     "maxCostPerDay": "0.25",
 }
 WATCH = {
+    "id": "s-0000000a",
     "role": "watch",
     "promptText": "Check what changed.",
     "cadence": "interval",
@@ -75,6 +75,14 @@ WATCH = {
     "maxCostPerDay": "0.75",
     "activeHours": {"start": "07:00", "end": "22:00"},
     "actWithoutAsking": ["calendar/create_event"],
+}
+WATCH_B = {
+    "id": "s-0000000c",
+    "role": "watch",
+    "promptText": "Send the weekly digest.",
+    "cadence": "weekly",
+    "hourLocal": 8,
+    "maxCostPerDay": "0.25",
 }
 
 
@@ -108,13 +116,52 @@ class TestBlueprintSchedule:
         assert BlueprintSchedule(**{**BRIEF, "weekday": 3}).weekday is None
         assert BlueprintSchedule(**{**BRIEF, "cadence": "weekly", "weekday": 3}).weekday == 3
 
+    def test_an_interval_under_fifteen_minutes_is_refused(self):
+        with pytest.raises(ValueError):
+            BlueprintSchedule(**{**WATCH, "intervalValue": 1})
+        assert BlueprintSchedule(**{**WATCH, "intervalValue": 15}).interval_value == 15
+
+    def test_ids_are_assigned_once_and_kept(self):
+        content = _content(schedules=[{**BRIEF, "id": None}, WATCH])
+        named = content.with_schedule_ids()
+        assert named.schedules[1].id == WATCH["id"] and named.schedules[0].id.startswith("s-")
+        assert named.with_schedule_ids() is named
+
+    def test_a_save_without_ids_keeps_the_drafts_ids_in_place(self):
+        draft = _content(schedules=[BRIEF, WATCH])
+        resent = _content(schedules=[{**BRIEF, "id": None}, {**WATCH, "id": None}])
+        assert [s.id for s in resent.with_schedule_ids(previous=draft).schedules] == [BRIEF["id"], WATCH["id"]]
+        # A different role in that place is a different schedule.
+        swapped = _content(schedules=[{**WATCH, "id": None}, {**BRIEF, "id": None}])
+        ids = [s.id for s in swapped.with_schedule_ids(previous=draft).schedules]
+        assert not set(ids) & {BRIEF["id"], WATCH["id"]} and len(set(ids)) == 2
+
+    def test_ids_are_unique_within_a_blueprint(self):
+        with pytest.raises(ValueError):
+            _content(schedules=[WATCH, {**WATCH, "role": "watch"}])
+
+
+def test_the_assistant_service_reaches_grants_through_no_route_module():
+    """Setup turns runs on through ``runs.grant_access``, never ``runs.routes`` (review #7)."""
+    import inspect
+
+    source = inspect.getsource(pa_service)
+    assert "runs.routes" not in source and "runs import routes" not in source
+    from apis.shared.personal_assistants import schedules as pa_schedules
+
+    assert "_get_table" not in inspect.getsource(pa_schedules)
+
 
 class TestSetupArgs:
-    def test_slots_count_within_a_role(self):
-        content = _content(schedules=[WATCH, BRIEF, WATCH]).to_item()
-        assert [(r, s) for r, s, _ in blueprint_slots(content)] == [("watch", 0), ("brief", 0), ("watch", 1)]
-        assert schedule_label("Ada", "watch", 1) == "Ada: check-in 2"
-        assert schedule_label("Ada", "brief", 0) == "Ada: brief"
+    def test_labels_count_within_a_role(self):
+        args = setup_schedule_args(
+            _version_item(_content(schedules=[WATCH, BRIEF, WATCH_B])),
+            assistant_id="A",
+            assistant_name="Ada",
+            timezone_name="UTC",
+        )
+        assert [a["label"] for a in args] == ["Ada: check-in", "Ada: brief", "Ada: check-in 2"]
+        assert [a["blueprint_link"]["blueprintScheduleId"] for a in args] == [WATCH["id"], BRIEF["id"], WATCH_B["id"]]
 
     def test_each_schedule_is_a_personal_watch_schedule_on_the_copy(self):
         brief, watch = setup_schedule_args(
@@ -135,12 +182,31 @@ class TestSetupArgs:
         assert watch["interval_value"] == 30 and watch["active_hours"].end == "22:00"
         assert watch["include_held"] is False and watch["act_without_asking"] == ["calendar/create_event"]
         assert brief["blueprint_link"] == {
+            "blueprintScheduleId": BRIEF["id"],
             "blueprintScheduleRole": "brief",
-            "blueprintScheduleSlot": 0,
             "blueprintVersion": 1,
             "blueprintPromptHash": text_hash("Write the morning brief."),
+            "blueprintPromptVersion": 1,
             "blueprintInstructionsHash": text_hash("Only what needs me."),
+            "blueprintInstructionsVersion": 1,
         }
+
+    def test_exemptions_the_role_lacks_are_left_out(self):
+        _brief, watch = setup_schedule_args(
+            _version_item(_content()),
+            assistant_id="A",
+            assistant_name="Ada",
+            timezone_name="UTC",
+            may_exempt=lambda entry: False,
+        )
+        assert watch["act_without_asking"] is None
+
+    def test_a_version_without_ids_makes_schedules_that_dont_follow(self):
+        item = _version_item(_content())
+        for schedule in item["content"]["schedules"]:
+            schedule.pop("id")
+        brief, _ = setup_schedule_args(item, assistant_id="A", assistant_name="Ada", timezone_name="UTC")
+        assert brief["blueprint_link"] == {"blueprintScheduleRole": "brief", "blueprintVersion": 1}
 
     def test_the_blueprint_hour_stands_without_a_choice_and_weekly_defaults_to_monday(self):
         weekly = {**BRIEF, "cadence": "weekly"}
@@ -160,6 +226,9 @@ class TestSetupArgs:
         )
         assert brief["max_cost_per_day"] is None and watch["max_cost_per_day"] == Decimal("0.5")
 
+    def test_line_endings_dont_count_as_an_edit(self):
+        assert text_hash("one\r\ntwo") == text_hash("one\ntwo") and text_hash(None) == text_hash("")
+
 
 def _linked(prompt: str = "Write the morning brief.", instructions: str = "Only what needs me.", **over) -> ScheduledPrompt:
     fields = dict(
@@ -171,11 +240,13 @@ def _linked(prompt: str = "Write the morning brief.", instructions: str = "Only 
         hourLocal=7,
         timezone="UTC",
         standingInstructions=instructions or None,
+        blueprintScheduleId=BRIEF["id"],
         blueprintScheduleRole="brief",
-        blueprintScheduleSlot=0,
         blueprintVersion=1,
         blueprintPromptHash=text_hash("Write the morning brief."),
+        blueprintPromptVersion=1,
         blueprintInstructionsHash=text_hash("Only what needs me."),
+        blueprintInstructionsVersion=1,
         createdAt="2026-12-08T00:00:00Z",
         updatedAt="2026-12-08T00:00:00Z",
     )
@@ -208,12 +279,39 @@ class TestPlanSync:
         plan = plan_sync(_linked(), 2, _content(standing_instructions="").to_item())
         assert plan.standing_instructions == "" and plan.instructions_hash == text_hash("")
 
-    def test_a_dropped_schedule_only_moves_the_version(self):
-        plan = plan_sync(_linked(), 2, _content(schedules=[WATCH]).to_item())
-        assert plan.version == 2 and not plan.changes_text and plan.prompt_hash is None
+    def test_a_reordered_blueprint_follows_by_id(self):
+        v2 = _content(schedules=[WATCH, {**BRIEF, "promptText": "Brief, moved."}]).to_item()
+        assert plan_sync(_linked(), 2, v2).prompt_text == "Brief, moved."
+
+    def test_a_dropped_schedule_detaches_and_never_takes_another_text(self):
+        v2 = _content(schedules=[{**WATCH, "role": "watch"}]).to_item()
+        plan = plan_sync(_linked(), 2, v2)
+        assert plan.detach and not plan.changes_text and plan.prompt_hash is None
+
+    def test_a_reverted_edit_follows_on_the_next_read(self):
+        # v2 kept the user's edit; they then put v1's text back while the copy is on v2.
+        reverted = _linked(blueprintVersion=2)
+        plan = plan_sync(reverted, 2, self.V2)
+        assert plan.prompt_text == "Write a shorter brief."
+        assert plan_sync(_linked(blueprintVersion=2, blueprintPromptVersion=2, blueprintInstructionsVersion=2), 2, self.V2) is None
+
+    def test_exemptions_the_new_version_took_away_are_taken_away(self):
+        v1 = _content(schedules=[BRIEF, {**WATCH, "actWithoutAsking": ["calendar/create_event", "drive/move"]}]).to_item()
+        v2 = _content(schedules=[BRIEF, {**WATCH, "actWithoutAsking": ["drive/move"]}]).to_item()
+        watch = _linked(
+            blueprintScheduleId=WATCH["id"],
+            blueprintScheduleRole="watch",
+            promptText=WATCH["promptText"],
+            blueprintPromptHash=text_hash(WATCH["promptText"]),
+            actWithoutAsking=["calendar/create_event", "drive/move", "gmail/label"],
+        )
+        plan = plan_sync(watch, 2, v2, v1)
+        assert plan.act_without_asking == ["drive/move", "gmail/label"]
+        # Without the version it was reconciled with, nothing is narrowed.
+        assert plan_sync(watch, 2, v2).act_without_asking is None
 
     def test_nothing_for_a_current_or_unlinked_schedule(self):
-        assert plan_sync(_linked(blueprintVersion=2), 2, self.V2) is None
+        assert plan_sync(_linked(blueprintVersion=2, blueprintPromptVersion=2, blueprintInstructionsVersion=2), 2, self.V2) is None
         assert plan_sync(_linked(blueprintScheduleRole=None), 2, self.V2) is None
 
 
@@ -240,9 +338,11 @@ def svc(assistants_table, sessions_metadata_table, monkeypatch):
     monkeypatch.setenv("DYNAMODB_APP_ROLES_TABLE_NAME", ROLES)
     monkeypatch.setenv("AWS_REGION", AWS_REGION)
     monkeypatch.delenv("SCHEDULED_RUNS_ENABLED", raising=False)
+    monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "true")
+    monkeypatch.setenv("STANDING_THREADS_ENABLED", "true")
     reset_blueprint_repository()
     repo = BlueprintRepository(TEMPLATES, ROLES, AWS_REGION)
-    state = SimpleNamespace(version=0, repo=repo, grant=True, grant_requests=[])
+    state = SimpleNamespace(version=0, repo=repo, grant=True, grant_requests=[], tools={"*"})
 
     async def offered(_user):
         return BP
@@ -270,7 +370,12 @@ def svc(assistants_table, sessions_metadata_table, monkeypatch):
     monkeypatch.setattr(pa_service, "_access", access)
     monkeypatch.setattr(binding_validation, "validate_agent_write", validate)
     monkeypatch.setattr(pa_service, "_delete_thread_pointer", delete_thread)
-    monkeypatch.setattr(runs_routes, "enable_grant_if_possible", grant)
+    monkeypatch.setattr(grant_access, "enable_grant_if_possible", grant)
+
+    async def granted(_user):
+        return state.tools
+
+    monkeypatch.setattr(pa_service, "_granted_tools", granted)
     state.publish = publish
     state.service = PersonalAssistantService()
     yield state
@@ -337,6 +442,46 @@ class TestSetup:
         state = await svc.service.set_up(USER, _setup(), REQUEST)
         assert state.schedules == [] and await list_scheduled_prompts(USER.user_id) == []
 
+    async def test_no_schedules_while_proactive_runs_are_off(self, svc, monkeypatch):
+        monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "")
+        svc.publish(_content())
+        state = await svc.service.set_up(USER, _setup(), REQUEST)
+        assert state.schedules == [] and await list_scheduled_prompts(USER.user_id) == []
+
+    async def test_a_copy_made_without_schedules_gets_none_on_adoption(self, svc, monkeypatch):
+        """A copy with no schedules (PA.2, or made while the chain was off) stays without them.
+
+        Adoption never creates schedules: it can't tell "never had them" from "the user
+        deleted them", and a deleted brief must stay deleted (§7). PA.7's "add it back"
+        is the path, and the PR says so.
+        """
+        monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "")
+        svc.publish(_content())
+        await svc.service.set_up(USER, _setup(), REQUEST)
+        monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "true")
+        svc.publish(_v2())
+        state = await svc.service.get(USER)
+        assert state.schedules == [] and await list_scheduled_prompts(USER.user_id) == []
+
+    async def test_exemptions_the_users_role_lacks_are_left_out(self, svc):
+        svc.tools = {"drive"}
+        svc.publish(_content())
+        state = await svc.service.set_up(USER, _setup(), REQUEST)
+        assert "actWithoutAsking" not in _raw(state.schedules[1].schedule_id)
+
+    async def test_create_refuses_an_interval_under_the_floor(self, svc):
+        with pytest.raises(ValueError):
+            await create_scheduled_prompt(
+                user_id=USER.user_id,
+                label="Hot",
+                prompt_text="x",
+                cadence="interval",
+                hour_local=0,
+                timezone_name="UTC",
+                interval_value=1,
+                interval_unit="minutes",
+            )
+
     async def test_a_time_zone_is_required_and_nothing_is_written_without_one(self, svc):
         svc.publish(_content())
         with pytest.raises(PersonalAssistantError) as e:
@@ -379,6 +524,38 @@ class TestSetup:
         monkeypatch.setattr(sched_service, "create_scheduled_prompt", real)
         assert len((await svc.service.set_up(USER, _setup(), REQUEST)).schedules) == 2
 
+    async def test_schedules_a_failed_delete_left_are_swept(self, svc, monkeypatch):
+        svc.publish(_content())
+        await svc.service.set_up(USER, _setup(), REQUEST)
+
+        async def broken(user_id, assistant_id):
+            raise RuntimeError("throttled")
+
+        # The copy goes, its schedules don't.
+        real = pa_service._delete_copy_schedules
+        monkeypatch.setattr(pa_service, "_delete_copy_schedules", broken)
+        with pytest.raises(RuntimeError):
+            await svc.service.delete(USER)
+        assert len(await list_scheduled_prompts(USER.user_id)) == 2
+        monkeypatch.setattr(pa_service, "_delete_copy_schedules", real)
+        mine = await create_scheduled_prompt(
+            user_id=USER.user_id, label="Mine", prompt_text="x", cadence="daily", hour_local=9, timezone_name="UTC"
+        )
+        # A retried delete finds no copy, and still sweeps them; the user's own schedule stays.
+        assert await svc.service.delete(USER) is False
+        assert [s.schedule_id for s in await list_scheduled_prompts(USER.user_id)] == [mine.schedule_id]
+
+    async def test_setup_sweeps_leftovers_before_counting_room(self, svc, monkeypatch):
+        monkeypatch.setenv("SCHEDULED_RUNS_MAX_PER_USER", "2")
+        svc.publish(_content())
+        for args in setup_schedule_args(
+            _version_item(_content()), assistant_id="AST-gone", assistant_name="Old", timezone_name="UTC"
+        ):
+            await create_scheduled_prompt(user_id=USER.user_id, **args)
+        state = await svc.service.set_up(USER, _setup(), REQUEST)
+        schedules = await list_scheduled_prompts(USER.user_id)
+        assert len(schedules) == 2 and {s.assistant_id for s in schedules} == {state.assistant.assistant_id}
+
     async def test_delete_removes_the_copys_schedules_and_no_others(self, svc):
         svc.publish(_content())
         await svc.service.set_up(USER, _setup(), REQUEST)
@@ -419,15 +596,79 @@ class TestAdoption:
         assert watch.standing_instructions == "Only what needs me today."
         assert [v.customized for v in state.schedules] == [False, True]
 
-    async def test_a_reverted_edit_follows_again(self, svc):
+    async def test_an_edit_reverted_after_a_version_kept_it_follows_again(self, svc):
         svc.publish(_content())
         setup = await svc.service.set_up(USER, _setup(), REQUEST)
         brief_id = setup.schedules[0].schedule_id
         await update_scheduled_prompt(USER.user_id, brief_id, prompt_text="Mine.")
+        svc.publish(_v2())
+        state = await svc.service.get(USER)
+        assert read_scheduled_prompt(USER.user_id, brief_id).prompt_text == "Mine."
+        assert state.schedules[0].customized is True
+        # The user puts the blueprint's text back: it isn't left on an old version's prompt.
         await update_scheduled_prompt(USER.user_id, brief_id, prompt_text=BRIEF["promptText"])
+        state = await svc.service.get(USER)
+        assert read_scheduled_prompt(USER.user_id, brief_id).prompt_text == V2_BRIEF
+        assert state.schedules[0].customized is False
+
+    async def test_removing_a_schedule_never_hands_its_copy_another_ones_text(self, svc):
+        svc.publish(_content(schedules=[BRIEF, WATCH, WATCH_B]))
+        setup = await svc.service.set_up(USER, _setup(), REQUEST)
+        _brief, watch_a, watch_b = (v.schedule_id for v in setup.schedules)
+        svc.publish(_content(schedules=[BRIEF, {**WATCH_B, "promptText": "Send the digest, shorter."}]))
+        state = await svc.service.get(USER)
+        a = read_scheduled_prompt(USER.user_id, watch_a)
+        assert a.prompt_text == WATCH["promptText"] and a.cadence == "interval"
+        assert a.blueprint_prompt_hash is None and a.blueprint_version == 2
+        assert read_scheduled_prompt(USER.user_id, watch_b).prompt_text == "Send the digest, shorter."
+        follows = {v.schedule_id: v.follows_blueprint for v in state.schedules}
+        assert follows == {_brief: True, watch_a: False, watch_b: True}
+
+    async def test_reordering_the_blueprint_keeps_each_copy_on_its_own_schedule(self, svc):
+        svc.publish(_content(schedules=[BRIEF, WATCH, WATCH_B]))
+        setup = await svc.service.set_up(USER, _setup(), REQUEST)
+        _brief, watch_a, watch_b = (v.schedule_id for v in setup.schedules)
+        svc.publish(
+            _content(
+                schedules=[
+                    {**WATCH_B, "promptText": "B, moved."},
+                    BRIEF,
+                    {**WATCH, "promptText": "A, moved."},
+                ]
+            )
+        )
+        await svc.service.get(USER)
+        assert read_scheduled_prompt(USER.user_id, watch_a).prompt_text == "A, moved."
+        assert read_scheduled_prompt(USER.user_id, watch_b).prompt_text == "B, moved."
+
+    async def test_a_withdrawn_exemption_is_withdrawn_from_the_copy(self, svc):
+        svc.publish(_content())
+        setup = await svc.service.set_up(USER, _setup(), REQUEST)
+        watch_id = setup.schedules[1].schedule_id
+        await update_scheduled_prompt(
+            USER.user_id, watch_id, act_without_asking=["calendar/create_event", "gmail/label"]
+        )
+        svc.publish(_content(schedules=[BRIEF, {**WATCH, "actWithoutAsking": []}]))
+        await svc.service.get(USER)
+        assert read_scheduled_prompt(USER.user_id, watch_id).act_without_asking == ["gmail/label"]
+
+    async def test_instructions_the_user_cleared_stay_cleared(self, svc):
+        svc.publish(_content())
+        setup = await svc.service.set_up(USER, _setup(), REQUEST)
+        brief_id = setup.schedules[0].schedule_id
+        await update_scheduled_prompt(USER.user_id, brief_id, standing_instructions="")
+        assert "standingInstructions" not in _raw(brief_id)
         svc.publish(_v2())
         await svc.service.get(USER)
-        assert read_scheduled_prompt(USER.user_id, brief_id).prompt_text == V2_BRIEF
+        brief = read_scheduled_prompt(USER.user_id, brief_id)
+        assert brief.standing_instructions is None and brief.prompt_text == V2_BRIEF and brief.blueprint_version == 2
+
+    async def test_instructions_the_blueprint_cleared_are_removed(self, svc):
+        svc.publish(_content())
+        setup = await svc.service.set_up(USER, _setup(), REQUEST)
+        svc.publish(_content(standing_instructions=""))
+        await svc.service.get(USER)
+        assert "standingInstructions" not in _raw(setup.schedules[0].schedule_id)
 
     async def test_patch_syncs_too(self, svc):
         svc.publish(_content())

@@ -26,6 +26,7 @@ import {
 import { PersonalAssistantsAdminService } from './services/personal-assistants-admin.service';
 
 type ScheduleForm = FormGroup<{
+  id: FormControl<string | null>;
   role: FormControl<BlueprintScheduleRole>;
   cadence: FormControl<ScheduleCadence>;
   hourLocal: FormControl<number | null>;
@@ -516,6 +517,7 @@ export class BlueprintEditorPage {
 
   private scheduleGroup(s?: BlueprintSchedule): ScheduleForm {
     return this.fb.group({
+      id: this.fb.control<string | null>(s?.id ?? null),
       role: this.fb.control<BlueprintScheduleRole>(s?.role ?? 'watch'),
       cadence: this.fb.control<ScheduleCadence>(s?.cadence ?? 'daily'),
       hourLocal: this.fb.control<number | null>(s?.hourLocal ?? 7),
@@ -562,6 +564,7 @@ export class BlueprintEditorPage {
       schedules: v.schedules.map(s => {
         const interval = s.cadence === 'interval';
         return {
+          id: s.id,
           role: s.role,
           cadence: s.cadence,
           hourLocal: interval ? null : s.hourLocal,

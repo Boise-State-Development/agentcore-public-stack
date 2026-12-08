@@ -47,12 +47,12 @@ from apis.shared.harness import (
     GovernanceFloor,
     HeadlessAuthError,
     HeadlessGrant,
-    HeadlessGrantService,
     RunAuditRecorder,
     RunResult,
     StaticBearerAuth,
     run_agent_headless,
 )
+from apis.app_api.runs import grant_access
 from apis.shared.rbac.service import get_app_role_service
 from apis.shared.scheduled_prompts.models import HEADLESS_SESSION_PREFIX
 
@@ -64,32 +64,11 @@ _MAX_PROMPT_CHARS = 20_000
 
 _RUN_ID_PATTERN = r"^run-[0-9a-f]{12}$"
 
-_grant_service: Optional[HeadlessGrantService] = None
 _audit_recorder: Optional[RunAuditRecorder] = None
 
 # Strong references to runs in flight. The event loop holds tasks weakly, so a
 # bare ``create_task`` can be garbage-collected mid-run.
 _run_tasks: set[asyncio.Task[None]] = set()
-
-
-def get_headless_grant_service() -> HeadlessGrantService:
-    """Lazy module singleton; tests monkeypatch this factory."""
-    global _grant_service
-    if _grant_service is None:
-        _grant_service = HeadlessGrantService()
-    return _grant_service
-
-
-def get_grant_token_deps():
-    """The BFF session repository and Cognito client a grant's token bookkeeping uses.
-
-    The same singletons ``/auth/logout`` uses, so one process has one of each;
-    tests monkeypatch this factory.
-    """
-    from apis.app_api.auth.bff.config import BFFAuthConfig
-    from apis.app_api.auth.bff.routes import _get_cognito_client, _get_repository
-
-    return _get_repository(BFFAuthConfig.from_env()), _get_cognito_client()
 
 
 def get_run_audit_recorder() -> RunAuditRecorder:
@@ -102,7 +81,7 @@ def get_run_audit_recorder() -> RunAuditRecorder:
 
 def get_headless_auth() -> BearerAuthStrategy:
     """Mints the caller's bearer from their headless grant; tests monkeypatch it."""
-    return CognitoRefreshBearerAuth(grants=get_headless_grant_service())
+    return CognitoRefreshBearerAuth(grants=grant_access.get_headless_grant_service())
 
 
 def spawn_run(coro: Coroutine[Any, Any, None]) -> None:
@@ -222,83 +201,16 @@ class GrantEnableResponse(GrantStatusResponse):
 
 
 #: The answer when the phone or the terminal asks for a run and scheduled runs are off.
-NOT_ENABLED_FROM_THIS_CLIENT = (
-    "Scheduled runs aren't turned on for your account. Turn them on in the web app's "
-    "Schedules page, then try again here."
-)
-
-
 async def _resolve_grant(request: Request, user: User) -> HeadlessGrant:
-    """Create-on-enable: pin the live session's token, else use an existing grant.
+    """``grant_access.resolve_grant``, with no usable grant answered as a 409, not a 401.
 
-    The BFF middleware attaches the caller's ``SessionRecord`` to
-    ``request.state.bff_session``; when present, the grant is created or
-    renewed from it (that session's ``created_at`` anchors the 30-day
-    login-recency window — see ``apis.shared.harness.grants``). Without a
-    session record (e.g. local SKIP_AUTH dev) an already-active grant still
-    works; having neither is a 409, not a 401 — the caller *is*
-    authenticated, they just have no credential the platform may act
+    The caller *is* authenticated; they just have no credential the platform may act
     headlessly with.
-
-    Only a browser session ever becomes the grant's pin. The phone and the
-    terminal (header-presented sessions, or a native row) use the active grant
-    as it is, and get a 409 when there is none, so neither can enable
-    unattended runs on its own token (``grant_tokens.may_pin``).
-    """
-    grants = get_headless_grant_service()
-    from apis.app_api.auth.bff import grant_tokens
-
-    session_record = getattr(request.state, "bff_session", None)
-    from_header = bool(getattr(request.state, "bff_session_from_header", False))
-    if session_record is not None and not grant_tokens.may_pin(session_record, from_header=from_header):
-        # The phone or the terminal: use the grant as it is, never move it onto
-        # this session (``grant_tokens.may_pin``). Only the web app turns
-        # scheduled runs on, so with no active grant this refuses.
-        grant = await grants.get_active_grant(user.user_id)
-        if grant is None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=NOT_ENABLED_FROM_THIS_CLIENT,
-            )
-        return grant
-    if session_record is not None:
-        # Re-pinning to this session also revokes the token the grant held
-        # before, once no live session holds it (``grant_tokens``).
-        from apis.shared.scheduled_prompts.grant_warning import grant_expiry_settled
-
-        repository, cognito = get_grant_token_deps()
-        grant = await grant_tokens.pin_grant(
-            session_record, grants=grants, repository=repository, cognito=cognito
-        )
-        # A re-pin that clears the warning window settles "scheduled runs stop soon".
-        await asyncio.to_thread(grant_expiry_settled, user.email, grant.ttl)
-        return grant
-    grant = await grants.get_active_grant(user.user_id)
-    if grant is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                "No headless grant exists for this account and the current "
-                "request carries no session to create one from."
-            ),
-        )
-    return grant
-
-
-async def enable_grant_if_possible(request: Request, user: User) -> Optional[HeadlessGrant]:
-    """``_resolve_grant`` for a caller that carries on without a grant: ``None``, not a 409.
-
-    Setting up a personal assistant turns scheduled runs on the same way (its schedules
-    are the point of it, personal-assistants §4.4 step 5): from a web session it pins or
-    renews the grant; from the phone or the terminal it uses the active grant, and with
-    none the setup still succeeds and says scheduled runs aren't on yet.
     """
     try:
-        return await _resolve_grant(request, user)
-    except HTTPException as e:
-        if e.status_code == status.HTTP_409_CONFLICT:
-            return None
-        raise
+        return await grant_access.resolve_grant(request, user)
+    except grant_access.GrantUnavailable as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=e.message)
 
 
 async def _execute_run(*, governance: GovernanceFloor, **run_kwargs: Any) -> None:
@@ -456,7 +368,7 @@ async def get_grant_status(
     user: User = Depends(require_scheduled_runs_user),
 ) -> GrantStatusResponse:
     """The caller's headless-grant status (never the token itself)."""
-    grant = await get_headless_grant_service().get_active_grant(user.user_id)
+    grant = await grant_access.get_headless_grant_service().get_active_grant(user.user_id)
     return GrantStatusResponse.from_grant(grant)
 
 
@@ -471,13 +383,13 @@ async def revoke_grant(
     it: a sign-out that kept the token alive for the grant (``bff_logout``)
     leaves it to this revoke to end it.
     """
-    grants = get_headless_grant_service()
+    grants = grant_access.get_headless_grant_service()
     previous = await grants.get_active_grant(user.user_id)
     revoked = await grants.revoke(user.user_id)
     if revoked and previous is not None:
         from apis.app_api.auth.bff import grant_tokens
 
-        repository, cognito = get_grant_token_deps()
+        repository, cognito = grant_access.get_grant_token_deps()
         await grant_tokens.release_refresh_token(
             previous.cognito_refresh_token,
             previous.pinned_session_id,

@@ -5,25 +5,28 @@ schedule on the copy: no project, ``postToThread``, no ``enabledTools`` snapshot
 of the copy uses the copy's bindings), the blueprint's budget, run window and switches.
 Every one carries a link to the blueprint schedule it came from:
 
-* ``blueprintScheduleRole`` and ``blueprintScheduleSlot``: the role (``brief`` or
-  ``watch``) and its place among that role's schedules in the version, so a later
-  version's schedule for the same place can be found (a blueprint may have several
-  watch schedules);
-* ``blueprintVersion``: the version the schedule last followed;
-* ``blueprintPromptHash`` and ``blueprintInstructionsHash``: hashes of the
-  ``promptText`` and ``standingInstructions`` that version gave it.
+* ``blueprintScheduleId``: the blueprint schedule's stable id, which names it in every
+  later version wherever it sits in the list (``role`` is kept for display only);
+* ``blueprintVersion``: the version the schedule was last reconciled with;
+* ``blueprintPromptHash`` / ``blueprintPromptVersion`` and ``blueprintInstructionsHash`` /
+  ``blueprintInstructionsVersion``: for each text, a hash of what the blueprint gave it
+  and the version that text came from.
 
-When the copy is on a newer version than a schedule, the schedule **syncs**: a text that
-still hashes to what the blueprint gave is replaced with the new version's, and a text
-that doesn't is the user's edit and is kept (§7). The two texts are judged apart, so
-editing the standing instructions never stops the prompt from following the blueprint.
-Each sync is one conditional ``UpdateItem`` on the schedule's version and the texts it
-read, so a user's edit that lands between the read and the write wins, and a lost or
-failed sync leaves ``blueprintVersion`` behind to be retried on the next read. A version
-that no longer has a schedule in that place moves the version and changes nothing else.
+**Syncing.** A text follows the copy's version only while it still hashes to what the
+blueprint gave; a text that doesn't is the user's edit and is kept (§7). The two texts are
+judged apart, so editing the standing instructions never stops the prompt from following.
+Because each text keeps its own version, a user who edits a text and later puts the
+blueprint's back follows again from the next read. ``actWithoutAsking`` is narrowed: an
+exemption the new version took away from this schedule is taken away from the copy, while
+one the user added stays. A blueprint that no longer has the schedule's id **detaches** it:
+the hashes are removed, so it never follows another schedule's text, and it stays the
+user's to keep or delete. Times, budget, window and ``includeHeld`` are the user's and
+never synced.
 
-Both adopters sync: app-api's ``GET``/``PATCH /assistant`` syncs every schedule of the
-copy, and the scheduled-runs worker syncs the schedule it is about to run, after
+Each sync is one conditional ``UpdateItem`` on everything it read, so a user's edit that
+lands between the read and the write wins, and a lost or failed sync is retried on the
+next read. Both adopters sync: app-api's ``GET``/``PATCH /assistant`` syncs every schedule
+of the copy, and the scheduled-runs worker syncs the schedule it is about to run, after
 ``adopt_before_run``, so this run already uses the new text. Neither path is a turn.
 
 Standard library, ``boto3`` and ``scheduled_prompts`` only, because the scheduled-runs
@@ -36,7 +39,7 @@ import hashlib
 import logging
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional
 
 from apis.shared.scheduled_prompts.models import ActiveHours, ScheduledPrompt
 
@@ -51,43 +54,34 @@ _ROLE_LABELS = {"brief": "brief", "watch": "check-in"}
 
 
 def text_hash(text: Optional[str]) -> str:
-    """The hash a schedule keeps of a text the blueprint gave it. ``None`` and ``""`` agree."""
-    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()[:16]
+    """The hash a schedule keeps of a text the blueprint gave it.
+
+    ``None`` and ``""`` agree, and line endings are normalized, so a text that comes back
+    from a client with ``\\n`` where the blueprint had ``\\r\\n`` still reads as untouched.
+    """
+    normalized = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
 
 
 def _int(value: Any) -> Optional[int]:
     return None if value is None else int(value)
 
 
-def blueprint_slots(content: Dict[str, Any]) -> List[Tuple[str, int, Dict[str, Any]]]:
-    """``(role, slot, schedule)`` for each of a version's schedules, in the version's order.
-
-    ``slot`` counts that role's schedules before this one, so the second watch schedule is
-    ``("watch", 1, …)`` whatever comes between them.
-    """
-    seen: Dict[str, int] = {}
-    slots: List[Tuple[str, int, Dict[str, Any]]] = []
+def blueprint_schedule_by_id(content: Dict[str, Any], schedule_id: Optional[str]) -> Optional[Dict[str, Any]]:
+    """The version's schedule with ``schedule_id``, or ``None`` if it has none."""
+    if not schedule_id:
+        return None
     for schedule in content.get("schedules") or []:
-        role = str(schedule.get("role") or "watch")
-        slot = seen.get(role, 0)
-        seen[role] = slot + 1
-        slots.append((role, slot, schedule))
-    return slots
-
-
-def blueprint_schedule_for(content: Dict[str, Any], role: Optional[str], slot: Optional[int]) -> Optional[Dict[str, Any]]:
-    """The version's schedule in ``(role, slot)``, or ``None`` if it has none there."""
-    for r, s, schedule in blueprint_slots(content):
-        if r == role and s == int(slot or 0):
+        if schedule.get("id") == schedule_id:
             return schedule
     return None
 
 
-def schedule_label(assistant_name: str, role: str, slot: int) -> str:
+def schedule_label(assistant_name: str, role: str, position: int) -> str:
     """``"Ada: brief"``, ``"Ada: check-in"``, ``"Ada: check-in 2"``: the assistant's name first (§7)."""
     label = _ROLE_LABELS.get(role, role)
-    if slot:
-        label = f"{label} {slot + 1}"
+    if position:
+        label = f"{label} {position + 1}"
     return f"{(assistant_name or 'Assistant').strip()}: {label}"[:200]
 
 
@@ -99,13 +93,16 @@ def setup_schedule_args(
     timezone_name: str,
     brief_hour: Optional[int] = None,
     default_budget: Optional[Decimal] = None,
+    may_exempt: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
     """``create_scheduled_prompt`` keyword arguments for each of a version's schedules.
 
     Pure. The caller adds the user's id and email. ``brief_hour`` is the hour the user
     chose for the brief, which replaces the blueprint's on a brief with a time of day.
     ``default_budget`` fills in a budget the blueprint left out on a schedule that needs
-    one (it can't, since the blueprint model refuses it, but a version is data).
+    one (the blueprint model refuses that, but a version is data). ``may_exempt`` keeps
+    only the ``actWithoutAsking`` entries the user's role grants, as ``POST /schedules``
+    refuses the rest.
     """
     from apis.shared.scheduled_prompts.budget import requires_budget
     from apis.shared.scheduled_prompts.service import interval_to_minutes
@@ -113,8 +110,12 @@ def setup_schedule_args(
     content = version_item.get("content") or {}
     version = int(version_item["version"])
     instructions = content.get("standingInstructions") or None
+    seen: Dict[str, int] = {}
     out: List[Dict[str, Any]] = []
-    for role, slot, s in blueprint_slots(content):
+    for s in content.get("schedules") or []:
+        role = str(s.get("role") or "watch")
+        position = seen.get(role, 0)
+        seen[role] = position + 1
         cadence = s.get("cadence") or "daily"
         interval_value = _int(s.get("intervalValue")) if cadence == "interval" else None
         interval_unit = s.get("intervalUnit") if cadence == "interval" else None
@@ -125,10 +126,24 @@ def setup_schedule_args(
         if budget is None and requires_budget(cadence, interval_to_minutes(interval_value, interval_unit)):
             budget = default_budget
         window = s.get("activeHours") if cadence == "interval" else None
+        exemptions = [e for e in s.get("actWithoutAsking") or [] if may_exempt is None or may_exempt(e)]
         prompt_text = s.get("promptText") or ""
+        link: Dict[str, Any] = {
+            "blueprintScheduleRole": role,
+            "blueprintVersion": version,
+        }
+        if s.get("id"):
+            # A version from before schedules had ids can't be followed: nothing names it later.
+            link.update(
+                blueprintScheduleId=s["id"],
+                blueprintPromptHash=text_hash(prompt_text),
+                blueprintPromptVersion=version,
+                blueprintInstructionsHash=text_hash(instructions),
+                blueprintInstructionsVersion=version,
+            )
         out.append(
             {
-                "label": schedule_label(assistant_name, role, slot),
+                "label": schedule_label(assistant_name, role, position),
                 "prompt_text": prompt_text,
                 "cadence": cadence,
                 "hour_local": hour if hour is not None else 0,
@@ -143,21 +158,20 @@ def setup_schedule_args(
                 "enabled_tools": None,
                 "mode": "watch",
                 "max_cost_per_day": Decimal(str(budget)) if budget is not None else None,
-                "act_without_asking": list(s.get("actWithoutAsking") or []) or None,
+                "act_without_asking": exemptions or None,
                 "standing_instructions": instructions,
                 "include_held": bool(s.get("includeHeld")) and role == "brief",
                 "post_to_thread": True,
                 "active_hours": ActiveHours.model_validate(window) if window else None,
-                "blueprint_link": {
-                    "blueprintScheduleRole": role,
-                    "blueprintScheduleSlot": slot,
-                    "blueprintVersion": version,
-                    "blueprintPromptHash": text_hash(prompt_text),
-                    "blueprintInstructionsHash": text_hash(instructions),
-                },
+                "blueprint_link": link,
             }
         )
     return out
+
+
+def is_setup_schedule(schedule: ScheduledPrompt) -> bool:
+    """A personal schedule setup made for some copy (it carries a blueprint link)."""
+    return schedule.blueprint_schedule_role is not None and not schedule.project_id
 
 
 def copy_schedules(schedules: Iterable[ScheduledPrompt], assistant_id: str) -> List[ScheduledPrompt]:
@@ -167,11 +181,29 @@ def copy_schedules(schedules: Iterable[ScheduledPrompt], assistant_id: str) -> L
         mine,
         key=lambda s: (
             s.blueprint_schedule_role is None,
-            s.blueprint_schedule_role or "",
-            s.blueprint_schedule_slot or 0,
+            {"brief": 0, "watch": 1}.get(s.blueprint_schedule_role or "", 2),
             s.created_at,
             s.schedule_id,
         ),
+    )
+
+
+def follows_blueprint(schedule: ScheduledPrompt) -> bool:
+    """Whether a new version can still change this schedule's text (it isn't detached)."""
+    return bool(schedule.blueprint_schedule_id) and (
+        schedule.blueprint_prompt_hash is not None or schedule.blueprint_instructions_hash is not None
+    )
+
+
+def is_customized(schedule: ScheduledPrompt) -> bool:
+    """The user has edited a text a new version would otherwise replace."""
+    if not follows_blueprint(schedule):
+        return False
+    return (
+        schedule.blueprint_prompt_hash is not None and text_hash(schedule.prompt_text) != schedule.blueprint_prompt_hash
+    ) or (
+        schedule.blueprint_instructions_hash is not None
+        and text_hash(schedule.standing_instructions) != schedule.blueprint_instructions_hash
     )
 
 
@@ -188,6 +220,10 @@ class SyncPlan:
     #: ``""`` removes the standing instructions; ``None`` leaves them.
     standing_instructions: Optional[str] = None
     instructions_hash: Optional[str] = None
+    #: The narrowed ``actWithoutAsking`` (``[]`` removes it); ``None`` leaves it.
+    act_without_asking: Optional[List[str]] = None
+    #: The blueprint dropped this schedule: remove the hashes so nothing follows again.
+    detach: bool = False
     #: Texts the user had edited, which the sync leaves alone.
     kept: List[str] = field(default_factory=list)
 
@@ -196,36 +232,78 @@ class SyncPlan:
         return self.prompt_text is not None or self.standing_instructions is not None
 
 
-def plan_sync(schedule: ScheduledPrompt, version: int, content: Dict[str, Any]) -> Optional[SyncPlan]:
+def _text_behind(current: Optional[str], stored_hash: Optional[str], text_version: Optional[int], version: int) -> bool:
+    return stored_hash is not None and int(text_version or 0) < version and text_hash(current) == stored_hash
+
+
+def needs_sync(schedule: ScheduledPrompt, version: int) -> bool:
+    """Whether ``schedule`` has anything to take from ``version``. No I/O."""
+    if schedule.blueprint_schedule_role is None:
+        return False
+    if int(schedule.blueprint_version or 0) < version:
+        return True
+    # A text the user put back to the blueprint's after an earlier version kept their edit.
+    return _text_behind(
+        schedule.prompt_text, schedule.blueprint_prompt_hash, schedule.blueprint_prompt_version, version
+    ) or _text_behind(
+        schedule.standing_instructions,
+        schedule.blueprint_instructions_hash,
+        schedule.blueprint_instructions_version,
+        version,
+    )
+
+
+def plan_sync(
+    schedule: ScheduledPrompt,
+    version: int,
+    content: Dict[str, Any],
+    previous: Optional[Dict[str, Any]] = None,
+) -> Optional[SyncPlan]:
     """What ``schedule`` should take from ``content`` (version ``version``), or ``None``.
 
-    ``None`` for a schedule with no blueprint link or already on ``version`` or later.
+    ``previous`` is the content of the version the schedule was last reconciled with,
+    which ``actWithoutAsking`` is narrowed against; without it the exemptions are left.
     """
-    if schedule.blueprint_schedule_role is None or schedule.blueprint_version is None:
-        return None
-    if int(schedule.blueprint_version) >= version:
+    if not needs_sync(schedule, version):
         return None
     plan = SyncPlan(version=version)
-    target = blueprint_schedule_for(content, schedule.blueprint_schedule_role, schedule.blueprint_schedule_slot)
+    target = blueprint_schedule_by_id(content, schedule.blueprint_schedule_id)
     if target is None:
-        # The version dropped this schedule: it stays as the user has it.
+        # The blueprint dropped it (or it predates ids): it stays as the user has it and
+        # never follows another schedule's text.
+        plan.detach = follows_blueprint(schedule)
         return plan
 
     new_prompt = target.get("promptText") or ""
-    if text_hash(schedule.prompt_text) == schedule.blueprint_prompt_hash:
-        if new_prompt and new_prompt != schedule.prompt_text:
+    if _text_behind(schedule.prompt_text, schedule.blueprint_prompt_hash, schedule.blueprint_prompt_version, version):
+        if new_prompt and text_hash(new_prompt) != text_hash(schedule.prompt_text):
             plan.prompt_text = new_prompt
         plan.prompt_hash = text_hash(new_prompt)
-    else:
+    elif schedule.blueprint_prompt_hash is not None and text_hash(schedule.prompt_text) != schedule.blueprint_prompt_hash:
         plan.kept.append("promptText")
 
     new_instructions = content.get("standingInstructions") or ""
-    if text_hash(schedule.standing_instructions) == schedule.blueprint_instructions_hash:
-        if new_instructions != (schedule.standing_instructions or ""):
+    if _text_behind(
+        schedule.standing_instructions,
+        schedule.blueprint_instructions_hash,
+        schedule.blueprint_instructions_version,
+        version,
+    ):
+        if text_hash(new_instructions) != text_hash(schedule.standing_instructions):
             plan.standing_instructions = new_instructions
         plan.instructions_hash = text_hash(new_instructions)
-    else:
+    elif schedule.blueprint_instructions_hash is not None and (
+        text_hash(schedule.standing_instructions) != schedule.blueprint_instructions_hash
+    ):
         plan.kept.append("standingInstructions")
+
+    before = blueprint_schedule_by_id(previous or {}, schedule.blueprint_schedule_id)
+    if before is not None and int(schedule.blueprint_version or 0) < version:
+        removed = set(before.get("actWithoutAsking") or []) - set(target.get("actWithoutAsking") or [])
+        current = list(schedule.act_without_asking or [])
+        narrowed = [e for e in current if e not in removed]
+        if narrowed != current:
+            plan.act_without_asking = narrowed
     return plan
 
 
@@ -235,17 +313,17 @@ def apply_sync(schedule: ScheduledPrompt, plan: SyncPlan) -> bool:
     ``False`` when the condition failed (the user edited it, another adopter synced it,
     or it was deleted): nothing is written, and the next read tries again.
     """
-    from apis.shared.scheduled_prompts.service import _get_table
+    from apis.shared.scheduled_prompts.service import schedules_table
 
     names = {"#bv": "blueprintVersion"}
-    values: Dict[str, Any] = {":v": plan.version, ":seenV": int(schedule.blueprint_version or 0), ":seenP": schedule.prompt_text}
+    values: Dict[str, Any] = {":v": plan.version, ":seenP": schedule.prompt_text}
     sets = ["#bv = :v"]
     removes: List[str] = []
     if plan.prompt_text is not None:
         sets.append("promptText = :p")
         values[":p"] = plan.prompt_text
     if plan.prompt_hash is not None:
-        sets.append("blueprintPromptHash = :ph")
+        sets += ["blueprintPromptHash = :ph", "blueprintPromptVersion = :v"]
         values[":ph"] = plan.prompt_hash
     if plan.standing_instructions is not None:
         if plan.standing_instructions:
@@ -254,19 +332,44 @@ def apply_sync(schedule: ScheduledPrompt, plan: SyncPlan) -> bool:
         else:
             removes.append("standingInstructions")
     if plan.instructions_hash is not None:
-        sets.append("blueprintInstructionsHash = :ih")
+        sets += ["blueprintInstructionsHash = :ih", "blueprintInstructionsVersion = :v"]
         values[":ih"] = plan.instructions_hash
-    condition = "#bv = :seenV AND promptText = :seenP"
-    if schedule.standing_instructions:
-        condition += " AND standingInstructions = :seenI"
-        values[":seenI"] = schedule.standing_instructions
+    if plan.act_without_asking is not None:
+        if plan.act_without_asking:
+            sets.append("actWithoutAsking = :aw")
+            values[":aw"] = plan.act_without_asking
+        else:
+            removes.append("actWithoutAsking")
+    if plan.detach:
+        removes += [
+            "blueprintPromptHash",
+            "blueprintPromptVersion",
+            "blueprintInstructionsHash",
+            "blueprintInstructionsVersion",
+        ]
+
+    if schedule.blueprint_version is None:
+        condition = "attribute_not_exists(#bv)"
     else:
-        condition += " AND attribute_not_exists(standingInstructions)"
+        condition = "#bv = :seenV"
+        values[":seenV"] = int(schedule.blueprint_version)
+    condition += " AND promptText = :seenP"
+    for attr, seen, key in (
+        ("standingInstructions", schedule.standing_instructions, ":seenI"),
+        ("actWithoutAsking", schedule.act_without_asking, ":seenA"),
+        ("blueprintPromptHash", schedule.blueprint_prompt_hash, ":seenPH"),
+        ("blueprintInstructionsHash", schedule.blueprint_instructions_hash, ":seenIH"),
+    ):
+        if seen:
+            condition += f" AND {attr} = {key}"
+            values[key] = seen
+        else:
+            condition += f" AND attribute_not_exists({attr})"
     expression = "SET " + ", ".join(sets)
     if removes:
         expression += " REMOVE " + ", ".join(removes)
     try:
-        _get_table().update_item(
+        schedules_table().update_item(
             Key={"PK": f"USER#{schedule.user_id}", "SK": f"SCHEDPROMPT#{schedule.schedule_id}"},
             UpdateExpression=expression,
             ConditionExpression=condition,
@@ -286,35 +389,55 @@ def synced(schedule: ScheduledPrompt, plan: SyncPlan) -> ScheduledPrompt:
     if plan.prompt_text is not None:
         update["prompt_text"] = plan.prompt_text
     if plan.prompt_hash is not None:
-        update["blueprint_prompt_hash"] = plan.prompt_hash
+        update.update(blueprint_prompt_hash=plan.prompt_hash, blueprint_prompt_version=plan.version)
     if plan.standing_instructions is not None:
         update["standing_instructions"] = plan.standing_instructions or None
     if plan.instructions_hash is not None:
-        update["blueprint_instructions_hash"] = plan.instructions_hash
+        update.update(blueprint_instructions_hash=plan.instructions_hash, blueprint_instructions_version=plan.version)
+    if plan.act_without_asking is not None:
+        update["act_without_asking"] = plan.act_without_asking or None
+    if plan.detach:
+        update.update(
+            blueprint_prompt_hash=None,
+            blueprint_prompt_version=None,
+            blueprint_instructions_hash=None,
+            blueprint_instructions_version=None,
+        )
     return schedule.model_copy(update=update)
 
 
 def sync_schedules(copy_item: Dict[str, Any], schedules: List[ScheduledPrompt]) -> List[ScheduledPrompt]:
     """Bring each of ``schedules`` to the copy's version. Blocking.
 
-    Reads the version only when a schedule is behind. Returns the schedules as they now
-    are; one whose write lost is returned as it was read.
+    Reads the copy's version only when a schedule has something to take from it, and each
+    older version a schedule was reconciled with at most once. Returns the schedules as
+    they now are; one whose write lost is returned as it was read.
     """
     if copy_item.get("kind") != PERSONAL_KIND or not copy_item.get("blueprintId"):
         return schedules
+    blueprint_id = str(copy_item["blueprintId"])
     version = int(copy_item.get("blueprintVersion") or 0)
-    behind = [
-        s for s in schedules if s.blueprint_schedule_role is not None and int(s.blueprint_version or 0) < version
-    ]
-    if not behind:
+    if not any(needs_sync(s, version) for s in schedules):
         return schedules
-    version_item = read_version_item(str(copy_item["blueprintId"]), version)
-    if version_item is None:
+    contents: Dict[int, Optional[Dict[str, Any]]] = {}
+
+    def content_of(n: int) -> Optional[Dict[str, Any]]:
+        if n not in contents:
+            item = read_version_item(blueprint_id, n) if n > 0 else None
+            contents[n] = (item or {}).get("content") if item is not None else None
+        return contents[n]
+
+    content = content_of(version)
+    if content is None:
         return schedules
-    content = version_item.get("content") or {}
     out: List[ScheduledPrompt] = []
     for schedule in schedules:
-        plan = plan_sync(schedule, version, content)
+        if not needs_sync(schedule, version):
+            out.append(schedule)
+            continue
+        reconciled = int(schedule.blueprint_version or 0)
+        previous = content_of(reconciled) if reconciled < version else None
+        plan = plan_sync(schedule, version, content, previous)
         if plan is None or not apply_sync(schedule, plan):
             out.append(schedule)
             continue
@@ -327,6 +450,8 @@ def sync_schedules(copy_item: Dict[str, Any], schedules: List[ScheduledPrompt]) 
                 "from_version": schedule.blueprint_version,
                 "to_version": version,
                 "changed_text": plan.changes_text,
+                "narrowed_exemptions": plan.act_without_asking is not None,
+                "detached": plan.detach,
                 "kept": plan.kept,
             },
         )
