@@ -13,7 +13,7 @@
   "devDependencies": {
     "@types/jest": "30.0.0",
     "@types/node": "25.6.0",
-    "aws-cdk": "2.1146.1",
+    "aws-cdk": "2.1149.0",
     "jest": "30.3.0",
     "ts-jest": "29.4.9",
     "ts-node": "10.9.2",
@@ -21,7 +21,7 @@
     "yaml": "2.9.0"
   },
   "dependencies": {
-    "aws-cdk-lib": "2.274.0",
+    "aws-cdk-lib": "2.278.0",
     "constructs": "10.6.0"
   },
   "overrides": {
@@ -30,13 +30,13 @@
       "js-yaml": "4.3.2"
     },
     "@jest/reporters": {
-      "glob": "14.0.4"
+      "glob": "14.0.6"
     },
     "jest-config": {
-      "glob": "14.0.4"
+      "glob": "14.0.6"
     },
     "jest-runtime": {
-      "glob": "14.0.4"
+      "glob": "14.0.6"
     }
   }
 }
