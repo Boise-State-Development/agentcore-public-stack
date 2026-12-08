@@ -515,6 +515,9 @@ class PersonalAssistantView(_Camel):
     sources: List[str] = Field(default_factory=list)
     required_tools: List[str] = Field(default_factory=list)
     model_id: Optional[str] = None
+    #: The assistant's Memory Space (§6.1), for the settings page's link to it; absent
+    #: while Memory Spaces are off.
+    personal_space_id: Optional[str] = None
     created_at: str
     updated_at: str
 

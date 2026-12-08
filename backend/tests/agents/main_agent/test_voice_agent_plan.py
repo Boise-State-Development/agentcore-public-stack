@@ -63,6 +63,7 @@ def _resolved(**overrides):
         kb_full_context_task=None,
         project_files_note_task=None,
         project_memory_task=None,
+        personal_memory_task=None,
         tools_override=None,
     )
     values.update(overrides)
@@ -111,6 +112,20 @@ class TestResolveVoiceAgent:
             plan = await vap.resolve_voice_agent("sess-1", _user(), "ast-1")
         assert plan.voice_guidelines is True
         assert plan.tool_ids is None  # Agent surface off: the request's tools apply
+
+    @pytest.mark.asyncio
+    async def test_a_personal_assistant_brings_its_memory(self):
+        from apis.inference_api.chat import routes
+        from apis.inference_api.chat.personal_memory import PersonalMemoryTurn
+
+        memory = PersonalMemoryTurn("ast-pa", "sp-1", memory_context="<memory>Sam</memory>")
+        resolved = _resolved(personal_memory_task=asyncio.ensure_future(_done(memory)))
+        with patch.object(routes, "resolve_turn_agent", AsyncMock(return_value=resolved)), \
+                patch.object(routes, "compose_turn_system_prompt", MagicMock(return_value="p")):
+            plan = await vap.resolve_voice_agent("sess-1", _user(), "ast-pa")
+        assert plan.memory_context == "<memory>Sam</memory>"
+        assert [t.tool_name for t in plan.extra_tools] == ["memory_list", "memory_read", "memory_query", "memory_save"]
+        assert plan.project_id is None
 
     @pytest.mark.asyncio
     async def test_an_agent_with_voice_off_is_refused(self):

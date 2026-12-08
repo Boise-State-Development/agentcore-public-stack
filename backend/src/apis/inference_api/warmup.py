@@ -74,6 +74,10 @@ WARM_MODULES: tuple[str, ...] = (
     "agents.main_agent.base_agent",
     "agents.main_agent.session.session_factory",
     "apis.inference_api.chat.service",
+    # The memory tools a project harness or a personal assistant turn builds
+    # inside the async tool build (personal_tools pulls in project_tools):
+    # ~40–90 ms of event-loop block on the first such turn in a process.
+    "agents.builtin_tools.memory_spaces.personal_tools",
 )
 
 # boto3 clients the turn builds. Creating one loads and parses the service's

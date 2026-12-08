@@ -165,6 +165,8 @@ class MemorySpaceRepository:
         else:
             item["GSI1PK"] = f"OWNER#{space.owner_id}"
             item["GSI1SK"] = _space_pk(space.space_id)
+            if space.assistant_id:
+                item["assistantId"] = space.assistant_id
         return item
 
     @staticmethod
@@ -183,6 +185,7 @@ class MemorySpaceRepository:
             scope=item.get("scope", "personal"),
             project_id=item.get("projectId"),
             user_id=item.get("userId"),
+            assistant_id=item.get("assistantId"),
         )
 
     @staticmethod

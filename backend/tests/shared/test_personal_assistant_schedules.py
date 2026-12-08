@@ -524,6 +524,45 @@ class TestSetup:
         monkeypatch.setattr(sched_service, "create_scheduled_prompt", real)
         assert len((await svc.service.set_up(USER, _setup(), REQUEST)).schedules) == 2
 
+    async def test_a_failed_schedule_write_also_removes_the_memory_space(self, svc, monkeypatch):
+        """PA.3 with PA.5: an undone setup takes its space too, and only after the copy is gone."""
+        svc.publish(_content())
+        purged = []
+
+        async def made(_user, _assistant_id, _name, _template):
+            return "space-1"
+
+        async def purge(_user, assistant_id, space_id):
+            purged.append((space_id, copies.read_pointer(USER.user_id)))
+
+        async def down(**_kwargs):
+            raise RuntimeError("throttled")
+
+        monkeypatch.setattr(pa_service, "_create_space", made)
+        monkeypatch.setattr(pa_service, "_purge_space", purge)
+        monkeypatch.setattr(sched_service, "create_scheduled_prompt", down)
+        with pytest.raises(PersonalAssistantError):
+            await svc.service.set_up(USER, _setup(), REQUEST)
+        assert purged == [("space-1", None)]
+
+    async def test_delete_removes_the_space_and_the_schedules_after_the_copy(self, svc, monkeypatch):
+        svc.publish(_content())
+        steps = []
+
+        async def made(_user, _assistant_id, _name, _template):
+            return "space-1"
+
+        async def purge(_user, _assistant_id, space_id):
+            steps.append(("space", space_id, copies.read_pointer(USER.user_id)))
+
+        monkeypatch.setattr(pa_service, "_create_space", made)
+        monkeypatch.setattr(pa_service, "_purge_space", purge)
+        state = await svc.service.set_up(USER, _setup(), REQUEST)
+        assert state.assistant.personal_space_id == "space-1" and len(state.schedules) == 2
+        assert await svc.service.delete(USER) is True
+        assert steps == [("space", "space-1", None)]
+        assert await list_scheduled_prompts(USER.user_id) == []
+
     async def test_schedules_a_failed_delete_left_are_swept(self, svc, monkeypatch):
         svc.publish(_content())
         await svc.service.set_up(USER, _setup(), REQUEST)

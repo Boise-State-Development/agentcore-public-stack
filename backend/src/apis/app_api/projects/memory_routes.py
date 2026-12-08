@@ -43,6 +43,7 @@ from apis.shared.projects.memory_proposals import ProjectMemoryProposals, Propos
 from apis.shared.security.log_sanitize import scrub_log
 
 from apis.app_api.memory_spaces.export_zip import build_export_zip, safe_component, stream_and_close
+from apis.app_api.memory_spaces.models import LintFindingResponse
 
 from .routes import _svc, require_projects_user
 
@@ -52,26 +53,6 @@ router = APIRouter(prefix="/projects/{project_id}/memory/proposals", tags=["proj
 
 
 # ── models ──────────────────────────────────────────────────────────────
-
-
-class LintFindingResponse(BaseModel):
-    """One thing the content check found (2.7). ``message`` is the sentence to show; never stored."""
-
-    model_config = ConfigDict(populate_by_name=True)
-
-    rule: str
-    category: str = Field(..., description="instruction | markup | secret | sensitive")
-    where: str = Field(..., description="item | description | index")
-    position: Optional[int] = Field(None, description="1-based item number, or index line number")
-    anchor: Optional[str] = None
-    label: Optional[str] = None
-    excerpt: Optional[str] = Field(None, description="The matched words; never given for a credential or a deployment pattern")
-    message: str = Field(..., description="The sentence, with where: \"Item 2 reads like …\"")
-    summary: str = Field(..., description="The sentence without where, for showing beside the item: \"Reads like …\"")
-
-    @classmethod
-    def of(cls, finding: LintFinding) -> "LintFindingResponse":
-        return cls(**finding.to_dict())
 
 
 def _lint(findings: List[LintFinding]) -> List[LintFindingResponse]:

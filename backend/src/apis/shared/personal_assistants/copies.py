@@ -139,6 +139,38 @@ def update_copy(
         raise
 
 
+def copy_names_space(assistant_id: str, space_id: str) -> bool:
+    """Whether the copy ``assistant_id`` exists and names ``space_id`` as its memory.
+
+    The Memory page's delete asks this before removing an assistant's space: once no
+    copy names it (a setup or delete that failed halfway), its owner may delete it.
+    """
+    table = dynamodb_resource().Table(assistants_table_name())
+    item = table.get_item(Key=copy_key(assistant_id), ConsistentRead=True).get("Item")
+    return bool(item) and item.get("kind") == PERSONAL_KIND and item.get("personalSpaceId") == space_id
+
+
+def set_space(assistant_id: str, *, user_id: str, space_id: str) -> None:
+    """Name the copy's Memory Space, once (§6.1). Raises ``CopyConflict`` if it already has one.
+
+    Only for a copy set up while Memory Spaces were off; setup writes the id with the
+    copy. Not conditioned on ``blueprintVersion``: an adoption never touches the space.
+    """
+    table = dynamodb_resource().Table(assistants_table_name())
+    try:
+        table.update_item(
+            Key=copy_key(assistant_id),
+            UpdateExpression="SET personalSpaceId = :s",
+            ConditionExpression="attribute_not_exists(personalSpaceId) AND #kind = :personal AND ownerId = :owner",
+            ExpressionAttributeNames={"#kind": "kind"},
+            ExpressionAttributeValues={":s": space_id, ":personal": PERSONAL_KIND, ":owner": user_id},
+        )
+    except Exception as e:
+        if is_conditional_failure(e):
+            raise CopyConflict("Your assistant already has a memory") from e
+        raise
+
+
 def clear_notice(assistant_id: str, notice_at: Optional[str]) -> None:
     """Remove the adoption notice once shown, unless a newer adoption replaced it."""
     table = dynamodb_resource().Table(assistants_table_name())
