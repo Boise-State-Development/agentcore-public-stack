@@ -43,6 +43,7 @@ def runtime(memory, monkeypatch):
     monkeypatch.delenv("MEMORY_LINT_MODE", raising=False)
     monkeypatch.delenv("MEMORY_LINT", raising=False)
     monkeypatch.setattr("apis.shared.memory.service.MemorySpaceService", lambda: memory)
+    monkeypatch.setattr("apis.shared.memory.service.turn_path_memory_service", lambda: memory)
     monkeypatch.setattr("agents.builtin_tools.memory_spaces.project_tools.MemorySpaceService", lambda: memory)
     return memory
 
@@ -364,3 +365,35 @@ def test_the_binding_digest_names_the_copy_and_its_space():
 def test_a_project_harness_still_renders_its_mine_block_with_its_own_intro():
     block = render_project_memory(None, "# Memory\n\n- [[x]] — y\n")
     assert "in this project" in block and "The memory of the user you work for" not in block
+
+
+def test_the_turn_path_reads_on_the_process_cached_resource(monkeypatch):
+    """A bare service opens its own connection pool; the turn's load must not.
+
+    On dev a warm copy turn waited ~115 ms for a fresh TLS handshake because the load
+    built ``boto3.resource("dynamodb")`` every turn.
+    """
+    from apis.shared.memory.repository import MemorySpaceRepository
+    from apis.shared.memory.service import turn_path_memory_service
+
+    shared, own = object(), object()
+    asked = []
+
+    class _Resource:
+        def __init__(self, tag):
+            self.tag = tag
+
+        def Table(self, name):
+            return (self.tag, name)
+
+    cached = _Resource(shared)
+    monkeypatch.setattr(
+        "apis.shared.aws_clients.get_resource", lambda name, region_name=None: asked.append(name) or cached
+    )
+    monkeypatch.setattr("apis.shared.memory.repository.boto3.resource", lambda *a, **k: _Resource(own))
+
+    first, second = turn_path_memory_service(), turn_path_memory_service()
+    assert first.repository._dynamodb is cached and second.repository._dynamodb is cached
+    assert asked == ["dynamodb", "dynamodb"]
+    # Callers that keep a repository on a thread of their own still get their own resource.
+    assert MemorySpaceRepository()._dynamodb.tag is own

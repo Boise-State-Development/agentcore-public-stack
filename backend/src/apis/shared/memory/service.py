@@ -2798,3 +2798,20 @@ class MemorySpaceService:
         if space is not None:
             space.updated_at = _now_iso()
             self.repository.put_space(space)
+
+
+def turn_path_memory_service() -> MemorySpaceService:
+    """A service for the chat turn's memory load, on the process-cached DynamoDB resource.
+
+    A bare ``MemorySpaceService()`` builds its own ``boto3.resource("dynamodb")``, so
+    every turn that loaded memory opened a new connection pool and paid a fresh TLS
+    handshake before its ``GetItem``: about 115 ms on dev for a warm personal
+    assistant turn, most of which the turn waited for. Sharing the resource the rest
+    of the turn path uses (``apis.shared.aws_clients``, which tests reset per test)
+    keeps that connection warm. Building the service is a ``Table`` handle, so it is
+    not cached itself. Callers that keep a repository on a thread of their own (the
+    stats writer, the maintenance runner) still build their own.
+    """
+    from apis.shared.aws_clients import get_resource
+
+    return MemorySpaceService(repository=MemorySpaceRepository(dynamodb=get_resource("dynamodb")))
