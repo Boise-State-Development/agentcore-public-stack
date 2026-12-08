@@ -13,6 +13,14 @@ real ``BedrockModel`` on our production config path:
    points read ``bedrock_cache_points_supported()``, which is still a name
    test, so the two must agree on every id we run or the message point and
    the static points disagree about one request.
+
+   One deliberate exception since strands-agents 1.66.0 (#6082/#6149): Nova
+   is listed as ``cache_points``, so Strands places a system point and up to
+   three message points for it (``_limits_cache_points``: no tools point, no
+   TTL), while our predicate keeps our own hand-placed points off. Nova Micro
+   accepts and honors a system point (``apis/shared/models/cache_points.py``),
+   and no curated row is a Nova chat model; the side-channel Nova calls go
+   through ``converse`` directly, not this config.
 """
 
 import pytest
@@ -37,10 +45,13 @@ CACHE_CAPABLE_IDS = [
     "global.anthropic.claude-haiku-5-5",
 ]
 NO_CACHE_POINT_IDS = [
+    "qwen.qwen3-coder-30b-a3b-instruct",
+    "us.amazon.ergo-1.0",
+]
+NOVA_IDS = [
     "amazon.nova-micro-v1:0",
     "us.amazon.nova-micro-v1:0",
     "us.amazon.nova-2-lite-v1:0",
-    "qwen.qwen3-coder-30b-a3b-instruct",
 ]
 
 
@@ -94,12 +105,12 @@ class TestResolvedConfigMemo:
         assert model._cache_strategy == "anthropic"
         assert model.get_config()["max_tokens"] is None
 
-        model.update_config(model_id="us.amazon.nova-micro-v1:0", max_tokens=512)
+        model.update_config(model_id="us.amazon.ergo-1.0", max_tokens=512)
 
         assert model._cache_strategy is None
-        assert model.get_config()["model_id"] == "us.amazon.nova-micro-v1:0"
+        assert model.get_config()["model_id"] == "us.amazon.ergo-1.0"
         assert model.get_config()["max_tokens"] == 512
-        assert model.model_info.limits.context_window == 128_000
+        assert model.model_info.limits.context_window == 1_048_568
 
 
 class TestCacheStrategyAgreesWithOurPredicate:
@@ -114,3 +125,13 @@ class TestCacheStrategyAgreesWithOurPredicate:
         config = ModelConfig(model_id=model_id, caching_enabled=True)
         assert config.bedrock_cache_points_supported() is False
         assert _bedrock_model(config)._cache_strategy is None
+
+    @pytest.mark.parametrize("model_id", NOVA_IDS)
+    def test_nova_gets_strands_points_and_none_of_ours(self, model_id):
+        config = ModelConfig(model_id=model_id, caching_enabled=True)
+        assert config.bedrock_cache_points_supported() is False
+        model = _bedrock_model(config)
+        assert model._cache_strategy == "anthropic"
+        request = _format(model)
+        # One system point (Strands' own), never a second one of ours.
+        assert request["system"] == [{"text": "You are a helpful assistant."}, {"cachePoint": {"type": "default"}}]

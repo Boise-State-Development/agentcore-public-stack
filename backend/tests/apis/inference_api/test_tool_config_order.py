@@ -14,8 +14,9 @@ enabled-id order, then the context-bound families in ``_build_turn_tools`` order
 last), each family in its builder's own order. ``analyze_spreadsheet`` follows
 ``list_spreadsheets`` and ``workspace_*`` sits between Word and Excel.
 
-**For the Strands 1.65.0 bump.** harness-sdk #5700 may sort tool specs by name by
-default. If it lands default-on, this test fails, and the bump has to choose: pass
+**On every Strands bump.** strands-agents 1.66.0 added ``Agent(sort_tools=...)``
+(harness-sdk #5933), default ``False`` through 1.69.0, and upstream means to make
+sorting the default. If it lands default-on, this test fails, and the bump has to choose: pass
 ``sort_tools=False`` (no prefix change), or accept one fleet-wide ``toolConfig``
 re-write at deploy and price it in the PR (``scripts/measure_tool_spec_tokens.py``
 gives the prefix size). Either way, don't just regenerate the list below.

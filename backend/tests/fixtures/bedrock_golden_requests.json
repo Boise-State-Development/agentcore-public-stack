@@ -947,6 +947,11 @@
       "text": "summarise this"
      },
      {
+      "cachePoint": {
+       "type": "default"
+      }
+     },
+     {
       "document": {
        "format": "txt",
        "name": "notes",
@@ -1010,6 +1015,11 @@
       "text": "and again"
      },
      {
+      "cachePoint": {
+       "type": "default"
+      }
+     },
+     {
       "image": {
        "format": "png",
        "source": {
@@ -1027,6 +1037,11 @@
   "system": [
    {
     "text": "You are a helpful assistant."
+   },
+   {
+    "cachePoint": {
+     "type": "default"
+    }
    }
   ],
   "toolConfig": {
