@@ -1,7 +1,7 @@
-"""``scripts/seed_e2e_role.py`` — the RBAC role the nightly E2E user runs under.
+"""``scripts/seed_e2e_role.py`` — the RBAC role the weekly E2E user runs under.
 
 Pins what the turn-path smoke matrix depends on: the role maps to the Cognito
-group ``seed-e2e-users.sh`` puts the user in, grants exactly the two tools the
+group ``seed-e2e-user.sh`` puts the user in, grants exactly the two tools the
 matrix exercises plus every model, mirrors each grant into
 ``effective_permissions`` (the half the access checks actually read), and is
 idempotent — a second run updates in place rather than failing on the

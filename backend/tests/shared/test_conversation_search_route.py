@@ -395,7 +395,11 @@ def test_project_scope(tables, runtime):
     }
 
 
-def test_spent_rate_degrades_to_lexical(two_users, runtime):
+def test_spent_rate_degrades_to_lexical(two_users, runtime, monkeypatch):
+    # Freeze the bucket's clock. It refills one search every 3 s, and the 21
+    # searches below can take longer than that (they did under the nightly's
+    # serial coverage run), which refunds a token and lets the 21st through.
+    monkeypatch.setattr(text_search_throttle(), "_clock", lambda: 1_000.0)
     for _ in range(20):
         assert _search("user-a", "budget", mode="all")["textSearchAvailable"] is True
     body = _search("user-a", "budget", mode="all")

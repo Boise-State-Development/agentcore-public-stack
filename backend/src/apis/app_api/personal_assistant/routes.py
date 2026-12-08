@@ -3,6 +3,7 @@
 ``GET`` returns the caller's copy (adopting its blueprint's latest version first,
 §4.3) or, when they have none, the blueprint they are offered. ``POST`` sets the
 copy up, ``PATCH`` edits the user's own fields and ``DELETE`` removes it.
+``GET /assistant/sources`` lists what the Sources screen offers (§5.2, PA.4).
 
 Mounted always; every handler 404s while ``PERSONAL_ASSISTANTS_ENABLED`` is off,
 after authentication, so a signed-out caller gets 401 either way. Every read and
@@ -55,6 +56,17 @@ async def get_assistant(user: User = Depends(require_assistant_user)):
     """The caller's assistant, or the one they are offered (``offer``), or neither."""
     try:
         return _dump(await get_personal_assistant_service().get(user))
+    except PersonalAssistantError as e:
+        raise _refuse(e)
+    except (ClientError, BotoCoreError) as e:
+        raise _unavailable(e)
+
+
+@router.get("/sources", response_model=None)
+async def list_assistant_sources(user: User = Depends(require_assistant_user)):
+    """The tools the caller may choose as sources, marked required, recommended and selected."""
+    try:
+        return _dump(await get_personal_assistant_service().sources(user))
     except PersonalAssistantError as e:
         raise _refuse(e)
     except (ClientError, BotoCoreError) as e:

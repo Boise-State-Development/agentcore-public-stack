@@ -256,47 +256,17 @@ describe('Workflow YAML shape', () => {
   });
 
   describe('nightly-deploy-pipeline.yml', () => {
-    let wf: any;
-    beforeAll(() => { wf = loadWorkflow('nightly-deploy-pipeline.yml'); });
-
-    it('chains platform → code-deploys → frontend (no separate deploy-backend after Phase 6)', () => {
-      expect(wf.jobs['deploy-platform']).toBeDefined();
-      expect(wf.jobs['deploy-frontend']).toBeDefined();
-      expect(wf.jobs['deploy-artifact-render-code']).toBeDefined();
-      expect(wf.jobs['deploy-rag-ingestion-code']).toBeDefined();
-      expect(wf.jobs['deploy-inference-api-code']).toBeDefined();
-      expect(wf.jobs['deploy-app-api-code']).toBeDefined();
-      // The transitional 'deploy-backend' job (CFN deploy of the
-      // unified stack) was removed in Phase 6. Code changes flow
-      // through the four deploy-*-code jobs only.
-      expect(wf.jobs['deploy-backend']).toBeUndefined();
-
-      // Each build-* and code-deploy gates on deploy-platform and
-      // test-backend transitively (build-* gates on deploy-platform
-      // directly; code-deploy-* gates on the relevant build-*).
-      expect(wf.jobs['build-app-api'].needs).toContain('deploy-platform');
-      expect(wf.jobs['build-app-api'].needs).toContain('test-backend');
-      expect(wf.jobs['build-inference-api'].needs).toContain('deploy-platform');
-      expect(wf.jobs['build-inference-api'].needs).toContain('test-backend');
-      expect(wf.jobs['build-rag-ingestion'].needs).toContain('deploy-platform');
-      expect(wf.jobs['build-rag-ingestion'].needs).toContain('test-backend');
-      expect(wf.jobs['deploy-artifact-render-code'].needs).toContain('deploy-platform');
-      expect(wf.jobs['deploy-artifact-render-code'].needs).toContain('test-backend');
-      expect(wf.jobs['deploy-rag-ingestion-code'].needs).toContain('build-rag-ingestion');
-      expect(wf.jobs['deploy-rag-ingestion-code'].needs).toContain('test-backend');
-      expect(wf.jobs['deploy-inference-api-code'].needs).toContain('build-inference-api');
-      expect(wf.jobs['deploy-inference-api-code'].needs).toContain('test-backend');
-      expect(wf.jobs['deploy-app-api-code'].needs).toContain('build-app-api');
-      expect(wf.jobs['deploy-app-api-code'].needs).toContain('test-backend');
-
-      // deploy-frontend waits on all four backend code-deploys plus
-      // deploy-platform + test-frontend.
-      expect(wf.jobs['deploy-frontend'].needs).toContain('deploy-platform');
-      expect(wf.jobs['deploy-frontend'].needs).toContain('deploy-artifact-render-code');
-      expect(wf.jobs['deploy-frontend'].needs).toContain('deploy-rag-ingestion-code');
-      expect(wf.jobs['deploy-frontend'].needs).toContain('deploy-inference-api-code');
-      expect(wf.jobs['deploy-frontend'].needs).toContain('deploy-app-api-code');
-      expect(wf.jobs['deploy-frontend'].needs).toContain('test-frontend');
+    // The ephemeral nightly deploy (a fresh PlatformStack per night, then a
+    // teardown) was retired: it failed far more often on account limits and
+    // teardown leftovers than on code. dev and prod deploy through
+    // platform.yml / backend.yml / frontend-deploy.yml; Playwright runs against
+    // dev from weekly.yml. Restoring it is a decision, not a drive-by.
+    it('is gone, and nightly.yml no longer calls it', () => {
+      expect(fs.existsSync(path.join(WORKFLOWS, 'nightly-deploy-pipeline.yml'))).toBe(false);
+      const nightly = loadWorkflow('nightly.yml');
+      for (const job of Object.values<any>(nightly.jobs)) {
+        expect(String(job.uses ?? '')).not.toContain('nightly-deploy-pipeline');
+      }
     });
   });
 });

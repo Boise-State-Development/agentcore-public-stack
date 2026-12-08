@@ -92,3 +92,27 @@ the new context would have to be to re-open it.
 - **Decision**: **Decline.**
 - **Reasoning**: zero failures of the "runtime may not exist yet" class across the release weeks since. The convention stays in `CLAUDE.md`.
 - **Re-open only if**: the next such failure.
+
+### [2026-12-04] Declined — spike lazy OAuth registration (consent on first use, not at pre-flight)
+- **Origin**: review-queue.md ▸ [2026-10-23] "Spike: register OAuth-gated MCP tools from the admin allowlist and ask consent on first use"; recommended Decline in reviews/2026-11-20.md ▸ Carried Over, carried unmarked to reviews/2026-11-27.md, which announced the next prep would log it. **Logged by default in reviews/2026-12-04.md**, not by a mark from Phil; revert this entry to re-open it.
+- **Decision**: **Decline.**
+- **Reasoning**: never picked across five reviews. The prod GitHub-prompt finding (about 90% of prompts go to users who never connected) was the better place for that effort.
+- **Re-open only if**: the MCP pre-flight is again the largest first-turn stage on the TTFT map (`docs/specs/turn-path-ttft.md`).
+
+### [2026-12-04] Declined — a shared IME-safe Enter helper
+- **Origin**: review-queue.md ▸ [2026-10-09] "Ignore IME-composition Enter in every Enter handler"; recommended Decline in reviews/2026-11-20.md, carried unmarked to reviews/2026-11-27.md. **Logged by default in reviews/2026-12-04.md**; revert this entry to re-open it.
+- **Decision**: **Decline the shared helper.**
+- **Reasoning**: newer handlers already check `isComposing`; no IME user has reported the six older ones.
+- **Re-open only if**: an IME user reports a handler; fix that handler then.
+
+### [2026-12-04] Declined — require test checks on an up-to-date branch (or a merge queue) before merging into `develop`
+- **Origin**: review-queue.md ▸ [2026-10-23]; recommended in reviews/2026-11-13.md ▸ #7 and reviews/2026-11-20.md, carried unmarked to reviews/2026-11-27.md. **Logged by default in reviews/2026-12-04.md**; revert this entry to re-open it.
+- **Decision**: **Decline.**
+- **Reasoning**: red `develop` deploys in the windows since were flakes fixed within the hour, not merges green on a stale base.
+- **Re-open only if**: the first red `develop` deploy that traces to a merge that was green on a stale base.
+
+### [2026-12-04] Declined — re-price AgentCore Memory under consumption billing
+- **Origin**: review-queue.md ▸ [2026-10-16]; recommended Decline in reviews/2026-11-13.md and reviews/2026-11-20.md, carried unmarked to reviews/2026-11-27.md. **Logged by default in reviews/2026-12-04.md**; revert this entry to re-open it.
+- **Decision**: **Decline.**
+- **Reasoning**: Memory cost is accepted as unmeasured until a fleet cost readout needs it. AgentCore's per-session cost estimates (re:Invent, 2026-12-01) may answer it without our own model.
+- **Re-open only if**: a fleet cost readout needs the Memory line, or AgentCore's estimates show Memory above a few percent of spend.

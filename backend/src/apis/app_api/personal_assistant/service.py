@@ -12,7 +12,15 @@ rule picks for the caller, and still checks the caller's own access:
   doesn't grant, and a forbidden one is refused;
 * the **model and required tools** come from the blueprint. Neither is refused: a turn
   degrades with notice (§5.3), running the user's default model or leaving the tool out,
-  and ``access`` in every response says which.
+  and ``access`` in every response says which;
+* **recommended** tools are offered, never enforced: the offer and the Sources listing
+  pre-tick only those the caller's role grants, and nothing is added unless the user
+  picks it (PA.4, §3.1, §5.2).
+
+The blueprint's lists are enforced on every write (setup, ``PATCH`` and adoption) by the
+pure rules in ``materialize``: a required tool is always bound and never stored as the
+user's own source, and a forbidden one is never bound, including a whole server one of
+whose tools is forbidden.
 
 Nothing here is on the turn path. The copy's instructions are materialized on every
 write (§4.2), so the Runtime reads the Agent record exactly as it does for any Agent.
@@ -46,19 +54,30 @@ from apis.shared.personal_assistants.adoption import (
     read_version_item,
 )
 from apis.shared.personal_assistants.assignment import resolve_blueprint_for_user
-from apis.shared.personal_assistants.materialize import is_forbidden, version_tools
+from apis.shared.personal_assistants.materialize import (
+    SOURCES_RULE,
+    forbidden_server_tools,
+    is_forbidden,
+    is_scoped,
+    own_sources,
+    version_tools,
+)
 from apis.shared.personal_assistants.models import (
     AdoptionNotice,
     AssistantAccess,
     AssistantOffer,
     AssistantSetupRequest,
+    AssistantSourcesResponse,
     AssistantStateResponse,
     AssistantUpdateRequest,
     PersonalAssistantView,
+    SourceOption,
+    SourceServerTool,
+    SourceSignIn,
 )
 from apis.shared.personal_assistants.repository import get_blueprint_repository
 from apis.shared.timestamps import utc_now_iso
-from apis.shared.tools.scoped_ids import base_tool_id
+from apis.shared.tools.scoped_ids import SCOPE_DELIMITER, base_tool_id
 
 logger = logging.getLogger(__name__)
 
@@ -94,9 +113,13 @@ def _view(item: Dict[str, Any], required: List[str]) -> PersonalAssistantView:
     )
 
 
-def _offer(blueprint_id: str, version_item: Dict[str, Any]) -> AssistantOffer:
+def _offer(blueprint_id: str, version_item: Dict[str, Any], tools: Optional[Dict[str, Any]]) -> AssistantOffer:
     content = version_item.get("content") or {}
     required, recommended, forbidden = version_tools(content)
+    # Pre-ticked only if the caller's role grants it (§3.1): an assignment is not a
+    # permission, and a pre-ticked tool they can't use would fail their setup. Unknown
+    # access pre-ticks nothing rather than everything.
+    recommended = [] if tools is None else [r for r in recommended if base_tool_id(r) in tools]
     return AssistantOffer(
         blueprint_id=blueprint_id,
         version=int(version_item["version"]),
@@ -111,15 +134,30 @@ def _offer(blueprint_id: str, version_item: Dict[str, Any]) -> AssistantOffer:
     )
 
 
-async def _accessible_tool_ids(user: User) -> Optional[set]:
-    """The catalog tool ids the caller's roles grant, or ``None`` if they can't be read."""
+async def _user_tools(user: User) -> Optional[Dict[str, Any]]:
+    """The catalog tools the caller's roles grant, by id (``UserToolAccess``, in the
+    catalog's display order), or ``None`` if they can't be read."""
     from apis.app_api.tools.service import ToolCatalogService
 
     try:
-        return {t.tool_id for t in await ToolCatalogService().get_user_accessible_tools(user)}
+        return {t.tool_id: t for t in await ToolCatalogService().get_user_accessible_tools(user)}
     except Exception:
         logger.warning("Tool access unavailable for a personal assistant", exc_info=True)
         return None
+
+
+def _sign_ins(refs: List[str], tools: Dict[str, Any]) -> List[SourceSignIn]:
+    """The OAuth connectors ``refs`` need (§4.4), first use first, each with its tools."""
+    providers: Dict[str, List[str]] = {}
+    for ref in refs:
+        tool = tools.get(base_tool_id(ref))
+        provider = getattr(tool, "requires_oauth_provider", None) if tool is not None else None
+        if not provider:
+            continue
+        served = providers.setdefault(provider, [])
+        if tool.tool_id not in served:
+            served.append(tool.tool_id)
+    return [SourceSignIn(provider_id=p, tool_ids=ids) for p, ids in providers.items()]
 
 
 async def _model_available(user: User, model_id: Optional[str]) -> bool:
@@ -138,13 +176,44 @@ async def _model_available(user: User, model_id: Optional[str]) -> bool:
 
 
 async def _access(user: User, model_id: Optional[str], refs: List[str]) -> AssistantAccess:
-    accessible, model_ok = await asyncio.gather(_accessible_tool_ids(user), _model_available(user, model_id))
-    unavailable = [] if accessible is None else [r for r in refs if base_tool_id(r) not in accessible]
-    return AssistantAccess(model_available=model_ok, unavailable_tools=unavailable)
+    tools, model_ok = await asyncio.gather(_user_tools(user), _model_available(user, model_id))
+    if tools is None:
+        return AssistantAccess(model_available=model_ok)
+    usable = [r for r in refs if base_tool_id(r) in tools]
+    return AssistantAccess(
+        model_available=model_ok,
+        unavailable_tools=[r for r in refs if base_tool_id(r) not in tools],
+        sign_ins=_sign_ins(usable, tools),
+    )
 
 
-async def _validate_sources(user: User, sources: List[str], forbidden: List[str]) -> None:
-    """Refuse a forbidden source, then check the rest as an Agent's tool bindings are (§4.4)."""
+def _forbidden_message(refused: List[str], forbidden: List[str]) -> str:
+    """Why each refused source can't be added, naming the forbidden tools of a whole server."""
+    blocked = set(forbidden)
+    narrowable = [
+        r for r in refused if not is_scoped(r) and r not in blocked and forbidden_server_tools(r, forbidden)
+    ]
+    plain = [r for r in refused if r not in narrowable]
+    parts: List[str] = []
+    if plain:
+        parts.append(f"Your assistant can't use {', '.join(plain)}.")
+    for ref in narrowable:
+        parts.append(
+            f"Choose {ref}'s tools one by one: your assistant can't use "
+            f"{', '.join(forbidden_server_tools(ref, forbidden))}."
+        )
+    return " ".join(parts)
+
+
+async def _validate_sources(
+    user: User, sources: List[str], forbidden: List[str], *, added: Optional[List[str]] = None
+) -> None:
+    """Refuse a forbidden source, then check the new ones as an Agent's tool bindings are (§4.4).
+
+    ``added`` (default: every source) is what is checked against the caller's access:
+    a ``PATCH`` re-checks only what it adds, as an Agent save does. Every source is
+    checked against the blueprint's forbidden list, whenever it was added.
+    """
     from apis.app_api.agent_designer.services.binding_validation import (
         BindingValidationError,
         validate_agent_write,
@@ -152,7 +221,8 @@ async def _validate_sources(user: User, sources: List[str], forbidden: List[str]
 
     refused = [s for s in sources if is_forbidden(s, forbidden)]
     if refused:
-        raise PersonalAssistantError(400, f"Your assistant can't use {', '.join(refused)}.")
+        raise PersonalAssistantError(400, _forbidden_message(refused, forbidden))
+    sources = sources if added is None else added
     if not sources:
         return
     try:
@@ -309,7 +379,7 @@ class PersonalAssistantService:
         version_item = await asyncio.to_thread(read_version_item, blueprint_id, blueprint.latest_version)
         if version_item is None:
             return None
-        return _offer(blueprint_id, version_item)
+        return _offer(blueprint_id, version_item, await _user_tools(user))
 
     # ── POST ─────────────────────────────────────────────────────────────────
 
@@ -327,10 +397,11 @@ class PersonalAssistantService:
         version = blueprint.latest_version
         version_item = await self._version(offered, version)
         content = version_item.get("content") or {}
-        _required, _recommended, forbidden = version_tools(content)
-        await _validate_sources(user, body.sources, forbidden)
+        required, _recommended, forbidden = version_tools(content)
+        sources = own_sources(body.sources, required)
+        await _validate_sources(user, sources, forbidden)
 
-        fields = copy_fields_for_version(version_item, about_user=body.about_user, sources=body.sources)
+        fields = copy_fields_for_version(version_item, about_user=body.about_user, sources=sources)
         assistant_id = new_assistant_id()
         name = body.name or content.get("name") or "Assistant"
         # The space before the copy, so the copy is written naming it; a copy that
@@ -400,7 +471,10 @@ class PersonalAssistantService:
             sources=fields["sources"],
             personal_space_id=space_id,
         )
-        return assistant_item(assistant)
+        item = assistant_item(assistant)
+        # Written under the current source rules, so no adoption check re-checks it.
+        item["sourcesRule"] = SOURCES_RULE
+        return item
 
     # ── PATCH ────────────────────────────────────────────────────────────────
 
@@ -414,7 +488,7 @@ class PersonalAssistantService:
         item = (await asyncio.to_thread(adopt_latest_sync, item)).item
         version = int(item["blueprintVersion"])
         version_item = await self._version(str(item["blueprintId"]), version)
-        _required, _recommended, forbidden = version_tools(version_item.get("content") or {})
+        required, _recommended, forbidden = version_tools(version_item.get("content") or {})
 
         sets: Dict[str, Any] = {}
         if body.name is not None and body.name != item.get("name"):
@@ -425,15 +499,13 @@ class PersonalAssistantService:
         if body.about_user is not None and body.about_user.strip() != about.strip():
             about = body.about_user
             materialize = True
-        if body.sources is not None and body.sources != sources:
-            added = [s for s in body.sources if s not in sources]
-            # Kept sources were checked when added; only new ones are checked now,
-            # as an Agent save re-checks only what it adds.
-            await _validate_sources(user, added, forbidden)
-            refused = [s for s in body.sources if is_forbidden(s, forbidden)]
-            if refused:
-                raise PersonalAssistantError(400, f"Your assistant can't use {', '.join(refused)}.")
-            sources = body.sources
+        wanted = None if body.sources is None else own_sources(body.sources, required)
+        if wanted is not None and wanted != sources:
+            # Kept sources were checked when added; only new ones are checked against the
+            # caller's access now, as an Agent save re-checks only what it adds.
+            added = [s for s in wanted if s not in sources]
+            await _validate_sources(user, wanted, forbidden, added=added)
+            sources = wanted
             materialize = True
         if materialize:
             fields = copy_fields_for_version(version_item, about_user=about, sources=sources)
@@ -441,8 +513,11 @@ class PersonalAssistantService:
                 sets["instructions"] = fields["instructions"]
             if fields["bindings"] != list(item.get("bindings") or []):
                 sets["bindings"] = fields["bindings"]
-            sets["aboutUser"] = about
-            sets["sources"] = fields["sources"]
+            # Only what changed is written: an unchanged list or text stays as stored.
+            if about != (item.get("aboutUser") or ""):
+                sets["aboutUser"] = about
+            if fields["sources"] != list(item.get("sources") or []):
+                sets["sources"] = fields["sources"]
         if not sets:
             # A no-op save writes nothing: an unchanged prefix stays cached.
             return await self._state(user, item, show_notice=False)
@@ -462,6 +537,42 @@ class PersonalAssistantService:
         )
         fresh = await asyncio.to_thread(read_copy_item, str(item["assistantId"]))
         return await self._state(user, fresh or {**item, **sets}, show_notice=False)
+
+    # ── GET /sources ─────────────────────────────────────────────────────────
+
+    async def sources(self, user: User) -> AssistantSourcesResponse:
+        """What the Sources screen lists (§5.2), for setup (the offer) or settings (the copy).
+
+        Every catalog tool the caller's role grants, minus what the blueprint forbids,
+        each marked required, recommended and selected. A copy is adopted first, as
+        ``GET /assistant`` does, so the lists are the version the next save writes against.
+        """
+        _pointer, item = await self._copy(user)
+        selected: List[str] = []
+        if item is not None:
+            item = (await asyncio.to_thread(adopt_latest_sync, item)).item
+            blueprint_id, version = str(item["blueprintId"]), int(item["blueprintVersion"])
+            version_item = await self._version(blueprint_id, version)
+            selected = list(item.get("sources") or [])
+        else:
+            offered = await resolve_blueprint_for_user(user)
+            blueprint = (
+                None if offered is None else await asyncio.to_thread(get_blueprint_repository().get, offered)
+            )
+            if blueprint is None or blueprint.latest_version < 1:
+                raise PersonalAssistantError(404, "No assistant is offered to you.")
+            blueprint_id, version = offered, blueprint.latest_version
+            version_item = await self._version(blueprint_id, version)
+        tools = await _user_tools(user)
+        if tools is None:
+            raise PersonalAssistantError(503, "Your sources can't be read right now. Try again.")
+        required, recommended, forbidden = version_tools(version_item.get("content") or {})
+        return AssistantSourcesResponse(
+            blueprint_id=blueprint_id,
+            version=version,
+            sources=source_options(list(tools.values()), required, recommended, forbidden, selected),
+            unavailable_required=[r for r in required if base_tool_id(r) not in tools],
+        )
 
     # ── DELETE ───────────────────────────────────────────────────────────────
 
@@ -494,6 +605,69 @@ class PersonalAssistantService:
             extra={"event": "personal_assistant_deleted", "assistant_id": assistant_id},
         )
         return True
+
+
+def _category(value: Any) -> str:
+    return str(getattr(value, "value", value) or "")
+
+
+def source_options(
+    tools: List[Any],
+    required: List[str],
+    recommended: List[str],
+    forbidden: List[str],
+    selected: List[str],
+) -> List[SourceOption]:
+    """The Sources screen's rows (§5.2), in the catalog's order, from ``UserToolAccess`` rows.
+
+    A forbidden server is left out; a server one of whose tools is forbidden is listed
+    with ``wholeServer`` false and without that tool. Hidden system tools are never a
+    source.
+    """
+    required_set, recommended_set, selected_set = set(required), set(recommended), set(selected)
+    blocked = set(forbidden)
+    options: List[SourceOption] = []
+    for tool in tools:
+        if getattr(tool, "hidden", False) or tool.tool_id in blocked:
+            continue
+        narrowed = set(forbidden_server_tools(tool.tool_id, forbidden))
+        whole_required = tool.tool_id in required_set
+        whole_recommended = tool.tool_id in recommended_set
+        whole_selected = tool.tool_id in selected_set
+        server_tools = []
+        for entry in getattr(tool, "server_tools", None) or []:
+            ref = f"{tool.tool_id}{SCOPE_DELIMITER}{entry.name}"
+            if ref in narrowed:
+                continue
+            # A tool of a server bound whole is bound too.
+            server_tools.append(
+                SourceServerTool(
+                    name=entry.name,
+                    ref=ref,
+                    description=entry.description or "",
+                    required=whole_required or ref in required_set,
+                    recommended=whole_recommended or ref in recommended_set,
+                    selected=whole_selected or ref in selected_set,
+                )
+            )
+        if narrowed and not server_tools:
+            # Only pickable tool by tool, and none is left to pick.
+            continue
+        options.append(
+            SourceOption(
+                tool_id=tool.tool_id,
+                display_name=tool.display_name,
+                description=tool.description or "",
+                category=_category(tool.category),
+                requires_oauth_provider=tool.requires_oauth_provider,
+                required=whole_required,
+                recommended=whole_recommended,
+                selected=whole_selected,
+                whole_server=not narrowed,
+                server_tools=server_tools,
+            )
+        )
+    return options
 
 
 async def _delete_thread_pointer(user_id: str, assistant_id: str) -> None:

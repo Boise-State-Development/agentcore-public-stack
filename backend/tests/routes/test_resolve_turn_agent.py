@@ -284,3 +284,28 @@ async def test_a_review_preview_of_a_copy_loads_no_memory(make_user, monkeypatch
         )
     assert not isinstance(resolved, Exception) and resolved.personal_memory_task is None
     load.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fields,subject",
+    [
+        # Any non-personal Agent keeps the project wording a harness has always used.
+        ({}, "this project's"),
+        ({"kind": "personal", "owner_id": "u-1"}, "your assistant's"),
+    ],
+)
+async def test_the_notice_says_whose_setup_was_left_out(make_user, fields, subject):
+    """A copy's notice names the user's assistant, never "this project" (personal-assistants §5.3)."""
+    from apis.inference_api.chat.agent_binding_resolver import UnavailableCapabilities
+
+    agent = _agent(**fields)
+    plan = SimpleNamespace(
+        model_override=None, tools=[], skills=None, unavailable=UnavailableCapabilities(tools=["calendar"])
+    )
+    patches, _, _ = _patched(agent, plan=plan)
+
+    with _Applied(patches):
+        resolved = await resolve_turn_agent(_request(), make_user(user_id="u-1"), "u-1", is_continuation=False)
+    assert resolved.notice_event.message.startswith(f"Some of {subject} setup isn't available")
+    assert resolved.notice_event.unavailable_tools == ["calendar"]
