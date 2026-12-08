@@ -40,9 +40,10 @@ export const settingsRoutes: Routes = [
   },
   {
     // The assistant's settings moved to its own page (docs/specs/personal-assistants.md §8.1);
-    // the old path redirects so links and bookmarks still land.
+    // the old path redirects so links and bookmarks still land. No `canMatch` here: Angular
+    // refuses one beside `redirectTo` (NG04014), and `/assistant` carries the flag itself, so
+    // with personal assistants off this ends at Not found like any other unknown path.
     path: 'assistant',
-    canMatch: [() => inject(FEATURES).personalAssistants],
     redirectTo: '/assistant',
     pathMatch: 'full',
   },
