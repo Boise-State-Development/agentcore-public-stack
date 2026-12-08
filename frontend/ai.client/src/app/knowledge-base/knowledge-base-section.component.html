@@ -259,7 +259,12 @@
   />
 
   <!-- File Upload -->
-  <div>
+  <!-- Dropping files anywhere on this block uploads them. The handlers sit on the
+       wrapper rather than on the dashed zone below, because that zone is only
+       rendered while the card is empty (hasDocuments() flips the moment an upload
+       starts) — a drop on a card that already lists documents would otherwise fall
+       through to the browser, which navigates the tab to the file. -->
+  <div data-testid="kb-add-content" (dragover)="onDragOver($event)" (drop)="onDrop($event)">
     <p id="add-content-label" class="block text-sm/6 font-medium text-gray-700 dark:text-gray-300">
       Add content
     </p>
