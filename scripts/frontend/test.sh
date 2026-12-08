@@ -68,7 +68,10 @@ export CI=true
 # The CI=true environment variable triggers headless behavior
 # Filter out jsdom CSS parsing warnings that clutter logs
 # Use PIPESTATUS to preserve test exit code after grep filter
-./node_modules/.bin/ng test --no-watch --coverage 2>&1 | grep -v "Could not parse CSS stylesheet"
+# html for the uploaded report; json-summary for the percentage nightly.yml
+# puts in its summary (scripts/nightly/coverage-percent.py); text-summary for the log.
+./node_modules/.bin/ng test --no-watch --coverage \
+    --coverage-reporters=html --coverage-reporters=json-summary --coverage-reporters=text-summary 2>&1 | grep -v "Could not parse CSS stylesheet"
 TEST_EXIT_CODE=${PIPESTATUS[0]}
 
 if [ ${TEST_EXIT_CODE} -eq 0 ]; then

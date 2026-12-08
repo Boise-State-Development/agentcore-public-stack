@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import sys
 import time
 
 from apis.shared.files.attachment_handle import HANDLE_KEY
@@ -47,6 +48,23 @@ def test_odd_shapes_never_raise():
     assert held_native_bytes([None, "x", {"content": "text"}, {"content": [None, 3, {"image": None}]}]) == 0
 
 
+def _per_call_budget_ms() -> float:
+    """1 ms normally; 5 ms while a tracer (coverage, a debugger) is attached.
+
+    Line tracing alone costs this walk about as much as the walk itself (the
+    nightly coverage run measured 1.05 ms). The regression this guards against
+    is a decode or a copy of the 60 MB of PDF bytes, which costs tens of
+    milliseconds per call, so 5 ms under a tracer still catches it.
+    """
+    try:
+        import coverage
+
+        traced = coverage.Coverage.current() is not None
+    except ImportError:
+        traced = False
+    return 5.0 if traced or sys.gettrace() is not None else 1.0
+
+
 def test_a_long_conversation_counts_in_well_under_a_millisecond():
     """The TTFT check at realistic scale: 400 messages, 20 PDFs, 30 tool results."""
     pdf = b"%PDF" + b"0" * 3_000_000
@@ -65,4 +83,4 @@ def test_a_long_conversation_counts_in_well_under_a_millisecond():
         total = held_native_bytes(messages)
     per_call_ms = (time.perf_counter() - started) * 1000 / 100
     assert total == 20 * len(pdf)
-    assert per_call_ms < 1.0, per_call_ms
+    assert per_call_ms < _per_call_budget_ms(), per_call_ms

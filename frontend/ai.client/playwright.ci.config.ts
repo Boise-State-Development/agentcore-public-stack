@@ -3,12 +3,17 @@
  *
  * Unlike the local config (playwright.config.ts), this does NOT start any
  * web servers — the App API, Inference API, and frontend are already running
- * on the deployed nightly stack. The base URL is provided via E2E_BASE_URL.
+ * on the deployed environment (weekly.yml targets development). The base URL
+ * is provided via E2E_BASE_URL.
+ *
+ * The admin projects run only when ADMIN_USERNAME is set, and that account
+ * must already be an admin on the target. The weekly run sets only the regular
+ * user, so admin-setup does not try to sign in as an account dev never made.
  *
  * Usage:
- *   E2E_BASE_URL=https://nightly-develop-api.example.com \
- *   ADMIN_USERNAME=... ADMIN_PASSWORD=... \
+ *   E2E_BASE_URL=https://dev.example.edu \
  *   USER_USERNAME=... USER_PASSWORD=... \
+ *   [ADMIN_USERNAME=... ADMIN_PASSWORD=...] \
  *   npx playwright test --config=playwright.ci.config.ts
  */
 import { defineConfig } from '@playwright/test';
@@ -20,6 +25,7 @@ if (!baseURL) {
 }
 
 const authDir = path.join(__dirname, 'e2e', '.auth');
+const withAdmin = Boolean(process.env['ADMIN_USERNAME']);
 
 export default defineConfig({
   testDir: './e2e',
@@ -38,11 +44,15 @@ export default defineConfig({
 
   projects: [
     // --- Setup projects (login & save storage state) ---
-    {
-      name: 'admin-setup',
-      testMatch: /auth-admin\.setup\.ts/,
-      timeout: 60_000,
-    },
+    ...(withAdmin
+      ? [
+          {
+            name: 'admin-setup',
+            testMatch: /auth-admin\.setup\.ts/,
+            timeout: 60_000,
+          },
+        ]
+      : []),
     {
       name: 'user-setup',
       testMatch: /auth-user\.setup\.ts/,
@@ -58,15 +68,19 @@ export default defineConfig({
     },
 
     // --- Authenticated tests (admin) ---
-    {
-      name: 'admin',
-      testMatch: /\.auth\.spec\.ts/,
-      dependencies: ['admin-setup'],
-      use: {
-        browserName: 'chromium',
-        storageState: path.join(authDir, 'admin.json'),
-      },
-    },
+    ...(withAdmin
+      ? [
+          {
+            name: 'admin',
+            testMatch: /\.auth\.spec\.ts/,
+            dependencies: ['admin-setup'],
+            use: {
+              browserName: 'chromium' as const,
+              storageState: path.join(authDir, 'admin.json'),
+            },
+          },
+        ]
+      : []),
 
     // --- Authenticated tests (regular user) ---
     {

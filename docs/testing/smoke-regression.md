@@ -75,7 +75,7 @@ table, exit 1 on any FAIL.
 | Target | Command | Covers | Needs |
 |---|---|---|---|
 | **Local stack** | `uv run python scripts/smoke_turns.py --base-url http://127.0.0.1:8000` | everything incl. 409 / Stop / steer | app-api on :8000 with `SKIP_AUTH=true` in `backend/src/.env`, inference-api on :8001. `SKIP_AUTH_ROLES=system_admin` to read cache rows. Local code, **dev data**. |
-| **Deployed, through app-api** | `SMOKE_USERNAME=… SMOKE_PASSWORD=… uv run python scripts/smoke_turns.py --base-url https://<host>/api --auth cognito` | everything | a Cognito user with a permanent password on a Hosted UI pool (the nightly pipeline's E2E users qualify; managed login v2 cannot be scripted) |
+| **Deployed, through app-api** | `SMOKE_USERNAME=… SMOKE_PASSWORD=… uv run python scripts/smoke_turns.py --base-url https://<host>/api --auth cognito` | everything | a Cognito user with a permanent password on a Hosted UI pool (the weekly E2E user and the eval user qualify; managed login v2 cannot be scripted) |
 | **Deployed, through app-api, as the eval user** | `AWS_PROFILE=dev-ai uv run python scripts/smoke_turns.py --base-url https://dev.boisestate.ai/api --auth eval-user --prefix dev-boisestateai-v2` | everything the user's grants reach (no admin: the cache-row and empty-final-call rows read 403 and pass or skip) | the eval user seeded by `scripts/seed_eval_user.py`; its credentials are read from that script's SSM parameter, so nothing goes on the command line |
 | **Local inference-api with a dev bearer** | `AWS_PROFILE=dev-ai uv run python scripts/smoke_turns.py --auth headless-grant --user-id <sub> --prefix dev-boisestateai-v2 --invocations-url http://127.0.0.1:8001` | the Runtime rows, against the **branch's** inference-api code (dev data, dev model calls) | inference-api running locally from the branch checkout; same grant as below. The fastest way to prove a turn-path change before it is deployed |
 | **Deployed, straight at the Runtime** | `AWS_PROFILE=dev-ai uv run python scripts/smoke_turns.py --auth headless-grant --user-id <sub> --prefix dev-boisestateai-v2` | frame contract, resume, restore, cache rows | an **active headless grant** for `--user-id` (enable headless runs / "Run now" once while signed in; lapses 30 days after that login) and an AWS profile for the account. Skips the app-api-only rows; reads and deletes in-process through the shared services. |
@@ -261,20 +261,14 @@ first look, not the whole proof.
 ## 5. Where this runs in CI
 
 - The PR gate runs L0 path-scoped (`.github/workflows/`, see #1392).
-- The nightly pipeline runs the health smoke (`scripts/nightly/smoke-test.sh`)
-  and, with `run-e2e`, the Playwright suite (`frontend/ai.client/e2e`) against
-  an ephemeral stack. The same job then runs L1 through
-  `scripts/nightly/turn-smoke.sh`: `smoke_turns.py --auth cognito
-  --with-attachments` against the stack's `/api` as the E2E user, after
-  `e2e-test.sh` has patched CORS and the Cognito callback list for the
-  CloudFront URL. The step is `continue-on-error` and uploads
-  `turn-smoke-report-<label>.json`; promote it to blocking once it has a green
-  track record. The E2E user's grants come from the `e2e_user` role that
-  `seed-e2e-users.sh` writes through `backend/scripts/seed_e2e_role.py`
-  (Cognito group `e2e-users` → `calculator`, `ask_user_question`, all
-  models), because the nightly stack never runs the bootstrap seeding and its
-  `default` role grants nothing. The pool must serve the classic Hosted UI
-  login page (managed login v2 exits 2, "could not start").
+- `weekly.yml` runs the Playwright suite (`frontend/ai.client/e2e`) against
+  the long-lived dev deployment through `scripts/weekly/e2e-test.sh`, as the
+  E2E user. Its grants come from the `e2e_user` role that
+  `scripts/weekly/seed-e2e-user.sh` writes through
+  `backend/scripts/seed_e2e_role.py` (Cognito group `e2e-users` →
+  `calculator`, `ask_user_question`, all models), so the same user can also
+  run L1 with `--auth cognito`. The ephemeral nightly stack that used to host
+  both was retired.
 - The nightly workflow's `eval-develop` track runs the eval harness against
   the long-lived dev deployment, not an ephemeral stack, through
   `scripts/nightly/eval-harness.sh`: it re-seeds the eval user
@@ -290,8 +284,7 @@ first look, not the whole proof.
   uploads `turn-smoke-report-dev`). Where the environment has
   `CDK_RELEASE_LEDGER_ENABLED=true`, both steps publish into dev's release
   ledger (`score --publish`, `smoke_turns.py --publish`), which is where the
-  ledger's quality route reads them; the ephemeral e2e track never publishes,
-  since its ledger is deleted with the stack. Like every track it is opt-in:
+  ledger's quality route reads them. Like every track it is opt-in:
   add `eval-develop` to the `NIGHTLY_TRACKS` repository variable once the eval
   user is seeded. `all` leaves it out because it spends against a real
   environment.

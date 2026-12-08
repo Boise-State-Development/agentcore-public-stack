@@ -1,7 +1,10 @@
-"""Property tests for nightly Docker image scanning track.
+"""Property tests for the weekly Docker image scan.
 
-Feature: supply-chain-hardening, Property 6: Nightly workflow includes image scanning track
+Feature: supply-chain-hardening, Property 6: a scheduled workflow scans every image
 Validates: Requirements 7.1, 7.4
+
+The scan moved from nightly.yml (where it was switched off and never failed)
+to weekly.yml, where it fails on a fixable CRITICAL. These tests pin that shape.
 """
 
 from pathlib import Path
@@ -10,155 +13,101 @@ import yaml
 
 # Repository root is 3 levels up from backend/tests/supply_chain/
 REPO_ROOT = Path(__file__).resolve().parents[3]
+WEEKLY_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "weekly.yml"
 NIGHTLY_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "nightly.yml"
 
-EXPECTED_DOCKERFILES = [
-    "Dockerfile.app-api",
-    "Dockerfile.inference-api",
-    "Dockerfile.rag-ingestion",
-    "Dockerfile.kb-sync",
-    "Dockerfile.conversation-index",
-    "Dockerfile.memory-maintenance",
-    "Dockerfile.large-document-prepare",
-    "Dockerfile.push-sender",
-]
 
-
-def _load_nightly_workflow() -> dict:
-    """Load and parse the nightly workflow YAML."""
-    assert NIGHTLY_WORKFLOW.exists(), (
-        f"Nightly workflow not found at {NIGHTLY_WORKFLOW.relative_to(REPO_ROOT)}"
-    )
-    with open(NIGHTLY_WORKFLOW) as f:
+def _load(path: Path) -> dict:
+    assert path.exists(), f"workflow not found at {path.relative_to(REPO_ROOT)}"
+    with open(path) as f:
         return yaml.safe_load(f)
 
 
-def test_resolve_tracks_outputs_run_scan_images():
-    """Property 6a: resolve-tracks job outputs include run_scan_images.
-
-    The resolve-tracks job must declare run_scan_images and scan_images_ref
-    as outputs so downstream jobs can conditionally run image scanning.
-
-    **Validates: Requirements 7.1**
-    """
-    workflow = _load_nightly_workflow()
-    jobs = workflow.get("jobs", {})
-
-    assert "resolve-tracks" in jobs, "resolve-tracks job not found in nightly.yml"
-
-    resolve_job = jobs["resolve-tracks"]
-    outputs = resolve_job.get("outputs", {})
-
-    assert "run_scan_images" in outputs, (
-        "resolve-tracks job missing 'run_scan_images' output"
-    )
-    assert "scan_images_ref" in outputs, (
-        "resolve-tracks job missing 'scan_images_ref' output"
-    )
+def _scan_job() -> dict:
+    jobs = _load(WEEKLY_WORKFLOW).get("jobs", {})
+    assert "scan-images" in jobs, "scan-images job not found in weekly.yml"
+    return jobs["scan-images"]
 
 
-def test_scan_images_job_exists():
-    """Property 6b: A scan-images job exists in the nightly workflow.
+def _trivy_steps(job: dict) -> list[dict]:
+    return [s for s in job.get("steps", []) if "trivy-action" in str(s.get("uses", ""))]
+
+
+def test_weekly_runs_on_a_schedule():
+    """Property 6a: the scan runs unattended, not only on demand."""
+    workflow = _load(WEEKLY_WORKFLOW)
+    on = workflow.get("on", workflow.get(True, {}))
+    assert on.get("schedule"), "weekly.yml has no schedule trigger"
+
+
+def test_scan_matrix_covers_every_backend_dockerfile():
+    """Property 6b: every backend/Dockerfile.* is built and scanned.
+
+    Derived from the tree, not a hand-kept list, so a new image cannot ship
+    unscanned. Two did: kb-migration and scheduled-runs were missing from the
+    old nightly list.
 
     **Validates: Requirements 7.1**
     """
-    workflow = _load_nightly_workflow()
-    jobs = workflow.get("jobs", {})
+    on_disk = {p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / "backend").glob("Dockerfile.*")}
+    assert on_disk, "no backend/Dockerfile.* found"
 
-    assert "scan-images" in jobs, (
-        "scan-images job not found in nightly.yml. "
-        "Expected a job that builds and scans Docker images with Trivy."
-    )
+    include = _scan_job().get("strategy", {}).get("matrix", {}).get("include", [])
+    scanned = {entry.get("dockerfile") for entry in include}
 
-
-def test_scan_images_references_all_dockerfiles():
-    """Property 6c: scan-images job references all three Dockerfiles.
-
-    The scan-images job must build and scan all three Docker images:
-    app-api, inference-api, and rag-ingestion.
-
-    **Validates: Requirements 7.1, 7.4**
-    """
-    content = NIGHTLY_WORKFLOW.read_text()
-
-    # Find the scan-images job section by looking for references to Dockerfiles
-    # We check the raw content since step commands may reference Dockerfiles
-    missing = []
-    for dockerfile in EXPECTED_DOCKERFILES:
-        if dockerfile not in content:
-            missing.append(dockerfile)
-
-    assert not missing, (
-        f"scan-images job does not reference the following Dockerfiles: "
-        f"{', '.join(missing)}. All three images must be scanned."
-    )
+    missing = sorted(on_disk - scanned)
+    assert not missing, f"weekly.yml scan-images does not scan: {missing}"
+    stale = sorted(scanned - on_disk)
+    assert not stale, f"weekly.yml scan-images names Dockerfiles that do not exist: {stale}"
 
 
-def test_scan_images_uses_advisory_exit_code():
-    """Property 6d: Trivy scans use exit-code '0' (advisory mode).
-
-    The scan must NOT fail the job on findings — it's informational only.
+def test_scan_fails_on_fixable_critical():
+    """Property 6c: one Trivy step gates the job on CRITICAL with a fix available.
 
     **Validates: Requirements 7.4**
     """
-    workflow = _load_nightly_workflow()
-    jobs = workflow.get("jobs", {})
-    scan_job = jobs.get("scan-images", {})
-    steps = scan_job.get("steps", [])
-
-    trivy_steps = [
-        s for s in steps
-        if isinstance(s.get("uses", ""), str) and "trivy-action" in s.get("uses", "")
+    gates = [
+        s for s in _trivy_steps(_scan_job())
+        if str((s.get("with") or {}).get("exit-code", "")) == "1"
     ]
-
-    assert len(trivy_steps) > 0, (
-        "No Trivy action steps found in scan-images job"
+    assert len(gates) == 1, f"expected exactly one failing Trivy gate, found {len(gates)}"
+    with_block = gates[0]["with"]
+    assert str(with_block.get("severity")) == "CRITICAL", (
+        f"the gate fails on {with_block.get('severity')!r}; it must fail on CRITICAL only"
     )
-
-    for step in trivy_steps:
-        with_block = step.get("with", {})
-        exit_code = str(with_block.get("exit-code", ""))
-        assert exit_code == "0", (
-            f"Trivy step '{step.get('name', 'unnamed')}' has exit-code='{exit_code}', "
-            f"expected '0' (advisory mode)"
-        )
-
-
-def test_scan_images_uploads_artifacts():
-    """Property 6e: scan-images job uploads scan reports as artifacts.
-
-    **Validates: Requirements 7.1**
-    """
-    workflow = _load_nightly_workflow()
-    jobs = workflow.get("jobs", {})
-    scan_job = jobs.get("scan-images", {})
-    steps = scan_job.get("steps", [])
-
-    upload_steps = [
-        s for s in steps
-        if isinstance(s.get("uses", ""), str) and "upload-artifact" in s.get("uses", "")
-    ]
-
-    assert len(upload_steps) > 0, (
-        "scan-images job does not upload artifacts. "
-        "Expected an upload-artifact step for Trivy scan reports."
+    assert str(with_block.get("ignore-unfixed")).lower() == "true", (
+        "the gate must ignore unfixed CRITICALs, which nobody can resolve by upgrading"
     )
 
 
-def test_scan_images_in_summary_needs():
-    """Property 6f: summary job includes scan-images in its needs list.
+def test_scan_reports_critical_and_high_without_failing():
+    """Property 6d: a separate advisory step writes the CRITICAL+HIGH report.
+
+    **Validates: Requirements 7.4**
+    """
+    reports = [
+        s for s in _trivy_steps(_scan_job())
+        if str((s.get("with") or {}).get("exit-code", "")) == "0"
+    ]
+    assert reports, "no advisory Trivy report step (exit-code '0') in scan-images"
+    severities = {str((s.get("with") or {}).get("severity")) for s in reports}
+    assert "CRITICAL,HIGH" in severities, f"the report covers {severities}, expected CRITICAL,HIGH"
+
+
+def test_scan_uploads_reports_even_when_the_gate_fails():
+    """Property 6e: the report is uploaded on failure, when it matters most.
 
     **Validates: Requirements 7.1**
     """
-    workflow = _load_nightly_workflow()
-    jobs = workflow.get("jobs", {})
+    uploads = [s for s in _scan_job().get("steps", []) if "upload-artifact" in str(s.get("uses", ""))]
+    assert uploads, "scan-images does not upload its Trivy report"
+    assert all("always()" in str(s.get("if", "")) for s in uploads), (
+        "the scan report upload must run with if: always()"
+    )
 
-    assert "summary" in jobs, "summary job not found in nightly.yml"
 
-    summary_job = jobs["summary"]
-    needs = summary_job.get("needs", [])
-
-    assert "scan-images" in needs, (
-        f"summary job needs list does not include 'scan-images'. "
-        f"Current needs: {needs}"
+def test_nightly_no_longer_scans():
+    """Property 6f: the scan lives in one place."""
+    assert "scan-images" not in _load(NIGHTLY_WORKFLOW).get("jobs", {}), (
+        "nightly.yml still has a scan-images job; the scan runs weekly"
     )
