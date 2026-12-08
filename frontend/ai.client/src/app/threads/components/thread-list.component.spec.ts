@@ -1,16 +1,19 @@
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideHttpClient } from '@angular/common/http';
+import { Provider, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { PersonalAssistantService } from '../../personal-assistant/personal-assistant.service';
 import { ConfigService } from '../../services/config.service';
+import { FEATURES } from '../../services/features';
 import { ThreadsService } from '../threads.service';
 import { ThreadListComponent } from './thread-list.component';
 
 describe('ThreadListComponent', () => {
   let http: HttpTestingController;
 
-  beforeEach(() => {
+  function configure(extra: Provider[] = []): void {
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
       imports: [ThreadListComponent],
@@ -19,10 +22,13 @@ describe('ThreadListComponent', () => {
         provideHttpClientTesting(),
         provideRouter([]),
         { provide: ConfigService, useValue: { appApiUrl: () => 'http://api' } },
+        ...extra,
       ],
     });
     http = TestBed.inject(HttpTestingController);
-  });
+  }
+
+  beforeEach(() => configure());
 
   afterEach(() => http.verify());
 
@@ -80,5 +86,18 @@ describe('ThreadListComponent', () => {
   it('shows nothing, not even a heading, before there is a thread', async () => {
     const fixture = await render([]);
     expect((fixture.nativeElement as HTMLElement).textContent?.trim()).toBe('');
+  });
+
+  it("leaves out the personal assistant's thread, which the sidebar shows as the assistant's own row", async () => {
+    configure([
+      { provide: FEATURES, useValue: { personalAssistants: true } },
+      { provide: PersonalAssistantService, useValue: { assistant: signal({ assistantId: 'pa-1' }) } },
+    ]);
+    const fixture = await render([
+      { scope: 'pa-1', title: 'Chief of staff', currentSessionId: 'day-2', day: '2026-12-01', unread: false, lastLine: null },
+      { scope: 'ast-2', title: 'Research', currentSessionId: 'day-3', day: '2026-12-01', unread: false, lastLine: null },
+    ]);
+    const links = [...(fixture.nativeElement as HTMLElement).querySelectorAll('a')];
+    expect(links.map(a => a.getAttribute('href'))).toEqual(['/s/day-3?assistantId=ast-2']);
   });
 });

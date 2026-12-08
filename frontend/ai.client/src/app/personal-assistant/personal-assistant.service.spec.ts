@@ -139,6 +139,31 @@ describe('PersonalAssistantService', () => {
     expect(service.state()?.notice).toBeNull();
   });
 
+  it('turns scheduled runs on and remembers it', async () => {
+    const service = setup();
+    const loading = service.load();
+    http.expectOne(URL).flush({ ...MINE, scheduledRunsEnabled: false });
+    await loading;
+    const enabling = service.enableScheduledRuns();
+    const req = http.expectOne('http://localhost:8000/runs/grant');
+    expect(req.request.method).toBe('POST');
+    expect(req.request.context.get(SUPPRESS_ERROR_TOAST)).toBe(true);
+    req.flush({ enabled: true });
+    await enabling;
+    expect(service.state()?.scheduledRunsEnabled).toBe(true);
+  });
+
+  it('leaves scheduled runs as they were when the grant is refused', async () => {
+    const service = setup();
+    const loading = service.load();
+    http.expectOne(URL).flush({ ...MINE, scheduledRunsEnabled: false });
+    await loading;
+    const enabling = service.enableScheduledRuns();
+    http.expectOne('http://localhost:8000/runs/grant').flush({ detail: 'Sign in again.' }, { status: 401, statusText: 'Unauthorized' });
+    await expect(enabling).rejects.toBeInstanceOf(PersonalAssistantError);
+    expect(service.state()?.scheduledRunsEnabled).toBe(false);
+  });
+
   it('exports the memory space as a zip', async () => {
     const service = setup();
     const exporting = service.exportMemory('space-1');

@@ -209,10 +209,18 @@ export const routes: Routes = [
         canMatch: [proactiveRunsEnabled],
         canActivate: [authGuard],
     },
-    // Setting up the user's personal assistant (docs/specs/personal-assistants.md §4.4, §8).
+    // The personal assistant's onboarding and its own page, which holds its settings
+    // (docs/specs/personal-assistants.md §8.1). `/settings/assistant` redirects to the page.
     {
         path: 'assistant/setup',
         loadComponent: () => import('./personal-assistant/assistant-setup.page').then(m => m.AssistantSetupPage),
+        canMatch: [personalAssistantsEnabled],
+        canActivate: [authGuard],
+    },
+    {
+        path: 'assistant',
+        pathMatch: 'full',
+        loadComponent: () => import('./personal-assistant/assistant.page').then(m => m.AssistantPage),
         canMatch: [personalAssistantsEnabled],
         canActivate: [authGuard],
     },

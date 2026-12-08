@@ -35,8 +35,8 @@ function errorOf(error: unknown, fallback: string): PersonalAssistantError {
 /**
  * The signed-in user's personal assistant (docs/specs/personal-assistants.md §4.4, §8).
  *
- * `state` is the last `/assistant` answer, shared by the sidebar entry, setup and Settings →
- * Assistant, so a setup or a delete updates every one of them. Nothing is requested while
+ * `state` is the last `/assistant` answer, shared by the sidebar entry, the onboarding and the
+ * assistant's page, so a setup or a delete updates every one of them. Nothing is requested while
  * `features.personalAssistants` is off, and a 404 (the backend flag off) reads as "nothing
  * offered", never as an error. Every call opts out of the global toast: the pages show errors
  * where they happen.
@@ -125,6 +125,23 @@ export class PersonalAssistantService {
     } catch (error) {
       throw errorOf(error, 'Couldn’t add the schedule. Try again.');
     }
+  }
+
+  /**
+   * Turn scheduled runs on, as the Schedules page does (`POST /runs/grant` pins the grant to this
+   * browser session), so the assistant's brief and check-ins can run while the user is away (§8.1).
+   */
+  async enableScheduledRuns(): Promise<void> {
+    try {
+      const status = await firstValueFrom(
+        this.http.post<{ enabled?: boolean }>(`${this.config.appApiUrl()}/runs/grant`, {}, this.options),
+      );
+      if (status?.enabled === false) throw new PersonalAssistantError(409, 'Scheduled runs couldn’t be turned on. Try again.');
+    } catch (error) {
+      if (error instanceof PersonalAssistantError) throw error;
+      throw errorOf(error, 'Scheduled runs couldn’t be turned on. Try again.');
+    }
+    this.stateSignal.update(previous => (previous ? { ...previous, scheduledRunsEnabled: true } : previous));
   }
 
   /** The assistant's memory as a zip (`GET /memory/spaces/{id}/export`), for the export before Delete. */
