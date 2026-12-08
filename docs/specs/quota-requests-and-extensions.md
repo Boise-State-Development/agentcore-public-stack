@@ -978,7 +978,7 @@ pending age (p50/max) is a follow-on once there is data.
 | Side | Switch | Default |
 |---|---|---|
 | Backend | `QUOTA_REQUESTS_ENABLED` (`CDK_QUOTA_REQUESTS_ENABLED`), **app-api only** | Off; only `"true"` enables |
-| Frontend | `features.quotaRequests` | `false` in all three environment files until a deployment turns the backend on |
+| Frontend | `features.quotaRequests` | `false` locally and in prod; `true` in `environment.development.ts`, where the dev backend is on |
 
 - The Runtime gets **no** environment variable. Resolution reads extensions
   wherever it runs, without a switch, exactly as direct user grants do: while

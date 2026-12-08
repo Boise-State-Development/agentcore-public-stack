@@ -210,7 +210,7 @@ User-facing copy: "Hand off to *Rubric Builder*", "Handed off to *Rubric Builder
 | When the target needs the user | Its prompt (consent, approval, question) is **relayed** into the source thread under the handoff row and can be answered there, resuming the target in the background. A browser sign-in links to the target instead. The relay is built from the pending interrupt by the platform, never written by a model, and never enters the source's history (§4.3) |
 | How a result goes back | A **delivery** (§4.8): a persisted `DELIVERY#` row on the receiving conversation, shown as a card on its composer and carried by the user's next send. It can reference artifacts the sending conversation made. It never starts a turn and never enters a running one |
 | How files move | **By reference** (§4.9): a read-only reference row in the receiving conversation, pointing at the file where it was made. Out on the review sheet, back on a delivery, chosen by the user each way. Never copied, never inlined |
-| Flags | Backend `HANDOFFS_ENABLED`, SPA `FEATURES.handoffs` (both default **off** in development); `suggest_handoff` separately gated by `HANDOFF_SUGGESTIONS_ENABLED` |
+| Flags | Backend `HANDOFFS_ENABLED`, SPA `FEATURES.handoffs` (both default **off**; on in the dev environment, off in prod); `suggest_handoff` separately gated by `HANDOFF_SUGGESTIONS_ENABLED` |
 
 ### 4.2 Phase 0a — Handoff with context
 
@@ -612,7 +612,8 @@ Builder." It works like Claude Code's `spawn_task` chip.
   same here, and budget for it: a base-prompt change is a one-time cache re-write for every user. Ship the tool
   without the clause first, measure how often it's used, and add the clause only if it's under-used.
 - **Gating.** `HANDOFF_SUGGESTIONS_ENABLED` defaults to off. The catalog entry is `enabledByDefault: false` until
-  the feedback cohort has lived with it, because a chip-happy model is worse than no chips.
+  the feedback cohort has lived with it, because a chip-happy model is worse than no chips. It is also
+  `isPublic: false`, so a role must grant it.
 
 **SSE event** (added to the `CLAUDE.md` table in the same PR):
 
@@ -628,7 +629,8 @@ brief isn't streamed for chips the user dismisses.
 `handoffs`. Dismiss is `POST /sessions/{id}/handoffs/{handoffId}/dismiss`.
 
 *Backend built (2026-11-19, PR-0.5).* `apis/shared/handoff/suggestions.py` and
-`agents/builtin_tools/suggest_handoff_tool.py`. Where it differs from the text above:
+`agents/builtin_tools/suggest_handoff_tool.py`. It is an injected tool (`SUGGEST_HANDOFF_TOOL_IDS` in
+`apis/shared/tools/injected.py`). Where it differs from the text above:
 - **The SPA matches the Agent, not the server.** The pin list lives in app-api's Agent Designer, which the Runtime
   may not import, and the SPA already holds exactly the set the text names (the Agents the user can `@`-mention).
   So the row stores the model's `agentHint` unresolved, the event's `agentName` is that hint, and no `agentId` is
@@ -1265,6 +1267,9 @@ on demand and bounded by the readers' existing caps.
 | `CONVERSATION_MESSAGES_ENABLED` / `FEATURES.conversationMessages` | backend / SPA | off | yes; off = `send_to_conversation` never registered, agent-sent cards hidden |
 | `CONVERSATION_MESSAGE_STEER_ENABLED` | backend | off | yes; off = a message to a streaming conversation stays pending (2a) |
 | `CONVERSATION_MESSAGE_WAKE_ENABLED` | backend | off | yes; off = a message to an idle conversation stays pending (2a) |
+
+`HANDOFFS_ENABLED` is written to app-api always, to the AgentCore Runtime only while on, and to the scheduled-runs
+worker only while standing threads are on too (its task cards are handoffs, `chief-of-staff-thread.md` §9).
 
 Deliveries (§4.8) ride `HANDOFFS_ENABLED`; they have no switch of their own because Phase 0 has no other way back.
 File references (§4.9) ride it too. They extend the handoff and the delivery without adding a tool or changing a
@@ -1978,7 +1983,7 @@ has started", and the only one that spends money while nobody is watching.
   source's hashes, and the source's next turn is still a `hit`; one sent after a 6-minute pause shows the `miss`
   and the next source turn reading what it wrote.
 
-  *Runtime built (2026-11-03).* Notes for the SPA half:
+  *Runtime built (2026-11-03)*, in `apis/inference_api/chat/handoff_brief.py`. Notes for the SPA half:
   - **The brief is a mode of the turn path, not a second copy of it.** `_handoff_brief_invocation` checks the flag
     and that the handoff is this conversation's open one, then runs `_run_invocation(brief=handoff)`. That path
     resolves the agent through the same phases (`resolve_turn_agent(record_use=False)`, `compose_turn_system_prompt`,
@@ -2125,7 +2130,9 @@ has started", and the only one that spends money while nobody is watching.
   `handoff_context`; replay as `deliveries`; the dismiss route. Bring back result on a `done` row; Send to
   *{title}* through the review sheet, without navigating; delivery cards on the composer. Artifact references on
   both paths, with the sender-conversation check and chips on the card and the sent bubble.
-  *Backend built (2026-11-12); the SPA half is its own PR.* Where it differs from the text above:
+  *Backend built (2026-11-12); the SPA half is its own PR.* The store is `apis/shared/handoff/delivery.py`;
+  `create_delivery` and `prepare_delivery` are in `apis/shared/handoff/send_back.py`. Where it differs from the
+  text above:
   - **Routes.** Send-back has its own sub-route rather than a `kind` on `POST …/handoffs`, because that route's
     callers omit `kind` and its response is the mention shape: `POST /sessions/{targetId}/handoffs/send-back`
     `{messageIndex?, deliver}` renders the return excerpt and lists the artifacts that message produced (HEAD

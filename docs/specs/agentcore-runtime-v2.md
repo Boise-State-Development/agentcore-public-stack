@@ -182,7 +182,7 @@ The billing basis inverts, so conclusions from V1 don't carry over:
 
 ## 5a. Phase 2: prewarm the session when the user engages (after the dev A/B)
 
-**Status (2026-10-10): built, behind `SESSION_PREWARM_ENABLED` / `features.sessionPrewarm` (in development, default off).** The trigger depends on how strong the page's intent to send is (decided with the developer driving this, 2026-10-10):
+**Status: built, behind `SESSION_PREWARM_ENABLED` / `features.sessionPrewarm`. Off by default. On in dev since 2026-10-10 and, from 1.28.0, in prod (the `production` GitHub environment and `environment.production.ts`).** The trigger depends on how strong the page's intent to send is (decided with the developer driving this, 2026-10-10):
 
 - **A new conversation warms on page load, while the tab is visible.** Opening it is almost always intent to send, the composer takes focus as it loads, and it is where paste-then-send and prompt-starter sends happen, which a keystroke trigger would miss or warm too late (a warm needs ~1.5–2 s, the session start it hides). A background tab warms when the user first looks at it, and again on return after 10 minutes.
 - **An existing conversation warms on the composer's first input (typing or paste).** Opening one is often just reading, and a reply takes long enough to type that the warm still finishes first. The page arms the conversation on load; the composer reports input; nothing else warms it. A conversation this tab just created, or any conversation with a turn in the last 10 minutes, is skipped: a real turn already started its microVM.
@@ -233,7 +233,7 @@ A later step could also pre-build the agent for the currently selected model and
 
 **TTFT.** This adds nothing to the send path. It moves work that is already there to before the send. Measure it client-side, from first keystroke to first delta on turn 1 (B3), not with `PreludeTotalMs`.
 
-**Flag.** In development, so it defaults OFF, with a backend flag (`SESSION_PREWARM_ENABLED`) and a matching SPA flag (`features.sessionPrewarm`), per the Feature Flags section of CLAUDE.md. The backend is the gate: while the flag is off, the endpoint 404s and the SPA never calls it.
+**Flag.** In development, so it defaults OFF, with a backend flag (`SESSION_PREWARM_ENABLED`) and a matching SPA flag (`features.sessionPrewarm`), per the Feature Flags section of CLAUDE.md. The backend is the gate: while the flag is off, the endpoint 404s and the SPA never calls it. Promotion: it stays opt-in until the V2 readout settles what turnless warms cost (the turnless-warm share, §9.4 item 1 and §10.7).
 
 **Interaction with B2.1.** A prewarm puts a real request right after restore, which narrows the stale-idle-clock window. It does not replace the fix, because unwarmed paths (warming off, or a failed warm call) still restore cold.
 
@@ -469,6 +469,7 @@ The names exist twice: CDK creates them with `getResourceName(config, suffix)`, 
 - **Absence as a feature gate.** Some read sites treat an unset name as "feature off": `UserRepository` and `UserSettingsRepository` (`_enabled = bool(table_name)`), `NotificationService` (`DYNAMODB_PROJECTS_TABLE_NAME`), the tool-result offloader (`S3_USER_FILES_BUCKET_NAME`). On the Runtime every one of these is set today, and hydration sets them to the same values, so nothing changes there. Where it *could* change is a local run with `PROJECT_PREFIX` set and a name deliberately left blank: that name is now filled in, pointing at the deployment the prefix names. That is the intended reading of "prefix set", and the applied names are logged at INFO so it is visible.
 - **The secret by name** (if `AUTH_PROVIDER_SECRETS_ARN` ever moves to the manifest): check that `auth_providers/repository.py` passes the value straight to `GetSecretValue`, and that the Runtime role's statement covers the name as well as the ARN.
 - **Don't derive domains.** `AGENTCORE_MCP_APPS_SANDBOX_ORIGIN`, `FRONTEND_URL` and `CORS_ORIGINS` follow domain and certificate rules that live in CDK; a manifest test asserts they are not listed.
+- **Feature flags cost bytes only in their non-default state.** CDK writes a flag's Runtime copy only when it differs from the reader's default: an in-development flag (`== "true"`) only while on, a promoted one (`!= "false"`) only while off. So a default deployment spends none of the budget on flags. Shared Projects (`PROJECTS_ENABLED`) predates the rule and is written both ways. Where the turn already reads a row that says the same thing, branch on the row instead of adding a variable.
 - **Keep `apis.shared.config` import-light.** The entrypoint imports it before anything else; a test asserts it pulls in no boto3, FastAPI or Strands.
 
 ### 7.5 The payload guard: a synth-time error, not a jest number

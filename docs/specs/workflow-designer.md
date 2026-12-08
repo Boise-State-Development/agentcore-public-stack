@@ -1296,7 +1296,7 @@ on both models. Two trials per model, each cell cold (a nonce at the head of the
 Keeping the row means every reader that joins a step on `handoffId` keeps working: the run view, the replay, the
 SPA's handoff state and the run refresh.
 
-- **Fields:**
+- **Fields** (named once, as `PROMPT_STEP_FIELDS` in `apis/shared/handoff/models.py`):
   - `modelId`
   - `request`: the instruction, as an Agent step's today
   - `outputText`, capped by `cap_delivery_text` at write
@@ -1407,8 +1407,10 @@ reads work as they do for Agent steps. The envelope is unchanged: 8 steps.
   the instruction. The graph card names the model.
 
 **The flag.**
-- The backend flag is `PROMPT_STEPS_ENABLED` / `CDK_PROMPT_STEPS_ENABLED`, on app-api and on the Runtime. The
-  Runtime copy is written only while on, so the default spends none of the V2 environment budget.
+- The backend flag is `PROMPT_STEPS_ENABLED` / `CDK_PROMPT_STEPS_ENABLED`, on app-api and on the Runtime. CDK
+  writes it only while the whole chain is on (`promptStepsOn`: handoffs, workflow runs, saved workflows and this
+  switch), so the default spends none of the V2 environment budget. The Runtime has no copy of the other workflow
+  flags, so its copy alone carries the chain (`prompt_steps_enabled`).
 - The SPA flag is `features.promptSteps`.
 - It is in development: only `"true"` enables, and only with `WORKFLOWS_ENABLED`.
 - It is the first workflow flag on the Runtime.
@@ -1650,7 +1652,8 @@ hash in the key.
 
 - It is in development: only `"true"` enables.
 - It works only with prompt steps on, since it runs on their invocation.
-- The Runtime copy is written only while on, so the default spends none of the V2 environment budget.
+- The Runtime copy is written only while the whole chain is on (`checklistStepsOn`), so the default spends none
+  of the V2 environment budget.
 
 **Cost and TTFT.** Nothing new runs on a turn's path, and no turn's `toolConfig` or system prompt changes. The
 generic tool compiles one grammar per account and model, shared by every checklist call.
@@ -1992,7 +1995,8 @@ the author's draft today. Whether that should block too is a marketplace questio
 ### 23.3 The design
 
 **The flag.** `AGENT_VERSION_PINNING_ENABLED` / `CDK_AGENT_VERSION_PINNING_ENABLED` on app-api and the AgentCore
-Runtime (the Runtime copy written only while on), and `features.agentVersionPinning`. In development: only
+Runtime (the Runtime copy written only while the whole chain is on, `agentVersionPinningOn`), and
+`features.agentVersionPinning`. In development: only
 `"true"` enables, and only while `WORKFLOWS_ENABLED` is on. While off, everything is as today: a run records the
 current version, the sheet offers Mark as reviewed, and a pin on a request is ignored with a warning, never
 refused.
@@ -2019,6 +2023,8 @@ is a per-step override on create that may name only the current `P`.
   already read, re-check the rule (a takedown mid-conversation blocks the next turn), and ignore any version on
   the request.
 - **Nothing else moves:** no agent cache key element, no `toolConfig` or system-prompt change, no new SSE event.
+  The version needs no key element because it changes the prompt and the bindings, which already key. A version
+  number in the key would also orphan paused turns, which resume by key.
 
 ### 23.4 How we'll know it costs nothing
 

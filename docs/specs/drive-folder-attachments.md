@@ -1,6 +1,6 @@
 # Attach a Google Drive folder to a conversation
 
-**Status:** PR-A, PR-B and PR-C shipped to dev (2026-10-14); PR-D (Refresh) in review. **Depends on:** the composer `+` menu and `POST /files/import` (`composer-add-menu.md`), large-document attachments PR-1 and PR-2 (`large-document-attachments.md`), and, for search, the attachments KB (PR-3, PR-4). **Flag:** `FOLDER_ATTACHMENTS_ENABLED` / `CDK_FOLDER_ATTACHMENTS_ENABLED`, `features.folderAttachments`, in development, default off.
+**Status:** PR-A, PR-B and PR-C shipped to dev (2026-10-14); PR-D (Refresh) shipped in 1.28.0. On in prod from 1.28.0, and default on since 1.30.0 (see §4.8). **Depends on:** the composer `+` menu and `POST /files/import` (`composer-add-menu.md`), large-document attachments PR-1 and PR-2 (`large-document-attachments.md`), and, for search, the attachments KB (PR-3, PR-4). **Flag:** `FOLDER_ATTACHMENTS_ENABLED` / `CDK_FOLDER_ATTACHMENTS_ENABLED`, `features.folderAttachments`, in development, default off.
 
 ## 1. Problem
 
@@ -125,7 +125,7 @@ The folder card offers **Refresh**. `POST /sessions/{id}/folders/{fid}/refresh` 
 
 - Browser dialog: `attach-folder` affordance in `attach` mode (§4.1).
 - Composer: a **folder card** (`app-folder-card`) beside the file cards: folder icon, name, "Adding 12 of 38…" then "38 files" or "31 of 38 (7 skipped)", with a tooltip listing skip reasons, Refresh and Remove. Remove deletes the folder row and its files (`DELETE /sessions/{id}/folders/{fid}`), the same path as removing a file card. Held in the draft like a restored attachment (`StoredFolder {folderAttachId, name, counts}`), reconciled on return.
-- Message: the user message shows the folder chip; clicking it expands the manifest.
+- Message: the user message shows the folder chip; clicking it expands the manifest. On reload the chip is rebuilt from the `<folder>` manifest persisted in the message (`session/services/session/folder-manifest.ts`, read by `MessageMapService`), so it shows exactly the list the model was given.
 - Polling: `AttachmentSearchStatusService`'s cadence (10, 15, 20, 30 s) for the `expanding` row; stops at a settled status.
 - Send is allowed while expanding: the manifest says what is ready. Enter is not held, unlike an upload, because expansion can take minutes and the user may want to ask about the first files.
 
@@ -133,8 +133,8 @@ The folder card offers **Refresh**. `POST /sessions/{id}/folders/{fid}/refresh` 
 
 | Flag | Where | Kind | Default |
 |---|---|---|---|
-| `FOLDER_ATTACHMENTS_ENABLED` / `CDK_FOLDER_ATTACHMENTS_ENABLED` | app-api (routes, expansion) and the Runtime (`folder_attachment_ids` resolution; the Runtime env budget takes one more variable, spread only while on, as `ATTACHMENT_KB_ENABLED` is) | Feature switch | Off; synth refuses it without `CDK_LARGE_DOCUMENT_ATTACHMENTS_ENABLED` |
-| `features.folderAttachments` | SPA | Feature switch | Off locally and in prod, on in `environment.development.ts` once dev turns the backend on |
+| `FOLDER_ATTACHMENTS_ENABLED` / `CDK_FOLDER_ATTACHMENTS_ENABLED` | app-api (routes, expansion) and the Runtime (`folder_attachment_ids` resolution; the Runtime copy is written only while off, `FOLDER_ATTACHMENTS_ENABLED=false`, so the default spends no env budget) | Feature switch | On since 1.30.0 (`=false` opts out). Unset, the CDK default follows `CDK_LARGE_DOCUMENT_ATTACHMENTS_ENABLED`; `true` without it fails synth |
+| `features.folderAttachments` | SPA | Feature switch | On in all three environment files |
 
 Search over the folder needs `ATTACHMENT_KB_ENABLED` too; without it the manifest's guidance names `pattern` only.
 

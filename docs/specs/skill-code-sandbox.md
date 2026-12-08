@@ -1,8 +1,8 @@
 # Skill code sandbox: running a skill's scripts, and the code its instructions ask for, with no network
 
-**Status:** **Revised 2026-11-23, awaiting approval:** §8 replaces D4's per-conversation approval card with trust decided once, when someone adopts a skill. D4 and D5 are revised, D10–D17 are new, and §12 has a new plan from PR-2 on. Three choices were settled with the author before writing: the Word tools share the gate, with a backfill; a review pins the version; and the strict policy is deploy config. **Since the first approval:** PR-1 (`run_code`, #2254), Node scripts (#2312), LibreOffice (#2285), docx-js (#2304) and the pptx packages (#2323) are merged and validated on dev. #2245 shipped to production in 1.39.0. `CODE_SANDBOX_ENABLED` is on in dev only.
+**Status:** **Revised 2026-11-23:** §8 replaces D4's per-conversation approval card with trust decided once, when someone adopts a skill. D4 and D5 are revised, D10–D17 are new, and §12 has a new plan from PR-2 on. Three choices were settled with the author before writing: the Word tools share the gate, with a backfill; a review pins the version; and the strict policy is deploy config. **Since the first approval:** PR-1 (`run_code`, #2254), Node scripts (#2312), LibreOffice (#2285), docx-js (#2304) and the pptx packages (#2323) are merged and validated on dev. #2245 shipped to production in 1.39.0. §8's trust verdict, review recording, backfill and review sheet (PR-2b to PR-2e) shipped in 1.40.0, and `run_code` enforces the verdict; the Word tools still run it in shadow until PR-2g. `CODE_SANDBOX_ENABLED` is off by default, on in dev and, from 1.40.0, prod.
 
-Approved 2026-11-20, with every §10 recommendation accepted. **PR-0 (D8) is merged (#2245) and validated on dev (2026-11-21):** one `VPC`-mode interpreter in an isolated VPC replaced both the `PUBLIC` and `SANDBOX` ones. Every Code Interpreter tool ran on it with every network probe failing. Production verification waits for the next release. **PR-1 (`run_code`) is in progress (#2252).** **D9 (LibreOffice from a read-only mount, with DNS back on behind a DNS Firewall) was accepted 2026-11-22 after a dev spike; its PR is open (#2280).**
+Approved 2026-11-20, with every §10 recommendation accepted. **PR-0 (D8) is merged (#2245) and validated on dev (2026-11-21):** one `VPC`-mode interpreter in an isolated VPC replaced both the `PUBLIC` and `SANDBOX` ones. Every Code Interpreter tool ran on it with every network probe failing. **PR-1 (`run_code`) is merged (#2254).** **D9 (LibreOffice from a read-only mount, with DNS back on behind a DNS Firewall) was accepted 2026-11-22 after a dev spike and is merged (#2285).**
 **Author:** Phil Merrell (with Claude Code)
 **Date:** 2026-11-20
 **Targets:** `develop`
@@ -59,6 +59,8 @@ So this tool does **not** use the AST allowlist in `apis/shared/security/python_
 | Runaway compute or output | Per-call timeout, session timeout, caps on output, files and images, at most `N` calls per turn, and an RBAC grant | Code Interpreter billing for the time it runs |
 | Escaping the sandbox to the host | AWS's microVM boundary. Nothing is imported, compiled or run on the Runtime | Rests on AWS |
 
+`run_code` refuses unless the control plane reports the interpreter in `VPC` network mode. It reads that once per process per interpreter id (`get_code_interpreter`) and keeps a confirmed answer. A failed read is not kept, and the call refuses.
+
 ## 4. The tool
 
 One tool, `run_code`, gated by its own catalog row (§7). One tool rather than two because the skill's workflow interleaves the two kinds: a script fills the form, then a snippet the model wrote checks it, in the same working directory.
@@ -103,9 +105,11 @@ A JavaScript target, whether a skill's script or `code` sent with `language: "ja
 
 `argv` is passed as data in a JSON file, never pasted into the entry's source, the same way the Word tools pass `params`. It is capped at 4 KB.
 
+Each call is one `executeCommand` (`sandbox_programs.py`): a snapshot of `outputs/`, the entry, then a finish step that reports the exit code, the output and the new files. The entry is a child process of that command, so nothing a script does to its interpreter (`sys.exit`, `os.chdir`, module state) reaches the next call.
+
 The script runs from the bundle that was copied in, not from a re-fetch. Before it runs, each script's bytes are checked against the manifest hash that the trust verdict was computed from (§8.2).
 
-**Whose scripts run** is §8. Until PR-2b lands, a script from a skill the user doesn't own is refused, unless it's an admin-catalog skill. The refusal says so plainly and names the skill. The user's own skills' scripts and model-written `code` still run. That keeps PR-1 safe on its own: the integrity guard §8 adds is missing only for scripts PR-1 never runs.
+**Whose scripts run** is §8, which `run_code` enforces since PR-2b (1.40.0). Before PR-2b, a script from a skill the user doesn't own was refused, unless it's an admin-catalog skill. The refusal says so plainly and names the skill. The user's own skills' scripts and model-written `code` still run. That keeps PR-1 safe on its own: the integrity guard §8 adds is missing only for scripts PR-1 never runs.
 
 **No network, stated up front.** With DNS off, code that does a lookup waits out the resolver's timeout instead of failing at once (162 s for the §11.1 probe). The per-call timeout caps that. The tool's description says the sandbox has no network and no package installs, and a run that ends on the timeout says the same, so the model doesn't retry a download.
 
@@ -151,8 +155,8 @@ It is chosen per deployment, so a session never sees it change. The skill's own 
 
 ## 7. Flags and gating
 
-- **`CODE_SANDBOX_ENABLED` / `CDK_CODE_SANDBOX_ENABLED`.** AgentCore Runtime only, written to the Runtime only while on, in development (only `"true"` enables). A **feature switch** once finished: it runs code users can steer, which some deployments will not want.
-- **`CODE_SANDBOX_OFFICE_ENABLED` / `CDK_CODE_SANDBOX_OFFICE_ENABLED` (D9).** LibreOffice on a read-only mount for `run_code`'s sessions. AgentCore Runtime only, written only while on, in development, and synth refuses it without the code sandbox. A **feature switch** once finished: it adds resources and turns the sandbox's DNS on behind its firewall.
+- **`CODE_SANDBOX_ENABLED` / `CDK_CODE_SANDBOX_ENABLED`.** AgentCore Runtime only, written to the Runtime only while on. Only `"true"` enables; off by default, on in dev and, from 1.40.0, prod. A **feature switch** once finished: it runs code users can steer, which some deployments will not want.
+- **`CODE_SANDBOX_OFFICE_ENABLED` / `CDK_CODE_SANDBOX_OFFICE_ENABLED` (D9).** LibreOffice on a read-only mount for `run_code`'s sessions. AgentCore Runtime only, written only while on, off everywhere, and synth refuses it without the code sandbox. A **feature switch** once finished: it adds resources and turns the sandbox's DNS on behind its firewall.
 - **No SPA flag.** Download cards and images in tool results exist already. §8's review sheet, badges and rail entry don't get a flag either. They extend existing flows (an Agent save, a project's skills, import, the tool rail), and they appear only when a bound skill has scripts. The Word tools already run scripts in production, so those surfaces are needed whether or not `run_code` is on. The 409 that asks for a review is enforced in the same PR as the sheet that answers it (PR-2e), so no save breaks while the work is half landed.
 - **Trust policy is deploy config, not a flag (D11, §8.9).** `SKILL_SCRIPT_TRUST_POLICY` (default `owner`) and `SKILL_IMPORT_GITHUB_ORGS` (default empty).
 - **Catalog row `run_code`.** `enabledByDefault: false`, so a role has to be granted it. RBAC granularity is one `tool_id`, as with `request_user_login`.
