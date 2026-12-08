@@ -14,6 +14,13 @@ Agent record as it does for every Agent, so a copy costs no read before the firs
 ``tool`` binding, never a forbidden one, never twice. Required tools come first in the
 blueprint's order and sources follow in the user's order, so an edit to either moves
 only what changed.
+
+**Scoped refs** (``toolId::mcpToolName``, §5.2) follow one rule here and in the blueprint
+check (``checks.py``): forbidding a server forbids every ref of it, and forbidding one of
+a server's tools forbids binding the whole server, because a whole-server binding would
+carry the forbidden tool with it. The user can still pick the server's other tools one
+by one. A source a required ref already covers (the same ref, or the required server
+whole) is never bound a second time.
 """
 
 from __future__ import annotations
@@ -57,10 +64,39 @@ def _clean(refs: Iterable[str]) -> List[str]:
     return list(seen)
 
 
+def is_scoped(ref: str) -> bool:
+    return SCOPE_DELIMITER in (ref or "")
+
+
+def forbidden_server_tools(server: str, forbidden: Sequence[str]) -> List[str]:
+    """The scoped refs of ``server`` the blueprint forbids, in the blueprint's order."""
+    return [f for f in _clean(forbidden) if is_scoped(f) and base_tool_id(f) == server]
+
+
 def is_forbidden(ref: str, forbidden: Sequence[str]) -> bool:
-    """A ref is forbidden when the blueprint forbids it exactly or forbids its whole server."""
+    """A ref is forbidden when the blueprint forbids it exactly, forbids its whole server,
+    or (for a whole-server ref) forbids any one of that server's tools."""
     blocked = set(_clean(forbidden))
-    return ref in blocked or base_tool_id(ref) in blocked
+    base = base_tool_id(ref)
+    if ref in blocked or base in blocked:
+        return True
+    return not is_scoped(ref) and bool(forbidden_server_tools(base, forbidden))
+
+
+def is_covered(ref: str, refs: Sequence[str]) -> bool:
+    """``ref`` is already carried by ``refs``: the same ref, or its whole server."""
+    held = set(_clean(refs))
+    return ref in held or base_tool_id(ref) in held
+
+
+def own_sources(sources: Iterable[str], required: Sequence[str]) -> List[str]:
+    """The user's picks minus what the blueprint already requires (§5.2: required is locked).
+
+    A required tool is the blueprint's, not the user's, so it is never stored as a source:
+    it is neither checked against the user's access on a write (the turn degrades with
+    notice instead, §5.3) nor kept on the copy if a later version stops requiring it.
+    """
+    return [ref for ref in _clean(sources) if not is_covered(ref, required)]
 
 
 def split_sources(sources: Iterable[str], forbidden: Sequence[str]) -> Tuple[List[str], List[str]]:
@@ -83,8 +119,9 @@ def copy_tool_refs(required: Sequence[str], sources: Sequence[str], forbidden: S
     for ref in _clean(required):
         if not is_forbidden(ref, forbidden):
             refs.setdefault(ref, None)
+    kept_required = list(refs)
     for ref in _clean(sources):
-        if not is_forbidden(ref, forbidden):
+        if not is_forbidden(ref, forbidden) and not is_covered(ref, kept_required):
             refs.setdefault(ref, None)
     return list(refs)
 

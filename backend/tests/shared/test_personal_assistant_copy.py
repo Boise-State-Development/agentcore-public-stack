@@ -40,9 +40,12 @@ from apis.shared.personal_assistants.materialize import (
     ABOUT_USER_SEPARATOR,
     copy_bindings,
     copy_tool_refs,
+    forbidden_server_tools,
+    is_covered,
     is_forbidden,
     materialize_instructions,
     model_config,
+    own_sources,
     split_sources,
 )
 from apis.shared.personal_assistants.models import Blueprint, BlueprintContent
@@ -75,6 +78,29 @@ class TestMaterialize:
         assert is_forbidden("gmail::send", ["gmail"])
         assert is_forbidden("gmail::send", ["gmail::send"])
         assert not is_forbidden("gmail::get_thread", ["gmail::send"])
+
+    def test_forbidding_one_tool_of_a_server_forbids_the_whole_server(self):
+        # PA.4: a whole-server binding would carry the forbidden tool with it.
+        assert is_forbidden("gmail", ["gmail::send"])
+        assert not is_forbidden("gmail::get_thread", ["gmail::send"])
+        assert not is_forbidden("calendar", ["gmail::send"])
+        assert forbidden_server_tools("gmail", ["calendar", "gmail::send", "gmail::delete"]) == [
+            "gmail::send",
+            "gmail::delete",
+        ]
+
+    def test_a_required_ref_covers_itself_and_a_whole_required_server_covers_its_tools(self):
+        assert is_covered("canvas", ["canvas"]) and is_covered("canvas::list_courses", ["canvas"])
+        assert not is_covered("gmail", ["gmail::get_thread"])
+        assert own_sources(["drive", "canvas::list_courses", "calendar", "gmail"], ["canvas", "calendar"]) == [
+            "drive",
+            "gmail",
+        ]
+
+    def test_a_source_a_required_server_covers_is_bound_once(self):
+        assert copy_tool_refs(["canvas"], ["canvas::list_courses", "drive"], []) == ["canvas", "drive"]
+        # A scoped required ref doesn't cover the whole server the user picked.
+        assert copy_tool_refs(["gmail::get_thread"], ["gmail"], []) == ["gmail::get_thread", "gmail"]
 
     def test_split_sources_keeps_order_and_names_what_it_drops(self):
         kept, removed = split_sources(["calendar", "gmail::send", "calendar", "drive"], ["gmail"])
@@ -289,6 +315,18 @@ class TestAdoption:
         assert stored["adoptionNotice"]["fromVersion"] == 1 and stored["adoptionNotice"]["toVersion"] == 2
         assert stored["adoptionNotice"]["removedSources"] == ["gmail::get_thread"]
         assert tables.blueprint().copies == {"2": 1}
+
+    def test_adoption_drops_a_whole_server_one_of_whose_tools_is_now_forbidden(self, tables):
+        tables.publish(_content())
+        item = tables.set_up(sources=["drive", "gmail", "github::get_issue"])
+        tables.publish(
+            _content(tools={"required": ["calendar"], "forbidden": ["gmail::send", "github::merge"]})
+        )
+        result = adopt_latest_sync(item)
+        assert result.removed_sources == ["gmail"]
+        stored = read_copy_item(item["assistantId"])
+        assert stored["sources"] == ["drive", "github::get_issue"]
+        assert [b["ref"] for b in stored["bindings"]] == ["calendar", "drive", "github::get_issue"]
 
     def test_a_second_adopter_writes_nothing(self, tables):
         tables.publish(_content())

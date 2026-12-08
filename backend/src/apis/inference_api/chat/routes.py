@@ -5919,6 +5919,7 @@ async def resolve_turn_agent(
                     session_id=input_data.session_id,
                     agent_id=input_data.rag_assistant_id,
                     project_id=turn_project_id,
+                    personal=is_personal_assistant(assistant),
                 )
         except AgentBindingBlockedError as block:
             return _forbidden_turn(input_data, user_id, block.message)

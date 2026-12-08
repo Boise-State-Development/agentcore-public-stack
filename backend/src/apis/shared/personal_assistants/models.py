@@ -399,6 +399,13 @@ class AdoptionNotice(_Camel):
     at: Optional[str] = None
 
 
+class SourceSignIn(_Camel):
+    """One OAuth connector a copy's tools need, and the tools it serves."""
+
+    provider_id: str
+    tool_ids: List[str] = Field(default_factory=list)
+
+
 class AssistantAccess(_Camel):
     """What of the blueprint the caller can't use (§3.2: an assignment is not a permission).
 
@@ -408,6 +415,10 @@ class AssistantAccess(_Camel):
 
     model_available: bool = True
     unavailable_tools: List[str] = Field(default_factory=list)
+    #: The connectors the copy's tools need a sign-in for (§4.4, §8), each with the tools
+    #: it serves, in binding order. Whether the user has signed in is the client's read
+    #: of ``GET /connectors/{providerId}/status``, which needs its callback header.
+    sign_ins: List[SourceSignIn] = Field(default_factory=list)
 
 
 class PersonalAssistantView(_Camel):
@@ -440,6 +451,48 @@ class AssistantOffer(_Camel):
     required_tools: List[str] = Field(default_factory=list)
     recommended_tools: List[str] = Field(default_factory=list)
     forbidden_tools: List[str] = Field(default_factory=list)
+
+
+class SourceServerTool(_Camel):
+    """One tool of an MCP server on the Sources screen (§5.2), pickable by its scoped ref."""
+
+    name: str
+    ref: str
+    description: str = ""
+    required: bool = False
+    recommended: bool = False
+    selected: bool = False
+
+
+class SourceOption(_Camel):
+    """One catalog tool the caller's role grants, as the Sources screen lists it (§5.2).
+
+    ``required`` is ticked and locked, ``recommended`` pre-ticked at setup, ``selected``
+    is in the copy's sources. ``wholeServer`` is false when the blueprint forbids one of
+    the server's tools: the server can then only be picked tool by tool, and the
+    forbidden tools are left out of ``serverTools``.
+    """
+
+    tool_id: str
+    display_name: str
+    description: str = ""
+    category: str = ""
+    requires_oauth_provider: Optional[str] = None
+    required: bool = False
+    recommended: bool = False
+    selected: bool = False
+    whole_server: bool = True
+    server_tools: List[SourceServerTool] = Field(default_factory=list)
+
+
+class AssistantSourcesResponse(_Camel):
+    """``GET /assistant/sources``: what the caller may choose from, for setup or settings."""
+
+    blueprint_id: str
+    version: int
+    sources: List[SourceOption] = Field(default_factory=list)
+    #: Required tools the caller's role doesn't grant: a turn runs without them (§5.3).
+    unavailable_required: List[str] = Field(default_factory=list)
 
 
 class AssistantStateResponse(_Camel):
