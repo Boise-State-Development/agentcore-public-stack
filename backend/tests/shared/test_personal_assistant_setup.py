@@ -355,3 +355,67 @@ class TestMemory:
         assert await svc.service.delete(USER) is True
         assert memory.repository.get_space(space_id) is None
         assert memory.list_spaces_for_user(USER.user_id, USER.email) == []
+
+    async def test_a_live_copys_space_cant_be_deleted_from_the_memory_page(self, svc, memory):
+        from apis.shared.memory.service import MemorySpaceError
+
+        svc.publish(_content())
+        state = await svc.service.set_up(USER, _setup())
+        with pytest.raises(MemorySpaceError, match="personal assistant"):
+            memory.delete_space(state.assistant.personal_space_id, USER.user_id, USER.email)
+
+    async def test_a_space_left_by_a_failed_delete_can_be_deleted_by_its_owner(self, svc, memory, monkeypatch):
+        from apis.shared.memory.service import MemorySpaceError
+
+        svc.publish(_content())
+        state = await svc.service.set_up(USER, _setup())
+        space_id = state.assistant.personal_space_id
+
+        def down(*_a, **_kw):
+            raise RuntimeError("bucket unavailable")
+
+        monkeypatch.setattr(memory, "purge_assistant_space", down)
+        assert await svc.service.delete(USER) is True
+        assert memory.repository.get_space(space_id) is not None  # orphaned
+        # Still nobody else's, and still never shared.
+        with pytest.raises(MemorySpaceError, match="personal assistant"):
+            memory.delete_space(space_id, "user-2", "other@example.edu")
+        with pytest.raises(MemorySpaceError, match="personal assistant"):
+            memory.share(space_id, USER.user_id, USER.email, "x@example.edu")
+        memory.delete_space(space_id, USER.user_id, USER.email)
+        assert memory.repository.get_space(space_id) is None
+
+    async def test_a_space_whose_index_cant_be_written_is_not_left_behind(self, svc, memory, monkeypatch):
+        svc.publish(_content())
+
+        def down(_index):
+            raise RuntimeError("table unavailable")
+
+        monkeypatch.setattr(memory.repository, "put_index", down)
+        state = await svc.service.set_up(USER, _setup())
+        assert state.assistant.personal_space_id is None
+        assert memory.list_spaces_for_user(USER.user_id, USER.email) == []
+
+    async def test_a_setup_that_fails_before_the_copy_takes_its_space_with_it(self, svc, memory, monkeypatch):
+        from apis.app_api.personal_assistant.service import PersonalAssistantService
+
+        svc.publish(_content())
+
+        def broken(*_a, **_kw):
+            raise ValueError("bad copy")
+
+        monkeypatch.setattr(PersonalAssistantService, "_new_copy_item", staticmethod(broken))
+        with pytest.raises(ValueError):
+            await svc.service.set_up(USER, _setup())
+        assert memory.list_spaces_for_user(USER.user_id, USER.email) == []
+        assert copies.read_pointer(USER.user_id) is None
+
+    async def test_a_backfill_that_loses_to_a_delete_offers_setup_again(self, svc, memory, monkeypatch):
+        monkeypatch.setenv("MEMORY_SPACES_ENABLED", "false")
+        svc.publish(_content())
+        state = await svc.service.set_up(USER, _setup())
+        monkeypatch.setenv("MEMORY_SPACES_ENABLED", "true")
+        item = read_copy_item(state.assistant.assistant_id)
+        await svc.service.delete(USER)  # the copy goes after this reader read it
+        assert await svc.service._ensure_space(USER, item) is None
+        assert memory.list_spaces_for_user(USER.user_id, USER.email) == []

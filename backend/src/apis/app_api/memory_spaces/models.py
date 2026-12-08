@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Mapping, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from apis.shared.directory import DirectoryPerson
+from apis.shared.memory.lint import LintFinding
 from apis.shared.memory.models import (
     EntryType,
     FileFormat,
@@ -251,9 +252,33 @@ class SpaceDetailResponse(BaseModel):
     entries: List[EntryRefResponse] = Field(default_factory=list)
 
 
+class LintFindingResponse(BaseModel):
+    """One thing the content check found (2.7). ``message`` is the sentence to show; never stored."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    rule: str
+    category: str = Field(..., description="instruction | markup | secret | sensitive")
+    where: str = Field(..., description="item | description | index")
+    position: Optional[int] = Field(None, description="1-based item number, or index line number")
+    anchor: Optional[str] = None
+    label: Optional[str] = None
+    excerpt: Optional[str] = Field(None, description="The matched words; never given for a credential or a deployment pattern")
+    message: str = Field(..., description="The sentence, with where: \"Item 2 reads like …\"")
+    summary: str = Field(..., description="The sentence without where, for showing beside the item: \"Reads like …\"")
+
+    @classmethod
+    def of(cls, finding: LintFinding) -> "LintFindingResponse":
+        return cls(**finding.to_dict())
+
+
 class EntryContentResponse(BaseModel):
     slug: str
     content: str
+    lint: List[LintFindingResponse] = Field(
+        default_factory=list,
+        description="A personal assistant's space only: what the content check finds in the file as it stands",
+    )
 
 
 class IndexContentResponse(BaseModel):

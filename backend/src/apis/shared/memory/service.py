@@ -57,7 +57,17 @@ from .models import (
     ShareRole,
     SpaceMember,
 )
-from .lint import LintFinding, block_message, lint_description, lint_index, lint_items, lint_mode_for, lint_settings, warning_messages
+from .lint import (
+    LintFinding,
+    block_message,
+    lint_description,
+    lint_for_read,
+    lint_index,
+    lint_items,
+    lint_mode_for,
+    lint_settings,
+    warning_messages,
+)
 from .maintenance.ops import CompactionResult, NewFile, apply_ops
 from .repository import ManifestTooLargeError, MemorySpaceRepository, OptimisticLockError
 from .store import (
@@ -454,6 +464,22 @@ def _check_pins_kept(current_ref: Optional[MemoryEntryRef], validated: Canonical
         )
 
 
+
+def _copy_names_space(space: MemorySpace) -> bool:
+    """Whether the personal assistant copy that made ``space`` still names it.
+
+    One consistent read of the copy. Fails closed: a read that errors counts as
+    named, so the space stays undeletable rather than being removed under a live
+    assistant.
+    """
+    from apis.shared.personal_assistants.copies import copy_names_space
+
+    try:
+        return copy_names_space(str(space.assistant_id), space.space_id)
+    except Exception:  # noqa: BLE001 — unknown is "named"
+        logger.warning("memory-spaces: couldn't read the copy for space=%s", space.space_id, exc_info=True)
+        return True
+
 class MemorySpaceService:
     """Lifecycle + permission + I/O for Memory Spaces."""
 
@@ -533,12 +559,17 @@ class MemorySpaceService:
         user_id: str,
         user_email: Optional[str],
         min_role: Role,
+        *,
+        allow_orphaned_assistant: bool = False,
     ) -> Tuple[MemorySpace, Role]:
         """:meth:`_require` for actions a project space never allows directly.
 
         Sharing, leaving and deleting a project's space go through the project
         (its members and its purge), so a member who can see the space is told
-        where to go instead of getting a bare 403.
+        where to go instead of getting a bare 403. An assistant's space is the
+        same, except that its owner may delete it once no copy names it
+        (``allow_orphaned_assistant``): a setup or delete that failed halfway
+        must not leave a space nobody can remove.
         """
         space, _ = self.resolve_permission(space_id, user_id, user_email)
         if space is not None and space.is_project_space:
@@ -546,7 +577,9 @@ class MemorySpaceService:
                 "This memory belongs to a project. Its access follows the project's "
                 "members, and it is deleted with the project."
             )
-        if space is not None and space.is_assistant_space:
+        if space is not None and space.is_assistant_space and not (
+            allow_orphaned_assistant and space.owner_id == user_id and not _copy_names_space(space)
+        ):
             # Only its owner reads it, and their assistant writes it (§6.1); a share
             # would let someone else write what every turn and headless run reads.
             raise MemorySpaceError(
@@ -702,7 +735,17 @@ class MemorySpaceService:
             assistant_id=assistant_id,
         )
         self.repository.put_space(space)
-        self.repository.put_index(MemoryIndex(space_id=space_id, entries=[], version=0))
+        try:
+            self.repository.put_index(MemoryIndex(space_id=space_id, entries=[], version=0))
+        except Exception:
+            # A space row with no index is one nobody asked for. An assistant's
+            # can't be deleted from the Memory page while its copy names it, so
+            # never leave one behind.
+            try:
+                self._purge(space_id)
+            except Exception:  # noqa: BLE001 — the create's own error is the one to raise
+                logger.warning("memory-spaces: couldn't remove half-created space=%s", space_id, exc_info=True)
+            raise
         logger.info(
             "memory-spaces: created space=%s owner=%s template=%s scope=%s project=%s",
             space_id,
@@ -791,7 +834,7 @@ class MemorySpaceService:
         listing of the space's prefix, so neither old versions nor orphans
         from interrupted writes survive the space.
         """
-        self._require_own_space(space_id, user_id, user_email, "owner")
+        self._require_own_space(space_id, user_id, user_email, "owner", allow_orphaned_assistant=True)
         self._purge(space_id)
         logger.info("memory-spaces: deleted space=%s by user=%s", space_id, user_id)
 
@@ -1407,6 +1450,34 @@ class MemorySpaceService:
                 f"entry '{slug}' not found in space '{space_id}'"
             )
         return self.store.get(ref.s3_key).decode("utf-8")
+
+    def read_entry_for_page(
+        self,
+        space_id: str,
+        user_id: str,
+        user_email: Optional[str],
+        slug: str,
+    ) -> Tuple[str, List[LintFinding]]:
+        """:meth:`read_entry` for the Memory page, with the content check of an assistant's space.
+
+        A personal assistant's headless runs save what they read in mail and issues,
+        and nobody reviews those saves, so the page its owner reads is where the
+        check's findings are shown (personal-assistants §6.1). Other spaces get none.
+        """
+        space, _ = self._require(space_id, user_id, user_email, "viewer")
+        ref = self._find_ref(space_id, slug)
+        if ref is None:
+            raise MemoryEntryNotFoundError(
+                f"entry '{slug}' not found in space '{space_id}'"
+            )
+        content = self.store.get(ref.s3_key).decode("utf-8")
+        if not space.is_assistant_space:
+            return content, []
+        try:
+            items = parse_file(content).items
+        except MemoryFormatError:
+            items = []
+        return content, lint_for_read(space.scope, items, ref.description or "", assistant=True)
 
     def write_entry(
         self,

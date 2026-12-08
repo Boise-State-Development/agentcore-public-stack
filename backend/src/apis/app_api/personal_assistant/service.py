@@ -260,16 +260,19 @@ class PersonalAssistantService:
         if item is not None:
             adoption = await asyncio.to_thread(adopt_latest_sync, item)
             fresh = await self._ensure_space(user, adoption.item)
-            return await self._state(user, fresh, show_notice=True)
+            if fresh is not None:
+                return await self._state(user, fresh, show_notice=True)
+            # Deleted while this read gave it a memory: offer setup again.
         offer = await self._offer(user)
         return AssistantStateResponse(offer=offer)
 
-    async def _ensure_space(self, user: User, item: Dict[str, Any]) -> Dict[str, Any]:
+    async def _ensure_space(self, user: User, item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Give a copy without a Memory Space one (§6.1); the copy as it now stands.
 
         For a copy set up while Memory Spaces were off, or whose space couldn't be
         created at setup. Two readers race on one conditional write; the loser deletes
-        the space it made and reads the winner's.
+        the space it made and reads the winner's. ``None`` when the write lost because
+        the copy was deleted meanwhile.
         """
         if item.get("personalSpaceId") or not memory_spaces_enabled():
             return item
@@ -285,7 +288,7 @@ class PersonalAssistantService:
             await asyncio.to_thread(copies.set_space, assistant_id, user_id=user.user_id, space_id=space_id)
         except copies.CopyConflict:
             await _purge_space(user, assistant_id, space_id)
-            return await asyncio.to_thread(read_copy_item, assistant_id) or item
+            return await asyncio.to_thread(read_copy_item, assistant_id)
         except Exception:
             logger.error("Couldn't name a personal assistant's memory space", exc_info=True)
             await _purge_space(user, assistant_id, space_id)
@@ -333,6 +336,47 @@ class PersonalAssistantService:
         # The space before the copy, so the copy is written naming it; a copy that
         # loses its transaction takes the space with it.
         space_id = await _create_space(user, assistant_id, name, _memory_template(version_item))
+        try:
+            item = self._new_copy_item(
+                user, assistant_id, name, content, fields, offered, version, body, space_id
+            )
+            await asyncio.to_thread(
+                copies.create_copy, item, user_id=user.user_id, blueprint_id=offered, version=version
+            )
+        except copies.CopyConflict:
+            await _purge_space(user, assistant_id, space_id)
+            raise PersonalAssistantError(409, "You already have an assistant.")
+        except Exception:
+            # Anything between the space and the copy that names it. Not on a
+            # cancellation: the copy's write may still land in its thread, and a purge
+            # then would take a live copy's memory (an orphan is deletable instead).
+            await _purge_space(user, assistant_id, space_id)
+            raise
+        logger.info(
+            "Personal assistant set up",
+            extra={
+                "event": "personal_assistant_created",
+                "assistant_id": assistant_id,
+                "blueprint_id": offered,
+                "version": version,
+                "sources": len(fields["sources"]),
+                "memory": space_id is not None,
+            },
+        )
+        return await self._state(user, item, show_notice=False)
+
+    @staticmethod
+    def _new_copy_item(
+        user: User,
+        assistant_id: str,
+        name: str,
+        content: Dict[str, Any],
+        fields: Dict[str, Any],
+        offered: str,
+        version: int,
+        body: AssistantSetupRequest,
+        space_id: Optional[str],
+    ) -> Dict[str, Any]:
         now = utc_now_iso()
         assistant = Assistant(
             assistant_id=assistant_id,
@@ -356,29 +400,7 @@ class PersonalAssistantService:
             sources=fields["sources"],
             personal_space_id=space_id,
         )
-        item = assistant_item(assistant)
-        try:
-            await asyncio.to_thread(
-                copies.create_copy, item, user_id=user.user_id, blueprint_id=offered, version=version
-            )
-        except copies.CopyConflict:
-            await _purge_space(user, assistant_id, space_id)
-            raise PersonalAssistantError(409, "You already have an assistant.")
-        except Exception:
-            await _purge_space(user, assistant_id, space_id)
-            raise
-        logger.info(
-            "Personal assistant set up",
-            extra={
-                "event": "personal_assistant_created",
-                "assistant_id": assistant.assistant_id,
-                "blueprint_id": offered,
-                "version": version,
-                "sources": len(fields["sources"]),
-                "memory": space_id is not None,
-            },
-        )
-        return await self._state(user, item, show_notice=False)
+        return assistant_item(assistant)
 
     # ── PATCH ────────────────────────────────────────────────────────────────
 
@@ -447,7 +469,8 @@ class PersonalAssistantService:
         """Delete the caller's copy, its memory space and its thread pointer (§4.4). ``False`` if there was none.
 
         The space goes after the copy, so a failure leaves an orphaned space rather than a
-        copy whose memory is gone; a client offers the space's export before this (§4.4).
+        copy whose memory is gone, and its owner can delete an orphan from the Memory page
+        (no copy names it any more). A client offers the space's export before this (§4.4).
         Schedules (PA.5) are removed by the PR that creates them.
         """
         _pointer, item = await self._copy(user)

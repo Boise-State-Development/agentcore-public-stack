@@ -46,6 +46,7 @@ from apis.app_api.memory_spaces.models import (
     CreateSpaceRequest,
     EntriesListResponse,
     EntryContentResponse,
+    LintFindingResponse,
     EntryRefResponse,
     FileHistoryResponse,
     FileVersionContentResponse,
@@ -393,10 +394,12 @@ def read_entry(
     space_id: str, slug: str, user: User = Depends(require_memory_spaces_user)
 ) -> EntryContentResponse:
     try:
-        content = _svc().read_entry(space_id, user.user_id, user.email, slug)
+        content, findings = _svc().read_entry_for_page(space_id, user.user_id, user.email, slug)
     except MemorySpaceError as e:
         raise _translate(e)
-    return EntryContentResponse(slug=slug, content=content)
+    return EntryContentResponse(
+        slug=slug, content=content, lint=[LintFindingResponse.of(f) for f in findings]
+    )
 
 
 @router.put("/{space_id}/entries/{slug:path}", response_model=SaveEntryResponse)

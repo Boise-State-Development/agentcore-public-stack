@@ -230,6 +230,8 @@ async def test_a_personal_assistant_degrades_with_notice_like_a_harness(make_use
         ({"kind": "personal", "owner_id": "u-1", "personal_space_id": "space-a"}, "false", False),
         ({"kind": "personal", "owner_id": "u-1", "personal_space_id": None}, "true", False),
         ({"personal_space_id": "space-a"}, "true", False),
+        # Someone other than its owner (only the owner resolves a copy, so this is defense in depth).
+        ({"kind": "personal", "owner_id": "u-2", "personal_space_id": "space-a"}, "true", False),
     ],
 )
 async def test_a_personal_assistant_starts_its_memory_load(make_user, monkeypatch, fields, flag, starts):
@@ -252,3 +254,33 @@ async def test_a_personal_assistant_starts_its_memory_load(make_user, monkeypatc
         load.assert_awaited_once_with("ast-1", "space-a", "u-1")
     else:
         load.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_review_preview_of_a_copy_loads_no_memory(make_user, monkeypatch):
+    """A reviewer preview skips the ownership check, so it must never reach the copy's space:
+    no load, so no block and no memory tools (personal-assistants §6.1)."""
+    monkeypatch.setenv("MEMORY_SPACES_ENABLED", "true")
+    monkeypatch.setenv("DYNAMODB_ASSISTANTS_TABLE_NAME", "assistants")
+    agent = _agent(kind="personal", owner_id="u-1", personal_space_id="space-a")
+    load = AsyncMock()
+    patches, _, _ = _patched(agent)
+    patches += [
+        patch("apis.inference_api.chat.personal_memory.load_personal_memory", load),
+        patch("apis.shared.auth.has_admin_scope", AsyncMock(return_value=True)),
+        patch(
+            "apis.shared.assistants.service._get_assistant_cloud_without_ownership_check",
+            AsyncMock(return_value=agent),
+        ),
+        patch(
+            "apis.shared.assistants.version_resolution.resolve_review_agent",
+            AsyncMock(return_value=(agent, None)),
+        ),
+    ]
+    with _Applied(patches):
+        # Even the owner's own id: a preview is never the owner's turn.
+        resolved = await resolve_turn_agent(
+            _request(review_preview=True), make_user(user_id="u-1"), "u-1", is_continuation=False
+        )
+    assert not isinstance(resolved, Exception) and resolved.personal_memory_task is None
+    load.assert_not_called()

@@ -5939,6 +5939,10 @@ async def resolve_turn_agent(
     elif (
         is_personal_assistant(assistant)
         and getattr(assistant, "personal_space_id", None)
+        # Only the owner's own turn: a reviewer preview skips the ownership check, and the
+        # space is theirs alone. (The read and the tools refuse anyone else as well.)
+        and getattr(assistant, "owner_id", None) == user_id
+        and not is_review_preview
         and memory_spaces_enabled()
     ):
         from apis.inference_api.chat.personal_memory import load_personal_memory
@@ -6279,6 +6283,9 @@ async def _watch_triage_tool_inputs(input_data: InvocationRequest, current_user:
         if resolved.project_id:
             # Watch mode is personal only (quiet-watcher §2); a project's tools need its memory.
             return None
+        # A personal assistant's memory tools are left out on purpose (its load was just
+        # cancelled): none is in PARALLEL_SAFE_TOOLS, so a probe never records one and
+        # triage never replays one. Building them would only cost the memory read.
         agent_tools_override = resolved.tools_override
     effective_enabled_tools = await _resolve_effective_tools(
         input_data,

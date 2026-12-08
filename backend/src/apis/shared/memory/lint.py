@@ -481,6 +481,7 @@ def lint_for_read(
     *,
     previous: Optional[Mapping[str, str]] = None,
     previous_description: str = "",
+    assistant: bool = False,
 ) -> List[LintFinding]:
     """Findings for the Memory page (a file as it stands) or a review (what a proposal changes).
 
@@ -492,7 +493,7 @@ def lint_for_read(
     it is written anywhere a task reads. Empty when the scope's mode is ``off``.
     """
     settings = lint_settings()
-    if lint_mode_for(scope, settings) == "off":
+    if lint_mode_for(scope, settings, assistant=assistant) == "off":
         return []
     if previous is None:
         return lint_description(description, "", settings) + lint_items(items, settings, only_changed=False)

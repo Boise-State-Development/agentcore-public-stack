@@ -410,6 +410,18 @@ class ProjectMemoryScopes:
     def unavailable(self) -> str:
         return _NOT_A_MEMBER
 
+    @property
+    def edit_place(self) -> str:
+        """Where the member can delete or rename a file by hand."""
+        return "the project's Memory tab"
+
+    def unattended_index_refusal(self, scope: str) -> Optional[str]:
+        """Why a scheduled run can't rewrite this scope's MEMORY.md; ``None`` when it can.
+
+        The project scope's own rule (proposals) runs separately in the save.
+        """
+        return None
+
 
 def _missing(scope: str) -> str:
     if scope == "project":
@@ -597,6 +609,10 @@ async def _save_file(
     renaming = (replaces or "").strip()
     if renaming and (_is_index_slug(slug) or _is_index_slug(renaming)):
         return _error("MEMORY.md can't be renamed, and no file can take its name.")
+    if _is_index_slug(slug) and is_headless_session(session_id):
+        refusal = scopes.unattended_index_refusal(scope)
+        if refusal is not None:
+            return _error(refusal)
     if scope == "project" and is_headless_session(session_id):
         # Nobody is watching a scheduled run, so what it would add to the
         # project's shared memory waits for an editor (shared-projects §9.3).
@@ -666,7 +682,7 @@ async def _save_file(
             return _error(
                 f'Not saved: "{slug}" already exists in {label}, so "{renaming}" can\'t take that name, '
                 "and both files are unchanged. Pick another name, or tell the member both exist: "
-                "they can delete one from the project's Memory tab."
+                f"they can delete one from {scopes.edit_place}."
             )
         hint = ""
         if exc.code == "unknown_anchor" and base is None and service is not None:

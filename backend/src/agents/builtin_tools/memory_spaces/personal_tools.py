@@ -32,6 +32,10 @@ from .project_tools import _await_file_saves, _begin_save, _end_save, _list_file
 
 _SCOPE = "mine"
 _LABEL = "your memory"
+_UNATTENDED_INDEX = (
+    "This is a scheduled run, so it can't rewrite the MEMORY.md index. Save the fact "
+    "in its own file instead: its line is added to the index for you."
+)
 _UNAVAILABLE = "Your memory is unavailable right now."
 
 
@@ -75,6 +79,15 @@ class PersonalMemoryScopes:
     @property
     def unavailable(self) -> str:
         return _UNAVAILABLE
+
+    @property
+    def edit_place(self) -> str:
+        return "their Memory page"
+
+    def unattended_index_refusal(self, scope: str) -> Optional[str]:
+        # Nobody watches a scheduled run, which reads untrusted mail and issues; a
+        # whole-index rewrite there could replace every line the user relies on.
+        return _UNATTENDED_INDEX
 
 
 def make_personal_memory_list_tool(scopes: PersonalMemoryScopes):

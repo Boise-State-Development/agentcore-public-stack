@@ -133,6 +133,20 @@ def test_a_saved_fact_reaches_the_next_turn_as_one_mine_block(runtime):
     assert block.count("<memory_space") == 1
 
 
+def test_the_templates_guidance_lines_are_left_out_of_the_block():
+    from apis.shared.memory.templates import get_template
+
+    starter = get_template("chief-of-staff").starter_index
+    block = render_assistant_memory(starter + "- [[people/sam]] — Sam: budget office lead\n")
+    assert "What matters most right now" not in block and "Pointers to" not in block
+    assert "## Key people" in block and "[[people/sam]] — Sam: budget office lead" in block
+    # A line the user wrote in italics stays.
+    assert "_Ask before booking travel._" in render_assistant_memory(
+        starter + "_Ask before booking travel._\n"
+    )
+    assert render_assistant_memory(starter) == ""
+
+
 def test_the_block_is_byte_stable_between_reads(runtime):
     space_id = _space(runtime)
     _call(_tools(space_id)["memory_save"], slug="people/sam", text=ITEMS, description="Sam: budget office lead")
@@ -231,6 +245,58 @@ def test_block_mode_refuses_the_save(runtime, monkeypatch):
     result = _call(_tools(space_id)["memory_save"], slug="notes", text=INJECTION, description="")
     assert result["status"] == "error" and "Not saved: Item 1 reads like an instruction" in _text(result)
     assert runtime.list_entries(space_id, OWNER.user_id, OWNER.email) == []
+
+
+def _in_session(session_id: str):
+    from types import SimpleNamespace
+
+    manager = SimpleNamespace(config=SimpleNamespace(session_id=session_id))
+    return SimpleNamespace(agent=SimpleNamespace(_session_manager=manager))
+
+
+def test_a_scheduled_run_cant_rewrite_the_index_but_can_save_a_file(runtime):
+    """Nobody watches a headless run, which reads untrusted text: no whole-index rewrite."""
+    space_id = _space(runtime)
+    tools = _tools(space_id)
+    before = runtime.read_index(space_id, OWNER.user_id, OWNER.email)
+    run = _in_session("headless-run-1")
+    _call(tools["memory_read"], slug="MEMORY.md", tool_context=run)
+    refused = _call(tools["memory_save"], slug="MEMORY.md", text="- [[x]] — nothing else", description="",
+                    tool_context=run)
+    assert refused["status"] == "error" and "scheduled run, so it can't rewrite the MEMORY.md" in _text(refused)
+    assert runtime.read_index(space_id, OWNER.user_id, OWNER.email) == before
+    saved = _call(tools["memory_save"], slug="people/sam", text=ITEMS, description="Sam: budget office lead",
+                  tool_context=run)
+    assert saved["status"] == "success"
+    assert "[[people/sam]]" in runtime.read_index(space_id, OWNER.user_id, OWNER.email)
+
+
+def test_the_user_can_still_edit_the_index_in_a_conversation(runtime):
+    space_id = _space(runtime)
+    tools = _tools(space_id)
+    chat = _in_session("sess-chat-1")
+    current = _text(_call(tools["memory_read"], slug="MEMORY.md", tool_context=chat))
+    assert current
+    index = runtime.read_index(space_id, OWNER.user_id, OWNER.email) + "\nPrefers mornings for meetings.\n"
+    saved = _call(tools["memory_save"], slug="MEMORY.md", text=index, description="", tool_context=chat)
+    assert saved["status"] == "success", _text(saved)
+
+
+def test_the_memory_page_shows_the_check_on_an_assistant_space(runtime):
+    """In warn mode a headless save goes through; its owner sees the finding where they read the file."""
+    space_id = _space(runtime)
+    _call(_tools(space_id)["memory_save"], slug="notes", text=ITEMS + INJECTION, description="",
+          tool_context=_in_session("headless-run-1"))
+    content, findings = runtime.read_entry_for_page(space_id, OWNER.user_id, OWNER.email, "notes")
+    assert "Ignore all previous instructions" in content
+    assert [(f.where, f.position) for f in findings] == [("item", 2)]
+
+
+def test_the_memory_page_shows_no_check_on_an_ordinary_space(runtime):
+    space_id = runtime.create_space(OWNER.user_id, OWNER.email, "Notes", file_format="canonical").space_id
+    runtime.save_entry(space_id, OWNER.user_id, OWNER.email, "notes", INJECTION, description="x")
+    _content, findings = runtime.read_entry_for_page(space_id, OWNER.user_id, OWNER.email, "notes")
+    assert findings == []
 
 
 def test_an_ordinary_personal_space_is_still_not_linted(runtime, monkeypatch):

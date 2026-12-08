@@ -139,6 +139,17 @@ def update_copy(
         raise
 
 
+def copy_names_space(assistant_id: str, space_id: str) -> bool:
+    """Whether the copy ``assistant_id`` exists and names ``space_id`` as its memory.
+
+    The Memory page's delete asks this before removing an assistant's space: once no
+    copy names it (a setup or delete that failed halfway), its owner may delete it.
+    """
+    table = dynamodb_resource().Table(assistants_table_name())
+    item = table.get_item(Key=copy_key(assistant_id), ConsistentRead=True).get("Item")
+    return bool(item) and item.get("kind") == PERSONAL_KIND and item.get("personalSpaceId") == space_id
+
+
 def set_space(assistant_id: str, *, user_id: str, space_id: str) -> None:
     """Name the copy's Memory Space, once (§6.1). Raises ``CopyConflict`` if it already has one.
 

@@ -242,6 +242,21 @@ _STARTER_INDEXES = frozenset(
 )
 
 
+# A starter index's italic guidance lines ("_What matters most right now…_"). They
+# say nothing about the user, so an assistant's block drops them once a file is saved.
+_STARTER_PLACEHOLDERS = frozenset(
+    line.strip()
+    for index in [t.starter_index for t in TEMPLATES.values()] + list(LEGACY_STARTER_INDEXES)
+    for line in index.splitlines()
+    if len(line.strip()) > 2 and line.strip().startswith("_") and line.strip().endswith("_")
+)
+
+
+def _drop_starter_placeholders(index_text: str) -> str:
+    """``index_text`` without the lines that are word for word a template's guidance."""
+    return "\n".join(line for line in index_text.splitlines() if line.strip() not in _STARTER_PLACEHOLDERS)
+
+
 def _has_content(index_text: str) -> bool:
     """Whether an index says anything a member wrote: not a template's starter, not only headings."""
     if index_text.strip() in _STARTER_INDEXES:
@@ -292,6 +307,10 @@ def render_assistant_memory(index_text: Optional[str]) -> str:
     save rewrites only this block. Empty while the space says nothing (a new
     space's starter index), so an unused space costs no tokens.
     """
+    if index_text and index_text.strip() not in _STARTER_INDEXES:
+        # The template's guidance lines would cost tokens on every turn and tell the
+        # model nothing; a pure function of the text, so the block stays byte-stable.
+        index_text = _drop_starter_placeholders(index_text)
     fragment = index_fragment(index_text, ASSISTANT_MEMORY_MAX_TOKENS)
     if fragment is None:
         return ""
