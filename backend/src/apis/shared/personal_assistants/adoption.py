@@ -14,6 +14,17 @@ It never touches ``aboutUser``, the user's name for it or the memory space. A
 forbidden source the user had added is removed and recorded in ``adoptionNotice``,
 which the next ``GET /assistant`` shows once.
 
+A copy last written under older source rules (``sourcesRule`` below ``SOURCES_RULE``)
+is **re-checked once on its current version** by the same check, so a rule change
+reaches copies nobody republishes for (PA.4: a whole server one of whose tools is
+forbidden). That costs one version read and one write per such copy, once; every
+later check of it is the usual ``latestVersion`` read.
+
+Adoption never drops a source a newly required tool covers, unlike setup and
+``PATCH`` (``own_sources``): those strip what the client sent ticked-and-locked,
+while adoption keeps the user's own picks (§4.3), so a source survives a later
+version that stops requiring it. The bindings still carry it once.
+
 Raw DynamoDB items and the standard library only (with ``materialize``), because the
 scheduled-runs image bundles no Agent model (``tests/supply_chain/test_lambda_image_imports.py``).
 """
@@ -28,6 +39,7 @@ from typing import Any, Dict, List, Optional
 from apis.shared.timestamps import utc_now_iso
 
 from .materialize import (
+    SOURCES_RULE,
     copies_attribute,
     copy_bindings,
     materialize_instructions,
@@ -167,85 +179,110 @@ def _merged_notice(item: Dict[str, Any], current: int, latest: int, removed: Lis
 def adopt_latest_sync(item: Dict[str, Any]) -> Adoption:
     """Bring ``item`` (a copy's raw record) to its blueprint's latest version. Blocking.
 
-    Returns without writing when the item is not a personal copy, is already current,
-    or its blueprint or version can't be read. A lost race re-reads the copy, which
-    the winner has already moved.
+    Returns without writing when the item is not a personal copy, is already current
+    under the current source rules, or its blueprint or version can't be read. A lost
+    race re-reads the copy, which the winner has already moved.
     """
     current = int(item.get("blueprintVersion") or 0)
     if item.get("kind") != PERSONAL_KIND or not item.get("blueprintId"):
         return Adoption(adopted=False, from_version=current, to_version=current, item=item)
     blueprint_id = str(item["blueprintId"])
     latest = read_latest_version(blueprint_id)
-    if latest is None or latest <= current:
+    if latest is None:
         return Adoption(adopted=False, from_version=current, to_version=current, item=item)
-    version_item = read_version_item(blueprint_id, latest)
+    stale_rules = int(item.get("sourcesRule") or 0) < SOURCES_RULE
+    if latest <= current and not stale_rules:
+        return Adoption(adopted=False, from_version=current, to_version=current, item=item)
+    target = max(latest, current)
+    version_item = read_version_item(blueprint_id, target)
     if version_item is None:
         logger.warning(
             "Personal assistant blueprint version missing; not adopting",
-            extra={"event": "personal_assistant_version_missing", "blueprint_id": blueprint_id, "version": latest},
+            extra={"event": "personal_assistant_version_missing", "blueprint_id": blueprint_id, "version": target},
         )
         return Adoption(adopted=False, from_version=current, to_version=current, item=item)
 
     fields = copy_fields_for_version(
         version_item, about_user=item.get("aboutUser"), sources=list(item.get("sources") or [])
     )
+    moving = target != current
+    changed = moving or fields["sources"] != list(item.get("sources") or []) or fields["bindings"] != list(
+        item.get("bindings") or []
+    )
     now = utc_now_iso()
-    notice = _merged_notice(item, current, latest, fields["sourcesRemoved"])
     values: Dict[str, Any] = {
-        ":instructions": fields["instructions"],
-        ":bindings": fields["bindings"],
-        ":sources": fields["sources"],
-        ":latest": latest,
         ":current": current,
         ":personal": PERSONAL_KIND,
-        ":now": now,
-        ":notice": notice,
+        ":rule": SOURCES_RULE,
     }
-    sets = [
-        "instructions = :instructions",
-        "#bindings = :bindings",
-        "#sources = :sources",
-        "blueprintVersion = :latest",
-        "updatedAt = :now",
-        "adoptionNotice = :notice",
-    ]
+    sets = ["sourcesRule = :rule"]
+    # A re-check on the same version that dropped nothing (only canonicalized or
+    # de-duplicated a ref) has nothing to tell the user.
+    notice = (
+        _merged_notice(item, current, target, fields["sourcesRemoved"])
+        if moving or fields["sourcesRemoved"]
+        else None
+    )
+    if changed:
+        values.update(
+            {
+                ":instructions": fields["instructions"],
+                ":bindings": fields["bindings"],
+                ":sources": fields["sources"],
+                ":target": target,
+                ":now": now,
+            }
+        )
+        sets += [
+            "instructions = :instructions",
+            "#bindings = :bindings",
+            "#sources = :sources",
+            "blueprintVersion = :target",
+            "updatedAt = :now",
+        ]
+    if notice is not None:
+        values[":notice"] = notice
+        sets.append("adoptionNotice = :notice")
     expression = "SET " + ", ".join(sets)
-    if fields["modelConfig"] is not None:
-        values[":model"] = fields["modelConfig"]
-        expression = expression.replace("SET ", "SET modelConfig = :model, ", 1)
-    else:
-        expression += " REMOVE modelConfig"
+    if changed:
+        if fields["modelConfig"] is not None:
+            values[":model"] = fields["modelConfig"]
+            expression += ", modelConfig = :model"
+        else:
+            expression += " REMOVE modelConfig"
+    names = {"#kind": "kind"}
+    if changed:
+        names.update({"#bindings": "bindings", "#sources": "sources"})
+    copy_update = {
+        "TableName": assistants_table_name(),
+        "Key": copy_key(str(item["assistantId"])),
+        "UpdateExpression": expression,
+        "ConditionExpression": "blueprintVersion = :current AND #kind = :personal",
+        "ExpressionAttributeNames": names,
+        "ExpressionAttributeValues": values,
+    }
+    transact = [{"Update": copy_update}]
+    if moving:
+        transact.append(
+            {
+                "Update": {
+                    "TableName": templates_table_name(),
+                    "Key": blueprint_metadata_key(blueprint_id),
+                    "UpdateExpression": "ADD #to :one, #from :minus",
+                    "ConditionExpression": "attribute_exists(PK)",
+                    "ExpressionAttributeNames": {
+                        "#to": copies_attribute(target),
+                        "#from": copies_attribute(current),
+                    },
+                    "ExpressionAttributeValues": {":one": 1, ":minus": -1},
+                }
+            }
+        )
 
     resource = dynamodb_resource()
     client = resource.meta.client
     try:
-        client.transact_write_items(
-            TransactItems=[
-                {
-                    "Update": {
-                        "TableName": assistants_table_name(),
-                        "Key": copy_key(str(item["assistantId"])),
-                        "UpdateExpression": expression,
-                        "ConditionExpression": "blueprintVersion = :current AND #kind = :personal",
-                        "ExpressionAttributeNames": {"#kind": "kind", "#bindings": "bindings", "#sources": "sources"},
-                        "ExpressionAttributeValues": values,
-                    }
-                },
-                {
-                    "Update": {
-                        "TableName": templates_table_name(),
-                        "Key": blueprint_metadata_key(blueprint_id),
-                        "UpdateExpression": "ADD #to :one, #from :minus",
-                        "ConditionExpression": "attribute_exists(PK)",
-                        "ExpressionAttributeNames": {
-                            "#to": copies_attribute(latest),
-                            "#from": copies_attribute(current),
-                        },
-                        "ExpressionAttributeValues": {":one": 1, ":minus": -1},
-                    }
-                },
-            ]
-        )
+        client.transact_write_items(TransactItems=transact)
     except Exception as e:
         if not is_conditional_failure(e):
             raise
@@ -254,14 +291,19 @@ def adopt_latest_sync(item: Dict[str, Any]) -> Adoption:
         return Adoption(adopted=False, from_version=current, to_version=int(fresh.get("blueprintVersion") or current), item=fresh)
 
     adopted = dict(item)
+    adopted["sourcesRule"] = SOURCES_RULE
+    if not changed:
+        # Re-checked under the current rules and nothing moved: only the marker is new.
+        return Adoption(adopted=False, from_version=current, to_version=current, item=adopted)
     adopted.update(
         instructions=fields["instructions"],
         bindings=fields["bindings"],
         sources=fields["sources"],
-        blueprintVersion=latest,
+        blueprintVersion=target,
         updatedAt=now,
-        adoptionNotice=notice,
     )
+    if notice is not None:
+        adopted["adoptionNotice"] = notice
     if fields["modelConfig"] is not None:
         adopted["modelConfig"] = fields["modelConfig"]
     else:
@@ -273,14 +315,14 @@ def adopt_latest_sync(item: Dict[str, Any]) -> Adoption:
             "assistant_id": item.get("assistantId"),
             "blueprint_id": blueprint_id,
             "from_version": current,
-            "to_version": latest,
+            "to_version": target,
             "removed_sources": len(fields["sourcesRemoved"]),
         },
     )
     return Adoption(
         adopted=True,
         from_version=current,
-        to_version=latest,
+        to_version=target,
         removed_sources=fields["sourcesRemoved"],
         item=adopted,
     )

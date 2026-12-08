@@ -50,15 +50,38 @@ def materialize_instructions(blueprint_instructions: str, about_user: Optional[s
     return f"{locked}{ABOUT_USER_SEPARATOR}{about}"
 
 
+#: The version of the source rules a copy was last written under. A copy written before
+#: PA.4 (no ``sourcesRule``) is re-checked once on its current version by the next
+#: adoption check, so a forbidden tool it binds through a whole server is dropped
+#: without waiting for a publish. Bump it when the rules here change what a copy binds.
+SOURCES_RULE = 2
+
+
+def canonical_ref(ref: str) -> str:
+    """A tool ref as the binding resolver reads it: ``base`` or ``base::name``, trimmed.
+
+    The same split as ``apis.shared.tools.scoped_ids.parse_scoped_tool_id`` (which this
+    stdlib-only module can't import into the worker's image; a test pins the two
+    together): ``"gmail:: send"`` binds ``gmail::send``, and ``"gmail::"`` binds the
+    whole server, so every rule here must see them that way.
+    """
+    ref = (ref or "").strip()
+    if SCOPE_DELIMITER not in ref:
+        return ref
+    base, _, name = ref.partition(SCOPE_DELIMITER)
+    base, name = base.strip(), name.strip()
+    return f"{base}{SCOPE_DELIMITER}{name}" if name else base
+
+
 def base_tool_id(ref: str) -> str:
     """The catalog id of a tool ref, scoped (``toolId::mcpToolName``) or bare."""
-    return (ref or "").split(SCOPE_DELIMITER, 1)[0].strip()
+    return canonical_ref(ref).split(SCOPE_DELIMITER, 1)[0]
 
 
 def _clean(refs: Iterable[str]) -> List[str]:
     seen: Dict[str, None] = {}
     for raw in refs or []:
-        ref = (raw or "").strip()
+        ref = canonical_ref(raw)
         if ref:
             seen.setdefault(ref, None)
     return list(seen)
@@ -76,6 +99,7 @@ def forbidden_server_tools(server: str, forbidden: Sequence[str]) -> List[str]:
 def is_forbidden(ref: str, forbidden: Sequence[str]) -> bool:
     """A ref is forbidden when the blueprint forbids it exactly, forbids its whole server,
     or (for a whole-server ref) forbids any one of that server's tools."""
+    ref = canonical_ref(ref)
     blocked = set(_clean(forbidden))
     base = base_tool_id(ref)
     if ref in blocked or base in blocked:
@@ -85,6 +109,7 @@ def is_forbidden(ref: str, forbidden: Sequence[str]) -> bool:
 
 def is_covered(ref: str, refs: Sequence[str]) -> bool:
     """``ref`` is already carried by ``refs``: the same ref, or its whole server."""
+    ref = canonical_ref(ref)
     held = set(_clean(refs))
     return ref in held or base_tool_id(ref) in held
 

@@ -38,6 +38,8 @@ from apis.shared.personal_assistants.adoption import (
 )
 from apis.shared.personal_assistants.materialize import (
     ABOUT_USER_SEPARATOR,
+    SOURCES_RULE,
+    canonical_ref,
     copy_bindings,
     copy_tool_refs,
     forbidden_server_tools,
@@ -88,6 +90,23 @@ class TestMaterialize:
             "gmail::send",
             "gmail::delete",
         ]
+
+    @pytest.mark.parametrize(
+        "raw", ["gmail", " gmail ", "gmail::send", "gmail:: send", "gmail ::send ", "gmail::", "gmail:: ", "a::b::c"]
+    )
+    def test_canonical_ref_reads_a_ref_as_the_resolver_does(self, raw):
+        from apis.shared.tools.scoped_ids import parse_scoped_tool_id
+
+        base, name = parse_scoped_tool_id(raw.strip())
+        expected = base.strip() if name is None else f"{base.strip()}::{name}"
+        assert canonical_ref(raw) == expected
+
+    def test_whitespace_or_an_empty_name_never_slips_past_the_forbidden_rule(self):
+        assert is_forbidden("gmail:: send", ["gmail::send"])
+        assert is_forbidden("gmail ::send", ["gmail::send"])
+        assert is_forbidden("gmail::", ["gmail::send"])  # binds the whole server
+        assert split_sources(["gmail:: send", "drive"], ["gmail::send"]) == (["drive"], ["gmail::send"])
+        assert copy_tool_refs([], ["gmail:: get_thread"], ["gmail::send"]) == ["gmail::get_thread"]
 
     def test_a_required_ref_covers_itself_and_a_whole_required_server_covers_its_tools(self):
         assert is_covered("canvas", ["canvas"]) and is_covered("canvas::list_courses", ["canvas"])
@@ -246,6 +265,31 @@ class Tables:
         return read_copy_item(assistant.assistant_id)
 
 
+def _legacy(item: Dict[str, Any], *, sources: Optional[List[str]] = None, bindings: Optional[List[str]] = None) -> None:
+    """Make ``item`` look written before PA.4: no ``sourcesRule``, and optionally the given picks."""
+    table = boto3.resource("dynamodb", region_name=AWS_REGION).Table("test-assistants")
+    names = {"#r": "sourcesRule"}
+    values: Dict[str, Any] = {}
+    sets = []
+    if sources is not None:
+        names["#s"] = "sources"
+        values[":s"] = sources
+        sets.append("#s = :s")
+    if bindings is not None:
+        names["#b"] = "bindings"
+        values[":b"] = [{"kind": "tool", "ref": r, "config": {}} for r in bindings]
+        sets.append("#b = :b")
+    expression = ("SET " + ", ".join(sets) + " " if sets else "") + "REMOVE #r"
+    kwargs: Dict[str, Any] = dict(
+        Key={"PK": f"AST#{item['assistantId']}", "SK": "METADATA"},
+        UpdateExpression=expression,
+        ExpressionAttributeNames=names,
+    )
+    if values:
+        kwargs["ExpressionAttributeValues"] = values
+    table.update_item(**kwargs)
+
+
 @pytest.fixture()
 def tables(assistants_table, monkeypatch):
     _create_table(TEMPLATES)
@@ -327,6 +371,40 @@ class TestAdoption:
         stored = read_copy_item(item["assistantId"])
         assert stored["sources"] == ["drive", "github::get_issue"]
         assert [b["ref"] for b in stored["bindings"]] == ["calendar", "drive", "github::get_issue"]
+
+    def test_adoption_drops_a_spaced_forbidden_ref(self, tables):
+        tables.publish(_content())
+        item = tables.set_up(sources=["drive"])
+        _legacy(item, sources=["drive", "gmail:: send"])
+        tables.publish(_content(tools={"required": ["calendar"], "forbidden": ["gmail::send"]}))
+        result = adopt_latest_sync(read_copy_item(item["assistantId"]))
+        assert result.adopted and result.removed_sources == ["gmail::send"]
+        assert read_copy_item(item["assistantId"])["sources"] == ["drive"]
+
+    def test_a_legacy_copy_on_the_latest_version_is_re_checked_once(self, tables):
+        # Made before PA.4: it binds gmail whole although its version forbids gmail::send.
+        tables.publish(_content(tools={"required": ["calendar"], "forbidden": ["gmail::send"]}))
+        item = tables.set_up(sources=["drive"])
+        _legacy(item, sources=["drive", "gmail"], bindings=["calendar", "drive", "gmail"])
+        result = adopt_latest_sync(read_copy_item(item["assistantId"]))
+        assert result.adopted and (result.from_version, result.to_version) == (1, 1)
+        assert result.removed_sources == ["gmail"]
+        stored = read_copy_item(item["assistantId"])
+        assert stored["sources"] == ["drive"] and [b["ref"] for b in stored["bindings"]] == ["calendar", "drive"]
+        assert stored["sourcesRule"] == SOURCES_RULE
+        assert stored["adoptionNotice"]["removedSources"] == ["gmail"]
+        assert tables.blueprint().copies == {"1": 1}  # no count moves on the same version
+        again = adopt_latest_sync(stored)
+        assert not again.adopted and read_copy_item(item["assistantId"])["updatedAt"] == stored["updatedAt"]
+
+    def test_a_legacy_copy_with_nothing_to_drop_only_gets_the_marker(self, tables):
+        tables.publish(_content())
+        item = tables.set_up(sources=["drive"])
+        _legacy(item)
+        result = adopt_latest_sync(read_copy_item(item["assistantId"]))
+        stored = read_copy_item(item["assistantId"])
+        assert not result.adopted and stored["sourcesRule"] == SOURCES_RULE
+        assert stored["updatedAt"] == item["updatedAt"] and "adoptionNotice" not in stored
 
     def test_a_second_adopter_writes_nothing(self, tables):
         tables.publish(_content())

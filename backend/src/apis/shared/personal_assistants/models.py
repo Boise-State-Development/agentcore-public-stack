@@ -34,7 +34,7 @@ from pydantic.alias_generators import to_camel
 from apis.shared.assistants.models import MAX_AGENT_INSTRUCTIONS_CHARS
 from apis.shared.scheduled_prompts.models import IntervalUnit, ScheduleCadence
 
-from .materialize import COPIES_ATTRIBUTE_PREFIX, MAX_ABOUT_USER_CHARS, MAX_SOURCES
+from .materialize import COPIES_ATTRIBUTE_PREFIX, MAX_ABOUT_USER_CHARS, MAX_SOURCES, canonical_ref
 
 BLUEPRINT_PK_PREFIX = "BLUEPRINT#"
 METADATA_SK = "METADATA"
@@ -68,10 +68,14 @@ class _Camel(BaseModel):
 
 
 def _clean_ids(values: List[str]) -> List[str]:
-    """Trim, drop blanks and duplicates, keep the admin's order."""
+    """Trim, drop blanks and duplicates, keep the admin's order.
+
+    Scoped refs are canonicalized (``"gmail:: send"`` is ``gmail::send``, ``"gmail::"`` is
+    ``gmail``), as the binding resolver reads them, so the forbidden rule sees what binds.
+    """
     seen: Dict[str, None] = {}
     for raw in values:
-        value = (raw or "").strip()
+        value = canonical_ref(raw)
         if not value:
             continue
         if len(value) > MAX_TOOL_ID_LENGTH:

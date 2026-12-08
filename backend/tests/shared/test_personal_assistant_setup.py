@@ -304,6 +304,40 @@ class TestSources:
             await svc.service.update(USER, AssistantUpdateRequest(sources=["drive", "gmail"]))
         assert e.value.status_code == 400 and "one by one" in e.value.message
 
+    async def test_a_spaced_ref_to_a_forbidden_tool_is_refused(self, svc):
+        svc.publish(_content(tools={"required": ["calendar"], "forbidden": ["gmail::send"]}))
+        for ref in ("gmail:: send", "gmail::"):
+            with pytest.raises(PersonalAssistantError) as e:
+                await svc.service.set_up(USER, _setup(sources=[ref]))
+            assert e.value.status_code == 400
+        await svc.service.set_up(USER, _setup())
+        with pytest.raises(PersonalAssistantError) as e:
+            await svc.service.update(USER, AssistantUpdateRequest(sources=["drive", "gmail ::send"]))
+        assert e.value.status_code == 400
+
+    async def test_patch_on_a_legacy_copy_drops_its_forbidden_source_with_notice(self, svc):
+        svc.publish(_content(tools={"required": ["calendar"], "forbidden": ["gmail::send"]}))
+        state = await svc.service.set_up(USER, _setup())
+        boto3.resource("dynamodb", region_name=AWS_REGION).Table("test-assistants").update_item(
+            Key={"PK": f"AST#{state.assistant.assistant_id}", "SK": "METADATA"},
+            UpdateExpression="SET #s = :s REMOVE sourcesRule",
+            ExpressionAttributeNames={"#s": "sources"},
+            ExpressionAttributeValues={":s": ["drive", "gmail"]},
+        )
+        updated = await svc.service.update(USER, AssistantUpdateRequest(name="Mine"))
+        assert updated.assistant.sources == ["drive"]
+        assert (await svc.service.get(USER)).notice.removed_sources == ["gmail"]
+        with pytest.raises(PersonalAssistantError) as e:
+            await svc.service.update(USER, AssistantUpdateRequest(sources=["drive", "gmail"]))
+        assert e.value.status_code == 400 and "one by one" in e.value.message
+
+    async def test_setup_writes_the_current_source_rules(self, svc):
+        from apis.shared.personal_assistants.materialize import SOURCES_RULE
+
+        svc.publish(_content())
+        state = await svc.service.set_up(USER, _setup())
+        assert read_copy_item(state.assistant.assistant_id)["sourcesRule"] == SOURCES_RULE
+
     async def test_patch_naming_a_required_tool_changes_nothing(self, svc):
         svc.publish(_content())
         state = await svc.service.set_up(USER, _setup())
@@ -324,6 +358,11 @@ class TestSources:
         assert (await svc.service.get(USER)).offer.recommended_tools == []
         svc.granted = {"calendar", "gmail"}
         assert (await svc.service.get(USER)).offer.recommended_tools == ["gmail"]
+
+    async def test_unreadable_access_pre_ticks_nothing(self, svc):
+        svc.publish(_content())
+        svc.tools_unreadable = True
+        assert (await svc.service.get(USER)).offer.recommended_tools == []
 
     async def test_recommended_tools_are_never_added_unless_picked(self, svc):
         svc.publish(_content())
@@ -415,3 +454,20 @@ class TestAccess:
         monkeypatch.setattr(pa_service, "_model_available", model_ok)
         access = await pa_service._access(USER, "m", ["calendar"])
         assert access.model_available is False and access.unavailable_tools == [] and access.sign_ins == []
+
+
+class TestSourceOptions:
+    def test_a_server_bound_whole_marks_its_tools(self):
+        rows = pa_service.source_options(
+            [_tool("github"), _tool("gmail")], ["github"], [], [], ["gmail"]
+        )
+        github, gmail = rows
+        assert github.required and all(t.required for t in github.server_tools)
+        assert gmail.selected and all(t.selected for t in gmail.server_tools)
+
+    def test_a_server_with_every_listed_tool_forbidden_is_hidden(self):
+        rows = pa_service.source_options(
+            [_tool("gmail"), _tool("drive")], [], [], ["gmail::get_thread", "gmail::send", "drive::x"], []
+        )
+        # drive lists no tools, so a forbidden one leaves nothing pickable either.
+        assert rows == []

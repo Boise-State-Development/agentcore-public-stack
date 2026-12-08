@@ -46,6 +46,7 @@ from apis.shared.personal_assistants.adoption import (
 )
 from apis.shared.personal_assistants.assignment import resolve_blueprint_for_user
 from apis.shared.personal_assistants.materialize import (
+    SOURCES_RULE,
     forbidden_server_tools,
     is_forbidden,
     is_scoped,
@@ -105,10 +106,10 @@ def _view(item: Dict[str, Any], required: List[str]) -> PersonalAssistantView:
 def _offer(blueprint_id: str, version_item: Dict[str, Any], tools: Optional[Dict[str, Any]]) -> AssistantOffer:
     content = version_item.get("content") or {}
     required, recommended, forbidden = version_tools(content)
-    if tools is not None:
-        # Pre-ticked only if the caller's role grants it (§3.1): an assignment is not a
-        # permission, and a pre-ticked tool they can't use would fail their setup.
-        recommended = [r for r in recommended if base_tool_id(r) in tools]
+    # Pre-ticked only if the caller's role grants it (§3.1): an assignment is not a
+    # permission, and a pre-ticked tool they can't use would fail their setup. Unknown
+    # access pre-ticks nothing rather than everything.
+    recommended = [] if tools is None else [r for r in recommended if base_tool_id(r) in tools]
     return AssistantOffer(
         blueprint_id=blueprint_id,
         version=int(version_item["version"]),
@@ -330,6 +331,8 @@ class PersonalAssistantService:
             sources=fields["sources"],
         )
         item = assistant_item(assistant)
+        # Written under the current source rules, so no adoption check re-checks it.
+        item["sourcesRule"] = SOURCES_RULE
         try:
             await asyncio.to_thread(
                 copies.create_copy, item, user_id=user.user_id, blueprint_id=offered, version=version
@@ -496,21 +499,28 @@ def source_options(
         if getattr(tool, "hidden", False) or tool.tool_id in blocked:
             continue
         narrowed = set(forbidden_server_tools(tool.tool_id, forbidden))
+        whole_required = tool.tool_id in required_set
+        whole_recommended = tool.tool_id in recommended_set
+        whole_selected = tool.tool_id in selected_set
         server_tools = []
         for entry in getattr(tool, "server_tools", None) or []:
             ref = f"{tool.tool_id}{SCOPE_DELIMITER}{entry.name}"
             if ref in narrowed:
                 continue
+            # A tool of a server bound whole is bound too.
             server_tools.append(
                 SourceServerTool(
                     name=entry.name,
                     ref=ref,
                     description=entry.description or "",
-                    required=ref in required_set,
-                    recommended=ref in recommended_set,
-                    selected=ref in selected_set,
+                    required=whole_required or ref in required_set,
+                    recommended=whole_recommended or ref in recommended_set,
+                    selected=whole_selected or ref in selected_set,
                 )
             )
+        if narrowed and not server_tools:
+            # Only pickable tool by tool, and none is left to pick.
+            continue
         options.append(
             SourceOption(
                 tool_id=tool.tool_id,
@@ -518,9 +528,9 @@ def source_options(
                 description=tool.description or "",
                 category=_category(tool.category),
                 requires_oauth_provider=tool.requires_oauth_provider,
-                required=tool.tool_id in required_set,
-                recommended=tool.tool_id in recommended_set,
-                selected=tool.tool_id in selected_set,
+                required=whole_required,
+                recommended=whole_recommended,
+                selected=whole_selected,
                 whole_server=not narrowed,
                 server_tools=server_tools,
             )
