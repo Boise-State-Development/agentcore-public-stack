@@ -133,7 +133,7 @@ from apis.shared.feature_flags import (
     standing_threads_enabled,
     watch_triage_enabled,
 )
-from apis.shared.personal_assistants.adoption import adopt_before_run
+from apis.shared.personal_assistants.adoption import adopt_before_run, has_memory_space, scope_has_memory_space
 from apis.shared.personal_assistants.schedules import sync_before_run
 from apis.shared.projects.schedule_delivery import ScheduleDelivery
 from apis.shared.projects.schedules import ProjectSchedules
@@ -194,6 +194,12 @@ logger.setLevel(logging.INFO)
 #: carries as ``triage``. Set once per ``run_schedule``; ``None`` when no triage applied.
 _RUN_TRIAGE: "contextvars.ContextVar[Optional[Dict[str, Any]]]" = contextvars.ContextVar(
     "watch_run_triage", default=None
+)
+#: Whether the run's thread scope keeps lasting facts in a memory space of its own
+#: (personal-assistants.md §6.2), from the Agent record the run already read before it ran.
+#: ``None`` when this invocation didn't read it (an inbox resume): a rotation then reads it.
+_RUN_THREAD_MEMORY: "contextvars.ContextVar[Optional[bool]]" = contextvars.ContextVar(
+    "run_thread_memory", default=None
 )
 
 
@@ -438,15 +444,24 @@ def _thread_sweeper(
     run_session_id: str,
     loop: asyncio.AbstractEventLoop,
     *,
+    scope: str,
     user_id: Optional[str] = None,
     owner_email: Optional[str] = None,
+    run_id: Optional[str] = None,
+    memory_space: Optional[bool] = None,
 ):
     """The sweeper a rotation calls (chief-of-staff-thread.md §7.2), on the run's own session.
 
     The poster runs in a worker thread, so the Runtime call is scheduled back onto this
     invocation's loop and waited for there. Any failure leaves the notes as they were.
+
+    ``memory_space`` (personal-assistants.md §6.2): whether the scope is a copy with its own
+    memory, as the run read it; ``None`` reads the Agent record, once, only if the day is swept.
+    A watch schedule's rotation also proposes a lasting request as its standing instructions
+    (§6.3, ``threads.request_suggestions``); a task card's has no schedule and only counts.
     """
     from apis.shared.harness.runner import THREAD_SWEEP_MAX_DURATION_SECONDS
+    from apis.shared.threads.request_suggestions import RequestSuggester, record_suggestion_for, request_tracker
     from apis.shared.threads.sweep import ThreadSweeper
 
     def invoke(request):
@@ -461,7 +476,22 @@ def _thread_sweeper(
         )
         return future.result(timeout=THREAD_SWEEP_MAX_DURATION_SECONDS + 5)
 
-    return ThreadSweeper(owner_email=owner_email or (schedule.owner_email if schedule else None), invoke=invoke)
+    def scope_memory() -> bool:
+        return memory_space if memory_space is not None else scope_has_memory_space(scope)
+
+    suggester = None
+    if schedule is not None and run_id and _is_watch(schedule):
+        suggester = RequestSuggester(
+            schedule_id=schedule.schedule_id,
+            standing_instructions=schedule.standing_instructions,
+            record=record_suggestion_for(schedule.user_id, schedule.schedule_id, run_id),
+        )
+    return ThreadSweeper(
+        owner_email=owner_email or (schedule.owner_email if schedule else None),
+        invoke=invoke,
+        memory_space=scope_memory,
+        after_write=request_tracker(suggester),
+    )
 
 
 async def _post_to_thread(
@@ -502,7 +532,18 @@ async def _post_to_thread(
             task_ids=[offer.handoff_id for offer in offers or []],
         )
         # A rotation sweeps the closed day on the run's session, so a run without one can't.
-        sweeper = _thread_sweeper(schedule, result.session_id, asyncio.get_running_loop()) if result.session_id else None
+        sweeper = (
+            _thread_sweeper(
+                schedule,
+                result.session_id,
+                asyncio.get_running_loop(),
+                scope=_thread_scope_of(schedule),
+                run_id=result.run_id,
+                memory_space=_RUN_THREAD_MEMORY.get(),
+            )
+            if result.session_id
+            else None
+        )
         posted = await asyncio.to_thread(
             ThreadPoster(sweep=sweeper).post,
             user_id=schedule.user_id,
@@ -1113,6 +1154,7 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     # A worker that handles several runs in one context must not carry one's triage to the next.
     _RUN_TRIAGE.set(None)
+    _RUN_THREAD_MEMORY.set(None)
     schedule = await get_scheduled_prompt(user_id, schedule_id)
     if schedule is None:
         logger.info(f"Scheduled-runs worker: schedule {schedule_id} no longer exists; dropping run")
@@ -1134,6 +1176,9 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
         # (personal-assistants §4.3), so a publish reaches a copy nobody opens. One read
         # of the Agent record; a copy already current, or any other Agent, writes nothing.
         adoption = await adopt_before_run(schedule.assistant_id)
+        # The thread's sweep keeps no "About the user" for a copy with its own memory (§6.2).
+        # No adoption is not a copy (or a read that failed, which keeps today's behaviour).
+        _RUN_THREAD_MEMORY.set(has_memory_space(adoption.item) if adoption is not None else False)
         if adoption is not None:
             # Then this schedule follows the copy's version, unless the user edited its
             # text (§7), so this run already uses the new prompt.
@@ -1324,6 +1369,8 @@ async def _end_lost_resume(user_id: str, email: str, notification_id: str, resum
 
 async def run_inbox_resume(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Resume a paused scheduled run with the answers given in the inbox (§3.5)."""
+    # A resume reads no Agent record before it runs, so a rotation it causes reads it (§6.2).
+    _RUN_THREAD_MEMORY.set(None)
     user_id = payload["userId"]
     email = payload["email"]
     notification_id = payload["notificationId"]
@@ -1546,6 +1593,7 @@ async def _post_task_update(
             None,
             payload["targetSessionId"],
             asyncio.get_running_loop(),
+            scope=scope,
             user_id=user_id,
             owner_email=payload.get("email"),
         )
