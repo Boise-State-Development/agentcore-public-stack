@@ -377,9 +377,15 @@ struct AssistantReadyView: View {
                         .font(.system(size: 48))
                         .foregroundStyle(Color.statusSuccess)
                         .accessibilityHidden(true)
-                    Text("\(name) is ready")
-                        .font(.title2.weight(.semibold))
-                        .multilineTextAlignment(.center)
+                    Group {
+                        if name.isEmpty {
+                            Text("Your assistant is ready")
+                        } else {
+                            Text("\(name) is ready")
+                        }
+                    }
+                    .font(.title2.weight(.semibold))
+                    .multilineTextAlignment(.center)
                     Group {
                         if let next = model.state?.nextBrief {
                             Text(
