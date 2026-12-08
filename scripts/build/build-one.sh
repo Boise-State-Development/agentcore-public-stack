@@ -285,6 +285,7 @@ case "$SERVICE" in
             "backend/src/apis/shared/personal_assistants/__init__.py"
             "backend/src/apis/shared/personal_assistants/adoption.py"
             "backend/src/apis/shared/personal_assistants/materialize.py"
+            "backend/src/apis/shared/personal_assistants/schedules.py"
         )
         # Both scheduled-runs Lambdas are arm64 (see the scheduled-runs
         # CDK construct).

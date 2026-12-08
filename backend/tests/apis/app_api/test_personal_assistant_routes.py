@@ -43,7 +43,7 @@ class _FakeService:
     async def get(self, user):
         return self._answer("get")
 
-    async def set_up(self, user, body):
+    async def set_up(self, user, body, request=None):
         return self._answer("set_up")
 
     async def update(self, user, body):

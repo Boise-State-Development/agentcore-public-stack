@@ -285,6 +285,22 @@ async def _resolve_grant(request: Request, user: User) -> HeadlessGrant:
     return grant
 
 
+async def enable_grant_if_possible(request: Request, user: User) -> Optional[HeadlessGrant]:
+    """``_resolve_grant`` for a caller that carries on without a grant: ``None``, not a 409.
+
+    Setting up a personal assistant turns scheduled runs on the same way (its schedules
+    are the point of it, personal-assistants §4.4 step 5): from a web session it pins or
+    renews the grant; from the phone or the terminal it uses the active grant, and with
+    none the setup still succeeds and says scheduled runs aren't on yet.
+    """
+    try:
+        return await _resolve_grant(request, user)
+    except HTTPException as e:
+        if e.status_code == status.HTTP_409_CONFLICT:
+            return None
+        raise
+
+
 async def _execute_run(*, governance: GovernanceFloor, **run_kwargs: Any) -> None:
     """The background half of ``POST /runs/now``.
 

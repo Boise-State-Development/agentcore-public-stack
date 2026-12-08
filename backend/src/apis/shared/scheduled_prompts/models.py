@@ -35,6 +35,16 @@ ScheduleMode = Literal["standard", "watch"]
 HEADLESS_SESSION_PREFIX = "headless-"
 
 
+#: The ``ScheduledPrompt`` attributes that tie a schedule to a personal assistant's blueprint.
+BLUEPRINT_LINK_ATTRIBUTES = (
+    "blueprintScheduleRole",
+    "blueprintScheduleSlot",
+    "blueprintVersion",
+    "blueprintPromptHash",
+    "blueprintInstructionsHash",
+)
+
+
 def is_headless_session(session_id: Optional[str]) -> bool:
     return bool(session_id) and session_id.startswith(HEADLESS_SESSION_PREFIX)
 
@@ -192,6 +202,16 @@ class ScheduledPrompt(BaseModel):
     post_to_thread: bool = Field(
         False, alias="postToThread", description="Post what a run finds into the user's ongoing thread"
     )
+    # A personal assistant's schedule (docs/specs/personal-assistants.md §7): which of its
+    # blueprint's schedules it was made from (``role`` and its place among that role's,
+    # ``slot``), the version it follows, and a hash of the prompt and standing instructions
+    # that version gave it. Adoption updates a text only while it still hashes to what the
+    # blueprint gave, so a user's edit wins. Absent on every other schedule.
+    blueprint_schedule_role: Optional[str] = Field(None, alias="blueprintScheduleRole")
+    blueprint_schedule_slot: Optional[int] = Field(None, alias="blueprintScheduleSlot")
+    blueprint_version: Optional[int] = Field(None, alias="blueprintVersion")
+    blueprint_prompt_hash: Optional[str] = Field(None, alias="blueprintPromptHash")
+    blueprint_instructions_hash: Optional[str] = Field(None, alias="blueprintInstructionsHash")
     #: Run rows whose cost never arrived (``costPending``), for the next run to fill in
     #: from their sessions' ``C#`` rows. Only a run after a failure pays that read.
     cost_pending_runs: int = Field(0, alias="costPendingRuns")

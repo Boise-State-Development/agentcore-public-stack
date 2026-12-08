@@ -19,11 +19,12 @@ import os
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .active_hours import clamp_iso
 from .models import (
+    BLUEPRINT_LINK_ATTRIBUTES,
     DUE_INDEX_PK,
     ActiveHours,
     DeliverTo,
@@ -307,6 +308,7 @@ async def create_scheduled_prompt(
     include_held: bool = False,
     post_to_thread: bool = False,
     active_hours: Optional[ActiveHours] = None,
+    blueprint_link: Optional[Dict[str, Any]] = None,
 ) -> ScheduledPrompt:
     """Create an active scheduled prompt, due at the next occurrence of its cadence.
 
@@ -317,6 +319,10 @@ async def create_scheduled_prompt(
 
     ``active_hours`` is honoured on an ``interval`` cadence only; the caller refuses
     it on any other.
+
+    ``blueprint_link`` ties the schedule to a personal assistant's blueprint
+    (``BLUEPRINT_LINK_ATTRIBUTES``, camelCase, personal-assistants §7); only
+    ``personal_assistants.schedules`` passes it.
     """
     if cadence != "interval":
         active_hours = None
@@ -369,6 +375,7 @@ async def create_scheduled_prompt(
         post_to_thread=post_to_thread,
         created_at=now,
         updated_at=now,
+        **{k: v for k, v in (blueprint_link or {}).items() if k in BLUEPRINT_LINK_ATTRIBUTES},
     )
 
     item = schedule.model_dump(by_alias=True, exclude_none=True)

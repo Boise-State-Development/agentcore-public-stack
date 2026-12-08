@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from pydantic.alias_generators import to_camel
 
 from apis.shared.assistants.models import MAX_AGENT_INSTRUCTIONS_CHARS
-from apis.shared.scheduled_prompts.models import IntervalUnit, ScheduleCadence
+from apis.shared.scheduled_prompts.models import ActiveHours, IntervalUnit, ScheduleCadence
 
 from .materialize import COPIES_ATTRIBUTE_PREFIX, MAX_ABOUT_USER_CHARS, MAX_SOURCES
 
@@ -104,8 +104,12 @@ class BlueprintSchedule(_Camel):
     prompt_text: str = Field(..., min_length=1, max_length=MAX_PROMPT_TEXT_LENGTH)
     cadence: ScheduleCadence
     hour_local: Optional[int] = Field(None, ge=0, le=23)
+    #: 0 = Monday … 6 = Sunday, for a weekly cadence; a copy's schedule runs on Monday without one.
+    weekday: Optional[int] = Field(None, ge=0, le=6)
     interval_value: Optional[int] = Field(None, ge=1)
     interval_unit: Optional[IntervalUnit] = None
+    #: The local hours an interval schedule may run (``activeHours``), read in the user's time zone.
+    active_hours: Optional[ActiveHours] = None
     include_held: bool = False
     max_cost_per_day: Optional[Decimal] = Field(None, gt=0, le=100)
     act_without_asking: List[str] = Field(default_factory=list, max_length=MAX_ACT_WITHOUT_ASKING)
@@ -135,8 +139,12 @@ class BlueprintSchedule(_Camel):
         else:
             if self.hour_local is None:
                 raise ValueError("A daily, weekday or weekly schedule needs hourLocal")
+            if self.active_hours is not None:
+                raise ValueError("Only an interval schedule has a run window (activeHours)")
             self.interval_value = None
             self.interval_unit = None
+        if self.cadence != "weekly":
+            self.weekday = None
         if self.include_held and self.role != "brief":
             raise ValueError("Only the brief schedule can include held items")
         return self
@@ -347,13 +355,39 @@ def _clean_sources(values: Optional[List[str]]) -> Optional[List[str]]:
     return _clean_ids(values)
 
 
+class BriefChoice(_Camel):
+    """When the user wants the morning brief (§4.4): an hour of the day in their time zone."""
+
+    hour_local: int = Field(..., ge=0, le=23)
+
+
 class AssistantSetupRequest(_Camel):
-    """``POST /assistant`` (§4.4). Schedules (``brief``, ``timezone``) arrive with PA.5."""
+    """``POST /assistant`` (§4.4).
+
+    ``timezone`` (IANA) is what every schedule the setup creates runs in, and is required
+    when the blueprint has schedules. ``brief`` replaces the blueprint's hour for its brief.
+    """
 
     blueprint_id: str = Field(..., max_length=64)
     name: Optional[str] = Field(None, max_length=MAX_NAME_LENGTH)
     about_user: str = Field("", max_length=MAX_ABOUT_USER_CHARS)
     sources: List[str] = Field(default_factory=list, max_length=MAX_SOURCES)
+    brief: Optional[BriefChoice] = None
+    timezone: Optional[str] = Field(None, max_length=64)
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone(cls, value: Optional[str]) -> Optional[str]:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        value = (value or "").strip()
+        if not value:
+            return None
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError(f"Unknown time zone: {value}")
+        return value
 
     @field_validator("sources")
     @classmethod
@@ -442,6 +476,24 @@ class AssistantOffer(_Camel):
     forbidden_tools: List[str] = Field(default_factory=list)
 
 
+class AssistantScheduleView(_Camel):
+    """One of the copy's schedules (§7), as ``/assistant`` lists them. Edited on ``/schedules``."""
+
+    schedule_id: str
+    label: str
+    #: ``brief`` or ``watch`` for a schedule setup made; ``None`` for one the user added.
+    role: Optional[str] = None
+    cadence: str
+    hour_local: Optional[int] = None
+    interval_value: Optional[int] = None
+    interval_unit: Optional[str] = None
+    timezone: str
+    state: str
+    next_run_at: Optional[str] = None
+    #: The user has edited the prompt or standing instructions, so a new version leaves them.
+    customized: bool = False
+
+
 class AssistantStateResponse(_Camel):
     """``GET/POST/PATCH /assistant``: the copy, or the offer when there is none."""
 
@@ -449,6 +501,10 @@ class AssistantStateResponse(_Camel):
     offer: Optional[AssistantOffer] = None
     notice: Optional[AdoptionNotice] = None
     access: Optional[AssistantAccess] = None
+    schedules: List[AssistantScheduleView] = Field(default_factory=list)
+    #: Set by ``POST``: whether the user can be acted for while away (a headless grant).
+    #: ``False`` means the schedules exist but won't run until scheduled runs are turned on.
+    scheduled_runs_enabled: Optional[bool] = None
 
 
 class PublishPreview(_Camel):

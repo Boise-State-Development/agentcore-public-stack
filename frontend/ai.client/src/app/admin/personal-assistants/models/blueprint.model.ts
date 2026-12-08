@@ -7,6 +7,12 @@ export type BlueprintScheduleRole = 'brief' | 'watch';
 export type ScheduleCadence = 'daily' | 'weekday' | 'weekly' | 'interval';
 export type IntervalUnit = 'minutes' | 'hours';
 
+/** `"HH:MM"`, start inclusive, end exclusive; an end before the start crosses midnight. */
+export interface BlueprintActiveHours {
+  start: string;
+  end: string;
+}
+
 export interface BlueprintSchedule {
   role: BlueprintScheduleRole;
   promptText: string;
@@ -14,6 +20,10 @@ export interface BlueprintSchedule {
   hourLocal?: number | null;
   intervalValue?: number | null;
   intervalUnit?: IntervalUnit | null;
+  /** 0 = Monday … 6 = Sunday; weekly only (Monday when unset). */
+  weekday?: number | null;
+  /** Local hours an interval schedule may run, in the user's time zone. */
+  activeHours?: BlueprintActiveHours | null;
   includeHeld: boolean;
   /** USD a day; the server sends it as a string or a number. */
   maxCostPerDay?: string | number | null;

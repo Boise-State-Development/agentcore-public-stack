@@ -98,6 +98,7 @@ COPY backend/src/apis/shared/threads/ ${LAMBDA_TASK_ROOT}/apis/shared/threads/
 COPY backend/src/apis/shared/personal_assistants/__init__.py ${LAMBDA_TASK_ROOT}/apis/shared/personal_assistants/__init__.py
 COPY backend/src/apis/shared/personal_assistants/adoption.py ${LAMBDA_TASK_ROOT}/apis/shared/personal_assistants/adoption.py
 COPY backend/src/apis/shared/personal_assistants/materialize.py ${LAMBDA_TASK_ROOT}/apis/shared/personal_assistants/materialize.py
+COPY backend/src/apis/shared/personal_assistants/schedules.py ${LAMBDA_TASK_ROOT}/apis/shared/personal_assistants/schedules.py
 # Structured extraction's stored rows, replayed by `messages.py` for the same
 # reason the provenance store above is: a scheduled run reads a session's
 # messages, and that module imports the store at module level.

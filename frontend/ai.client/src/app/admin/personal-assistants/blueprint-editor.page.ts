@@ -9,6 +9,7 @@ import { ToastService } from '../../services/toast/toast.service';
 import { ModelService } from '../../session/services/model/model.service';
 import { RoleOptionsService } from '../roles/services/role-options.service';
 import {
+  BlueprintActiveHours,
   BlueprintContent,
   BlueprintDetail,
   BlueprintIssue,
@@ -30,11 +31,25 @@ type ScheduleForm = FormGroup<{
   hourLocal: FormControl<number | null>;
   intervalValue: FormControl<number | null>;
   intervalUnit: FormControl<IntervalUnit>;
+  weekday: FormControl<number>;
+  activeStart: FormControl<string>;
+  activeEnd: FormControl<string>;
   includeHeld: FormControl<boolean>;
   maxCostPerDay: FormControl<string>;
   promptText: FormControl<string>;
   actWithoutAsking: FormControl<string>;
 }>;
+
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(
+  (label, value) => ({ label, value }),
+);
+
+/** A run window from the two time fields: both set, or none. */
+export function activeHours(start: string, end: string): BlueprintActiveHours | null {
+  const from = start.trim();
+  const until = end.trim();
+  return from && until ? { start: from, end: until } : null;
+}
 
 /** One id per line (or comma), trimmed, blanks dropped. */
 export function parseIdList(text: string): string[] {
@@ -214,8 +229,31 @@ const PRIMARY =
                           <label [for]="'pa-s-hour-' + i" [class]="LABEL">Local hour (0–23)</label>
                           <input [id]="'pa-s-hour-' + i" type="number" min="0" max="23" formControlName="hourLocal" [class]="INPUT" />
                         </div>
+                        @if (group.controls.cadence.value === 'weekly') {
+                          <div>
+                            <label [for]="'pa-s-wd-' + i" [class]="LABEL">Day</label>
+                            <select [id]="'pa-s-wd-' + i" formControlName="weekday" [class]="INPUT">
+                              @for (day of WEEKDAYS; track day.value) {
+                                <option [ngValue]="day.value">{{ day.label }}</option>
+                              }
+                            </select>
+                          </div>
+                        }
                       }
                     </div>
+                    @if (group.controls.cadence.value === 'interval') {
+                      <div class="grid gap-3 sm:grid-cols-4">
+                        <div>
+                          <label [for]="'pa-s-from-' + i" [class]="LABEL">Runs from</label>
+                          <input [id]="'pa-s-from-' + i" type="time" formControlName="activeStart" [class]="INPUT" />
+                        </div>
+                        <div>
+                          <label [for]="'pa-s-until-' + i" [class]="LABEL">Until</label>
+                          <input [id]="'pa-s-until-' + i" type="time" formControlName="activeEnd" [class]="INPUT" />
+                        </div>
+                        <p [class]="HINT + ' sm:col-span-2 sm:pt-6'">In each user's time zone. Leave both empty to run around the clock.</p>
+                      </div>
+                    }
                     <div class="grid gap-3 sm:grid-cols-2">
                       <div>
                         <label [for]="'pa-s-cost-' + i" [class]="LABEL">Daily budget (USD)</label>
@@ -354,6 +392,7 @@ export class BlueprintEditorPage {
   protected readonly INPUT = INPUT;
   protected readonly LABEL = LABEL;
   protected readonly HINT = HINT;
+  protected readonly WEEKDAYS = WEEKDAYS;
   protected readonly BUTTON = BUTTON;
   protected readonly PRIMARY = PRIMARY;
   protected readonly memoryTemplates = MEMORY_TEMPLATE_OPTIONS;
@@ -482,6 +521,9 @@ export class BlueprintEditorPage {
       hourLocal: this.fb.control<number | null>(s?.hourLocal ?? 7),
       intervalValue: this.fb.control<number | null>(s?.intervalValue ?? null),
       intervalUnit: this.fb.control<IntervalUnit>(s?.intervalUnit ?? 'hours'),
+      weekday: this.fb.control<number>(s?.weekday ?? 0),
+      activeStart: this.fb.control(s?.activeHours?.start ?? ''),
+      activeEnd: this.fb.control(s?.activeHours?.end ?? ''),
       includeHeld: this.fb.control(s?.includeHeld ?? false),
       maxCostPerDay: this.fb.control(s?.maxCostPerDay != null ? String(s.maxCostPerDay) : ''),
       promptText: this.fb.control(s?.promptText ?? '', [Validators.required]),
@@ -525,6 +567,8 @@ export class BlueprintEditorPage {
           hourLocal: interval ? null : s.hourLocal,
           intervalValue: interval ? s.intervalValue : null,
           intervalUnit: interval ? s.intervalUnit : null,
+          weekday: s.cadence === 'weekly' ? s.weekday : null,
+          activeHours: interval ? activeHours(s.activeStart, s.activeEnd) : null,
           includeHeld: s.includeHeld,
           maxCostPerDay: s.maxCostPerDay.trim() || null,
           promptText: s.promptText,
