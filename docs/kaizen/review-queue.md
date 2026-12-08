@@ -118,26 +118,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Notes**: multi-agent-patterns.md §10 staleness table (`:350`) — **re-listed** from 11-13 (S6), dropped from last week's list without being fixed: "Handoffs, deliveries, consults and messages are unbuilt" → "Consults and messages between conversations are unbuilt (handoffs and deliveries are built: the handoffs spec's §2 table)"
 - **Status**: open
 
-### [2026-11-27] Get the nightly green: clear the orphaned sandbox VPCs, sweep them in teardown, and replace the `held_bytes` wall-clock assertion
-- **Source**: research/2026-11-27.md ▸ Top 5 #1; nightly runs 11-21, 11-23 → 11-27; read-only `describe-vpcs` on dev; PR #2498 ("No nightly eval run has published since 2026-11-23")
-- **Surface**: infrastructure + CI (`.github/workflows/nightly-deploy-pipeline.yml` teardown; the code-sandbox VPC in `code-interpreter-construct.ts`) + backend tests (`tests/apis/shared/files/test_held_bytes.py:50-68`)
-- **Effort × Impact**: L–M × H
-- **Subtracts**: yes: a wall-clock bound in the suite (`per_call_ms < 1.0`, failing under coverage every night), and a VPC cleanup that would otherwise recur after every failed teardown
-- **Unlocks**:
-  - nightly evals publishing again, for the efficiency review's quality pillar and the 1.41.0 release readout
-- **Notes**: the deploy fails `CREATE_FAILED AWS::EC2::VPC … maximum number of VPCs has been reached` from 11-24. The dev account holds six VPCs, two of them `nightly-develop-code-sandbox-vpc`, tagged with two `nightly-develop-PlatformStack` stack ids that no longer exist, and neither has an ENI left. Hypothesis: since PR 2245 a stack makes two VPCs, and the teardown deletes the stack but leaves the sandbox VPC. Deleting the two orphans is an ops step that needs a human's go-ahead.
-- **Status**: open
-
-### [2026-11-27] Strands bump to 1.67.0
-- **Source**: research/2026-11-27.md ▸ Top 5 #2; scoping/strands-1-67-0-readout.md
-- **Surface**: backend (`backend/pyproject.toml`, `uv.lock`)
-- **Effort × Impact**: L × M
-- **Subtracts**: yes: blank completed turns on a `tool_use` stop with no `toolUse` block (#6218 now retries, then raises). `sort_tools=True` in place of our own tool ordering is a later, deliberate follow-up
-- **Unlocks**:
-  - dynamic tool loading (#5699) and `MCPClient(auto_reconnect=True)` (#5297) become reachable options
-- **Notes**: no blocking gate. The PR owes the golden-request test (not run here: the main checkout's venv is stale), `test_tool_config_order.py`, the full suite, a #6218 test (`stream_error`, metered retry), the `ModelProxy` benchmark, one catalog read for a Mantle GPT-5.6/6 row (#6291), and the dev smoke resume rows.
-- **Status**: open
-
 ### [2026-11-27] Re-target the hosted FastMCP servers at exactly 4.2.6, with listen streams off (supersedes [2026-11-20] "Move … to 4.2.x")
 - **Source**: research/2026-11-27.md ▸ Top 5 #3; https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.5, /v4.2.4, /v4.2.6
 - **Surface**: external MCP server repos (Lambda behind Gateway); a note in `docs/specs/mcp-elicitation.md`
@@ -479,15 +459,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   - **Summarized display also closes the silent-think timeout** (the "Agent force-stopped … Read timed out" turns). Opus 5.5's longest stream gap fell from 30.6 s to 7.1 s; Haiku 5.5 was silent for 45 s before. A replayed summary is not billed, since blanking its text gives the same next-turn input.
   - **Still open:** the attribution half (`thinkingDropBlock` on the `C#` row). It only matters once an enforcing account actually drops a block.
 
-### [2026-11-03] A compaction's own re-write is counted as `wastedUsd`
-- **Source**: the same dev probe (#1850 follow-up)
-- **Surface**: backend (`apis/shared/observability/prompt_cache.py` `classify_cache_status` / `compute_wasted_usd`, the `C#` row writer, `GET /admin/costs/sessions/{id}/calls`, the PromptCache EMF)
-- **Effort × Impact**: L × M
-- **Subtracts**: yes — removes a false waste signal from every compacting session's cost readout
-- **Unlocks**: a `wastedUsd` that means "avoidable", so the compaction-spiral and partial-miss signals stand out instead of being diluted by every ordinary cut
-- **Notes**: a cut costs one re-write of what survives, by design (`compaction_policy.py`: "Under Bedrock caching a cut costs one re-write of what *survives*"). But the first call after it reads only the tools+system segment and writes the rest, so `classify_cache_status` labels it `partial_miss` and prices it into `wastedUsd`. On the dev probe both post-cut calls landed there: $0.58 and $0.20, **30%** of the session's $2.62. There is no exemption, unlike `agentSwitched` / `modelSwitched`. Mark the call that first runs on a new compaction checkpoint (the `compaction` event's `newCheckpoint` is already known at the head of that turn) as `compactionRewrite` and subtract it the same way, keeping it out of `AvoidableMiss`. Keep the death-spiral case visible: a **forced** cut (`forced: true`, disarmed at the hard ceiling) that repeats is still waste, so exempt only the first call after each checkpoint, never a run of them.
-- **Status**: open
-
 ### [2026-11-03] `document_extract`: record which structured-output mechanism answered, before the feature is promoted
 - **Source**: #1850 readout (strands-agents 1.63.0 `_native_output.py`)
 - **Surface**: backend (`apis/shared/extraction/extractor.py`, the `document_extraction` event's `schemaEnforced`)
@@ -522,14 +493,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Subtracts**: yes — notes upstream coverage of the hop-budget idea
 - **Status**: open
 
-### [2026-10-23] Require the test checks, on an up-to-date branch (or a merge queue), before merging into `develop`
-- **Source**: research/2026-10-23.md ▸ Top 5 #2
-- **Surface**: CI / repo settings (`protect-develop` ruleset 14253197)
-- **Effort × Impact**: L × M
-- **Subtracts**: yes — fix-forward commits (`76ce5402`, `68118d61`) and red `develop` Backend Deploys from skewed or stale merges (4 of 5 failures this window; #1455 merged on a PR CI run from 10-06)
-- **Notes**: the ruleset has no `required_status_checks`. Path-filtered jobs that skip will block a required check — likely needs an always-run aggregator job. Strict vs. merge queue is Phil's call at ~90 PRs/week.
-- **Status**: open
-
 ### [2026-10-23] Price 1h cache writes from Bedrock's `cacheDetails` — contribute harness-sdk #5257, then delete the inference
 - **Source**: research/2026-10-23.md ▸ Top 5 #3
 - **Surface**: backend + upstream (`strands/models/bedrock.py` usage mapping; `apis/shared/costs/calculator.py:100-106`)
@@ -537,15 +500,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Subtracts**: yes — the read-based inference of the 1h share and the `long_ttl_static_prefix_tokens` plumbing
 - **Unlocks**: exact per-TTL write cost on `C#` rows, for judging the [2026-09-16] PR-5 1h-TTL decision
 - **Notes**: confirm the `cacheDetails` shape on one live dev Converse call first (only seen via LibreChat #17208 and #5257's text).
-- **Status**: open
-
-### [2026-10-23] Spike: register OAuth-gated MCP tools from the admin allowlist and ask consent on first use, not at pre-flight
-- **Source**: research/2026-10-23.md ▸ Top 5 #4 (LibreChat #17225)
-- **Surface**: backend (`external_mcp_client.py`, tool build pre-flight, `OAuthConsentHook`)
-- **Effort × Impact**: M × M
-- **Subtracts**: yes — the failing pre-flight and per-turn `oauth_required` re-emit for allowlisted servers; `toolConfig` no longer changes when consent lands
-- **Unlocks**: first turns that don't wait on an unconnected OAuth server (5.8 s p50 today)
-- **Notes**: allowlist schemas can go stale; check freshness after consent, on first use. Measure TTFT and one consent → resume on dev before deciding.
 - **Status**: open
 
 ### [2026-10-23] Spec sync: agent-handoffs-and-consults.md §4.2 step 1 (create response shape)
@@ -575,15 +529,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   **The socket already exists in our pinned SDK.** `strands/interventions/` carries `InterventionHandler` (`before_tool_call`, `after_tool_call`, …) with `Proceed | Deny | Guide | Confirm | Transform` and a per-handler `on_error`; `strands/vended_interventions/hitl/` carries `HumanInTheLoop` plus a pluggable **`HumanInTheLoopClassifier`** whose default spends a full LLM call per tool call. `Confirm` without a `response` breaks out of the loop for external resume — the interrupt/resume plumbing we already have three times over (`tool_approval_required`, `user_question_required`, `browser_login_required`). That makes per-call approval on write-capable tools (GitHub writes, `my_skill_*`, browser actions) the obvious second use, at `before_tool_call` where the TTFT budget does not apply. Its open question is not latency but the `on_error` policy: unreachable decider → fail open or closed. That is a security decision for Phil, not a default.
   **Two refusals, recorded so they are not re-proposed.** (1) Nothing before the first token — the memory relevance cut (`MEMORY_RELEVANCE_SCORE = 0.4`, `constants.py:150`) looks like an ideal calibration target and is not: the preamble is 22–37 ms and 115–200 ms there is several hundred percent of it. (2) **A decider may gate an action, never compose the prompt** — model routing, compaction choices and context selection all decide what enters the cacheable prefix, and a probabilistic prefix re-writes 30k–150k tokens at the write premium. Both refusals generalize past this model.
   Note the venv on this machine is `strands` 1.57.2 while `pyproject.toml` pins 1.61.1; the intervention modules above were read from 1.57.2, so they are not new in the pin.
-- **Status**: open
-
-### [2026-10-16] Re-price AgentCore Memory under consumption billing and add it to the per-session cost model
-- **Source**: research/2026-10-16.md ▸ Top 5 #5; https://aws.amazon.com/about-aws/whats-new/2026/10/agentcore-memory-consumption-based-pricing
-- **Surface**: backend + docs (`TurnBasedSessionManager` event sizes and restore volume, admin cost surfaces, platform cost sync)
-- **Effort × Impact**: L × M
-- **Subtracts**: no — addition only, justified because the 365-day retention decision and restore/prefetch on the turn path were priced against a model AWS replaced on 10-06 (now $1.00/GB ingest, $0.20/GB retrieve, $0.10/GB-month; 12 KB minimum and 64 KB maximum billable per event)
-- **Unlocks**: an all-in cost per conversation (model plus Memory)
-- **Notes**: deliver it as a readout first: one week's `CreateEvent`/`ListEvents` volumes, the old versus new monthly cost, and the split across ingest, retrieval and storage. Build nothing until the number says to.
 - **Status**: open
 
 ### [2026-10-16] Spec sync: multi-agent-patterns.md §6.1 (`Binding.kind` enum)
@@ -625,14 +570,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Subtracts**: yes — removes a trigger that no longer exists
 - **Notes**: Stale: "A mention in a project task hands off to an ordinary conversation with the Agent." Evidence: `91ebae67` (no `@`-mentions in a project conversation). Replace with: "The SPA doesn't offer `@`-mentions in a project conversation (91ebae67), so Phase 0a has no trigger there. If a handoff from a project task is wanted later, it needs a non-mention entry point, and it would hand off to an ordinary conversation that doesn't inherit `projectId`."
 - **Status**: open
-
-### [2026-10-09] Ignore IME-composition Enter in every Enter handler, and restore focus after a question/approval prompt settles
-- **Source**: research/2026-10-09.md ▸ Top 5 #4 (assistant-ui #9155, #9141)
-- **Surface**: frontend (`chat-input.component.ts:2084,2163`, `session-list.ts:496`, `topnav.ts:188`, `user-question-prompt.component.ts:164,622-650`, `project-overview.component.ts:137`)
-- **Effort × Impact**: L × M
-- **Subtracts**: consolidates — one `isImeEnter()` helper replaces one partial guard and five missing ones
-- **Unlocks**: correct sends for Japanese, Chinese and Korean typists on desktop
-- **Status**: open, partly overtaken — newer handlers check `isComposing` (shortcuts, search dialog, project composer) but there is still no shared helper, and the six handlers this entry names are unchanged
 
 ### [2026-10-08] ⚠️ URGENT Ops: find any AgentCore agent in our accounts that still runs on a default execution role (AgentCorruption)
 - **Source**: Phil-initiated, from Zenity Labs' AgentCorruption disclosure (2026-10-08, SecTor). A prompt-injected agent used a web-request tool to read the instance metadata endpoint, returned its execution role's credentials, and used them from outside AWS. The **default** AgentCore execution role was account- and region-wide, so the credentials reached every agent in the account: `InvokeAgentRuntime`, `ListEvents` (other users' conversations), `CreateEvent` (planted memories), `GetResourceApiKey`, `secretsmanager:GetSecretValue`, and ECR pulls. AWS made new agents IMDSv2-only on 2026-02-14 and narrowed the default role on 2026-09-29. AWS calls it documented behavior, and there is no CVE.
@@ -730,16 +667,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Status 2026-10-16 (review)**: no pass yet. All four eligible readers are still in `feature_flags.py` (:439, :471, :554, :644). 1.28.0 (#1628) is the third release since #1420 without the cleanup. reviews/2026-10-16.md ▸ #6.
 - **Status 2026-11-03 (review)**: no pass yet. All four eligible readers are still in `feature_flags.py` (:494, :527, :600, :716). No retirement in 1.28.0 → 1.32.0. reviews/2026-11-03.md ▸ #1 asks for Ship or an explicit decline of the rule; no further defer.
 - **Status 2026-11-20 (review)**: **first pass shipped** in `ec3be085e` (#2081, 2026-11-14): the four eligible switches retired, readers, off paths and tests deleted, CHANGELOG `Removed` entries written. Next eligible: the five 1.2x-era switches in the second bullet, once their two prod weeks are confirmed. reviews/2026-11-20.md.
-
-### [2026-10-02] Headless runs never pause for a human: withhold interactive tools or classify the pause
-- **Source**: research/2026-10-02.md
-- **Surface**: backend
-- **Effort × Impact**: L × M
-- **Subtracts**: yes. `ask_user_question` and `request_user_login` leave the headless `toolConfig`.
-- **Status**: open. Verified: `RunStatus` (`apis/shared/harness/models.py:20`) has no paused state, and `runner.py:266-272` marks any `done` as `completed`. Unverified: whether any scheduled run's `enabled_tools` includes `ask_user_question` today.
-- **Status 2026-10-09**: not started. New context: #1527 confirms in prod that `_resolve_enabled_tools_snapshot` snapshots every tool a role allows, which is why schedules hit duplicate-name clashes. reviews/2026-10-09.md ▸ #6 recommends shipping this as the follow-on to #1.
-- **Status 2026-10-16 (review)**: not started; still the natural follow-on to #1527. reviews/2026-10-16.md ▸ #8.
-- **Status 2026-11-03 (review)**: not started (fourth cycle). `needs_input` exists only in `apis/shared/handoff/turn.py`. reviews/2026-11-03.md ▸ #6.
 
 ### [2026-09-30] Backend test suite: shard across runners (#1390) and fix fixture scope (#1391)
 - **Source**: Phil-initiated. The PR gate ran every suite on every pull request: a two-file docs PR paid the same 7–8 minutes as a backend change, and the backend pytest job alone was 7:02 with every other job under 2 minutes. Two things landed together in the path-filter PR: the `changes` job in `ci.yml` now runs only the suites a PR's paths can reach (`scripts/ci/classify-changes.sh`, fail-open, pinned by `test_ci_path_filter.py`), and the backend job runs `-n logical` — `-n auto` counts physical cores when psutil is installed, so the 4-vCPU runner started 2 workers.
@@ -1322,6 +1249,103 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Status**: open — deferred 4 weeks in reviews/2026-05-15.md (revisit 2026-06-12). Earns its keep when an A2A construct lands.
 
 ## Resolved
+
+### [2026-11-27] Get the nightly green: clear the orphaned sandbox VPCs, sweep them in teardown, and replace the `held_bytes` wall-clock assertion → RESOLVED — **SUPERSEDED**
+- **Decision**: replaced by [2026-12-04] "Merge #2643: drop the nightly's ephemeral deploy track".
+- **Reasoning**: #2643 removes the ephemeral deploy track instead of sweeping its VPCs; the `held_bytes` assertion it also targeted passes in the nightly's backend job as of 2026-12-04. research/2026-12-04.md asked to supersede it.
+- **Reviewed in**: reviews/2026-12-04.md (outcome checked on disk; no decision needed)
+- **Source**: research/2026-11-27.md ▸ Top 5 #1; nightly runs 11-21, 11-23 → 11-27; read-only `describe-vpcs` on dev; PR #2498 ("No nightly eval run has published since 2026-11-23")
+- **Surface**: infrastructure + CI (`.github/workflows/nightly-deploy-pipeline.yml` teardown; the code-sandbox VPC in `code-interpreter-construct.ts`) + backend tests (`tests/apis/shared/files/test_held_bytes.py:50-68`)
+- **Effort × Impact**: L–M × H
+- **Subtracts**: yes: a wall-clock bound in the suite (`per_call_ms < 1.0`, failing under coverage every night), and a VPC cleanup that would otherwise recur after every failed teardown
+- **Unlocks**:
+  - nightly evals publishing again, for the efficiency review's quality pillar and the 1.41.0 release readout
+- **Notes**: the deploy fails `CREATE_FAILED AWS::EC2::VPC … maximum number of VPCs has been reached` from 11-24. The dev account holds six VPCs, two of them `nightly-develop-code-sandbox-vpc`, tagged with two `nightly-develop-PlatformStack` stack ids that no longer exist, and neither has an ENI left. Hypothesis: since PR 2245 a stack makes two VPCs, and the teardown deletes the stack but leaves the sandbox VPC. Deleting the two orphans is an ops step that needs a human's go-ahead.
+- **Status**: resolved 2026-12-04
+
+### [2026-11-27] Strands bump to 1.67.0 → RESOLVED — **SUPERSEDED**
+- **Decision**: replaced by [2026-12-04] "Strands bump to 1.69.0".
+- **Reasoning**: The bump never opened; scoping/strands-1-69-0-readout.md says skip 1.67.0, and its checklist carries the 1.67.0 readout's items forward.
+- **Reviewed in**: reviews/2026-12-04.md (outcome checked on disk; no decision needed)
+- **Source**: research/2026-11-27.md ▸ Top 5 #2; scoping/strands-1-67-0-readout.md
+- **Surface**: backend (`backend/pyproject.toml`, `uv.lock`)
+- **Effort × Impact**: L × M
+- **Subtracts**: yes: blank completed turns on a `tool_use` stop with no `toolUse` block (#6218 now retries, then raises). `sort_tools=True` in place of our own tool ordering is a later, deliberate follow-up
+- **Unlocks**:
+  - dynamic tool loading (#5699) and `MCPClient(auto_reconnect=True)` (#5297) become reachable options
+- **Notes**: no blocking gate. The PR owes the golden-request test (not run here: the main checkout's venv is stale), `test_tool_config_order.py`, the full suite, a #6218 test (`stream_error`, metered retry), the `ModelProxy` benchmark, one catalog read for a Mantle GPT-5.6/6 row (#6291), and the dev smoke resume rows.
+- **Status**: resolved 2026-12-04
+
+### [2026-11-03] A compaction's own re-write is counted as `wastedUsd` → RESOLVED — **SHIPPED**
+- **Decision**: shipped as #2545 (`eca26c103`, 2026-11-28): `compactionRewrite` / `documentRewrite` on the `C#` row, split out of unexplained waste in the release ledger.
+- **Reasoning**: reviews/2026-11-27.md ▸ #3 said ship or decline; it shipped the next day.
+- **Reviewed in**: reviews/2026-12-04.md (outcome checked on disk; no decision needed)
+- **Source**: the same dev probe (#1850 follow-up)
+- **Surface**: backend (`apis/shared/observability/prompt_cache.py` `classify_cache_status` / `compute_wasted_usd`, the `C#` row writer, `GET /admin/costs/sessions/{id}/calls`, the PromptCache EMF)
+- **Effort × Impact**: L × M
+- **Subtracts**: yes — removes a false waste signal from every compacting session's cost readout
+- **Unlocks**: a `wastedUsd` that means "avoidable", so the compaction-spiral and partial-miss signals stand out instead of being diluted by every ordinary cut
+- **Notes**: a cut costs one re-write of what survives, by design (`compaction_policy.py`: "Under Bedrock caching a cut costs one re-write of what *survives*"). But the first call after it reads only the tools+system segment and writes the rest, so `classify_cache_status` labels it `partial_miss` and prices it into `wastedUsd`. On the dev probe both post-cut calls landed there: $0.58 and $0.20, **30%** of the session's $2.62. There is no exemption, unlike `agentSwitched` / `modelSwitched`. Mark the call that first runs on a new compaction checkpoint (the `compaction` event's `newCheckpoint` is already known at the head of that turn) as `compactionRewrite` and subtract it the same way, keeping it out of `AvoidableMiss`. Keep the death-spiral case visible: a **forced** cut (`forced: true`, disarmed at the hard ceiling) that repeats is still waste, so exempt only the first call after each checkpoint, never a run of them.
+- **Status**: resolved 2026-12-04
+
+### [2026-10-02] Headless runs never pause for a human: withhold interactive tools or classify the pause → RESOLVED — **SUPERSEDED**
+- **Decision**: superseded by answer-from-inbox (`43aa0108c`, `b9d109d50`): a headless run that pauses is recorded `needs_user`, leaves an inbox row and is answered from the bell.
+- **Reasoning**: The "classify the pause" half shipped in another form. Recommended superseded in reviews/2026-11-27.md ▸ Carried Over; logged by default here, as that review announced. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-04.md (logged by default (announced in reviews/2026-11-27.md))
+- **Source**: research/2026-10-02.md
+- **Surface**: backend
+- **Effort × Impact**: L × M
+- **Subtracts**: yes. `ask_user_question` and `request_user_login` leave the headless `toolConfig`.
+- **Status**: resolved 2026-12-04
+- **Status 2026-10-09**: not started. New context: #1527 confirms in prod that `_resolve_enabled_tools_snapshot` snapshots every tool a role allows, which is why schedules hit duplicate-name clashes. reviews/2026-10-09.md ▸ #6 recommends shipping this as the follow-on to #1.
+- **Status 2026-10-16 (review)**: not started; still the natural follow-on to #1527. reviews/2026-10-16.md ▸ #8.
+- **Status 2026-11-03 (review)**: not started (fourth cycle). `needs_input` exists only in `apis/shared/handoff/turn.py`. reviews/2026-11-03.md ▸ #6.
+
+### [2026-10-23] Spike: register OAuth-gated MCP tools from the admin allowlist and ask consent on first use, not at pre-flight → RESOLVED — **DECLINED**
+- **Decision**: decline; see decisions.md ▸ [2026-12-04].
+- **Reasoning**: Carried unmarked since reviews/2026-11-20.md; logged by default here, as reviews/2026-11-27.md announced.
+- **Reviewed in**: reviews/2026-12-04.md (logged by default (announced in reviews/2026-11-27.md))
+- **Source**: research/2026-10-23.md ▸ Top 5 #4 (LibreChat #17225)
+- **Surface**: backend (`external_mcp_client.py`, tool build pre-flight, `OAuthConsentHook`)
+- **Effort × Impact**: M × M
+- **Subtracts**: yes — the failing pre-flight and per-turn `oauth_required` re-emit for allowlisted servers; `toolConfig` no longer changes when consent lands
+- **Unlocks**: first turns that don't wait on an unconnected OAuth server (5.8 s p50 today)
+- **Notes**: allowlist schemas can go stale; check freshness after consent, on first use. Measure TTFT and one consent → resume on dev before deciding.
+- **Status**: resolved 2026-12-04
+
+### [2026-10-09] Ignore IME-composition Enter in every Enter handler, and restore focus after a question/approval prompt settles → RESOLVED — **DECLINED**
+- **Decision**: decline; see decisions.md ▸ [2026-12-04].
+- **Reasoning**: Carried unmarked since reviews/2026-11-20.md; logged by default here, as reviews/2026-11-27.md announced.
+- **Reviewed in**: reviews/2026-12-04.md (logged by default (announced in reviews/2026-11-27.md))
+- **Source**: research/2026-10-09.md ▸ Top 5 #4 (assistant-ui #9155, #9141)
+- **Surface**: frontend (`chat-input.component.ts:2084,2163`, `session-list.ts:496`, `topnav.ts:188`, `user-question-prompt.component.ts:164,622-650`, `project-overview.component.ts:137`)
+- **Effort × Impact**: L × M
+- **Subtracts**: consolidates — one `isImeEnter()` helper replaces one partial guard and five missing ones
+- **Unlocks**: correct sends for Japanese, Chinese and Korean typists on desktop
+- **Status**: resolved 2026-12-04
+
+### [2026-10-23] Require the test checks, on an up-to-date branch (or a merge queue), before merging into `develop` → RESOLVED — **DECLINED**
+- **Decision**: decline; see decisions.md ▸ [2026-12-04].
+- **Reasoning**: Carried unmarked since reviews/2026-11-20.md; logged by default here, as reviews/2026-11-27.md announced.
+- **Reviewed in**: reviews/2026-12-04.md (logged by default (announced in reviews/2026-11-27.md))
+- **Source**: research/2026-10-23.md ▸ Top 5 #2
+- **Surface**: CI / repo settings (`protect-develop` ruleset 14253197)
+- **Effort × Impact**: L × M
+- **Subtracts**: yes — fix-forward commits (`76ce5402`, `68118d61`) and red `develop` Backend Deploys from skewed or stale merges (4 of 5 failures this window; #1455 merged on a PR CI run from 10-06)
+- **Notes**: the ruleset has no `required_status_checks`. Path-filtered jobs that skip will block a required check — likely needs an always-run aggregator job. Strict vs. merge queue is Phil's call at ~90 PRs/week.
+- **Status**: resolved 2026-12-04
+
+### [2026-10-16] Re-price AgentCore Memory under consumption billing and add it to the per-session cost model → RESOLVED — **DECLINED**
+- **Decision**: decline; see decisions.md ▸ [2026-12-04].
+- **Reasoning**: Carried unmarked since reviews/2026-11-20.md; logged by default here, as reviews/2026-11-27.md announced.
+- **Reviewed in**: reviews/2026-12-04.md (logged by default (announced in reviews/2026-11-27.md))
+- **Source**: research/2026-10-16.md ▸ Top 5 #5; https://aws.amazon.com/about-aws/whats-new/2026/10/agentcore-memory-consumption-based-pricing
+- **Surface**: backend + docs (`TurnBasedSessionManager` event sizes and restore volume, admin cost surfaces, platform cost sync)
+- **Effort × Impact**: L × M
+- **Subtracts**: no — addition only, justified because the 365-day retention decision and restore/prefetch on the turn path were priced against a model AWS replaced on 10-06 (now $1.00/GB ingest, $0.20/GB retrieve, $0.10/GB-month; 12 KB minimum and 64 KB maximum billable per event)
+- **Unlocks**: an all-in cost per conversation (model plus Memory)
+- **Notes**: deliver it as a readout first: one week's `CreateEvent`/`ListEvents` volumes, the old versus new monthly cost, and the split across ingest, retrieval and storage. Build nothing until the number says to.
+- **Status**: resolved 2026-12-04
 
 ### [2026-11-20] Move the hosted FastMCP servers to 4.2.x, and drop the tolerant multi-select branch we'd otherwise write → RESOLVED — **SUPERSEDED**
 - **Decision**: replaced by [2026-11-27] "Re-target the hosted FastMCP servers at exactly 4.2.6, with listen streams off".

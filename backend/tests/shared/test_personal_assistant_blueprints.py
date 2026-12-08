@@ -272,6 +272,13 @@ class TestChecks:
         codes = _codes(await checks_module.check_blueprint(content))
         assert codes["tool_unknown"] is True and codes["tool_conflict"] is True
 
+    async def test_a_whole_server_conflicts_with_one_of_its_tools_forbidden(self, catalogs):
+        # The copy's rule (PA.4): a whole server would carry the forbidden tool with it.
+        whole = _content(tools={"recommended": ["gmail"], "forbidden": ["gmail::send"]})
+        assert _codes(await checks_module.check_blueprint(whole))["tool_conflict"] is True
+        narrowed = _content(tools={"recommended": ["gmail::get_thread"], "forbidden": ["gmail::send"]})
+        assert "tool_conflict" not in _codes(await checks_module.check_blueprint(narrowed))
+
     async def test_a_scoped_ref_resolves_by_its_base_id(self, catalogs):
         codes = _codes(await checks_module.check_blueprint(_content(tools={"required": ["gmail::get_thread"]})))
         assert "tool_unknown" not in codes

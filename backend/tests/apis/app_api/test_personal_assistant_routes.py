@@ -49,6 +49,9 @@ class _FakeService:
     async def update(self, user, body):
         return self._answer("update")
 
+    async def sources(self, user):
+        return self._answer("sources")
+
     async def delete(self, user):
         self._answer("delete")
         return self.deleted
@@ -69,6 +72,7 @@ def api(monkeypatch):
 
 ROUTES = [
     ("get", "/assistant", None, 200),
+    ("get", "/assistant/sources", None, 200),
     ("post", "/assistant", {"blueprintId": BP}, 201),
     ("patch", "/assistant", {"name": "Mine"}, 200),
     ("delete", "/assistant", None, 204),
