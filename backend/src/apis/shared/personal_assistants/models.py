@@ -522,6 +522,26 @@ class PersonalAssistantView(_Camel):
     updated_at: str
 
 
+class BlueprintScheduleSummary(_Camel):
+    """One of a blueprint version's schedules, as a client shows it (§7, §8).
+
+    On the offer it says what setup will make (the brief's ``hourLocal`` is the default the
+    setup screen starts from); on a copy's state, ``missingSchedules`` lists the ones the copy
+    doesn't have, which ``POST /assistant/schedules`` adds back. No prompt text: that is the
+    admin's, and the schedule screen shows the user's own copy of it once one exists.
+    """
+
+    id: Optional[str] = None
+    role: str
+    label: str
+    cadence: str
+    hour_local: Optional[int] = None
+    weekday: Optional[int] = None
+    interval_value: Optional[int] = None
+    interval_unit: Optional[str] = None
+    active_hours: Optional[Dict[str, str]] = None
+
+
 class AssistantOffer(_Camel):
     """The blueprint the caller is offered by the one-assistant rule (§3.2), for setup."""
 
@@ -535,6 +555,8 @@ class AssistantOffer(_Camel):
     required_tools: List[str] = Field(default_factory=list)
     recommended_tools: List[str] = Field(default_factory=list)
     forbidden_tools: List[str] = Field(default_factory=list)
+    #: What setup will make, while scheduled runs can make them (empty otherwise).
+    schedules: List[BlueprintScheduleSummary] = Field(default_factory=list)
 
 
 class AssistantScheduleView(_Camel):
@@ -610,6 +632,32 @@ class AssistantStateResponse(_Camel):
     #: Set by ``POST``: whether the user can be acted for while away (a headless grant).
     #: ``False`` means the schedules exist but won't run until scheduled runs are turned on.
     scheduled_runs_enabled: Optional[bool] = None
+    #: The copy's version's schedules the copy has none of (§7): a copy made before PA.5 or
+    #: while scheduled runs were off, or one whose user deleted a schedule. Adoption never
+    #: makes them; ``POST /assistant/schedules`` adds one back. Empty while scheduled runs
+    #: can't make them.
+    missing_schedules: List[BlueprintScheduleSummary] = Field(default_factory=list)
+
+
+class AddScheduleRequest(_Camel):
+    """``POST /assistant/schedules``: add back one of the blueprint's schedules (§7)."""
+
+    blueprint_schedule_id: str = Field(..., max_length=32)
+    timezone: str = Field(..., max_length=64)
+    #: Replaces the blueprint's hour for a brief with a time of day.
+    hour_local: Optional[int] = Field(None, ge=0, le=23)
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone(cls, value: str) -> str:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        value = (value or "").strip()
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError(f"Unknown time zone: {value}")
+        return value
 
 
 class PublishPreview(_Camel):
