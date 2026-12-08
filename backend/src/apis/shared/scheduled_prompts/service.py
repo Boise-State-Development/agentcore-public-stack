@@ -19,11 +19,12 @@ import os
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .active_hours import clamp_iso
 from .models import (
+    BLUEPRINT_LINK_ATTRIBUTES,
     DUE_INDEX_PK,
     ActiveHours,
     DeliverTo,
@@ -142,6 +143,15 @@ def _get_table():
     import boto3
 
     return boto3.resource("dynamodb").Table(_table_name())
+
+
+def schedules_table():
+    """The sessions-metadata table schedules live in, for a writer outside this module.
+
+    ``personal_assistants.schedules`` makes the one conditional write this module has no
+    function for (a sync that must lose to a concurrent edit).
+    """
+    return _get_table()
 
 
 def _due_sort_key(next_run_at: str, schedule_id: str) -> str:
@@ -307,6 +317,7 @@ async def create_scheduled_prompt(
     include_held: bool = False,
     post_to_thread: bool = False,
     active_hours: Optional[ActiveHours] = None,
+    blueprint_link: Optional[Dict[str, Any]] = None,
 ) -> ScheduledPrompt:
     """Create an active scheduled prompt, due at the next occurrence of its cadence.
 
@@ -317,9 +328,18 @@ async def create_scheduled_prompt(
 
     ``active_hours`` is honoured on an ``interval`` cadence only; the caller refuses
     it on any other.
+
+    ``blueprint_link`` ties the schedule to a personal assistant's blueprint
+    (``BLUEPRINT_LINK_ATTRIBUTES``, camelCase, personal-assistants §7); only
+    ``personal_assistants.schedules`` passes it.
     """
     if cadence != "interval":
         active_hours = None
+    else:
+        minutes = interval_to_minutes(interval_value, interval_unit)
+        if minutes is not None and minutes < MIN_INTERVAL_MINUTES:
+            # The routes refuse it first; this keeps any other caller to the same floor.
+            raise ValueError(f"An interval schedule runs at most every {MIN_INTERVAL_MINUTES} minutes")
     _zone(timezone_name)  # an interval cadence never reads it, but stores it
     existing = await list_scheduled_prompts(user_id)
     if len(existing) >= max_schedules_per_user():
@@ -369,6 +389,7 @@ async def create_scheduled_prompt(
         post_to_thread=post_to_thread,
         created_at=now,
         updated_at=now,
+        **{k: v for k, v in (blueprint_link or {}).items() if k in BLUEPRINT_LINK_ATTRIBUTES},
     )
 
     item = schedule.model_dump(by_alias=True, exclude_none=True)
