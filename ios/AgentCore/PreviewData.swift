@@ -38,12 +38,13 @@ enum PreviewData {
         list().newChat()
     }
 
-    /// A standing thread with a brief, a finding, a reply and a waiting run.
+    /// A standing thread with a brief, a finding, a reply and a waiting run;
+    /// `threads: "[]"` for a user with no thread yet.
     @MainActor
-    static func today() -> TodayModel {
+    static func today(threads: String = threads) -> TodayModel {
         let client = AgentCoreClient(
             server: server,
-            transport: PreviewTransport(sessions: sessions, messages: threadMessages)
+            transport: PreviewTransport(sessions: sessions, messages: threadMessages, threads: threads)
         )
         return TodayModel(api: SignedInAPI(client: client, sealed: "preview") {})
     }
@@ -221,6 +222,104 @@ enum PreviewData {
         "features": {"watch": true, "postToThread": true, "defaultMaxCostPerDay": 0.5}}
         """
 
+    // MARK: Personal assistant
+
+    /// The personal assistant's model, answering `GET /assistant` with `state`:
+    /// an offer by default, `assistantCreated` or `assistantWithNotice` for one set up.
+    @MainActor
+    static func personalAssistant(state: String = assistantOffered) -> PersonalAssistantModel {
+        let client = AgentCoreClient(
+            server: server, transport: PreviewTransport(sessions: sessions, messages: messages, assistant: state))
+        return PersonalAssistantModel(api: SignedInAPI(client: client, sealed: "preview") {})
+    }
+
+    static let offer = AssistantOffer(
+        blueprintId: "bp-1", version: 3, name: "Chief of staff", emoji: "🗂️",
+        description: "A morning brief, check-ins during the day, and a memory of your people and priorities.",
+        aboutPrompt: "What should your assistant know about your work?", requiredTools: ["web_search"],
+        recommendedTools: ["google_calendar"],
+        schedules: [
+            BlueprintScheduleSummary(
+                scheduleId: "s-0a1b2c3d", role: .brief, label: "Morning brief", cadence: .weekday, hourLocal: 7),
+            BlueprintScheduleSummary(
+                scheduleId: "s-4e5f6a7b", role: .watch, label: "Check-in", cadence: .interval, intervalValue: 2,
+                intervalUnit: .hours, activeHours: Schedule.ActiveHours(start: "08:00", end: "18:00")),
+        ])
+
+    private static let offerJSON = """
+        {"blueprintId": "bp-1", "version": 3, "name": "Chief of staff", "emoji": "🗂️",
+         "description": "A morning brief, check-ins during the day, and a memory of your people and priorities.",
+         "aboutPrompt": "What should your assistant know about your work?",
+         "requiredTools": ["web_search"], "recommendedTools": ["google_calendar"], "forbiddenTools": ["gmail::send"],
+         "schedules": [
+           {"id": "s-0a1b2c3d", "role": "brief", "label": "Morning brief", "cadence": "weekday", "hourLocal": 7},
+           {"id": "s-4e5f6a7b", "role": "watch", "label": "Check-in", "cadence": "interval", "intervalValue": 2,
+            "intervalUnit": "hours", "activeHours": {"start": "08:00", "end": "18:00"}}]}
+        """
+
+    static let assistantOffered = """
+        {"offer": \(offerJSON), "schedules": [], "missingSchedules": []}
+        """
+
+    private static let assistantJSON = """
+        {"assistantId": "ast-1", "blueprintId": "bp-1", "blueprintVersion": 3, "name": "Chief of staff",
+         "emoji": "🗂️", "description": "A morning brief, check-ins during the day, and a memory of your people.",
+         "aboutUser": "I teach two classes and run a small lab.", "sources": ["google_calendar", "gmail::read"],
+         "requiredTools": ["web_search"], "personalSpaceId": "ms-1",
+         "createdAt": "2026-12-01T08:00:00Z", "updatedAt": "2026-12-02T08:00:00Z"}
+        """
+
+    private static let assistantSchedulesJSON = """
+        [{"scheduleId": "sp-1", "label": "Chief of staff: brief", "role": "brief", "cadence": "weekday",
+          "hourLocal": 7, "timezone": "America/Denver", "state": "active", "nextRunAt": "\(iso(14 * 3600))",
+          "customized": true, "followsBlueprint": true},
+         {"scheduleId": "sp-2", "label": "Chief of staff: check-in", "role": "watch", "cadence": "interval",
+          "intervalValue": 2, "intervalUnit": "hours", "timezone": "America/Denver", "state": "paused",
+          "customized": false, "followsBlueprint": false}]
+        """
+
+    static let assistantCreated = """
+        {"assistant": \(assistantJSON), "schedules": \(assistantSchedulesJSON), "missingSchedules": [],
+         "scheduledRunsEnabled": false,
+         "access": {"modelAvailable": true, "unavailableTools": [],
+                    "signIns": [{"providerId": "google-calendar", "toolIds": ["google_calendar"]},
+                                {"providerId": "google-gmail", "toolIds": ["gmail"]}]}}
+        """
+
+    static let assistantWithNotice = """
+        {"assistant": \(assistantJSON), "schedules": \(assistantSchedulesJSON),
+         "notice": {"fromVersion": 2, "toVersion": 3, "removedSources": ["github"]},
+         "missingSchedules": [
+           {"id": "s-9c8d7e6f", "role": "watch", "label": "Evening wrap-up", "cadence": "weekday", "hourLocal": 17}]}
+        """
+
+    static let assistantSchedules = [
+        AssistantSchedule(
+            scheduleId: "sp-1", label: "Chief of staff: brief", role: .brief, cadence: .weekday, hourLocal: 7,
+            timezone: "America/Denver", nextRunAt: .now.addingTimeInterval(14 * 3600), customized: true),
+        AssistantSchedule(
+            scheduleId: "sp-2", label: "Chief of staff: check-in", role: .watch, cadence: .interval,
+            intervalValue: 2, intervalUnit: .hours, timezone: "America/Denver", state: .paused,
+            followsBlueprint: false),
+    ]
+
+    static let assistantSources = """
+        {"blueprintId": "bp-1", "version": 3, "unavailableRequired": [],
+         "sources": [
+           {"toolId": "web_search", "displayName": "Web search", "description": "Search the public web.",
+            "required": true, "selected": true, "wholeServer": true, "serverTools": []},
+           {"toolId": "google_calendar", "displayName": "Calendar", "description": "Your events and invitations.",
+            "requiresOauthProvider": "google-calendar", "recommended": true, "selected": true, "wholeServer": true,
+            "serverTools": []},
+           {"toolId": "gmail", "displayName": "Gmail", "requiresOauthProvider": "google-gmail",
+            "wholeServer": false, "serverTools": [
+              {"name": "Read mail", "ref": "gmail::read", "recommended": true, "selected": true},
+              {"name": "Search mail", "ref": "gmail::search", "recommended": false, "selected": false}]},
+           {"toolId": "drive", "displayName": "Drive", "description": "Files shared with you.",
+            "requiresOauthProvider": "google-drive", "wholeServer": true, "serverTools": []}
+         ]}
+        """
+
     @MainActor
     static func pushModel() -> PushModel {
         let client = AgentCoreClient(
@@ -357,7 +456,7 @@ enum PreviewData {
         ]}
         """
 
-    fileprivate static let threads = """
+    static let threads = """
         [{"scope": "default", "title": "Chief of staff", "currentSessionId": "t-today", "day": "2026-12-01",
           "lastPostAt": "\(iso(-1_800))", "unread": true},
          {"scope": "ast-2", "title": "Research office", "currentSessionId": "t-other", "day": "2026-12-01"}]
@@ -419,12 +518,19 @@ enum PreviewData {
 private struct PreviewTransport: HTTPTransport {
     let sessions: String
     let messages: String
+    /// `GET /assistant`'s answer; setup and every write answer as one set up.
+    var assistant: String = PreviewData.assistantOffered
+    var threads: String = PreviewData.threads
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url ?? URL(filePath: "/")
         let path = url.path()
         let body =
-            if path.hasSuffix("/connectors/") {
+            if path.hasSuffix("/assistant/sources") {
+                PreviewData.assistantSources
+            } else if path.hasSuffix("/assistant") || path.hasSuffix("/assistant/schedules") {
+                request.httpMethod == "GET" ? assistant : PreviewData.assistantCreated
+            } else if path.hasSuffix("/connectors/") {
                 PreviewData.connectorList
             } else if path.hasSuffix("/tools/") {
                 PreviewData.toolList
@@ -436,7 +542,7 @@ private struct PreviewTransport: HTTPTransport {
             } else if path.hasSuffix("/runs/grant") {
                 #"{"enabled": true}"#
             } else if path.hasSuffix("/threads") {
-                PreviewData.threads
+                threads
             } else if path.hasSuffix("/notes") {
                 PreviewData.notes
             } else if path.hasSuffix("/done") {

@@ -10,6 +10,9 @@ struct TodayView: View {
     let today: TodayModel
     let inbox: InboxModel
     let connectors: ConnectorsModel
+    /// The user's personal assistant: Set up your assistant while one is offered,
+    /// and its settings from the header once there is one.
+    let assistant: PersonalAssistantModel
     let pushModel: PushModel
     let push: PushCenter
     let session: SessionModel
@@ -29,6 +32,10 @@ struct TodayView: View {
     @State private var showingAccess = false
     /// The thread's notes, with its open loops to mark done.
     @State private var notes: ThreadNotesModel?
+    /// The setup sheet, from Set up your assistant.
+    @State private var settingUp = false
+    /// The assistant's settings, from the header.
+    @State private var showingAssistant = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -48,6 +55,15 @@ struct TodayView: View {
                                 notes = today.notesModel()
                             } label: {
                                 Label("Notes", systemImage: "list.bullet.clipboard")
+                            }
+                        }
+                    }
+                    if assistant.hasAssistant {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {
+                                showingAssistant = true
+                            } label: {
+                                Label("Assistant settings", systemImage: "slider.horizontal.3")
                             }
                         }
                     }
@@ -79,7 +95,10 @@ struct TodayView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                Task { await today.refresh() }
+                Task {
+                    await today.refresh()
+                    await assistant.refresh()
+                }
             }
         }
         .sheet(item: $reviewing, onDismiss: { Task { await inbox.refresh() } }) { item in
@@ -121,6 +140,15 @@ struct TodayView: View {
         .sheet(isPresented: $showingAccess) {
             ConnectorsView(model: connectors, name: ThreadMark.title(of: today))
         }
+        .sheet(isPresented: $settingUp, onDismiss: { Task { await today.refresh() } }) {
+            if let offer = assistant.offer {
+                AssistantSetupView(
+                    model: assistant, offer: offer, connectors: connectors, pushModel: pushModel, push: push)
+            }
+        }
+        .sheet(isPresented: $showingAssistant) {
+            AssistantSettingsView(model: assistant)
+        }
         .sensoryFeedback(.success, trigger: tasksStarted)
     }
 
@@ -146,7 +174,15 @@ struct TodayView: View {
                 )
             )
             .id(chat.conversationId)
-        } else if today.hasLoaded {
+        } else if today.hasLoaded, assistant.offersSetup, let offer = assistant.offer {
+            AssistantOfferView(offer: offer) { settingUp = true }
+        } else if today.hasLoaded, assistant.hasAssistant {
+            ContentUnavailableView(
+                "Your assistant is ready",
+                systemImage: "sparkles",
+                description: Text("Its morning brief and check-ins post here.")
+            )
+        } else if today.hasLoaded, assistant.hasLoaded {
             ContentUnavailableView(
                 "Nothing here yet",
                 systemImage: "message",
@@ -851,10 +887,24 @@ struct ReplyQuoteBar: View {
 }
 
 #Preview("Today") {
+    // The tabs load the assistant in the app; a preview of the tab alone does it here.
+    let assistant = PreviewData.personalAssistant(state: PreviewData.assistantCreated)
     TodayView(
         today: PreviewData.today(), inbox: PreviewData.inbox(), connectors: PreviewData.connectors(),
-        pushModel: PreviewData.pushModel(),
-        push: PushCenter(), session: PreviewData.session(), user: PreviewData.user)
+        assistant: assistant, pushModel: PreviewData.pushModel(),
+        push: PushCenter(), session: PreviewData.session(), user: PreviewData.user
+    )
+    .task { await assistant.refresh() }
+}
+
+#Preview("Today, assistant offered") {
+    let assistant = PreviewData.personalAssistant()
+    TodayView(
+        today: PreviewData.today(threads: "[]"), inbox: PreviewData.inbox(), connectors: PreviewData.connectors(),
+        assistant: assistant, pushModel: PreviewData.pushModel(),
+        push: PushCenter(), session: PreviewData.session(), user: PreviewData.user
+    )
+    .task { await assistant.refresh() }
 }
 
 #Preview("Bubbles") {
