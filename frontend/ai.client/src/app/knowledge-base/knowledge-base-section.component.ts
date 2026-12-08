@@ -950,12 +950,13 @@ export class KnowledgeBaseSectionComponent implements OnDestroy {
   }
 
   /**
-   * Dropping files on the "Add content" block uploads them instead of letting
-   * the browser navigate the tab to the file it was handed — which took the
-   * form, and any unsaved edits, with it.
+   * Dropping files anywhere in the section uploads them instead of letting the
+   * browser navigate the tab to the file it was handed, which took the form,
+   * and any unsaved edits, with it.
    *
-   * Cancelling the `dragover` default is what makes the block a drop target at
-   * all; without it `drop` never fires and the browser opens the PDF.
+   * Bound to both `dragenter` and `dragover`. Cancelling their default is what
+   * makes the section a drop target at all; without it `drop` never fires and
+   * the browser opens the PDF.
    */
   onDragOver(event: DragEvent): void {
     event.preventDefault();

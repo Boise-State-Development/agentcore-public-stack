@@ -1322,7 +1322,7 @@ describe('KnowledgeBaseSectionComponent — dropping files', () => {
   }
 
   /** A drag event jsdom can carry: cancelable, so preventDefault() registers. */
-  function dragEvent(type: 'dragover' | 'drop', files: File[]): Event {
+  function dragEvent(type: 'dragenter' | 'dragover' | 'drop', files: File[]): Event {
     const event = new Event(type, { bubbles: true, cancelable: true });
     Object.defineProperty(event, 'dataTransfer', { value: { files } });
     return event;
@@ -1361,16 +1361,36 @@ describe('KnowledgeBaseSectionComponent — dropping files', () => {
     expect(upload.mock.calls.map((args) => (args[0] as File).name)).toEqual(['a.pdf', 'b.pdf', 'c.pdf']);
   });
 
-  it('cancels the browser default on dragover, so the tab never navigates to the file', async () => {
-    await render([]);
-    const event = dragEvent('dragover', [pdf('notes.pdf')]);
-    const stop = vi.spyOn(event, 'stopPropagation');
+  it('uploads a file dropped on the document list, below the "Add content" block', async () => {
+    // MUTATION GUARD: fails if the drop handlers move back onto the
+    // "Add content" wrapper, where a drop on the list navigates the tab.
+    await render([doc()]);
+    const c = fixture.componentInstance;
+    const upload = vi.spyOn(c, 'uploadDocument').mockResolvedValue(undefined);
+    const heading = el().querySelector<HTMLElement>('#kb-documents-heading')!;
+    expect(addContent().contains(heading)).toBe(false);
+    const event = dragEvent('drop', [pdf('notes.pdf')]);
 
-    addContent().dispatchEvent(event);
+    heading.dispatchEvent(event);
 
     expect(event.defaultPrevented).toBe(true);
-    expect(stop).toHaveBeenCalled();
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
   });
+
+  it.each(['dragenter', 'dragover'] as const)(
+    'cancels the browser default on %s, so the tab never navigates to the file',
+    async (type) => {
+      // MUTATION GUARD: the dragenter case fails if (dragenter) is unbound.
+      await render([]);
+      const event = dragEvent(type, [pdf('notes.pdf')]);
+      const stop = vi.spyOn(event, 'stopPropagation');
+
+      addContent().dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(stop).toHaveBeenCalled();
+    },
+  );
 
   it('does nothing when the drop carries no files', async () => {
     await render([]);
