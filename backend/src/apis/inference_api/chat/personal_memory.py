@@ -12,7 +12,9 @@ the copy's owner can run it (``get_assistant_with_access_check``), and checks in
 that the space is this copy's and the caller's. The route starts it as a task as soon
 as the Agent is resolved and awaits it at prompt assembly, as it does a harness's, so
 it overlaps binding resolution and the knowledge-base search. It logs how long it took
-and how long the turn actually waited for it.
+and how long the turn actually waited for it. Both reads go through the process-cached DynamoDB
+resource and S3 client, so a warm process reuses its connections instead of paying a
+fresh TLS handshake every turn (``turn_path_memory_service``).
 
 A copy without ``personalSpaceId`` (set up while Memory Spaces were off) gets no block
 and no tools until ``GET /assistant`` creates its space.
@@ -52,9 +54,9 @@ class PersonalMemoryTurn:
 
 
 def _read_index(assistant_id: str, space_id: str, user_id: str) -> str:
-    from apis.shared.memory.service import MemorySpaceService
+    from apis.shared.memory.service import turn_path_memory_service
 
-    return MemorySpaceService().read_assistant_space_index(space_id, assistant_id=assistant_id, user_id=user_id)
+    return turn_path_memory_service().read_assistant_space_index(space_id, assistant_id=assistant_id, user_id=user_id)
 
 
 async def load_personal_memory(assistant_id: str, space_id: str, user_id: str) -> PersonalMemoryTurn:

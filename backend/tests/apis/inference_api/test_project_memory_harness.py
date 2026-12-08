@@ -45,6 +45,7 @@ def runtime(memory, monkeypatch):
     """Make the Runtime's default-constructed services use the moto-backed ones."""
     monkeypatch.setenv("MEMORY_SPACES_ENABLED", "true")
     monkeypatch.setattr("apis.shared.memory.service.MemorySpaceService", lambda: memory)
+    monkeypatch.setattr("apis.shared.memory.service.turn_path_memory_service", lambda: memory)
     monkeypatch.setattr("agents.builtin_tools.memory_spaces.project_tools.MemorySpaceService", lambda: memory)
     return memory
 
@@ -1003,3 +1004,21 @@ def test_a_teammates_line_beside_our_own_is_still_a_conflict(projects, runtime):
     )
     assert refused["status"] == "error" and "changed since you read it" in _text(refused)
     assert "[[budget]] — Budget" in _index(runtime, project.shared_space_id)
+
+
+def test_the_turn_path_reads_on_the_process_cached_resource(monkeypatch):
+    """The member's space pointer and both index reads share the cached DynamoDB resource."""
+    from apis.inference_api.chat import project_memory
+
+    cached = object()
+    monkeypatch.setattr("apis.shared.aws_clients.get_resource", lambda name, region_name=None: cached)
+    seen = []
+
+    def _init(self, table_name=None, dynamodb=None):
+        seen.append(dynamodb)
+
+    monkeypatch.setattr(ProjectRepository, "__init__", _init)
+    monkeypatch.setattr(ProjectRepository, "get_personal_space_id", lambda self, project_id, user_id: None)
+
+    assert project_memory._read_personal(object(), "p-1", "u-1") == (None, None)
+    assert seen == [cached]

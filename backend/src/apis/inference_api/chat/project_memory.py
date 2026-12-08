@@ -14,7 +14,9 @@ already resolved the caller as a member of this active project; the lean read
 checks that each space is the one the project points at instead. The route
 starts it as a task as soon as the project is known and awaits it at prompt
 assembly, so it overlaps binding resolution and the knowledge-base search. It
-logs how long it took and how long the turn actually waited for it.
+logs how long it took and how long the turn actually waited for it. Its reads go
+through the process-cached DynamoDB resource (``turn_path_memory_service``), so
+a warm process reuses its connection.
 
 A project without ``sharedSpaceId`` (made before 2.4a and never opened since)
 gets no project block. The Runtime never backfills it.
@@ -70,9 +72,10 @@ def _read_index(service: Any, space_id: str, project_id: str, scope: str, user_i
 
 
 def _read_personal(service: Any, project_id: str, user_id: str) -> Tuple[Optional[str], Optional[str]]:
+    from apis.shared.aws_clients import get_resource
     from apis.shared.projects.repository import ProjectRepository
 
-    space_id = ProjectRepository().get_personal_space_id(project_id, user_id)
+    space_id = ProjectRepository(dynamodb=get_resource("dynamodb")).get_personal_space_id(project_id, user_id)
     if not space_id:
         return None, None
     return space_id, _read_index(service, space_id, project_id, "personal_in_project", user_id)
@@ -86,12 +89,12 @@ async def load_project_memory(project_id: str, shared_space_id: Optional[str], u
     unknown, and the tools look it up again when first used.
     """
     from apis.shared.memory.hydration import render_project_memory
-    from apis.shared.memory.service import MemorySpaceService
+    from apis.shared.memory.service import turn_path_memory_service
 
     start = time.perf_counter()
     turn = ProjectMemoryTurn(project_id=project_id, shared_space_id=shared_space_id, personal_space_id=None)
     try:
-        service = MemorySpaceService()
+        service = turn_path_memory_service()
         shared_read = (
             asyncio.to_thread(_read_index, service, shared_space_id, project_id, "shared", user_id)
             if shared_space_id

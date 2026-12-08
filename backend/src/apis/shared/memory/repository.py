@@ -127,11 +127,16 @@ def _from_dynamo(obj: Any) -> Any:
 class MemorySpaceRepository:
     """CRUD for the ``memory-spaces`` single table (META / INDEX / MEMBER rows)."""
 
-    def __init__(self, table_name: Optional[str] = None):
+    def __init__(self, table_name: Optional[str] = None, dynamodb: Any = None):
+        """``dynamodb`` is a resource to share; without one the repository builds its own.
+
+        The turn path passes the process-cached resource (``apis.shared.aws_clients``)
+        so a turn's reads reuse a warm connection; see :func:`~apis.shared.memory.service.turn_path_memory_service`.
+        """
         self.table_name = table_name or os.environ.get(
             "DYNAMODB_MEMORY_SPACES_TABLE_NAME", "memory-spaces"
         )
-        self._dynamodb = boto3.resource("dynamodb")
+        self._dynamodb = dynamodb if dynamodb is not None else boto3.resource("dynamodb")
         self._table = self._dynamodb.Table(self.table_name)
 
     # ---- serialization -------------------------------------------------
