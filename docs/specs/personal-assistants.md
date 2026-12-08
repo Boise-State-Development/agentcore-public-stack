@@ -1,6 +1,6 @@
 # Personal Assistants: A Chief of Staff for Every User, Set Up by an Admin
 
-**Status:** In progress. PA.1 (flag and blueprints), PA.2 (the copy), PA.3 (memory), PA.4 (sources), PA.5 (schedules) and PA.7 (clients) built; OL.2 and OL.3 built under standing threads.
+**Status:** In progress. PA.1 (flag and blueprints), PA.2 (the copy), PA.3 (memory), PA.4 (sources), PA.5 (schedules), PA.7 (clients) and PA.7b (onboarding) built; OL.2 and OL.3 built under standing threads.
 **Date:** 2026-12-03
 **Targets branch:** `develop`
 **Builds on:** `docs/specs/chief-of-staff-thread.md` (standing threads, the notes sweep), `docs/specs/quiet-watcher.md` (watch runs, `report`), `docs/specs/quiet-watcher-triage.md` (replaying read-only calls), `docs/specs/proactive-trust.md` (budgets, standing instructions, the action audit), `docs/specs/hold-for-brief-and-daily-limit.md` (`includeHeld`, urgency), `docs/specs/user-markdown-memory.md` (Memory Spaces and their templates), `docs/specs/shared-projects.md` §9.6 (degrade with notice)
@@ -298,16 +298,89 @@ As built (PA.5, `apis/shared/personal_assistants/schedules.py`):
 
 The flow is the same on both clients, and nothing in it is specific to a deployment.
 
-- **Entry:** while the flag is on and `GET /assistant` offers a blueprint, the Today tab's empty state (`ios/AgentCore/TodayView.swift`, "Nothing here yet") becomes **Set up your assistant**. The Today tab is then shown even before any thread exists. On the web, a sidebar entry and a Settings → Assistant page.
+- **Entry:** while the flag is on and `GET /assistant` offers a blueprint, the Today tab's empty state (`ios/AgentCore/TodayView.swift`, "Nothing here yet") becomes **Set up your assistant**. The Today tab is then shown even before any thread exists. On the web, a sidebar entry and, from PA.7b, the assistant's own page (§8.1).
 - **Setup:** the blueprint's name and pitch; the `aboutPrompt` question; Sources (§5.2); brief time (defaulting to the blueprint's hour, time zone from the device or browser); and a final screen that walks through the sign-ins the chosen sources need. The setup ends by asking for notification permission, from this offer only (as `push-notifications.md` requires).
-- **Settings:** name, about, sources, schedules, a link to the memory space, and Delete.
+- **Settings:** name, about, sources, schedules, a link to the memory space, and Delete. From PA.7b they are on the assistant's page on the web, not under the user's Settings (§8.1).
 - The thread, posts, task cards and the composer are the standing thread's, unchanged.
 
 As built (PA.7, web): everything sits behind `features.personalAssistants` (the `FEATURES` token, `canMatch` on both routes). `PersonalAssistantService` (`src/app/personal-assistant/`, `providedIn: 'root'`) holds the `GET /assistant` state in signals, loads once per tab, and reads a 404 (flag off server-side) as nothing offered. The sidebar's **Set up your assistant** entry shows only while there is an offer and no copy. `/assistant/setup` is three steps (about, Sources with recommended ticked, the brief's hour defaulting to the blueprint's with the browser's zone) and a last screen listing `access.signIns` with Sign in through the existing consent flow, and a link to the Schedules page when `scheduledRunsEnabled` is false. The web asks for no notification permission here: browser notifications are asked for only from the needs-input offer or Settings (see `CLAUDE.md`, Handoffs). Settings → Assistant edits name and about, Sources (Save sends `PATCH` only when something changed), lists the copy's schedules with *Customized* and *No longer updated* notes and the `missingSchedules` with **Add it back**, links to the memory space, shows the adoption notice until dismissed, and deletes behind a confirmation that first offers the space's export (`GET /memory/spaces/{id}/export`, the existing zip). The Sources picker groups by category, locks required sources ticked, says per OAuth source whether the user is signed in, lists a narrowed server (`wholeServer: false`) tool by tool, and opens a whole server's tools when one of them is picked or required on its own (a blueprint can recommend one tool of a server), so a pick is never hidden. A copy's conversation never offers Pin (`launchCardView`, any `kind`).
 
 As built (PA.7, iOS, `PersonalAssistantModel` and `SourceSelection` in AgentCoreKit, `AssistantSetupView` and `AssistantSettingsView`): a 404 from `GET /assistant` reads as nothing offered, and every field decodes leniently. With no thread yet, Today shows the offer's emoji, name and pitch with **Get started**, then "Your assistant is ready" until the first post. The setup sheet asks the name and the `aboutPrompt` question, lists Sources (recommended on, required on and locked, a narrowed server tool by tool, a whole server with tools picked on their own marked "Some of its tools" and kept), the brief's hour in the phone's zone, and ends on the sign-ins (the existing connector flow), the scheduled-runs warning when the server says so, and **Turn on notifications**, the only place setup asks. A button in the Today header opens settings: name, about, Sources (`PATCH` with only what changed), the adoption notice until dismissed, schedules with *Edited — keeps your version* and *No longer updated by your admin*, **Add it back**, and Delete on its own sheet, which first offers the memory zip through the share sheet.
 
-Known gaps, left for later: `notice.removedSources` are refs, so a source the blueprint now forbids (no longer in the Sources list) shows by its ref; `scheduledRunsEnabled` comes only on `POST /assistant`, so settings can't warn that scheduled runs are off; and with a copy there is no `offer`, so settings asks "About you" rather than the blueprint's question.
+Known gap, left for later: `notice.removedSources` are refs, so a source the blueprint now forbids (no longer in the Sources list) shows by its ref. PA.7b closed the other two PA.7 left: `scheduledRunsEnabled` now comes on `GET` and `PATCH` too, and the copy's view carries the blueprint's `aboutPrompt` (§8.1).
+
+### 8.1 Onboarding (PA.7b)
+
+PA.7 let a user set an assistant up, but never said what they were setting up. The brief, the thread, memory and asking before acting went unexplained, and the settings sat under the user's own Settings, away from the assistant. PA.7b adds an onboarding that teaches those four things while it collects what the assistant needs, moves the settings onto the assistant's own page, and gives the phone a first-run flow. It needs no new flag: everything stays behind `features.personalAssistants` / `PERSONAL_ASSISTANTS_ENABLED`, and a 404 from `GET /assistant` still means nothing is offered.
+
+**What the onboarding says and asks (web and iOS).** Five steps. Nothing is written until the last input step.
+
+| Step | What it shows | What the user enters |
+|---|---|---|
+| **1. Welcome** | "Create your personal assistant", the offered blueprint's emoji, name and description, and four short lessons (below). **Get started** and **Not now** | Nothing |
+| **2. About you** | What the assistant is told at the start, and that this is where its memory begins | Its **name** (the blueprint's by default) and the answer to the blueprint's `aboutPrompt` (at most 2,000 characters) |
+| **3. Sources** | "What may it read?" It reads only what is ticked; required sources are locked on; some ask for a sign-in, done at the end | **Sources** (§5.2), recommended ones ticked |
+| **4. Brief and check-ins** | Every schedule the blueprint makes, that they post to the thread, and that a check-in stays quiet unless it finds something | The **brief's hour**, in the browser's or the phone's time zone |
+| **5. Ready** | When the first brief arrives and where the thread will be; the sign-ins the chosen sources need; scheduled runs, if they aren't on; notifications (iOS only) | Sign-ins, and on iOS **Turn on notifications** |
+
+The four lessons, the same words on both clients and again on the assistant's page under **How it works**:
+
+- **A morning brief and check-ins.** "Each morning it reads your sources and sends a short brief. During the day it checks in only when something needs you."
+- **One ongoing thread.** "Everything it sends lands in one thread, like a text conversation. Reply there and it picks up from what you said."
+- **It remembers.** "It keeps notes on your people, priorities and open loops. You can read, change or delete them at any time."
+- **It asks first.** "It reads on its own. Before it sends, changes or deletes anything it asks you, unless that action is already allowed on its schedule."
+
+Then one line that says who decides what: "You choose what it reads. Your admin sets how it behaves." The last lesson is hedged on purpose: a blueprint's `actWithoutAsking` (§7) can exempt a call, so "always asks" would be untrue for some deployments.
+
+The web shows steps 2–4 with "Step *n* of 3"; Welcome and Ready aren't counted. On the phone, Welcome is one screen, steps 2–4 are PA.7's one form (each section's footer carries that step's explanation), and Ready is the last screen.
+
+**Discovery: the web sidenav.** The assistant's slot sits above Threads (`AssistantEntryComponent`) and reads the one `GET /assistant` the sidebar already makes.
+
+| State | The slot shows | A click goes to |
+|---|---|---|
+| The flag is off, the route 404s, the read failed, or neither `assistant` nor `offer` | Nothing | |
+| `offer` and no `assistant` (not onboarded) | **Create a personal assistant**, and under it "A morning brief and check-ins in one thread" | `/assistant/setup`, the onboarding |
+| `assistant` (onboarded) | The assistant's emoji and name; under it the thread's newest line with its unread dot, or "First brief at 7:00 AM" before the first post | The thread's current day session, or `/assistant` while there is no thread yet. A gear on the row always opens `/assistant` |
+
+It is shown without the user adding it, and it isn't one of the entries the user arranges under Edit sidebar: it is an offer, and after setup it is a conversation, not a page link. Its text is the client's, not the blueprint's, so it reads the same in every deployment (§10). Once the slot shows the assistant, its thread is left out of the Threads list below, so it is never listed twice; if the assistant's state can't be read, the thread stays in Threads.
+
+**The assistant's page, and where each setting moved.** The settings live on a page of the assistant's own, `/assistant` (`canMatch` on the flag). Settings → Assistant is gone, and `/settings/assistant` redirects to `/assistant`.
+
+*Why a page and not the thread view.* The thread is made by its first post (§4.4), so a user who finishes onboarding in the afternoon has no thread until the next morning, and would have nowhere to change a source or fix a sign-in. The thread's top bar is also the conversation's: it has room for a name and Notes, not for Sources and schedules. So the page is the assistant's home and the two link to each other: the page's header opens the thread, and a thread whose scope is the user's assistant shows **Settings** beside Notes.
+
+| PA.7 (Settings → Assistant) | PA.7b (`/assistant`) |
+|---|---|
+| A heading and one line | A header with the emoji, name and description, **Open thread**, and when the next brief arrives |
+| | **Thread**: what the thread is, **Open thread**, **Notes** (the thread's own Notes dialog, also in the thread's top bar), and a link to Settings → Notifications where that page exists. Before the first post it says the first brief starts the thread |
+| Name, About you | **About you**. The question is the blueprint's `aboutPrompt`, which the copy's view now carries |
+| Sources and sign-ins | **Sources**, unchanged |
+| Schedules, Add it back | **Brief and check-ins**, unchanged, plus whether scheduled runs are on, with **Turn on scheduled runs** (`POST /runs/grant`, as the Schedules page does) when they aren't |
+| Memory link | **Memory**, unchanged |
+| | **How it works**: the four lessons, for someone who skipped them or set up on the phone |
+| The update notice, Delete | Unchanged |
+
+With no assistant, `/assistant` shows the offer and **Get started**, or says none is offered. `/assistant/setup` with an assistant says so and links to the page.
+
+**Two small backend changes**, both additive, both off the turn path, and both closing gaps PA.7 listed:
+
+- `assistant.aboutPrompt` on every `/assistant` answer: the copy's version's question, read from the version item the state already reads, so no new call. The page and the phone's settings ask the blueprint's question where they said "About you".
+- `scheduledRunsEnabled` on `GET` and `PATCH /assistant`, where only `POST` sent it: one read of the caller's headless grant (`get_active_grant`), made only when the copy has a schedule, and `null` when it can't be read, which a client treats as unknown and shows nothing for. A user who set up on the phone, which can't turn scheduled runs on, now sees that on the web page and can fix it there.
+
+**Browser notifications.** The web onboarding asks for no notification permission. An assistant's posts reach the user as the thread's unread dot, the bell and the phone's push, and none of those needs the browser's permission; that permission is still asked only from the needs-input offer and Settings → Chat Preferences (root `CLAUDE.MD`, Handoffs). Where `features.pushNotifications` is on, Ready adds one line saying the phone app can notify them.
+
+**iOS: first run.** Once the signed-in tabs have read `GET /assistant` and the push status, they decide one of three things. The decision is a pure function in AgentCoreKit (`AssistantOnboarding.prompt`), tested without a UI.
+
+- **Onboarding**, as a sheet over Today: an assistant is offered, the user has none, and this phone hasn't shown the onboarding to this user. **Not now** closes it. It isn't shown again by itself, and Today keeps its **Create a personal assistant** entry, which opens the same sheet.
+- **Device setup**: the user already has an assistant (set up on the web or another phone) and this phone hasn't been set up for it. "*{name}* is on this iPhone": its brief and check-ins post to the Today tab; **Turn on notifications**, from this step and never at launch (`push-notifications.md`); the sign-ins it still needs; a note when its schedules run in another time zone than the phone's; and a note when scheduled runs are off, which only the web turns on. It appears only when the phone has something to do, which is when the server sends push and iOS hasn't asked yet, or a sign-in is missing, or scheduled runs are off. Otherwise the phone is recorded as set up and no sheet is shown.
+- **Nothing**: no offer, the flag off, a read that failed (decided again at the next launch), or both already recorded.
+
+The assistant's settings on the phone (from the Today header) gain **On this iPhone**, the same notifications switch the account sheet has, and **How it works**.
+
+**How the phone remembers.** Whether a user has onboarded is the server's answer: `assistant` on `GET /assistant`. It is the same on every client and survives a reinstall, so nothing about it is stored on the phone. What only the phone knows is whether it has *shown* the onboarding and whether it has been *set up* for the assistant. Those two booleans are kept in `UserDefaults` (required reason CA92.1, already declared) under one key per server and user, `assistantOnboarding.<server URL>.<first 16 hex of sha256(user id)>`, so a second account on the phone, or the same account on another server, is asked separately, and no user id is stored in the clear. Setting the assistant up on the phone records both. Deleting the assistant clears the record, so a later offer is shown again.
+
+**Open-source lens.** Every string above is the client's own and generic, in the SPA's templates and the String Catalog; the blueprint supplies the name, emoji, pitch and question. No persona, institution or provider is named. A deployment with no blueprint sees none of it, and a deployment without push or without the phone app loses only the lines that mention them.
+
+As built (PA.7b): web in `src/app/personal-assistant/` (`AssistantPage`, `AssistantSetupPage`, `AssistantEntryComponent`, `AssistantHowItWorksComponent`, `onboarding.ts` for the lessons and the first-brief wording); iOS in `AssistantOnboardingView.swift` (Welcome, device setup, the lessons) with `AssistantOnboarding` and its store in AgentCoreKit.
 
 ## 9. Cost and latency
 
@@ -354,4 +427,5 @@ It is a **feature switch** once finished: it costs money per user and is a produ
 | **OL.3: Done from the clients** (built) | `POST /threads/{scope}/loops/{loopId}/done` (removes the loop, adds a "Marked done" What lands line under `notesVersion`, one retry on a conflict, idempotent); Done in the web Notes panel; a read-only Notes sheet on iOS's Today tab with swipe-to-done | OL.1 |
 | **PA.6b: loop sources** | The blueprint's loop sources, each required to be read-only; their read tools added to the copy's required tools; setup and adoption check each read call is in the copy's bindings, scoped refs included; the warning on removing a source with open loops | OL.2, PA.4 |
 | **PA.7: clients** (built) | Setup, Sources and Settings on the web and iOS; the Today tab's entry state. As built (§7, §8): `POST /assistant/schedules` adds back a blueprint schedule the copy lacks (`missingSchedules` on the state, `offer.schedules` on the offer); the web's sidebar entry, `/assistant/setup` and Settings → Assistant; iOS's Today entry, setup sheet and Assistant settings; Delete offers the memory export first; no Pin on a copy | PA.2–PA.5 |
+| **PA.7b: onboarding** (built) | An onboarding on the web and iOS that teaches the brief, the thread, memory and asking first while it collects the name, about you, Sources and the brief's hour; the sidenav's **Create a personal assistant** entry and its onboarded row; Settings → Assistant moved to `/assistant` (the old path redirects) with the thread's Notes, the scheduled-runs state and How it works; **Settings** in the assistant's thread header; iOS's first-run onboarding and device setup, remembered per server and user on the phone; `assistant.aboutPrompt`, and `scheduledRunsEnabled` on `GET` and `PATCH` (§8.1) | PA.7 |
 | **PA.8: readout** | Three dev users on one blueprint for a week: setup time, sign-ins completed, cost per user per day, posts acted on (What lands), and the stale reminder rate (§6.4) | PA.7 |
