@@ -373,6 +373,17 @@ def svc(assistants_table, sessions_metadata_table, monkeypatch):
     monkeypatch.setattr(pa_service, "_delete_thread_pointer", delete_thread)
     monkeypatch.setattr(grant_access, "enable_grant_if_possible", grant)
 
+    class Grants:
+        async def get_active_grant(self, user_id):
+            state.grant_reads.append(user_id)
+            if state.grant_read_fails:
+                raise RuntimeError("grant table unreachable")
+            return object() if state.grant else None
+
+    state.grant_reads = []
+    state.grant_read_fails = False
+    monkeypatch.setattr(grant_access, "get_headless_grant_service", lambda: Grants())
+
     async def granted(_user):
         return state.tools
 
@@ -436,6 +447,32 @@ class TestSetup:
         svc.publish(_content(schedules=[]))
         state = await svc.service.set_up(USER, _setup(timezone=None), REQUEST)
         assert state.schedules == [] and state.scheduled_runs_enabled is None and svc.grant_requests == []
+
+    async def test_a_read_and_an_edit_say_whether_scheduled_runs_are_on(self, svc):
+        """§8.1: ``GET`` and ``PATCH`` read the grant, so a client can offer to turn runs on."""
+        svc.publish(_content())
+        await svc.service.set_up(USER, _setup(), REQUEST)
+        assert svc.grant_reads == [], "setup knows from the grant it made"
+
+        assert (await svc.service.get(USER)).scheduled_runs_enabled is True
+        svc.grant = False
+        assert (await svc.service.get(USER)).scheduled_runs_enabled is False
+        edited = await svc.service.update(USER, AssistantUpdateRequest(name="Renamed"))
+        assert edited.scheduled_runs_enabled is False
+        assert svc.grant_reads == [USER.user_id] * 3
+
+    async def test_an_unreadable_grant_reads_as_unknown(self, svc):
+        svc.publish(_content())
+        await svc.service.set_up(USER, _setup(), REQUEST)
+        svc.grant_read_fails = True
+        state = await svc.service.get(USER)
+        assert state.scheduled_runs_enabled is None and len(state.schedules) == 2
+
+    async def test_a_copy_without_schedules_reads_no_grant(self, svc):
+        svc.publish(_content(schedules=[]))
+        await svc.service.set_up(USER, _setup(timezone=None), REQUEST)
+        state = await svc.service.get(USER)
+        assert state.scheduled_runs_enabled is None and svc.grant_reads == []
 
     async def test_no_schedules_while_scheduled_runs_are_switched_off(self, svc, monkeypatch):
         monkeypatch.setenv("SCHEDULED_RUNS_ENABLED", "false")
