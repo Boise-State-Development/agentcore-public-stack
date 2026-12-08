@@ -14,7 +14,7 @@ import pytest
 
 from apis.shared.harness.models import ToolTraceEntry  # noqa: F401  (helpers build it)
 from apis.shared.scheduled_prompts.service import create_scheduled_prompt
-from apis.shared.threads import DEFAULT_SCOPE, ThreadRepository
+from apis.shared.threads import DEFAULT_SCOPE, ThreadNotes, ThreadRepository
 from apis.shared.threads.posting import ThreadPoster, ThreadPostStore
 from lambdas.scheduled_runs_worker import worker
 from tests.lambdas.test_scheduled_runs_needs_user import APPROVAL, QUESTION, _stub_paused
@@ -347,6 +347,137 @@ async def test_a_rotation_sweeps_the_closed_day_on_the_runs_session(
     thread = repo._get(USER_ID, DEFAULT_SCOPE)
     assert thread.current_session_id != first.current_session_id
     assert thread.notes.talked_through == [line]
+
+
+# ── PA.6: notes and memory split (personal-assistants.md §6.2, §6.3) ──
+
+
+def _set_day(repo, scope: str, day: str) -> None:
+    repo.table.update_item(
+        Key=repo.key(USER_ID, scope), UpdateExpression="SET #d = :d",
+        ExpressionAttributeNames={"#d": "day"}, ExpressionAttributeValues={":d": day},
+    )
+
+
+def _days_ago(n: int) -> str:
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    return (datetime.now(ZoneInfo("America/Boise")).date() - timedelta(days=n)).isoformat()
+
+
+def _adopting(monkeypatch, item):
+    """The run's one read of its Agent record, before it runs (PA.2), and no schedule sync."""
+    from apis.shared.personal_assistants.adoption import Adoption
+
+    async def fake_adopt(assistant_id):
+        if item is None:
+            return None
+        return Adoption(adopted=False, from_version=1, to_version=1, item=item)
+
+    async def fake_sync(schedule, copy_item):
+        return schedule
+
+    monkeypatch.setenv("PERSONAL_ASSISTANTS_ENABLED", "true")
+    monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "true")
+    monkeypatch.setattr(worker, "adopt_before_run", fake_adopt)
+    monkeypatch.setattr(worker, "sync_before_run", fake_sync)
+
+
+@pytest.mark.parametrize(
+    "item, memory",
+    [
+        ({"assistantId": "ast-copy", "kind": "personal", "personalSpaceId": "spc-1"}, True),
+        ({"assistantId": "ast-copy", "kind": "personal"}, False),  # set up while Memory Spaces were off
+        (None, False),  # an ordinary Agent
+    ],
+)
+async def test_a_copy_with_its_own_memory_gets_no_about_user(
+    inbox, sessions_metadata_table, threads_on, monkeypatch, item, memory
+):
+    """The fact is the Agent record the run read before it ran: no read of its own (§6.2)."""
+    _adopting(monkeypatch, item)
+    reads = []
+    monkeypatch.setattr(worker, "scope_has_memory_space", lambda scope: reads.append(scope) or True)
+    schedule = await _watcher(assistant_id="ast-copy")
+    _notifying(monkeypatch)
+    await _run(schedule)
+    repo = ThreadRepository()
+    repo._put_notes(USER_ID, "ast-copy", ThreadNotes(about_user=["Sun Nov 29: likes short briefs"]), 0)
+    _set_day(repo, "ast-copy", _days_ago(1))
+
+    sent = []
+
+    async def fake_sweep(*, user_id, session_id, request, auth, **_kw):
+        sent.append(request)
+        return {"status": "ok", "notes": {"aboutUser": ["Mon Nov 30: Sam runs the budget office"]}}
+
+    monkeypatch.setattr(worker, "run_thread_sweep", fake_sweep)
+    fresh = [{**ITEMS[0], "key": "k2", "title": "Room booking"}]
+    _stub(monkeypatch, _result(trace=[_report(outcome="notify", items=fresh)], final_message="Room booking."))
+    await _run(schedule)
+
+    (request,) = sent
+    assert reads == []
+    assert request.memory_space is memory
+    about = repo._get(USER_ID, "ast-copy").notes.about_user
+    if memory:
+        assert request.notes.about_user == [] and about == ["Sun Nov 29: likes short briefs"]
+    else:
+        assert request.notes.about_user == ["Sun Nov 29: likes short briefs"]
+        assert about == ["Mon Nov 30: Sam runs the budget office"]
+
+
+async def test_a_resumes_rotation_reads_the_agent_record_once(monkeypatch):
+    """An inbox resume or a task card's result read no Agent record before they ran, so the
+    sweeper asks, and only when it sweeps."""
+    reads = []
+    monkeypatch.setattr(worker, "scope_has_memory_space", lambda scope: reads.append(scope) or True)
+    import asyncio
+
+    sweeper = worker._thread_sweeper(None, "headless-x", asyncio.get_running_loop(), scope="ast-copy", user_id=USER_ID)
+    assert sweeper._has_memory_space("ast-copy") is True and reads == ["ast-copy"]
+    known = worker._thread_sweeper(None, "headless-x", asyncio.get_running_loop(), scope="ast-copy", user_id=USER_ID,
+                                   memory_space=False)
+    assert known._has_memory_space("ast-copy") is False and reads == ["ast-copy"]
+
+
+async def test_a_request_kept_by_two_sweeps_is_proposed_to_the_rotating_schedule(
+    inbox, sessions_metadata_table, threads_on, monkeypatch
+):
+    from apis.shared.scheduled_prompts.service import update_scheduled_prompt
+    from apis.shared.scheduled_prompts.watch_feedback import get_watch_feedback
+    from apis.shared.threads.request_suggestions import request_key
+    from apis.shared.threads.sweep import day_label
+
+    monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "true")
+    schedule = await _watcher()
+    await update_scheduled_prompt(USER_ID, schedule.schedule_id, standing_instructions="Only grant deadlines.")
+    _notifying(monkeypatch)
+    await _run(schedule)
+    repo = ThreadRepository()
+    request = f"{day_label(_days_ago(2))}: Stop telling me about bot PRs"
+    repo._put_notes(USER_ID, DEFAULT_SCOPE, ThreadNotes(requests=[request]), 0)
+
+    async def fake_sweep(*, user_id, session_id, request: object, auth, **_kw):
+        return {"status": "ok", "notes": {"requests": [carried]}}
+
+    carried = request
+    monkeypatch.setattr(worker, "run_thread_sweep", fake_sweep)
+    for n, run in ((2, "first"), (1, "second")):
+        _set_day(repo, DEFAULT_SCOPE, _days_ago(n))
+        fresh = [{**ITEMS[0], "key": f"k-{run}", "title": f"Item {run}"}]
+        _stub(monkeypatch, _result(trace=[_report(outcome="notify", items=fresh)], final_message=f"{run}."))
+        await _run(schedule)
+        counts = repo._get(USER_ID, DEFAULT_SCOPE).request_sweeps[request_key(request)]
+        pending = get_watch_feedback(USER_ID, schedule.schedule_id)
+        if run == "first":
+            assert counts["sweeps"] == 1 and (pending is None or pending.pending_suggestion is None)
+
+    assert counts["sweeps"] == 2 and counts["outcome"] == "suggested"
+    suggestion = pending.pending_suggestion
+    assert suggestion.suggestion_id == counts["suggestionId"] and suggestion.run_id == "run-abc"
+    assert suggestion.text == "Only grant deadlines.\nStop telling me about bot PRs"
 
 
 # ── ST.8: task cards (§9) ──────────────────────────────────────────────
