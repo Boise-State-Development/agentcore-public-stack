@@ -1252,9 +1252,14 @@ export class KnowledgeBaseSectionComponent implements OnDestroy {
       // Step 5: Start polling for document processing status
       this.startPollingDocument(uploadUrlResponse.documentId, recordId);
 
-      // Clear upload state after a short delay
+      // Clear upload state after a short delay, but only if the slot is still
+      // this file's: a drop of several files starts the next upload immediately,
+      // so an unguarded clear would blank the next file's progress mid-upload
+      // and re-enable "Replace with a newer version" while it runs.
       setTimeout(() => {
-        this.currentUpload.set(null);
+        if (this.currentUpload()?.file === file) {
+          this.currentUpload.set(null);
+        }
       }, 2000);
     } catch (error) {
       const errorMessage =

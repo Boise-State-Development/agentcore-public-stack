@@ -1400,6 +1400,49 @@ describe('KnowledgeBaseSectionComponent — dropping files', () => {
     expect(createDraft).toHaveBeenCalledTimes(1);
     expect(upload.mock.calls.every((args) => args[1] === 'ast-new')).toBe(true);
   });
+
+  it('does not let a finished file clear the progress slot of the next file in a drop', async () => {
+    // `currentUpload` is one slot and `uploadDocument` clears it 2 s after a
+    // file completes. The next file in a drop starts straight away, so an
+    // unguarded clear blanks its progress card mid-upload and re-enables the
+    // destructive "Replace with a newer version" action while the batch runs.
+    vi.useFakeTimers();
+    try {
+      await render([]);
+      const c = fixture.componentInstance;
+      documents['requestUploadUrl'].mockImplementation(async (_recordId: string, file: File) => ({
+        documentId: `doc-${file.name}`,
+        uploadUrl: 'https://s3.test/put',
+      }));
+      // a.pdf completes at once; b.pdf is held open by hand.
+      let finishSecond!: () => void;
+      documents['uploadToS3']
+        .mockResolvedValueOnce(undefined)
+        .mockReturnValueOnce(new Promise<void>((resolve) => (finishSecond = resolve)));
+
+      addContent().dispatchEvent(dragEvent('drop', [pdf('a.pdf'), pdf('b.pdf')]));
+      await vi.waitFor(() => expect(documents['uploadToS3']).toHaveBeenCalledTimes(2));
+
+      // a.pdf's clear timer fires here, 2 s into b.pdf's upload.
+      await vi.advanceTimersByTimeAsync(2500);
+      fixture.detectChanges();
+
+      expect(c.currentUpload()?.file.name).toBe('b.pdf');
+      expect(c.currentUpload()?.status).toBe('uploading');
+      // The progress card is `@if (currentUpload(); as upload)`, and no row is
+      // listed, so b.pdf on screen is the card.
+      expect(el().textContent).toContain('b.pdf');
+      expect(c.replaceDisabled()).toBe(true);
+
+      finishSecond();
+      await vi.waitFor(() => expect(c.currentUpload()?.status).toBe('complete'));
+      // b.pdf's own timer still clears the slot once nothing newer owns it.
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(c.currentUpload()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('KnowledgeBaseSectionComponent — synced folders', () => {
