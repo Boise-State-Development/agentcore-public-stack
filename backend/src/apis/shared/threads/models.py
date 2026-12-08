@@ -287,6 +287,11 @@ class StandingThread(BaseModel):
     #: with the loop updates under ``notesVersion`` and its own ``loopHealthRev``.
     loop_health: Dict[str, Dict[str, Any]] = Field(default_factory=dict, alias="loopHealth")
     loop_health_rev: int = Field(0, alias="loopHealthRev")
+    #: How many sweeps each of the notes' requests has been kept by, and which were already put
+    #: to the user (``personal-assistants.md`` §6.3, ``request_suggestions.py``): ``{key: {sweeps,
+    #: lastDay, suggestedAt?, outcome?}}``, keyed by the request's words. At most 20. Beside the
+    #: notes, never in them, so no model sees it.
+    request_sweeps: Dict[str, Dict[str, Any]] = Field(default_factory=dict, alias="requestSweeps")
     version: int = 1
     created_at: str = Field(..., alias="createdAt")
     updated_at: str = Field(..., alias="updatedAt")

@@ -123,6 +123,30 @@ def read_copy_item(assistant_id: str) -> Optional[Dict[str, Any]]:
     return table.get_item(Key=copy_key(assistant_id), ConsistentRead=True).get("Item")
 
 
+def has_memory_space(item: Optional[Dict[str, Any]]) -> bool:
+    """Whether an Agent record is a personal copy with its own Memory Space (§6.1).
+
+    Such a scope's thread notes hold no "About the user" (§6.2): the assistant saves lasting
+    facts in that space itself.
+    """
+    return bool(item) and item.get("kind") == PERSONAL_KIND and bool(item.get("personalSpaceId"))
+
+
+def scope_has_memory_space(scope: Optional[str]) -> bool:
+    """Whether a standing thread's scope (an Agent id) is a copy with a Memory Space. Blocking.
+
+    One read of the Agent record, for the worker's paths that haven't read it already (an inbox
+    resume, a task card's result); a scheduled run passes what it read before the run instead.
+    ``False`` while personal assistants are off, since no copy exists then, and for the default
+    scope.
+    """
+    from apis.shared.feature_flags import personal_assistants_enabled
+
+    if not scope or scope == "default" or not personal_assistants_enabled():
+        return False
+    return has_memory_space(read_copy_item(scope))
+
+
 def read_latest_version(blueprint_id: str) -> Optional[int]:
     """The blueprint's ``latestVersion``, or ``None`` if it is gone. Blocking."""
     table = dynamodb_resource().Table(templates_table_name())
