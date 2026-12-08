@@ -388,8 +388,11 @@ class PersonalAssistantService:
                 sets["instructions"] = fields["instructions"]
             if fields["bindings"] != list(item.get("bindings") or []):
                 sets["bindings"] = fields["bindings"]
-            sets["aboutUser"] = about
-            sets["sources"] = fields["sources"]
+            # Only what changed is written: an unchanged list or text stays as stored.
+            if about != (item.get("aboutUser") or ""):
+                sets["aboutUser"] = about
+            if fields["sources"] != list(item.get("sources") or []):
+                sets["sources"] = fields["sources"]
         if not sets:
             # A no-op save writes nothing: an unchanged prefix stays cached.
             return await self._state(user, item, show_notice=False)

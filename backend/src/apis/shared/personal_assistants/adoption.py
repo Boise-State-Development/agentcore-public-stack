@@ -20,10 +20,10 @@ reaches copies nobody republishes for (PA.4: a whole server one of whose tools i
 forbidden). That costs one version read and one write per such copy, once; every
 later check of it is the usual ``latestVersion`` read.
 
-Adoption never drops a source a newly required tool covers, unlike setup and
-``PATCH`` (``own_sources``): those strip what the client sent ticked-and-locked,
-while adoption keeps the user's own picks (§4.3), so a source survives a later
-version that stops requiring it. The bindings still carry it once.
+Setup, ``PATCH`` and adoption agree on a source a required tool covers: all three
+drop it through ``own_sources``, because the required tool is the blueprint's, not
+the user's pick. The user loses nothing (the copy still binds it, as required), so
+it isn't named in the notice.
 
 Raw DynamoDB items and the standard library only (with ``materialize``), because the
 scheduled-runs image bundles no Agent model (``tests/supply_chain/test_lambda_image_imports.py``).
@@ -44,6 +44,7 @@ from .materialize import (
     copy_bindings,
     materialize_instructions,
     model_config,
+    own_sources,
     split_sources,
     version_tools,
 )
@@ -154,7 +155,7 @@ def copy_fields_for_version(
     """
     content = version_item.get("content") or {}
     required, _recommended, forbidden = version_tools(content)
-    kept, removed = split_sources(sources, forbidden)
+    kept, removed = split_sources(own_sources(sources, required), forbidden)
     return {
         "instructions": materialize_instructions(content.get("instructions") or "", about_user),
         "modelConfig": model_config(content.get("modelId"), version_item.get("modelProvider")),

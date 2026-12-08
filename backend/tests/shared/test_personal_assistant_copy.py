@@ -406,6 +406,27 @@ class TestAdoption:
         assert not result.adopted and stored["sourcesRule"] == SOURCES_RULE
         assert stored["updatedAt"] == item["updatedAt"] and "adoptionNotice" not in stored
 
+    def test_adoption_drops_a_source_a_newly_required_tool_covers(self, tables):
+        # Setup, PATCH and adoption agree (own_sources); the user loses nothing, so no notice names it.
+        tables.publish(_content())
+        item = tables.set_up(sources=["drive", "github::get_issue", "gmail"])
+        tables.publish(_content(tools={"required": ["calendar", "drive", "github"]}))
+        result = adopt_latest_sync(item)
+        assert result.adopted and result.removed_sources == []
+        stored = read_copy_item(item["assistantId"])
+        assert stored["sources"] == ["gmail"]
+        assert [b["ref"] for b in stored["bindings"]] == ["calendar", "drive", "github", "gmail"]
+        assert stored["adoptionNotice"]["removedSources"] == []
+
+    def test_the_re_check_drops_a_covered_source_without_a_notice(self, tables):
+        tables.publish(_content())
+        item = tables.set_up(sources=["drive"])
+        _legacy(item, sources=["calendar", "drive"])
+        adopt_latest_sync(read_copy_item(item["assistantId"]))
+        stored = read_copy_item(item["assistantId"])
+        assert stored["sources"] == ["drive"] and "adoptionNotice" not in stored
+        assert [b["ref"] for b in stored["bindings"]] == ["calendar", "drive"]
+
     def test_a_second_adopter_writes_nothing(self, tables):
         tables.publish(_content())
         item = tables.set_up()

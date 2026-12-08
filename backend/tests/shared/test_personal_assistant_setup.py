@@ -316,6 +316,8 @@ class TestSources:
         assert e.value.status_code == 400
 
     async def test_patch_on_a_legacy_copy_drops_its_forbidden_source_with_notice(self, svc):
+        """Review #3: a PATCH never drops a forbidden source silently. It adopts first, and
+        the one-time ``sourcesRule`` re-check drops it with the notice; re-sending it is 400."""
         svc.publish(_content(tools={"required": ["calendar"], "forbidden": ["gmail::send"]}))
         state = await svc.service.set_up(USER, _setup())
         boto3.resource("dynamodb", region_name=AWS_REGION).Table("test-assistants").update_item(
@@ -330,6 +332,30 @@ class TestSources:
         with pytest.raises(PersonalAssistantError) as e:
             await svc.service.update(USER, AssistantUpdateRequest(sources=["drive", "gmail"]))
         assert e.value.status_code == 400 and "one by one" in e.value.message
+
+    async def test_a_patch_with_the_same_canonical_sources_writes_nothing(self, svc):
+        svc.publish(_content())
+        state = await svc.service.set_up(USER, _setup(sources=["drive", "gmail::get_thread"]))
+        before = read_copy_item(state.assistant.assistant_id)
+        await svc.service.update(
+            USER, AssistantUpdateRequest(sources=[" drive", "calendar", "gmail ::get_thread"])
+        )
+        assert read_copy_item(state.assistant.assistant_id)["updatedAt"] == before["updatedAt"]
+
+    async def test_a_patch_writes_only_what_changed(self, svc, monkeypatch):
+        svc.publish(_content())
+        await svc.service.set_up(USER, _setup())
+        written = []
+        real = copies.update_copy
+
+        def spy(assistant_id, *, expected_version, sets):
+            written.append(sorted(sets))
+            return real(assistant_id, expected_version=expected_version, sets=sets)
+
+        monkeypatch.setattr(copies, "update_copy", spy)
+        await svc.service.update(USER, AssistantUpdateRequest(about_user="I run the lab."))
+        await svc.service.update(USER, AssistantUpdateRequest(sources=["drive", "gmail"]))
+        assert written == [["aboutUser", "instructions"], ["bindings", "sources"]]
 
     async def test_setup_writes_the_current_source_rules(self, svc):
         from apis.shared.personal_assistants.materialize import SOURCES_RULE
