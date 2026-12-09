@@ -136,6 +136,8 @@ TABLE_SOURCES: Tuple[TableSource, ...] = (
     TableSource("memory-spaces", suffix="memory-spaces", optional=True),
     TableSource("projects", suffix="projects", optional=True),
     TableSource("bff-sessions", suffix="bff-sessions"),
+    # Test infrastructure (CDK_EVAL_WORLD_ENABLED): one synthetic world per Cognito sub.
+    TableSource("eval-world", suffix="eval-world", optional=True),
 )
 
 # CDK table suffixes that hold no user-id reference at all, with the reason.
@@ -189,6 +191,7 @@ QUERY_CHECKS: Tuple[QueryCheck, ...] = (
     QueryCheck("fine-tuning-jobs", "fine-tuning-jobs", "PK", "USER#{id}"),
     QueryCheck("oauth-disconnects", "oauth-user-tokens", "PK", "USER#{id}"),
     QueryCheck("scheduled-run-grants", "bff-sessions", "grant_user_id", "{id}", index="HeadlessGrantUserIndex"),
+    QueryCheck("eval-worlds", "eval-world", "PK", "WORLD#{id}"),
 )
 
 
