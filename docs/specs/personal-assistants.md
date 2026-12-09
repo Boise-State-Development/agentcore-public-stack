@@ -89,6 +89,15 @@ As built (PA.1): routes authenticate first (`require_admin_scope("admin.personal
 
 The page lists blueprints with their version and roles, and a "What each role is offered" table that applies the rule within each role and names the blueprints a role holds but doesn't offer. Which role wins across a user's roles depends on that user, so the page states the rule rather than listing users. As built (PA.2): each blueprint's `METADATA` counts its copies per version as `copiesV{n}`, moved in the same transaction as every setup, adoption and delete (§4.3), so the list shows each blueprint's assistants and the editor each version's. While the draft differs from the live version, the editor states the preview: "N assistants will each rewrite their cached prompt once, about $X", from `publishPreview` on the detail response (`copies`, `instructionTokens` at four characters a token, the draft model's cache-write rate, or 1.25× its input rate when the row has none). An unreadable catalog still shows the count, without a price.
 
+
+### 3.4 Starting blueprints (seed)
+
+`backend/scripts/seed_personal_assistant_blueprints.py` creates or updates three blueprints, **Staff assistant**, **Faculty assistant** and **Student assistant**, through `BlueprintService`, so they get the same checks and audit rows as the admin page. Nothing runs it on deploy: an operator does, once, and the admin page owns the blueprints after that.
+
+- **What's committed** (`backend/scripts/seed_personal_assistants/<persona>.json`) is behaviour only: the name, pitch, `aboutPrompt`, instructions, the default standing instructions, and two schedules. The schedules are a 07:00 brief with `includeHeld` ($0.10 a day) and a check-in every 2 hours from 08:00 to 20:00 ($0.15 a day). The three share one core (what earns a post, check before you remind, how to write, ask before acting, memory) and differ in a "Their work" section and their prompts.
+- **What the deployment supplies** is the model (`--model`), plus, per persona in an optional `--deployment` file, the tools, loop sources and roles. Catalog ids differ in every deployment, so a seed file that names one is refused.
+- **Idempotent.** It finds each blueprint by name (or `--blueprint-id persona=bp-…`) and re-saves the draft, which is a no-op when nothing changed. `--publish` publishes only a draft that differs from the live version and has no blocking finding. Roles are set exactly as listed, and only once a version is published.
+
 ## 4. The copy (the user's)
 
 ### 4.1 The record
@@ -411,7 +420,7 @@ As built (PA.7b): web in `src/app/personal-assistant/` (`AssistantPage`, `Assist
 
 ## 10. Open-source lens
 
-- No persona, institution or role name is in the tree. A blueprint's name, instructions and assignments are deployment data, created through the admin page. The setup copy in the clients is generic ("your assistant") and comes from the String Catalog and the SPA's own strings.
+- No institution or role name is in the tree. A blueprint's name, instructions and assignments are deployment data, created through the admin page. The setup copy in the clients is generic ("your assistant") and comes from the String Catalog and the SPA's own strings. The one exception is opt-in: three generic starting blueprints (staff, faculty, student) that an operator may seed (§3.4). Nothing loads them, and they name no institution, tool id, model or role.
 - `docs-site/` documents how a deployment writes a blueprint, and gives the dev chief of staff's instructions as a worked example with no institution in it.
 - A deployment that never writes a blueprint sees nothing: setup is offered only when `GET /assistant` returns one.
 
@@ -458,7 +467,7 @@ It is a **feature switch** once finished: it costs money per user and is a produ
 | Simulated users | Cognito-native dev users with `example.invalid` addresses, seeded like the eval user (password only in SSM, scripted sign-in, a headless grant). Not the persona-override stack: the brief and watcher are dispatched by dev's scheduler to the deployed Runtime, which no `X-Persona` header reaches |
 | Their sources | The **eval world** (§14.1), one synthetic MCP server |
 | The human | A scripted simulator, a small Lambda on an EventBridge schedule three times a day inside the eval world's construct (not a scheduled GitHub workflow: GitHub fires those only from the default branch, `main`): it acts on each post as the persona's script says (reply in the world, reply in the thread, Done, Useful / Not useful, ignore) and declines every write approval. No model calls |
-| Blueprint | One, shared by all three: Haiku 5.5, a 07:00 brief and a check-in every 2 hours from 08:00 to 20:00, $0.25 a day |
+| Blueprints | The three starting blueprints (§3.4), one per user, so each is measured on the blueprint written for them. All three run Haiku 5.5 with the same schedules and $0.25 a day, so cost per user per day compares like with like; only the instructions, prompts and sources differ. The readout's caveat: a difference between users is a difference of persona *and* blueprint |
 | The dev chief of staff | Its schedules paused for the week, retired after the readout (§12 Q4) |
 
 ### 14.1 The eval world (PA.8a)
