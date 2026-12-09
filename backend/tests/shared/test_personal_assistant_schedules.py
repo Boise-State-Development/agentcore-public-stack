@@ -27,6 +27,7 @@ from apis.shared.personal_assistants import copies
 from apis.shared.personal_assistants import schedules as pa_schedules
 from apis.shared.personal_assistants.adoption import read_copy_item
 from apis.shared.personal_assistants.models import (
+    AddScheduleRequest,
     AssistantAccess,
     AssistantSetupRequest,
     AssistantUpdateRequest,
@@ -462,6 +463,8 @@ class TestSetup:
         svc.publish(_v2())
         state = await svc.service.get(USER)
         assert state.schedules == [] and await list_scheduled_prompts(USER.user_id) == []
+        # …and says what it could add back (PA.7).
+        assert [m.id for m in state.missing_schedules] == ["s-0000000b", "s-0000000a"]
 
     async def test_exemptions_the_users_role_lacks_are_left_out(self, svc):
         svc.tools = {"drive"}
@@ -752,3 +755,134 @@ class TestAdoption:
         copy_item = {"kind": "personal", "blueprintId": BP, "blueprintVersion": 2}
         assert await sync_before_run(schedule, copy_item) is schedule
         assert await sync_before_run(schedule, None) is schedule
+
+
+# ── add it back (PA.7, §7) ───────────────────────────────────────────────────
+
+
+class TestSummaries:
+    def test_each_schedule_is_summarized_as_setup_labels_it(self):
+        content = _content(schedules=[BRIEF, WATCH, WATCH_B]).to_item()
+        summaries = pa_schedules.schedule_summaries(content, "Ada")
+        assert [(s["id"], s["label"]) for s in summaries] == [
+            ("s-0000000b", "Ada: brief"),
+            ("s-0000000a", "Ada: check-in"),
+            ("s-0000000c", "Ada: check-in 2"),
+        ]
+        brief, watch, weekly = summaries
+        assert brief["hourLocal"] == 7 and brief["intervalValue"] is None and brief["weekday"] is None
+        assert watch["hourLocal"] is None and watch["intervalValue"] == 30
+        assert watch["activeHours"] == {"start": "07:00", "end": "22:00"}
+        assert weekly["weekday"] == pa_schedules.DEFAULT_WEEKDAY
+
+    def test_only_schedules_with_no_linked_copy_are_missing(self):
+        content = _content(schedules=[BRIEF, WATCH]).to_item()
+        linked = _linked()  # the brief
+        assert pa_schedules.missing_schedule_ids(content, [linked]) == ["s-0000000a"]
+        assert pa_schedules.missing_schedule_ids(content, []) == ["s-0000000b", "s-0000000a"]
+
+    def test_a_version_without_ids_reports_nothing_missing(self):
+        content = {"schedules": [{k: v for k, v in BRIEF.items() if k != "id"}]}
+        assert pa_schedules.missing_schedule_ids(content, []) == []
+
+    def test_setup_args_for_one_id_keep_its_label(self):
+        item = _version_item(_content(schedules=[BRIEF, WATCH, WATCH_B]))
+        args = setup_schedule_args(
+            item, assistant_id="ast-1", assistant_name="Ada", timezone_name="UTC", only_id="s-0000000c"
+        )
+        assert [a["label"] for a in args] == ["Ada: check-in 2"]
+
+
+@pytest.mark.asyncio
+class TestAddBack:
+    async def test_the_offer_lists_what_setup_will_make(self, svc):
+        svc.publish(_content())
+        state = await svc.service.get(USER)
+        assert [(s.role, s.hour_local) for s in state.offer.schedules] == [("brief", 7), ("watch", None)]
+
+    async def test_the_offer_lists_no_schedules_while_runs_cant_make_them(self, svc, monkeypatch):
+        monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "")
+        svc.publish(_content())
+        assert (await svc.service.get(USER)).offer.schedules == []
+
+    async def test_a_deleted_brief_is_missing_and_can_be_added_back(self, svc):
+        svc.publish(_content())
+        setup = await svc.service.set_up(USER, _setup(), REQUEST)
+        assert setup.missing_schedules == []
+        brief_id = setup.schedules[0].schedule_id
+        await sched_service.delete_scheduled_prompt(USER.user_id, brief_id)
+
+        state = await svc.service.get(USER)
+        assert [m.id for m in state.missing_schedules] == ["s-0000000b"]
+        assert state.missing_schedules[0].label == "Chief of staff: brief"
+
+        svc.grant_requests.clear()
+        body = AddScheduleRequest(blueprint_schedule_id="s-0000000b", timezone="America/Boise", hour_local=5)
+        added = await svc.service.add_schedule(USER, body, REQUEST)
+        assert added.missing_schedules == [] and added.scheduled_runs_enabled is True
+        assert [(v.role, v.hour_local) for v in added.schedules] == [("brief", 5), ("watch", None)]
+        assert svc.grant_requests == [(REQUEST, USER.user_id)]
+        raw = _raw(added.schedules[0].schedule_id)
+        assert raw["blueprintScheduleId"] == "s-0000000b" and raw["timezone"] == "America/Boise"
+        assert raw["assistantId"] == setup.assistant.assistant_id and raw["postToThread"] is True
+        assert raw["label"] == "Chief of staff: brief"
+
+    async def test_a_schedule_the_copy_has_is_refused(self, svc):
+        svc.publish(_content())
+        await svc.service.set_up(USER, _setup(), REQUEST)
+        body = AddScheduleRequest(blueprint_schedule_id="s-0000000a", timezone="UTC")
+        with pytest.raises(PersonalAssistantError) as e:
+            await svc.service.add_schedule(USER, body, REQUEST)
+        assert e.value.status_code == 409
+        assert len(await list_scheduled_prompts(USER.user_id)) == 2
+
+    async def test_an_unknown_schedule_is_404(self, svc):
+        svc.publish(_content())
+        await svc.service.set_up(USER, _setup(), REQUEST)
+        body = AddScheduleRequest(blueprint_schedule_id="s-ffffffff", timezone="UTC")
+        with pytest.raises(PersonalAssistantError) as e:
+            await svc.service.add_schedule(USER, body, REQUEST)
+        assert e.value.status_code == 404
+
+    async def test_without_a_copy_is_404(self, svc):
+        svc.publish(_content())
+        body = AddScheduleRequest(blueprint_schedule_id="s-0000000b", timezone="UTC")
+        with pytest.raises(PersonalAssistantError) as e:
+            await svc.service.add_schedule(USER, body, REQUEST)
+        assert e.value.status_code == 404
+
+    async def test_refused_while_scheduled_runs_cant_make_it(self, svc, monkeypatch):
+        svc.publish(_content())
+        await svc.service.set_up(USER, _setup(), REQUEST)
+        monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "")
+        assert (await svc.service.get(USER)).missing_schedules == []
+        body = AddScheduleRequest(blueprint_schedule_id="s-0000000b", timezone="UTC")
+        with pytest.raises(PersonalAssistantError) as e:
+            await svc.service.add_schedule(USER, body, REQUEST)
+        assert e.value.status_code == 400
+
+    async def test_no_room_is_refused_before_writing(self, svc, monkeypatch):
+        svc.publish(_content())
+        setup = await svc.service.set_up(USER, _setup(), REQUEST)
+        await sched_service.delete_scheduled_prompt(USER.user_id, setup.schedules[0].schedule_id)
+        monkeypatch.setattr(sched_service, "max_schedules_per_user", lambda: 1)
+        body = AddScheduleRequest(blueprint_schedule_id="s-0000000b", timezone="UTC")
+        with pytest.raises(PersonalAssistantError) as e:
+            await svc.service.add_schedule(USER, body, REQUEST)
+        assert e.value.status_code == 400
+        assert len(await list_scheduled_prompts(USER.user_id)) == 1
+
+    async def test_an_unreadable_schedule_list_reports_nothing_missing(self, svc, monkeypatch):
+        svc.publish(_content())
+        await svc.service.set_up(USER, _setup(), REQUEST)
+
+        async def down(_user_id, _assistant_id):
+            raise RuntimeError("down")
+
+        monkeypatch.setattr(pa_service, "_copy_schedule_list", down)
+        state = await svc.service.get(USER)
+        assert state.schedules == [] and state.missing_schedules == []
+
+    async def test_an_unknown_time_zone_is_refused_by_the_body(self):
+        with pytest.raises(ValueError):
+            AddScheduleRequest(blueprint_schedule_id="s-0000000b", timezone="Mars/Olympus")

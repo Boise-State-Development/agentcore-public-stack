@@ -39,6 +39,13 @@ export const settingsRoutes: Routes = [
       import('./pages/notifications/notification-settings.page').then(m => m.NotificationSettingsPage),
   },
   {
+    // Personal assistants (docs/specs/personal-assistants.md §8): the user's own assistant settings.
+    path: 'assistant',
+    canMatch: [() => inject(FEATURES).personalAssistants],
+    loadComponent: () =>
+      import('./pages/assistant/assistant-settings.page').then(m => m.AssistantSettingsPage),
+  },
+  {
     path: 'api-keys',
     loadComponent: () =>
       import('./pages/api-keys/api-keys.page').then(m => m.ApiKeysPage),

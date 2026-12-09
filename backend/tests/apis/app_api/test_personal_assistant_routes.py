@@ -1,4 +1,4 @@
-"""``/assistant``, PA.2 (docs/specs/personal-assistants.md §4.4).
+"""``/assistant``, PA.2 and PA.7's ``POST /assistant/schedules`` (docs/specs/personal-assistants.md §4.4).
 
 Pinned here: 401 signed out, 404 after auth while the flag is off, refusals carry
 their status, and storage failures read as 503. The service's own tests run against
@@ -52,6 +52,9 @@ class _FakeService:
     async def sources(self, user):
         return self._answer("sources")
 
+    async def add_schedule(self, user, body, request=None):
+        return self._answer("add_schedule")
+
     async def delete(self, user):
         self._answer("delete")
         return self.deleted
@@ -75,6 +78,7 @@ ROUTES = [
     ("get", "/assistant/sources", None, 200),
     ("post", "/assistant", {"blueprintId": BP}, 201),
     ("patch", "/assistant", {"name": "Mine"}, 200),
+    ("post", "/assistant/schedules", {"blueprintScheduleId": "s-0000000b", "timezone": "UTC"}, 201),
     ("delete", "/assistant", None, 204),
 ]
 

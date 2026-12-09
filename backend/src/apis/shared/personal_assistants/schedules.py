@@ -94,8 +94,12 @@ def setup_schedule_args(
     brief_hour: Optional[int] = None,
     default_budget: Optional[Decimal] = None,
     may_exempt: Optional[Any] = None,
+    only_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """``create_scheduled_prompt`` keyword arguments for each of a version's schedules.
+
+    ``only_id`` keeps the one schedule with that id (adding it back, §7), labelled as setup
+    would have labelled it.
 
     Pure. The caller adds the user's id and email. ``brief_hour`` is the hour the user
     chose for the brief, which replaces the blueprint's on a brief with a time of day.
@@ -127,6 +131,8 @@ def setup_schedule_args(
             budget = default_budget
         window = s.get("activeHours") if cadence == "interval" else None
         exemptions = [e for e in s.get("actWithoutAsking") or [] if may_exempt is None or may_exempt(e)]
+        if only_id is not None and s.get("id") != only_id:
+            continue
         prompt_text = s.get("promptText") or ""
         link: Dict[str, Any] = {
             "blueprintScheduleRole": role,
@@ -167,6 +173,47 @@ def setup_schedule_args(
             }
         )
     return out
+
+
+def schedule_summaries(content: Dict[str, Any], assistant_name: str) -> List[Dict[str, Any]]:
+    """Each of a version's schedules as a client shows it, labelled as setup labels it. Pure.
+
+    camelCase keys, for ``BlueprintScheduleSummary``. A time of day is left out of an
+    interval, and a weekday out of anything but a weekly schedule.
+    """
+    seen: Dict[str, int] = {}
+    out: List[Dict[str, Any]] = []
+    for s in content.get("schedules") or []:
+        role = str(s.get("role") or "watch")
+        position = seen.get(role, 0)
+        seen[role] = position + 1
+        cadence = str(s.get("cadence") or "daily")
+        interval = cadence == "interval"
+        weekday = s.get("weekday") if s.get("weekday") is not None else DEFAULT_WEEKDAY
+        out.append(
+            {
+                "id": s.get("id"),
+                "role": role,
+                "label": schedule_label(assistant_name, role, position),
+                "cadence": cadence,
+                "hourLocal": None if interval else _int(s.get("hourLocal")),
+                "weekday": _int(weekday) if cadence == "weekly" else None,
+                "intervalValue": _int(s.get("intervalValue")) if interval else None,
+                "intervalUnit": s.get("intervalUnit") if interval else None,
+                "activeHours": s.get("activeHours") if interval else None,
+            }
+        )
+    return out
+
+
+def missing_schedule_ids(content: Dict[str, Any], schedules: Iterable[ScheduledPrompt]) -> List[str]:
+    """The version's schedule ids no schedule of the copy is linked to, in blueprint order. Pure.
+
+    A schedule from a version without ids can't be told apart from another, so it is never
+    reported missing.
+    """
+    linked = {s.blueprint_schedule_id for s in schedules if s.blueprint_schedule_id}
+    return [str(s["id"]) for s in content.get("schedules") or [] if s.get("id") and s["id"] not in linked]
 
 
 def is_setup_schedule(schedule: ScheduledPrompt) -> bool:

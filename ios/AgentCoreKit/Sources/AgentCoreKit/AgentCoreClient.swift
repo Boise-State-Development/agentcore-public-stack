@@ -595,7 +595,7 @@ public struct AgentCoreClient: Sendable {
     }
 
     /// `components` are escaped one by one, so an id can never add a path segment.
-    private func request(
+    func request(
         components: [String],
         method: String = "GET",
         query: [URLQueryItem] = [],
@@ -626,7 +626,7 @@ public struct AgentCoreClient: Sendable {
     }
 
     /// The answer, whatever its status; only no answer at all throws.
-    private func sendUnchecked(_ request: URLRequest) async throws(AgentCoreClientError) -> (Data, HTTPURLResponse) {
+    func sendUnchecked(_ request: URLRequest) async throws(AgentCoreClientError) -> (Data, HTTPURLResponse) {
         do {
             return try await transport.send(request)
         } catch {

@@ -14,6 +14,7 @@ import {
   heroChartBar,
   heroCog6Tooth,
   heroBell,
+  heroSparkles,
 } from '@ng-icons/heroicons/outline';
 import { FEATURES } from '../services/features';
 
@@ -38,6 +39,7 @@ interface NavItem {
       heroChartBar,
       heroCog6Tooth,
       heroBell,
+      heroSparkles,
     }),
   ],
   host: { class: 'block' },
@@ -118,6 +120,9 @@ export class SettingsPage {
     { label: 'Chat', icon: 'heroChatBubbleLeftRight', route: '/settings/chat', description: 'Chat preferences' },
     ...(this.features.proactiveRuns || this.features.pushNotifications
       ? [{ label: 'Notifications', icon: 'heroBell', route: '/settings/notifications', description: 'Badge, phone and quiet hours' }]
+      : []),
+    ...(this.features.personalAssistants
+      ? [{ label: 'Assistant', icon: 'heroSparkles', route: '/settings/assistant', description: 'Your personal assistant' }]
       : []),
     { label: 'API Keys', icon: 'heroKey', route: '/settings/api-keys', description: 'API key management' },
     { label: 'Usage', icon: 'heroChartBar', route: '/settings/usage', description: 'Usage and billing' },

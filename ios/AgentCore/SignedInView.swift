@@ -13,6 +13,7 @@ struct SignedInView: View {
     @State private var today: TodayModel?
     @State private var schedules: SchedulesModel?
     @State private var connectors: ConnectorsModel?
+    @State private var assistant: PersonalAssistantModel?
 
     init(session: SessionModel, user: SessionUser, push: PushCenter) {
         self.session = session
@@ -23,13 +24,14 @@ struct SignedInView: View {
         self._today = State(initialValue: session.makeToday())
         self._schedules = State(initialValue: session.makeSchedules())
         self._connectors = State(initialValue: session.makeConnectors())
+        self._assistant = State(initialValue: session.makePersonalAssistant())
     }
 
     var body: some View {
-        if let inbox, let pushModel, let today, let schedules, let connectors {
+        if let inbox, let pushModel, let today, let schedules, let connectors, let assistant {
             SignedInTabs(
                 inbox: inbox, pushModel: pushModel, today: today, schedules: schedules,
-                connectors: connectors, push: push, session: session, user: user)
+                connectors: connectors, assistant: assistant, push: push, session: session, user: user)
         } else {
             // Signed in with no stored session can't last: the next check signs out.
             AccountView(session: session, user: user)
@@ -51,6 +53,8 @@ struct SignedInTabs: View {
     /// The access screen's model, loaded in the background so the sparkle opens
     /// on the list.
     let connectors: ConnectorsModel
+    /// The personal assistant: Today's Set up your assistant while one is offered.
+    let assistant: PersonalAssistantModel
     let push: PushCenter
     let session: SessionModel
     let user: SessionUser
@@ -60,11 +64,12 @@ struct SignedInTabs: View {
 
     var body: some View {
         TabView(selection: $selection) {
-            // Always here: with no thread yet, Today says so and waits for one.
+            // Always here: with no thread yet, Today offers Set up your assistant
+            // when a blueprint is offered, and otherwise says so and waits for one.
             Tab(value: Section.today) {
                 TodayView(
-                    today: today, inbox: inbox, connectors: connectors, pushModel: pushModel, push: push,
-                    session: session, user: user)
+                    today: today, inbox: inbox, connectors: connectors, assistant: assistant, pushModel: pushModel,
+                    push: push, session: session, user: user)
             } label: {
                 TabIcon(title: "Today", symbol: "message", selected: selection == .today, width: tabIconWidth)
             }
@@ -96,12 +101,14 @@ struct SignedInTabs: View {
                 await inbox.refresh()
             }
         }
-        // Whether the user has a thread and, once they do, its access screen's
-        // connectors, so the sparkle opens on them. Nobody without a thread can
-        // open that screen, so they don't pay for the status reads.
+        // Whether the user has a thread or an assistant and, once they do, the
+        // access screen's connectors, so the sparkle opens on them. Someone with
+        // neither has nothing to connect for, so they don't pay for the status reads.
         .task {
-            await today.refreshThreads()
-            if !today.threads.isEmpty {
+            async let threads: Void = today.refreshThreads()
+            async let personal: Void = assistant.refresh()
+            _ = await (threads, personal)
+            if !today.threads.isEmpty || assistant.hasAssistant {
                 await connectors.refresh()
             }
         }
@@ -396,7 +403,7 @@ struct NotificationsSection: View {
     SignedInTabs(
         inbox: PreviewData.inbox(), pushModel: PreviewData.pushModel(),
         today: PreviewData.today(), schedules: PreviewData.schedules(), connectors: PreviewData.connectors(),
-        push: PushCenter(),
+        assistant: PreviewData.personalAssistant(state: PreviewData.assistantCreated), push: PushCenter(),
         session: PreviewData.session(), user: PreviewData.user)
 }
 

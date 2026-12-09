@@ -261,8 +261,9 @@ struct ConnectorIcon: View {
     }
 }
 
-/// One connector with its state and the action that changes it.
-private struct ConnectorRow: View {
+/// One connector with its state and the action that changes it. Also the
+/// assistant setup's sign-in list (`AssistantReadyView`).
+struct ConnectorRow: View {
     let model: ConnectorsModel
     let connector: Connector
     let showsDisconnect: Bool
@@ -426,7 +427,7 @@ private struct AllConnectorsView: View {
 
 extension View {
     /// Says a connector the user just connected is ready.
-    fileprivate func connectedAlert(model: ConnectorsModel) -> some View {
+    func connectedAlert(model: ConnectorsModel) -> some View {
         alert(
             model.justConnected.map { String(localized: "\($0) connected") } ?? "",
             isPresented: Binding(
@@ -442,7 +443,7 @@ extension View {
     }
 
     /// Says why a Connect or Disconnect didn't finish.
-    fileprivate func connectorProblemAlert(model: ConnectorsModel) -> some View {
+    func connectorProblemAlert(model: ConnectorsModel) -> some View {
         alert(
             model.actionProblem?.title ?? "",
             isPresented: Binding(

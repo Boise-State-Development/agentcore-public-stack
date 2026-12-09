@@ -13,6 +13,7 @@ const fieldSetAuthoringEnabled = () => inject(FEATURES).fieldSetAuthoring;
 const workflowsEnabled = () => inject(FEATURES).workflows;
 /** Quiet watchers (docs/specs/quiet-watcher.md): a schedule's detail page is unmatched while off. */
 const proactiveRunsEnabled = () => inject(FEATURES).proactiveRuns;
+const personalAssistantsEnabled = () => inject(FEATURES).personalAssistants;
 
 export const routes: Routes = [
     {
@@ -206,6 +207,13 @@ export const routes: Routes = [
         path: 'schedules/:scheduleId',
         loadComponent: () => import('./schedules/schedule-detail/schedule-detail.page').then(m => m.ScheduleDetailPage),
         canMatch: [proactiveRunsEnabled],
+        canActivate: [authGuard],
+    },
+    // Setting up the user's personal assistant (docs/specs/personal-assistants.md §4.4, §8).
+    {
+        path: 'assistant/setup',
+        loadComponent: () => import('./personal-assistant/assistant-setup.page').then(m => m.AssistantSetupPage),
+        canMatch: [personalAssistantsEnabled],
         canActivate: [authGuard],
     },
     {

@@ -24,6 +24,16 @@ public struct Schedule: Decodable, Sendable, Equatable, Identifiable {
         /// The platform stopped it (`paused_error`), with `stateReason` saying why.
         case stopped
         case other(String)
+
+        /// The server's `state` string; one this build doesn't know is kept as `other`.
+        init(wire: String?) {
+            switch wire {
+            case "active": self = .active
+            case "paused": self = .paused
+            case "paused_error": self = .stopped
+            case let other: self = .other(other ?? "")
+            }
+        }
     }
 
     public enum Mode: String, Sendable {
@@ -178,12 +188,7 @@ public struct Schedule: Decodable, Sendable, Equatable, Identifiable {
         activeHours = c.lenient(ActiveHours.self, forKey: .activeHours).flatMap { window in
             ActiveHours.minutes(window.start) != nil && ActiveHours.minutes(window.end) != nil ? window : nil
         }
-        switch c.lenient(String.self, forKey: .state) {
-        case "active": state = .active
-        case "paused": state = .paused
-        case "paused_error": state = .stopped
-        case let other: state = .other(other ?? "")
-        }
+        state = State(wire: c.lenient(String.self, forKey: .state))
         stateReason = c.lenient(String.self, forKey: .stateReason)
         nextRunAt = ServerTimestamp.parse(c.lenient(String.self, forKey: .nextRunAt))
         lastRunAt = ServerTimestamp.parse(c.lenient(String.self, forKey: .lastRunAt))

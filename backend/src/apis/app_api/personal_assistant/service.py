@@ -71,6 +71,7 @@ from apis.shared.personal_assistants.materialize import (
     version_tools,
 )
 from apis.shared.personal_assistants.models import (
+    AddScheduleRequest,
     AdoptionNotice,
     AssistantAccess,
     AssistantOffer,
@@ -79,6 +80,7 @@ from apis.shared.personal_assistants.models import (
     AssistantSourcesResponse,
     AssistantStateResponse,
     AssistantUpdateRequest,
+    BlueprintScheduleSummary,
     PersonalAssistantView,
     SourceOption,
     SourceServerTool,
@@ -358,6 +360,7 @@ class PersonalAssistantService:
             access=await _access(user, model_id, refs),
             schedules=[_schedule_view(s) for s in schedules or []],
             scheduled_runs_enabled=scheduled_runs_enabled,
+            missing_schedules=_missing_schedules(item, version_item, schedules),
         )
 
     # ── GET ──────────────────────────────────────────────────────────────────
@@ -418,7 +421,14 @@ class PersonalAssistantService:
         version_item = await asyncio.to_thread(read_version_item, blueprint_id, blueprint.latest_version)
         if version_item is None:
             return None
-        return _offer(blueprint_id, version_item, await _user_tools(user))
+        offer = _offer(blueprint_id, version_item, await _user_tools(user))
+        if _scheduled_runs_enabled():
+            content = version_item.get("content") or {}
+            offer.schedules = [
+                BlueprintScheduleSummary.model_validate(summary)
+                for summary in copy_schedules.schedule_summaries(content, content.get("name") or "Assistant")
+            ]
+        return offer
 
     # ── POST ─────────────────────────────────────────────────────────────────
 
@@ -446,7 +456,7 @@ class PersonalAssistantService:
         if with_schedules:
             # Schedules a failed delete left behind would only run a deleted Agent and use up room.
             await _sweep_setup_schedules(user.user_id)
-            await _check_schedule_room(user, body, len(content.get("schedules") or []))
+            await _check_schedule_room(user, body.timezone, len(content.get("schedules") or []))
 
         fields = copy_fields_for_version(version_item, about_user=body.about_user, sources=sources)
         assistant_id = new_assistant_id()
@@ -544,32 +554,16 @@ class PersonalAssistantService:
         All or nothing: if one fails, the ones made, the copy and its memory space are removed, so the user
         isn't left with a copy that a second setup would refuse (409).
         """
-        from apis.shared.projects.models import normalize_email
-        from apis.shared.scheduled_prompts.budget import default_max_cost_per_day
-        from apis.shared.scheduled_prompts.service import create_scheduled_prompt
-
-        granted = await _granted_tools(user)
-        args = copy_schedules.setup_schedule_args(
-            version_item,
-            assistant_id=str(item["assistantId"]),
-            assistant_name=str(item.get("name") or ""),
-            timezone_name=str(body.timezone),
-            brief_hour=body.brief.hour_local if body.brief else None,
-            default_budget=default_max_cost_per_day(),
-            # As POST /schedules refuses them: an exemption for a tool the role lacks.
-            may_exempt=lambda entry: exemption_granted(entry, granted),
-        )
         made: List[ScheduledPrompt] = []
         try:
-            for kwargs in args:
-                made.append(
-                    await create_scheduled_prompt(
-                        user_id=user.user_id,
-                        # Where a pause notice goes: the scheduled-runs Lambdas can't look it up.
-                        owner_email=normalize_email(user.email or "") or None,
-                        **kwargs,
-                    )
-                )
+            made = await self._make_schedules(
+                user,
+                item,
+                version_item,
+                timezone_name=str(body.timezone),
+                brief_hour=body.brief.hour_local if body.brief else None,
+                made=made,
+            )
         except Exception as e:
             logger.warning(
                 "Personal assistant setup couldn't create its schedules; undoing it",
@@ -590,6 +584,50 @@ class PersonalAssistantService:
             except Exception:
                 logger.error("Couldn't undo a personal assistant setup", exc_info=True)
             raise PersonalAssistantError(503, "Your assistant couldn't be set up right now. Try again.") from e
+        return made
+
+    async def _make_schedules(
+        self,
+        user: User,
+        item: Dict[str, Any],
+        version_item: Dict[str, Any],
+        *,
+        timezone_name: str,
+        brief_hour: Optional[int],
+        only_id: Optional[str] = None,
+        made: Optional[List[ScheduledPrompt]] = None,
+    ) -> List[ScheduledPrompt]:
+        """Create the version's schedules (or the one ``only_id`` names) as the caller's own.
+
+        Appends each to ``made`` as it is written, so a caller that undoes a failure knows
+        what to remove. Raises on the first failed write.
+        """
+        from apis.shared.projects.models import normalize_email
+        from apis.shared.scheduled_prompts.budget import default_max_cost_per_day
+        from apis.shared.scheduled_prompts.service import create_scheduled_prompt
+
+        made = [] if made is None else made
+        granted = await _granted_tools(user)
+        args = copy_schedules.setup_schedule_args(
+            version_item,
+            assistant_id=str(item["assistantId"]),
+            assistant_name=str(item.get("name") or ""),
+            timezone_name=timezone_name,
+            brief_hour=brief_hour,
+            default_budget=default_max_cost_per_day(),
+            # As POST /schedules refuses them: an exemption for a tool the role lacks.
+            may_exempt=lambda entry: exemption_granted(entry, granted),
+            only_id=only_id,
+        )
+        for kwargs in args:
+            made.append(
+                await create_scheduled_prompt(
+                    user_id=user.user_id,
+                    # Where a pause notice goes: the scheduled-runs Lambdas can't look it up.
+                    owner_email=normalize_email(user.email or "") or None,
+                    **kwargs,
+                )
+            )
         return made
 
     # ── PATCH ────────────────────────────────────────────────────────────────
@@ -691,6 +729,51 @@ class PersonalAssistantService:
             unavailable_required=[r for r in required if base_tool_id(r) not in tools],
         )
 
+    # ── POST /schedules ──────────────────────────────────────────────────────
+
+    async def add_schedule(
+        self, user: User, body: AddScheduleRequest, request: Any = None
+    ) -> AssistantStateResponse:
+        """Add back one of the blueprint's schedules the copy doesn't have (§7).
+
+        For a copy made before PA.5 or while scheduled runs were off (adoption never makes
+        schedules), and for a schedule the user deleted. Made exactly as setup makes it, from
+        the copy's current version, and scheduled runs are turned on as setup turns them on.
+        """
+        if not _scheduled_runs_enabled():
+            raise PersonalAssistantError(400, "Scheduled runs aren't available right now.")
+        _pointer, item = await self._copy(user)
+        if item is None:
+            raise PersonalAssistantError(404, "You haven't set up an assistant.")
+        item = (await asyncio.to_thread(adopt_latest_sync, item)).item
+        version_item = await self._version(str(item["blueprintId"]), int(item["blueprintVersion"]))
+        content = version_item.get("content") or {}
+        if copy_schedules.blueprint_schedule_by_id(content, body.blueprint_schedule_id) is None:
+            raise PersonalAssistantError(404, "Your assistant doesn't have that schedule.")
+        existing = await _synced_schedules(user, item)
+        if existing is None:
+            raise PersonalAssistantError(503, "Your schedules can't be read right now. Try again.")
+        if body.blueprint_schedule_id not in copy_schedules.missing_schedule_ids(content, existing):
+            raise PersonalAssistantError(409, "Your assistant already has that schedule.")
+        await _check_schedule_room(user, body.timezone, 1)
+        made = await self._make_schedules(
+            user, item, version_item, timezone_name=body.timezone, brief_hour=body.hour_local,
+            only_id=body.blueprint_schedule_id,
+        )
+        runs_enabled = await _enable_scheduled_runs(user, request)
+        logger.info(
+            "Personal assistant schedule added back",
+            extra={
+                "event": "personal_assistant_schedule_added",
+                "assistant_id": item.get("assistantId"),
+                "blueprint_schedule_id": body.blueprint_schedule_id,
+            },
+        )
+        schedules = copy_schedules.copy_schedules([*existing, *made], str(item["assistantId"]))
+        return await self._state(
+            user, item, show_notice=False, schedules=schedules, scheduled_runs_enabled=runs_enabled
+        )
+
     # ── DELETE ───────────────────────────────────────────────────────────────
 
     async def delete(self, user: User) -> bool:
@@ -772,11 +855,11 @@ async def _sweep_setup_schedules(user_id: str, keep_assistant_id: Optional[str] 
         await _delete_schedules(user_id, stale)
 
 
-async def _check_schedule_room(user: User, body: AssistantSetupRequest, count: int) -> None:
+async def _check_schedule_room(user: User, timezone_name: Optional[str], count: int) -> None:
     """Refuse a setup before anything is written when its schedules can't be made."""
     from apis.shared.scheduled_prompts.service import list_scheduled_prompts, max_schedules_per_user
 
-    if not body.timezone:
+    if not timezone_name:
         raise PersonalAssistantError(400, "Choose your time zone so your assistant knows when to run.")
     existing = len(await list_scheduled_prompts(user.user_id))
     if existing + count > max_schedules_per_user():
@@ -807,8 +890,12 @@ async def _copy_schedule_list(user_id: str, assistant_id: str) -> List[Scheduled
     return copy_schedules.copy_schedules(await list_scheduled_prompts(user_id), assistant_id)
 
 
-async def _synced_schedules(user: User, item: Dict[str, Any]) -> List[ScheduledPrompt]:
-    """The copy's schedules, each brought to the copy's version (§7). Never raises."""
+async def _synced_schedules(user: User, item: Dict[str, Any]) -> Optional[List[ScheduledPrompt]]:
+    """The copy's schedules, each brought to the copy's version (§7). Never raises.
+
+    ``[]`` while scheduled runs can't make them; ``None`` when they couldn't be read, so
+    nothing reads as missing on a failed read.
+    """
     if not _scheduled_runs_enabled():
         return []
     try:
@@ -816,7 +903,24 @@ async def _synced_schedules(user: User, item: Dict[str, Any]) -> List[ScheduledP
         return await asyncio.to_thread(copy_schedules.sync_schedules, item, schedules)
     except Exception:
         logger.warning("Couldn't read or update a personal assistant's schedules", exc_info=True)
+        return None
+
+
+def _missing_schedules(
+    item: Dict[str, Any], version_item: Dict[str, Any], schedules: Optional[List[ScheduledPrompt]]
+) -> List[BlueprintScheduleSummary]:
+    """The version's schedules the copy has none of (§7), or nothing when that can't be told."""
+    if schedules is None or not _scheduled_runs_enabled():
         return []
+    content = version_item.get("content") or {}
+    missing = set(copy_schedules.missing_schedule_ids(content, schedules))
+    if not missing:
+        return []
+    return [
+        BlueprintScheduleSummary.model_validate(summary)
+        for summary in copy_schedules.schedule_summaries(content, str(item.get("name") or ""))
+        if summary["id"] in missing
+    ]
 
 
 async def _delete_schedules(user_id: str, schedules: List[ScheduledPrompt]) -> None:

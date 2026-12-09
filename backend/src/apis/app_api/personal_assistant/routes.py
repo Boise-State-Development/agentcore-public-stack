@@ -3,7 +3,9 @@
 ``GET`` returns the caller's copy (adopting its blueprint's latest version first,
 §4.3) or, when they have none, the blueprint they are offered. ``POST`` sets the
 copy up, ``PATCH`` edits the user's own fields and ``DELETE`` removes it.
-``GET /assistant/sources`` lists what the Sources screen offers (§5.2, PA.4).
+``GET /assistant/sources`` lists what the Sources screen offers (§5.2, PA.4), and
+``POST /assistant/schedules`` adds back one of the blueprint's schedules the copy lacks
+(§7, PA.7).
 
 Mounted always; every handler 404s while ``PERSONAL_ASSISTANTS_ENABLED`` is off,
 after authentication, so a signed-out caller gets 401 either way. Every read and
@@ -20,7 +22,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from apis.shared.auth.dependencies import get_current_user_from_session
 from apis.shared.auth.models import User
 from apis.shared.feature_flags import personal_assistants_enabled
-from apis.shared.personal_assistants.models import AssistantSetupRequest, AssistantUpdateRequest
+from apis.shared.personal_assistants.models import (
+    AddScheduleRequest,
+    AssistantSetupRequest,
+    AssistantUpdateRequest,
+)
 
 from .service import PersonalAssistantError, get_personal_assistant_service
 
@@ -80,6 +86,19 @@ async def set_up_assistant(
     """Set up the caller's assistant and its schedules from the blueprint they are offered."""
     try:
         return _dump(await get_personal_assistant_service().set_up(user, body, request))
+    except PersonalAssistantError as e:
+        raise _refuse(e)
+    except (ClientError, BotoCoreError) as e:
+        raise _unavailable(e)
+
+
+@router.post("/schedules", response_model=None, status_code=status.HTTP_201_CREATED)
+async def add_assistant_schedule(
+    body: AddScheduleRequest, request: Request, user: User = Depends(require_assistant_user)
+):
+    """Add back one of the blueprint's schedules (``missingSchedules`` on ``GET``)."""
+    try:
+        return _dump(await get_personal_assistant_service().add_schedule(user, body, request))
     except PersonalAssistantError as e:
         raise _refuse(e)
     except (ClientError, BotoCoreError) as e:
