@@ -457,7 +457,7 @@ It is a **feature switch** once finished: it costs money per user and is a produ
 |---|---|
 | Simulated users | Cognito-native dev users with `example.invalid` addresses, seeded like the eval user (password only in SSM, scripted sign-in, a headless grant). Not the persona-override stack: the brief and watcher are dispatched by dev's scheduler to the deployed Runtime, which no `X-Persona` header reaches |
 | Their sources | The **eval world** (§14.1), one synthetic MCP server |
-| The human | A scripted simulator, run a few times a day by a workflow on dev's role: it acts on each post as the persona's script says (reply in the world, reply in the thread, Done, Useful / Not useful, ignore) and declines every write approval. No model calls |
+| The human | A scripted simulator, a small Lambda on an EventBridge schedule three times a day inside the eval world's construct (not a scheduled GitHub workflow: GitHub fires those only from the default branch, `main`): it acts on each post as the persona's script says (reply in the world, reply in the thread, Done, Useful / Not useful, ignore) and declines every write approval. No model calls |
 | Blueprint | One, shared by all three: Haiku 5.5, a 07:00 brief and a check-in every 2 hours from 08:00 to 20:00, $0.25 a day |
 | The dev chief of staff | Its schedules paused for the week, retired after the readout (§12 Q4) |
 
