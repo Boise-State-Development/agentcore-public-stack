@@ -25,7 +25,7 @@ struct PersonalAssistantTests {
     static let assistantJSON = """
         {"assistantId": "ast-1", "blueprintId": "bp-1", "blueprintVersion": 3, "name": "Chief of staff",
          "emoji": "🗂️", "description": "Keeps your week in order.", "aboutUser": "I teach two classes.",
-         "sources": ["calendar", "gmail::read"], "requiredTools": ["web_search"], "modelId": null,
+         "aboutPrompt": "What should it know about your work?", "sources": ["calendar", "gmail::read"], "requiredTools": ["web_search"], "modelId": null,
          "personalSpaceId": "ms-1", "createdAt": "2026-12-01T08:00:00+00:00",
          "updatedAt": "2026-12-02T08:00:00.123456+00:00", "kind": "personal"}
         """

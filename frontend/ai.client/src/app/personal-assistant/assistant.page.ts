@@ -3,12 +3,24 @@ import { Dialog } from '@angular/cdk/dialog';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
-import { AssistantSourcesPickerComponent } from '../../../personal-assistant/components/assistant-sources-picker.component';
+import { FEATURES } from '../services/features';
+import { OAuthConsentService } from '../services/oauth-consent/oauth-consent.service';
+import { ConnectorStatusService } from '../settings/connectors/services/connector-status.service';
+import { UserConnectorsService } from '../settings/connectors/services/user-connectors.service';
+import {
+  ThreadNotesDialogComponent,
+  ThreadNotesDialogData,
+  ThreadNotesDialogResult,
+} from '../threads/components/thread-notes-dialog.component';
+import { ThreadsService } from '../threads/threads.service';
+import { AssistantHowItWorksComponent } from './components/assistant-how-it-works.component';
+import { AssistantSourcesPickerComponent } from './components/assistant-sources-picker.component';
 import {
   DeleteAssistantDialogComponent,
   DeleteAssistantDialogData,
   DeleteAssistantDialogResult,
-} from '../../../personal-assistant/components/delete-assistant-dialog.component';
+} from './components/delete-assistant-dialog.component';
+import { briefArrival } from './onboarding';
 import {
   ABOUT_USER_MAX,
   AssistantSchedule,
@@ -18,12 +30,8 @@ import {
   cadenceLabel,
   initialPicks,
   selectedRefs,
-} from '../../../personal-assistant/personal-assistant.models';
-import { PersonalAssistantService } from '../../../personal-assistant/personal-assistant.service';
-import { OAuthConsentService } from '../../../services/oauth-consent/oauth-consent.service';
-import { ThreadsService } from '../../../threads/threads.service';
-import { ConnectorStatusService } from '../../connectors/services/connector-status.service';
-import { UserConnectorsService } from '../../connectors/services/user-connectors.service';
+} from './personal-assistant.models';
+import { PersonalAssistantService } from './personal-assistant.service';
 
 const CARD =
   'rounded-2xl border border-gray-200 bg-white p-5 sm:p-6 dark:border-white/10 dark:bg-gray-900';
@@ -35,24 +43,24 @@ const SECONDARY =
   'rounded-full border border-gray-300 bg-white px-3 py-1.5 text-sm/6 font-semibold text-gray-900 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:hover:bg-gray-700';
 
 /**
- * Settings → Assistant (docs/specs/personal-assistants.md §8): the user's own half of their assistant.
- * Name and "about you", Sources, its schedules (with the blueprint's ones it lacks, to add back, §7),
- * a link to its memory, and Delete (offering the memory export first). The admin's half (instructions,
- * model, required tools) is never shown or editable here. Without an assistant it offers setup.
+ * The assistant's own page, `/assistant` (docs/specs/personal-assistants.md §8.1): the home of the
+ * user's assistant and of everything they can change about it. A header that opens its thread, the
+ * thread's Notes, name and "about you", Sources, its brief and check-ins (with the blueprint's ones it
+ * lacks, to add back, §7, and scheduled runs when they aren't on), a link to its memory, how it
+ * works, and Delete (offering the memory export first). These were Settings → Assistant before; they
+ * sit with the assistant because the thread, which starts with its first post, can't hold them. The
+ * admin's half (instructions, model, required tools) is never shown or editable here. Without an
+ * assistant it offers the onboarding.
  */
 @Component({
-  selector: 'app-assistant-settings-page',
+  selector: 'app-assistant-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, RouterLink, AssistantSourcesPickerComponent],
+  imports: [FormsModule, RouterLink, AssistantSourcesPickerComponent, AssistantHowItWorksComponent],
   host: { class: 'block' },
   template: `
-    <div class="flex flex-col gap-6">
-      <div>
-        <h2 class="text-lg/7 font-semibold text-gray-900 dark:text-white">Assistant</h2>
-        <p class="text-sm/6 text-gray-600 dark:text-gray-400">Your own assistant: what it knows about you, what it may read, and when it checks in.</p>
-      </div>
-
+    <div class="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-8 sm:px-6">
       @if (loading()) {
+        <div class="h-16 animate-pulse rounded-2xl bg-gray-200 motion-reduce:animate-none dark:bg-white/10" aria-hidden="true"></div>
         <div class="flex flex-col gap-6" aria-hidden="true">
           @for (row of [1, 2, 3]; track row) {
             <div class="h-40 animate-pulse rounded-2xl bg-gray-200 motion-reduce:animate-none dark:bg-white/10"></div>
@@ -62,6 +70,22 @@ const SECONDARY =
       } @else if (loadError()) {
         <p role="alert" class="rounded-2xl border border-state-danger-200 bg-state-danger-50 px-4 py-3 text-sm/6 text-state-danger-800 dark:border-state-danger-900 dark:bg-state-danger-900/20 dark:text-state-danger-300">{{ loadError() }}</p>
       } @else if (assistant(); as a) {
+        <header class="flex flex-wrap items-start gap-4">
+          <span class="flex size-12 shrink-0 items-center justify-center rounded-full bg-primary-100 text-2xl dark:bg-primary-900/50" aria-hidden="true">{{ a.emoji || '✦' }}</span>
+          <div class="min-w-0 flex-1">
+            <h1 class="text-2xl/8 font-semibold text-gray-900 dark:text-white">{{ a.name }}</h1>
+            @if (a.description) {
+              <p class="text-sm/6 text-gray-600 dark:text-gray-400">{{ a.description }}</p>
+            }
+            @if (nextBrief(); as when) {
+              <p class="mt-1 text-sm/6 text-gray-700 dark:text-gray-300" data-testid="next-brief">{{ thread() ? 'Your next brief arrives' : 'Your first brief arrives' }} {{ when }}.</p>
+            }
+          </div>
+          @if (thread(); as t) {
+            <a [routerLink]="['/s', t.currentSessionId]" [queryParams]="{ assistantId: t.scope }" [class]="primary">Open thread</a>
+          }
+        </header>
+
         @if (notice(); as n) {
           <div role="status" class="flex items-start justify-between gap-3 rounded-2xl border border-state-info-200 bg-state-info-50 px-4 py-3 text-sm/6 text-state-info-800 dark:border-state-info-900 dark:bg-state-info-900/20 dark:text-state-info-200">
             <p>
@@ -74,18 +98,36 @@ const SECONDARY =
           </div>
         }
 
-        <!-- Identity -->
-        <section [class]="card" aria-labelledby="assistant-identity-heading">
-          <h3 id="assistant-identity-heading" class="text-base/7 font-semibold text-gray-900 dark:text-white">
-            @if (a.emoji) {<span aria-hidden="true">{{ a.emoji }} </span>}{{ a.name }}
-          </h3>
-          @if (a.description) {
-            <p class="text-sm/6 text-gray-600 dark:text-gray-400">{{ a.description }}</p>
+        <!-- Thread -->
+        <section [class]="card" aria-labelledby="assistant-thread-heading">
+          <h2 id="assistant-thread-heading" class="text-base/7 font-semibold text-gray-900 dark:text-white">Thread</h2>
+          @if (thread(); as t) {
+            <p class="text-sm/6 text-gray-600 dark:text-gray-400">
+              Everything your assistant sends lands in one thread. Its notes hold what it is tracking for you: open loops, what you asked for, and how its briefs landed.
+            </p>
+            <div class="mt-3 flex flex-wrap items-center gap-3">
+              <a [routerLink]="['/s', t.currentSessionId]" [queryParams]="{ assistantId: t.scope }" [class]="secondary">Open thread</a>
+              <button type="button" [class]="secondary" (click)="openNotes()">Notes</button>
+            </div>
+          } @else {
+            <p class="text-sm/6 text-gray-600 dark:text-gray-400">
+              Your thread starts with your assistant’s first brief or check-in. It then shows in the sidebar under your assistant’s name, and its notes appear here.
+            </p>
           }
-          <label for="assistant-settings-name" class="mt-5 block text-sm/6 font-medium text-gray-900 dark:text-white">Name</label>
+          @if (notificationSettings) {
+            <p class="mt-3 text-sm/6 text-gray-600 dark:text-gray-400">
+              Choose how its posts reach you in <a routerLink="/settings/notifications" class="font-semibold text-primary-700 underline dark:text-primary-300">notification settings</a>.
+            </p>
+          }
+        </section>
+
+        <!-- About you -->
+        <section [class]="card" aria-labelledby="assistant-identity-heading">
+          <h2 id="assistant-identity-heading" class="text-base/7 font-semibold text-gray-900 dark:text-white">About you</h2>
+          <label for="assistant-settings-name" class="mt-3 block text-sm/6 font-medium text-gray-900 dark:text-white">Its name</label>
           <input id="assistant-settings-name" type="text" maxlength="120" [class]="input" [ngModel]="name()" (ngModelChange)="name.set($event)" />
-          <label for="assistant-settings-about" class="mt-5 block text-sm/6 font-medium text-gray-900 dark:text-white">About you</label>
-          <p id="assistant-settings-about-help" class="text-sm/6 text-gray-600 dark:text-gray-400">What your assistant should know about you. Only you and your assistant see it.</p>
+          <label for="assistant-settings-about" class="mt-5 block text-sm/6 font-medium text-gray-900 dark:text-white">{{ a.aboutPrompt || 'What should your assistant know about you?' }}</label>
+          <p id="assistant-settings-about-help" class="text-sm/6 text-gray-600 dark:text-gray-400">Your role, the people you work with, what matters right now. Only you and your assistant see it.</p>
           <textarea
             id="assistant-settings-about"
             rows="5"
@@ -107,7 +149,7 @@ const SECONDARY =
 
         <!-- Sources -->
         <section [class]="card" aria-labelledby="assistant-sources-heading">
-          <h3 id="assistant-sources-heading" class="text-base/7 font-semibold text-gray-900 dark:text-white">Sources</h3>
+          <h2 id="assistant-sources-heading" class="text-base/7 font-semibold text-gray-900 dark:text-white">Sources</h2>
           <p class="mb-4 text-sm/6 text-gray-600 dark:text-gray-400">What your assistant may read. Changes take effect on your next message.</p>
           @if (unavailable().length) {
             <p class="mb-4 rounded-2xl border border-state-warning-200 bg-state-warning-50 px-4 py-3 text-sm/6 text-state-warning-800 dark:border-state-warning-900 dark:bg-state-warning-900/20 dark:text-state-warning-200">
@@ -131,7 +173,7 @@ const SECONDARY =
             </div>
           }
           @if (signIns().length) {
-            <h4 class="mt-6 text-sm/6 font-semibold text-gray-900 dark:text-white">Sign-ins</h4>
+            <h3 class="mt-6 text-sm/6 font-semibold text-gray-900 dark:text-white">Sign-ins</h3>
             <ul role="list" class="mt-2 divide-y divide-gray-100 dark:divide-white/5">
               @for (provider of signIns(); track provider) {
                 <li class="flex items-center justify-between gap-3 py-2">
@@ -149,8 +191,16 @@ const SECONDARY =
 
         <!-- Schedules -->
         <section [class]="card" aria-labelledby="assistant-schedules-heading">
-          <h3 id="assistant-schedules-heading" class="text-base/7 font-semibold text-gray-900 dark:text-white">Brief and check-ins</h3>
-          <p class="text-sm/6 text-gray-600 dark:text-gray-400">Change times, pause or edit them on the <a routerLink="/schedules" class="font-semibold text-primary-700 underline dark:text-primary-300">Schedules</a> page.</p>
+          <h2 id="assistant-schedules-heading" class="text-base/7 font-semibold text-gray-900 dark:text-white">Brief and check-ins</h2>
+          <p class="text-sm/6 text-gray-600 dark:text-gray-400">They post to your thread. Change times, pause or edit them on the <a routerLink="/schedules" class="font-semibold text-primary-700 underline dark:text-primary-300">Schedules</a> page.</p>
+          @if (runsOff()) {
+            <div class="mt-3 rounded-2xl border border-state-warning-200 bg-state-warning-50 px-4 py-3 text-sm/6 text-state-warning-800 dark:border-state-warning-900 dark:bg-state-warning-900/20 dark:text-state-warning-200" data-testid="runs-off">
+              <p>Scheduled runs aren’t on, so your brief and check-ins can’t run while you’re away.</p>
+              <button type="button" [class]="secondary + ' mt-2'" [disabled]="enablingRuns()" (click)="enableRuns()">
+                {{ enablingRuns() ? 'Turning on…' : 'Turn on scheduled runs' }}
+              </button>
+            </div>
+          }
           @if (schedules().length) {
             <ul role="list" class="mt-3 divide-y divide-gray-100 dark:divide-white/5">
               @for (s of schedules(); track s.scheduleId) {
@@ -173,7 +223,7 @@ const SECONDARY =
             <p class="mt-3 text-sm/6 text-gray-600 dark:text-gray-400">No schedules. Your assistant answers when you write to it.</p>
           }
           @if (missing().length) {
-            <h4 class="mt-4 text-sm/6 font-semibold text-gray-900 dark:text-white">Not set up</h4>
+            <h3 class="mt-4 text-sm/6 font-semibold text-gray-900 dark:text-white">Not set up</h3>
             <ul role="list" class="mt-1 divide-y divide-gray-100 dark:divide-white/5">
               @for (m of missing(); track m.id) {
                 <li class="flex flex-wrap items-center justify-between gap-2 py-3">
@@ -196,15 +246,21 @@ const SECONDARY =
         <!-- Memory -->
         @if (a.personalSpaceId) {
           <section [class]="card" aria-labelledby="assistant-memory-heading">
-            <h3 id="assistant-memory-heading" class="text-base/7 font-semibold text-gray-900 dark:text-white">Memory</h3>
-            <p class="text-sm/6 text-gray-600 dark:text-gray-400">The people, priorities and preferences your assistant has saved.</p>
+            <h2 id="assistant-memory-heading" class="text-base/7 font-semibold text-gray-900 dark:text-white">Memory</h2>
+            <p class="text-sm/6 text-gray-600 dark:text-gray-400">The people, priorities and preferences your assistant has saved. You can read, change or delete any of it.</p>
             <a [routerLink]="['/memory-spaces', a.personalSpaceId]" class="mt-3 inline-block text-sm/6 font-semibold text-primary-700 underline dark:text-primary-300">Open its memory</a>
           </section>
         }
 
+        <!-- How it works -->
+        <section [class]="card" aria-labelledby="assistant-how-heading">
+          <h2 id="assistant-how-heading" class="mb-4 text-base/7 font-semibold text-gray-900 dark:text-white">How it works</h2>
+          <app-assistant-how-it-works />
+        </section>
+
         <!-- Delete -->
         <section class="rounded-2xl border border-state-danger-200 p-5 sm:p-6 dark:border-state-danger-900" aria-labelledby="assistant-delete-heading">
-          <h3 id="assistant-delete-heading" class="text-base/7 font-semibold text-gray-900 dark:text-white">Delete assistant</h3>
+          <h2 id="assistant-delete-heading" class="text-base/7 font-semibold text-gray-900 dark:text-white">Delete assistant</h2>
           <p class="text-sm/6 text-gray-600 dark:text-gray-400">Removes its memory, schedules and thread. You can set up a new one afterwards.</p>
           @if (deleteError()) {
             <p role="alert" class="mt-2 text-sm/6 text-state-danger-700 dark:text-state-danger-400">{{ deleteError() }}</p>
@@ -219,28 +275,32 @@ const SECONDARY =
           </button>
         </section>
       } @else if (service.offer(); as o) {
+        <h1 class="text-2xl/8 font-semibold text-gray-900 dark:text-white">Your personal assistant</h1>
         <section [class]="card">
-          <h3 class="text-base/7 font-semibold text-gray-900 dark:text-white">
+          <h2 class="text-base/7 font-semibold text-gray-900 dark:text-white">
             @if (o.emoji) {<span aria-hidden="true">{{ o.emoji }} </span>}{{ o.name }}
-          </h3>
+          </h2>
           @if (o.description) {
             <p class="text-sm/6 text-gray-600 dark:text-gray-400">{{ o.description }}</p>
           }
-          <a routerLink="/assistant/setup" class="mt-4 inline-block rounded-full bg-primary-accessible px-4 py-2 text-sm/6 font-semibold text-white hover:brightness-95">Set up your assistant</a>
+          <app-assistant-how-it-works class="mt-5" />
+          <a routerLink="/assistant/setup" class="mt-5 inline-block rounded-full bg-primary-accessible px-4 py-2 text-sm/6 font-semibold text-white hover:brightness-95">Get started</a>
         </section>
       } @else {
+        <h1 class="text-2xl/8 font-semibold text-gray-900 dark:text-white">Your personal assistant</h1>
         <p class="text-sm/6 text-gray-600 dark:text-gray-400">No assistant is offered to you right now.</p>
       }
     </div>
   `,
 })
-export class AssistantSettingsPage implements OnInit {
+export class AssistantPage implements OnInit {
   protected readonly service = inject(PersonalAssistantService);
   protected readonly status = inject(ConnectorStatusService);
   protected readonly connectors = inject(UserConnectorsService);
   private readonly consent = inject(OAuthConsentService);
   private readonly threads = inject(ThreadsService);
   private readonly dialog = inject(Dialog);
+  private readonly features = inject(FEATURES);
 
   protected readonly card = CARD;
   protected readonly input = INPUT;
@@ -260,6 +320,18 @@ export class AssistantSettingsPage implements OnInit {
   );
   protected readonly unavailable = computed(() => this.service.state()?.access?.unavailableTools ?? []);
   protected readonly signIns = computed(() => (this.service.state()?.access?.signIns ?? []).map(s => s.providerId));
+  /** Settings → Notifications exists under either flag (`settings.routes.ts`). */
+  protected readonly notificationSettings = this.features.proactiveRuns || this.features.pushNotifications;
+  /** The assistant's standing thread, once its first post has made one. */
+  protected readonly thread = computed(() => {
+    const id = this.assistant()?.assistantId;
+    if (!id || !this.threads.threads.hasValue()) return null;
+    return this.threads.threads.value().find(t => t.scope === id) ?? null;
+  });
+  protected readonly nextBrief = computed(() => briefArrival(this.schedules()));
+  /** The server said scheduled runs are off; unknown (`null`) shows nothing. */
+  protected readonly runsOff = computed(() => this.service.state()?.scheduledRunsEnabled === false && this.schedules().length > 0);
+  protected readonly enablingRuns = signal(false);
 
   protected readonly name = signal('');
   protected readonly about = signal('');
@@ -378,6 +450,28 @@ export class AssistantSettingsPage implements OnInit {
     void this.consent.startUserConsent(providerId);
   }
 
+  /** The thread's own Notes dialog, as its top bar opens it (chief-of-staff-thread.md §7.4). */
+  protected openNotes(): void {
+    const a = this.assistant();
+    if (!a) return;
+    this.dialog.open<ThreadNotesDialogResult, ThreadNotesDialogData>(ThreadNotesDialogComponent, {
+      data: { scope: a.assistantId, title: a.name || 'Thread' },
+    });
+  }
+
+  protected async enableRuns(): Promise<void> {
+    this.enablingRuns.set(true);
+    this.scheduleMessage.set(null);
+    try {
+      await this.service.enableScheduledRuns();
+      this.scheduleMessage.set('Scheduled runs are on.');
+    } catch (err) {
+      this.scheduleMessage.set(err instanceof Error ? err.message : 'Scheduled runs couldn’t be turned on.');
+    } finally {
+      this.enablingRuns.set(false);
+    }
+  }
+
   protected async addBack(schedule: BlueprintScheduleSummary): Promise<void> {
     if (!schedule.id) return;
     this.adding.set(schedule.id);
@@ -386,7 +480,7 @@ export class AssistantSettingsPage implements OnInit {
       const result = await this.service.addSchedule(schedule.id, this.timezone);
       this.scheduleMessage.set(
         result.scheduledRunsEnabled === false
-          ? `Added ${schedule.label}. Turn on scheduled runs on the Schedules page so it can run while you’re away.`
+          ? `Added ${schedule.label}. Turn on scheduled runs so it can run while you’re away.`
           : `Added ${schedule.label}.`,
       );
     } catch (err) {

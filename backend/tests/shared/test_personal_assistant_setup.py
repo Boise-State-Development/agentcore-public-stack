@@ -175,6 +175,15 @@ class TestService:
         assert [b["ref"] for b in item["bindings"]] == ["calendar", "drive"]
         assert svc.repo.get(BP).copies == {"1": 1}
 
+    async def test_the_copy_carries_its_blueprints_question(self, svc):
+        """§8.1: with a copy there is no offer, so the copy's view carries ``aboutPrompt``."""
+        svc.publish(_content())
+        created = await svc.service.set_up(USER, _setup())
+        assert created.assistant.about_prompt == "What should your assistant know?"
+        svc.publish(_content(about_prompt="What matters this term?"))
+        state = await svc.service.get(USER)
+        assert state.offer is None and state.assistant.about_prompt == "What matters this term?"
+
     async def test_set_up_only_from_the_offered_blueprint(self, svc):
         svc.publish(_content())
         with pytest.raises(PersonalAssistantError) as e:

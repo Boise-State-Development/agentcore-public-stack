@@ -30,9 +30,10 @@ extension SignedInAPI {
     }
 }
 
-/// The user's personal assistant (docs/specs/personal-assistants.md §8): the
-/// offer the Today tab turns into Set up your assistant, the setup, and the
-/// settings (name, about you, sources, schedules, Delete).
+/// The user's personal assistant (docs/specs/personal-assistants.md §8, §8.1):
+/// the offer the Today tab turns into Create a personal assistant, the
+/// onboarding and what this phone remembers of it, and the settings (name,
+/// about you, sources, schedules, Delete).
 ///
 /// `GET /assistant` 404s while the server has personal assistants off, which
 /// reads as nothing offered, never as an error.
@@ -52,15 +53,19 @@ public final class PersonalAssistantModel {
     /// An adoption the server reported, held until the user has seen it: the
     /// server sends it only once.
     public private(set) var notice: AdoptionNotice?
-    /// Setup's answer about scheduled runs: `false` means they need turning on in the web app.
+    /// The last answer about scheduled runs: `false` means they need turning on
+    /// in the web app, `nil` that the server couldn't tell.
     public private(set) var scheduledRunsEnabled: Bool?
     /// Missing schedules with an Add it back in flight, by id.
     public private(set) var addingBack: Set<String> = []
 
     let api: SignedInAPI
+    /// What this phone has shown this user; `nil` (a preview, a test) prompts nothing.
+    private let memory: AssistantOnboardingMemory?
 
-    public init(api: SignedInAPI) {
+    public init(api: SignedInAPI, memory: AssistantOnboardingMemory? = nil) {
         self.api = api
+        self.memory = memory
     }
 
     public var assistant: PersonalAssistant? { state?.assistant }
@@ -70,6 +75,33 @@ public final class PersonalAssistantModel {
     public var offersSetup: Bool { assistant == nil && offer != nil }
 
     public var hasAssistant: Bool { assistant != nil }
+
+    /// What to show after sign-in (§8.1): the onboarding once per phone while a
+    /// blueprint is offered, or device setup for an assistant made somewhere
+    /// else. An assistant that needs nothing from the user here is recorded as
+    /// set up on this phone and shows nothing.
+    public func onboardingPrompt(
+        offersNotifications: Bool, isSignedIn: (String) -> Bool, timeZone: TimeZone = .current
+    ) -> AssistantOnboardingPrompt {
+        guard hasLoaded, let memory else { return .none }
+        let prompt = AssistantOnboarding.prompt(
+            state: state, record: memory.record, offersNotifications: offersNotifications, isSignedIn: isSignedIn,
+            timeZone: timeZone)
+        if prompt == .none, hasAssistant {
+            memory.update { $0.deviceSetUp = true }
+        }
+        return prompt
+    }
+
+    /// The onboarding was put in front of the user on this phone.
+    public func onboardingShown() {
+        memory?.update { $0.introShown = true }
+    }
+
+    /// The device-setup screen was shown, so it isn't again.
+    public func deviceSetUp() {
+        memory?.update { $0.deviceSetUp = true }
+    }
 
     public func refresh() async {
         defer { hasLoaded = true }
@@ -108,7 +140,11 @@ public final class PersonalAssistantModel {
             try await client.setUpAssistant(session: sealed, body: body)
         }
         apply(answer)
-        scheduledRunsEnabled = answer.scheduledRunsEnabled
+        // Setup's last screen is this phone's device setup.
+        memory?.update {
+            $0.introShown = true
+            $0.deviceSetUp = true
+        }
     }
 
     /// `PATCH /assistant` with only what changed; nothing at all when nothing did.
@@ -158,6 +194,9 @@ public final class PersonalAssistantModel {
         state = nil
         sources = nil
         notice = nil
+        scheduledRunsEnabled = nil
+        // A new assistant gets its own onboarding.
+        memory?.clear()
         await refresh()
     }
 
@@ -200,6 +239,7 @@ public final class PersonalAssistantModel {
 
     private func apply(_ answer: AssistantState) {
         state = answer
+        scheduledRunsEnabled = answer.scheduledRunsEnabled
         if let notice = answer.notice { self.notice = notice }
     }
 }
@@ -218,8 +258,11 @@ extension ConnectorsModel {
 
 extension SessionModel {
     /// The personal assistant's model for the signed-in session; `nil` when signed out.
-    public func makePersonalAssistant() -> PersonalAssistantModel? {
-        guard case .signedIn = phase, let api = signedInAPI() else { return nil }
-        return PersonalAssistantModel(api: api)
+    public func makePersonalAssistant(
+        onboarding: any AssistantOnboardingStore = UserDefaultsAssistantOnboardingStore()
+    ) -> PersonalAssistantModel? {
+        guard case .signedIn(let user) = phase, let server, let api = signedInAPI() else { return nil }
+        return PersonalAssistantModel(
+            api: api, memory: AssistantOnboardingMemory(store: onboarding, server: server, userId: user.userId))
     }
 }

@@ -106,7 +106,7 @@ class PersonalAssistantError(Exception):
 # ── views ────────────────────────────────────────────────────────────────────
 
 
-def _view(item: Dict[str, Any], required: List[str]) -> PersonalAssistantView:
+def _view(item: Dict[str, Any], required: List[str], about_prompt: str = "") -> PersonalAssistantView:
     model = item.get("modelConfig") or {}
     return PersonalAssistantView(
         assistant_id=str(item["assistantId"]),
@@ -116,6 +116,7 @@ def _view(item: Dict[str, Any], required: List[str]) -> PersonalAssistantView:
         emoji=item.get("emoji") or "",
         description=item.get("description") or "",
         about_user=item.get("aboutUser") or "",
+        about_prompt=about_prompt,
         sources=list(item.get("sources") or []),
         required_tools=required,
         model_id=model.get("modelId"),
@@ -345,7 +346,12 @@ class PersonalAssistantService:
         scheduled_runs_enabled: Optional[bool] = None,
     ) -> AssistantStateResponse:
         version_item = await self._version(str(item["blueprintId"]), int(item["blueprintVersion"]))
-        required, _recommended, _forbidden = version_tools(version_item.get("content") or {})
+        content = version_item.get("content") or {}
+        required, _recommended, _forbidden = version_tools(content)
+        if scheduled_runs_enabled is None and schedules:
+            # A read or an edit (§8.1): setup and "add it back" already know, from the grant
+            # they made. A copy with no schedules has nothing that needs scheduled runs.
+            scheduled_runs_enabled = await _scheduled_runs_on(user)
         notice = None
         raw_notice = item.get("adoptionNotice")
         if show_notice and raw_notice:
@@ -355,7 +361,7 @@ class PersonalAssistantService:
         model_id = (item.get("modelConfig") or {}).get("modelId")
         refs = [b.get("ref") for b in item.get("bindings") or [] if b.get("kind") == "tool" and b.get("ref")]
         return AssistantStateResponse(
-            assistant=_view(item, required),
+            assistant=_view(item, required, str(content.get("aboutPrompt") or "")),
             notice=notice,
             access=await _access(user, model_id, refs),
             schedules=[_schedule_view(s) for s in schedules or []],
@@ -882,6 +888,21 @@ async def _enable_scheduled_runs(user: User, request: Any) -> bool:
         # The copy and its schedules stand; the response says runs aren't on yet.
         logger.warning("Couldn't turn on scheduled runs for a personal assistant", exc_info=True)
         return False
+
+
+async def _scheduled_runs_on(user: User) -> Optional[bool]:
+    """Whether the caller's schedules can run while they're away: an active headless grant.
+
+    The read ``GET /runs/grant`` makes. ``None`` when it can't be read, which a client
+    treats as unknown and says nothing about.
+    """
+    from apis.app_api.runs import grant_access
+
+    try:
+        return await grant_access.get_headless_grant_service().get_active_grant(user.user_id) is not None
+    except Exception:
+        logger.warning("Couldn't read whether scheduled runs are on for a personal assistant", exc_info=True)
+        return None
 
 
 async def _copy_schedule_list(user_id: str, assistant_id: str) -> List[ScheduledPrompt]:

@@ -4,14 +4,15 @@ import { signal } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
-import { ConfigService } from '../../../services/config.service';
-import { FEATURES } from '../../../services/features';
-import { OAuthConsentService } from '../../../services/oauth-consent/oauth-consent.service';
-import { ThreadsService } from '../../../threads/threads.service';
-import { ConnectorStatusService } from '../../connectors/services/connector-status.service';
-import { UserConnectorsService } from '../../connectors/services/user-connectors.service';
-import { AssistantSources, AssistantState } from '../../../personal-assistant/personal-assistant.models';
-import { AssistantSettingsPage } from './assistant-settings.page';
+import { ConfigService } from '../services/config.service';
+import { FEATURES } from '../services/features';
+import { OAuthConsentService } from '../services/oauth-consent/oauth-consent.service';
+import { ConnectorStatusService } from '../settings/connectors/services/connector-status.service';
+import { UserConnectorsService } from '../settings/connectors/services/user-connectors.service';
+import { ThreadSummary } from '../threads/thread.models';
+import { ThreadsService } from '../threads/threads.service';
+import { AssistantPage } from './assistant.page';
+import { AssistantSources, AssistantState } from './personal-assistant.models';
 
 const URL = 'http://localhost:8000/assistant';
 
@@ -24,6 +25,7 @@ const STATE: AssistantState = {
     emoji: '',
     description: 'A morning brief and check-ins.',
     aboutUser: 'I teach biology.',
+    aboutPrompt: 'What do you teach?',
     sources: ['calendar'],
     requiredTools: ['calculator'],
     personalSpaceId: 'space-1',
@@ -91,7 +93,9 @@ const SOURCES: AssistantSources = {
   ],
 };
 
-describe('AssistantSettingsPage', () => {
+const THREAD: ThreadSummary = { scope: 'pa-1', title: 'Chief of staff', currentSessionId: 'day-4', day: '2026-12-01', unread: false };
+
+describe('AssistantPage', () => {
   let http: HttpTestingController;
   const startUserConsent = vi.fn(async () => true);
 
@@ -103,18 +107,21 @@ describe('AssistantSettingsPage', () => {
     }
   }
 
-  async function loaded(state: AssistantState = STATE) {
+  async function loaded(state: AssistantState = STATE, threads: ThreadSummary[] = [], features: object = {}) {
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
-      imports: [AssistantSettingsPage],
+      imports: [AssistantPage],
       providers: [
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: ConfigService, useValue: { appApiUrl: signal('http://localhost:8000') } },
-        { provide: FEATURES, useValue: { personalAssistants: true } },
+        { provide: FEATURES, useValue: { personalAssistants: true, ...features } },
         { provide: OAuthConsentService, useValue: { startUserConsent } },
-        { provide: ThreadsService, useValue: { refresh: () => undefined } },
+        {
+          provide: ThreadsService,
+          useValue: { refresh: () => undefined, threads: { hasValue: () => true, value: () => threads } },
+        },
         { provide: UserConnectorsService, useValue: { ensureLoaded: () => undefined, displayNameFor: (id: string) => id } },
         {
           provide: ConnectorStatusService,
@@ -123,7 +130,7 @@ describe('AssistantSettingsPage', () => {
       ],
     });
     http = TestBed.inject(HttpTestingController);
-    const fixture = TestBed.createComponent(AssistantSettingsPage);
+    const fixture = TestBed.createComponent(AssistantPage);
     fixture.detectChanges();
     http.expectOne(URL).flush(state);
     await settle(fixture);
@@ -202,10 +209,56 @@ describe('AssistantSettingsPage', () => {
     expect(root.textContent).not.toContain('Add it back');
   });
 
-  it('offers setup without an assistant', async () => {
+  it('asks the blueprint’s own question about the user', async () => {
+    const root = (await loaded()).nativeElement as HTMLElement;
+    expect(root.querySelector('label[for="assistant-settings-about"]')?.textContent).toContain('What do you teach?');
+  });
+
+  it('explains the thread before its first post, with no link to one', async () => {
+    const root = (await loaded()).nativeElement as HTMLElement;
+    expect(root.textContent).toContain('Your thread starts with your assistant’s first brief or check-in.');
+    expect(root.querySelector('a[href^="/s/"]')).toBeNull();
+    expect(root.textContent).toContain('How it works');
+    expect(root.textContent).toContain('It asks first');
+  });
+
+  it('opens the thread and its notes once the thread exists', async () => {
+    const root = (await loaded(STATE, [THREAD])).nativeElement as HTMLElement;
+    const links = [...root.querySelectorAll('a[href="/s/day-4?assistantId=pa-1"]')];
+    expect(links.length).toBe(2);
+    expect([...root.querySelectorAll('button')].some(b => b.textContent?.trim() === 'Notes')).toBe(true);
+  });
+
+  it('links to notification settings only where that page exists', async () => {
+    expect(((await loaded()).nativeElement as HTMLElement).querySelector('a[href="/settings/notifications"]')).toBeNull();
+    const root = (await loaded(STATE, [], { proactiveRuns: true })).nativeElement as HTMLElement;
+    expect(root.querySelector('a[href="/settings/notifications"]')).not.toBeNull();
+  });
+
+  it('turns scheduled runs on when the server says they are off', async () => {
+    const fixture = await loaded({ ...STATE, scheduledRunsEnabled: false });
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('[data-testid="runs-off"]')).not.toBeNull();
+    [...root.querySelectorAll('button')].find(b => b.textContent?.includes('Turn on scheduled runs'))?.click();
+    const req = http.expectOne('http://localhost:8000/runs/grant');
+    expect(req.request.method).toBe('POST');
+    req.flush({ enabled: true });
+    await settle(fixture);
+    expect(root.querySelector('[data-testid="runs-off"]')).toBeNull();
+    expect(root.textContent).toContain('Scheduled runs are on.');
+  });
+
+  it('says nothing about scheduled runs when the server doesn’t know', async () => {
+    const root = (await loaded({ ...STATE, scheduledRunsEnabled: null })).nativeElement as HTMLElement;
+    expect(root.querySelector('[data-testid="runs-off"]')).toBeNull();
+  });
+
+  it('offers the onboarding without an assistant', async () => {
     const root = (
-      await loaded({ offer: { ...{ blueprintId: 'bp-1', version: 1, name: 'Chief of staff', emoji: '', description: '', aboutPrompt: '', requiredTools: [], recommendedTools: [], forbiddenTools: [] } } })
+      await loaded({ offer: { blueprintId: 'bp-1', version: 1, name: 'Chief of staff', emoji: '', description: '', aboutPrompt: '', requiredTools: [], recommendedTools: [], forbiddenTools: [] } })
     ).nativeElement as HTMLElement;
-    expect(root.querySelector('a[href="/assistant/setup"]')).not.toBeNull();
+    const link = root.querySelector('a[href="/assistant/setup"]');
+    expect(link?.textContent).toContain('Get started');
+    expect(root.textContent).toContain('One ongoing thread');
   });
 });

@@ -10,9 +10,11 @@ struct TodayView: View {
     let today: TodayModel
     let inbox: InboxModel
     let connectors: ConnectorsModel
-    /// The user's personal assistant: Set up your assistant while one is offered,
-    /// and its settings from the header once there is one.
+    /// The user's personal assistant: Create a personal assistant while one is
+    /// offered, and its settings from the header once there is one.
     let assistant: PersonalAssistantModel
+    /// Open the assistant's onboarding, which the tabs own so sign-in can open it too.
+    let createAssistant: () -> Void
     let pushModel: PushModel
     let push: PushCenter
     let session: SessionModel
@@ -32,8 +34,6 @@ struct TodayView: View {
     @State private var showingAccess = false
     /// The thread's notes, with its open loops to mark done.
     @State private var notes: ThreadNotesModel?
-    /// The setup sheet, from Set up your assistant.
-    @State private var settingUp = false
     /// The assistant's settings, from the header.
     @State private var showingAssistant = false
     @Environment(\.scenePhase) private var scenePhase
@@ -140,14 +140,8 @@ struct TodayView: View {
         .sheet(isPresented: $showingAccess) {
             ConnectorsView(model: connectors, name: ThreadMark.title(of: today))
         }
-        .sheet(isPresented: $settingUp, onDismiss: { Task { await today.refresh() } }) {
-            if let offer = assistant.offer {
-                AssistantSetupView(
-                    model: assistant, offer: offer, connectors: connectors, pushModel: pushModel, push: push)
-            }
-        }
         .sheet(isPresented: $showingAssistant) {
-            AssistantSettingsView(model: assistant)
+            AssistantSettingsView(model: assistant, pushModel: pushModel, push: push)
         }
         .sensoryFeedback(.success, trigger: tasksStarted)
     }
@@ -175,7 +169,7 @@ struct TodayView: View {
             )
             .id(chat.conversationId)
         } else if today.hasLoaded, assistant.offersSetup, let offer = assistant.offer {
-            AssistantOfferView(offer: offer) { settingUp = true }
+            AssistantOfferView(offer: offer, setUp: createAssistant)
         } else if today.hasLoaded, assistant.hasAssistant {
             ContentUnavailableView(
                 "Your assistant is ready",
@@ -891,7 +885,7 @@ struct ReplyQuoteBar: View {
     let assistant = PreviewData.personalAssistant(state: PreviewData.assistantCreated)
     TodayView(
         today: PreviewData.today(), inbox: PreviewData.inbox(), connectors: PreviewData.connectors(),
-        assistant: assistant, pushModel: PreviewData.pushModel(),
+        assistant: assistant, createAssistant: {}, pushModel: PreviewData.pushModel(),
         push: PushCenter(), session: PreviewData.session(), user: PreviewData.user
     )
     .task { await assistant.refresh() }
@@ -901,7 +895,7 @@ struct ReplyQuoteBar: View {
     let assistant = PreviewData.personalAssistant()
     TodayView(
         today: PreviewData.today(threads: "[]"), inbox: PreviewData.inbox(), connectors: PreviewData.connectors(),
-        assistant: assistant, pushModel: PreviewData.pushModel(),
+        assistant: assistant, createAssistant: {}, pushModel: PreviewData.pushModel(),
         push: PushCenter(), session: PreviewData.session(), user: PreviewData.user
     )
     .task { await assistant.refresh() }

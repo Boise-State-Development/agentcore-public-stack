@@ -14,6 +14,8 @@ public struct PersonalAssistant: Decodable, Sendable, Equatable {
     public let emoji: String
     public let description: String
     public let aboutUser: String
+    /// The blueprint's question about the user, for the settings' own "about you".
+    public let aboutPrompt: String
     /// The user's own picks, in their order. Required tools are never among them.
     public let sources: [String]
     public let requiredTools: [String]
@@ -25,8 +27,9 @@ public struct PersonalAssistant: Decodable, Sendable, Equatable {
 
     public init(
         assistantId: String, blueprintId: String, blueprintVersion: Int = 1, name: String, emoji: String = "",
-        description: String = "", aboutUser: String = "", sources: [String] = [], requiredTools: [String] = [],
-        modelId: String? = nil, personalSpaceId: String? = nil, createdAt: Date? = nil, updatedAt: Date? = nil
+        description: String = "", aboutUser: String = "", aboutPrompt: String = "", sources: [String] = [],
+        requiredTools: [String] = [], modelId: String? = nil, personalSpaceId: String? = nil, createdAt: Date? = nil,
+        updatedAt: Date? = nil
     ) {
         self.assistantId = assistantId
         self.blueprintId = blueprintId
@@ -35,6 +38,7 @@ public struct PersonalAssistant: Decodable, Sendable, Equatable {
         self.emoji = emoji
         self.description = description
         self.aboutUser = aboutUser
+        self.aboutPrompt = aboutPrompt
         self.sources = sources
         self.requiredTools = requiredTools
         self.modelId = modelId
@@ -44,7 +48,7 @@ public struct PersonalAssistant: Decodable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case assistantId, blueprintId, blueprintVersion, name, emoji, description, aboutUser, sources
+        case assistantId, blueprintId, blueprintVersion, name, emoji, description, aboutUser, aboutPrompt, sources
         case requiredTools, modelId, personalSpaceId, createdAt, updatedAt
     }
 
@@ -57,6 +61,7 @@ public struct PersonalAssistant: Decodable, Sendable, Equatable {
         emoji = c.lenient(String.self, forKey: .emoji) ?? ""
         description = c.lenient(String.self, forKey: .description) ?? ""
         aboutUser = c.lenient(String.self, forKey: .aboutUser) ?? ""
+        aboutPrompt = c.lenient(String.self, forKey: .aboutPrompt) ?? ""
         sources = c.lenientList(String.self, forKey: .sources).elements.compactMap(\.self)
         requiredTools = c.lenientList(String.self, forKey: .requiredTools).elements.compactMap(\.self)
         modelId = c.lenient(String.self, forKey: .modelId)
@@ -351,8 +356,8 @@ public struct AssistantState: Decodable, Sendable, Equatable {
     public let notice: AdoptionNotice?
     public let access: AssistantAccess?
     public let schedules: [AssistantSchedule]
-    /// Set by setup only: `false` when the schedules exist but scheduled runs
-    /// need turning on, which only the web app does.
+    /// `false` when the schedules exist but scheduled runs need turning on,
+    /// which only the web app does; `nil` when the server couldn't tell.
     public let scheduledRunsEnabled: Bool?
     /// The blueprint's schedules the user doesn't have, each one Add it back.
     public let missingSchedules: [BlueprintScheduleSummary]

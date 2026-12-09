@@ -1,5 +1,7 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject } from '@angular/core';
 import { RouterLink, RouterLinkActive } from '@angular/router';
+import { PersonalAssistantService } from '../../personal-assistant/personal-assistant.service';
+import { FEATURES } from '../../services/features';
 import { SidenavService } from '../../services/sidenav/sidenav.service';
 import { DEFAULT_THREAD_SCOPE, ThreadSummary } from '../thread.models';
 import { listTime } from '../thread-timeline';
@@ -19,6 +21,10 @@ interface ThreadRow {
  * each like a row of a messages app, with the thread's name, its newest line, the time and the
  * unread dot. Opening one goes to its current day session. Shown only under
  * `features.standingThreads` (the sidenav decides) and only once there is a thread.
+ *
+ * The user's personal assistant's thread is left out: the sidebar's assistant slot above already
+ * shows it, with its settings (personal-assistants.md §8.1). If the assistant can't be read, its
+ * thread stays here.
  */
 @Component({
   selector: 'app-thread-list',
@@ -73,9 +79,13 @@ interface ThreadRow {
 export class ThreadListComponent implements OnInit {
   private readonly threadsService = inject(ThreadsService);
   protected readonly sidenav = inject(SidenavService);
+  private readonly features = inject(FEATURES);
+  private readonly assistant = inject(PersonalAssistantService);
 
   protected readonly rows = computed<ThreadRow[]>(() => {
-    const list = this.threadsService.threads.hasValue() ? this.threadsService.threads.value() : [];
+    const all = this.threadsService.threads.hasValue() ? this.threadsService.threads.value() : [];
+    const own = this.features.personalAssistants ? this.assistant.assistant()?.assistantId : undefined;
+    const list = own ? all.filter(thread => thread.scope !== own) : all;
     return list.map(thread => {
       const line = thread.lastLine;
       return {

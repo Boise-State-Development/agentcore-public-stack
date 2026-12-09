@@ -512,6 +512,9 @@ class PersonalAssistantView(_Camel):
     emoji: str = ""
     description: str = ""
     about_user: str = ""
+    #: The question the copy's blueprint version asks about the user (§8.1), so a settings
+    #: screen asks it as setup did. With a copy the state carries no ``offer`` to read it from.
+    about_prompt: str = ""
     sources: List[str] = Field(default_factory=list)
     required_tools: List[str] = Field(default_factory=list)
     model_id: Optional[str] = None
@@ -629,8 +632,9 @@ class AssistantStateResponse(_Camel):
     notice: Optional[AdoptionNotice] = None
     access: Optional[AssistantAccess] = None
     schedules: List[AssistantScheduleView] = Field(default_factory=list)
-    #: Set by ``POST``: whether the user can be acted for while away (a headless grant).
-    #: ``False`` means the schedules exist but won't run until scheduled runs are turned on.
+    #: Whether the user can be acted for while away (a headless grant), for a copy that has
+    #: schedules. ``False`` means they exist but won't run until scheduled runs are turned
+    #: on; ``None`` means no schedules, or that it couldn't be read.
     scheduled_runs_enabled: Optional[bool] = None
     #: The copy's version's schedules the copy has none of (§7): a copy made before PA.5 or
     #: while scheduled runs were off, or one whose user deleted a schedule. Adoption never

@@ -12,6 +12,8 @@ export interface PersonalAssistant {
   emoji: string;
   description: string;
   aboutUser: string;
+  /** The question its blueprint asks about the user (§8.1); empty from a server that predates it. */
+  aboutPrompt?: string;
   /** The user's own picks, in their order. Required tools are never among them. */
   sources: string[];
   requiredTools: string[];
@@ -94,7 +96,7 @@ export interface AssistantState {
   notice?: AdoptionNotice | null;
   access?: AssistantAccess | null;
   schedules?: AssistantSchedule[];
-  /** Set by `POST`: false means the schedules exist but scheduled runs aren't on yet. */
+  /** False means the schedules exist but scheduled runs aren't on yet; absent means unknown or no schedules. */
   scheduledRunsEnabled?: boolean | null;
   /** The version's schedules the copy has none of, which can be added back (§7). */
   missingSchedules?: BlueprintScheduleSummary[];

@@ -15,7 +15,7 @@
 	<array/>
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
-		<!-- UserDefaultsServerStore keeps the chosen server's address, and UserDefaultsPushPreferences whether notifications are off per server. Both are the app's own data (CA92.1). -->
+		<!-- UserDefaultsServerStore keeps the chosen server's address, UserDefaultsPushPreferences whether notifications are off per server, and UserDefaultsAssistantOnboardingStore whether the assistant's onboarding was shown here. All are the app's own data (CA92.1). -->
 		<dict>
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
