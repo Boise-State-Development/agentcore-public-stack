@@ -53,7 +53,6 @@ export function activeHours(start: string, end: string): BlueprintActiveHours | 
   return from && until ? { start: from, end: until } : null;
 }
 
-/** One id per line (or comma), trimmed, blanks dropped. */
 /** Loop checks, one read call per line; each names its source by its catalog id (the part before `::`). */
 export function parseLoopSources(text: string): LoopSource[] {
   const seen = new Set<string>();
@@ -67,6 +66,7 @@ export function parseLoopSources(text: string): LoopSource[] {
   return sources;
 }
 
+/** One id per line (or comma), trimmed, blanks dropped. */
 export function parseIdList(text: string): string[] {
   return text
     .split(/[\n,]/)

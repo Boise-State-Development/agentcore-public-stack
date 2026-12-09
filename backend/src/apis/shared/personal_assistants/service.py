@@ -16,7 +16,7 @@ import hashlib
 import json
 import logging
 import uuid
-from typing import Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from apis.shared.audit.models import (
     TARGET_PERSONAL_ASSISTANT_BLUEPRINT,
@@ -44,19 +44,13 @@ from .repository import MAX_TRANSACTION_ITEMS, BlueprintConflict, BlueprintRepos
 
 logger = logging.getLogger(__name__)
 
-#: Fields compared for the audit record's ``changes`` on a draft save.
-_DRAFT_FIELDS = (
-    "name",
-    "emoji",
-    "description",
-    "instructions",
-    "aboutPrompt",
-    "modelId",
-    "memoryTemplate",
-    "tools",
-    "schedules",
-    "standingInstructions",
-)
+def _changed_fields(old: Dict[str, Any], new: Dict[str, Any]) -> List[str]:
+    """The draft fields (camelCase) that differ, for the no-op check and the audit's ``changes``.
+
+    Every field of the content, never a list kept by hand: a field left off such a list
+    made a save that changed only it a silent no-op (``loopSources``, PA.6b).
+    """
+    return sorted(key for key in set(old) | set(new) if old.get(key) != new.get(key))
 
 
 class BlueprintError(Exception):
@@ -256,7 +250,7 @@ class BlueprintService:
         before = await self._get(blueprint_id)
         content = content.with_schedule_ids(previous=before.draft)
         old, new = before.draft.canonical(), content.canonical()
-        changes = [f for f in _DRAFT_FIELDS if old.get(f) != new.get(f)]
+        changes = _changed_fields(old, new)
         if not changes:
             # A no-op save writes nothing, so ``updatedAt`` means an admin changed something.
             return await self._detail(before)
