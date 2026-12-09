@@ -9,23 +9,40 @@ import {
   AssistantSources,
   AssistantState,
   AssistantUpdateBody,
+  DependentOpenLoop,
 } from './personal-assistant.models';
 
-/** A refused or failed `/assistant` call, with the server's sentence when it gave one. */
+/**
+ * A refused or failed `/assistant` call, with the server's sentence when it gave one.
+ * `openLoops` is set when a sources change was refused because open loops depend on a
+ * source it removes (409, `code: "open_loops"`); resend with `confirmOpenLoops` to go ahead.
+ */
 export class PersonalAssistantError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly openLoops: DependentOpenLoop[] = [],
   ) {
     super(message);
     this.name = 'PersonalAssistantError';
   }
 }
 
+function dependentLoops(body: unknown): DependentOpenLoop[] {
+  const value = body as { code?: unknown; openLoops?: unknown } | null;
+  if (value?.code !== 'open_loops' || !Array.isArray(value.openLoops)) return [];
+  return value.openLoops.filter(
+    (loop): loop is DependentOpenLoop =>
+      !!loop && typeof loop.id === 'string' && typeof loop.text === 'string' && typeof loop.source === 'string',
+  );
+}
+
 function errorOf(error: unknown, fallback: string): PersonalAssistantError {
   if (error instanceof HttpErrorResponse) {
     const detail = (error.error as { detail?: unknown } | null)?.detail;
-    if (typeof detail === 'string' && detail) return new PersonalAssistantError(error.status, detail);
+    if (typeof detail === 'string' && detail) {
+      return new PersonalAssistantError(error.status, detail, dependentLoops(error.error));
+    }
     if (error.status === 422) return new PersonalAssistantError(422, 'Some of these values aren’t valid. Check them and try again.');
     return new PersonalAssistantError(error.status, fallback);
   }

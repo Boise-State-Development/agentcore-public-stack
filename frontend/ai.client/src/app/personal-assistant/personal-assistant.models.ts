@@ -146,6 +146,15 @@ export interface AssistantUpdateBody {
   name?: string;
   aboutUser?: string;
   sources?: string[];
+  /** Go ahead with a sources change that leaves open loops with no way to be checked (§6.4). */
+  confirmOpenLoops?: boolean;
+}
+
+/** An open loop a sources change would leave unchecked, from a `PATCH /assistant` 409. */
+export interface DependentOpenLoop {
+  id: string;
+  text: string;
+  source: string;
 }
 
 export const ABOUT_USER_MAX = 2000;

@@ -41,6 +41,16 @@ export interface BlueprintTools {
   forbidden: string[];
 }
 
+/**
+ * A source tool that can carry an open loop, and the read call that checks one (PA.6b, §6.4).
+ * `source` is the catalog id a loop's `ref.source` names; `readTool` is `source::toolName`
+ * (or the source itself for a built-in). Publishing requires the read call to be read-only.
+ */
+export interface LoopSource {
+  source: string;
+  readTool: string;
+}
+
 /** The fields of a draft and of a published version. */
 export interface BlueprintContent {
   name: string;
@@ -51,6 +61,8 @@ export interface BlueprintContent {
   modelId?: string | null;
   memoryTemplate: string;
   tools: BlueprintTools;
+  /** Absent on a draft saved before PA.6b. */
+  loopSources?: LoopSource[];
   schedules: BlueprintSchedule[];
   standingInstructions: string;
 }
@@ -175,6 +187,7 @@ export function emptyContent(): BlueprintContent {
     modelId: null,
     memoryTemplate: 'chief-of-staff',
     tools: { required: [], recommended: [], forbidden: [] },
+    loopSources: [],
     schedules: [],
     standingInstructions: '',
   };

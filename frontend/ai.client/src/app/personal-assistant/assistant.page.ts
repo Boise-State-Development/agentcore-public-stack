@@ -25,13 +25,14 @@ import {
   ABOUT_USER_MAX,
   AssistantSchedule,
   BlueprintScheduleSummary,
+  DependentOpenLoop,
   SourceOption,
   browserTimezone,
   cadenceLabel,
   initialPicks,
   selectedRefs,
 } from './personal-assistant.models';
-import { PersonalAssistantService } from './personal-assistant.service';
+import { PersonalAssistantError, PersonalAssistantService } from './personal-assistant.service';
 
 const CARD =
   'rounded-2xl border border-gray-200 bg-white p-5 sm:p-6 dark:border-white/10 dark:bg-gray-900';
@@ -163,6 +164,20 @@ const SECONDARY =
             <p role="alert" class="text-sm/6 text-state-danger-700 dark:text-state-danger-400">{{ sourcesError() }}</p>
           } @else {
             <app-assistant-sources-picker [options]="options()" [(picks)]="picks" />
+            @if (loopWarning(); as w) {
+              <div role="alert" class="mt-4 rounded-2xl border border-state-warning-200 bg-state-warning-50 px-4 py-3 text-sm/6 text-state-warning-800 dark:border-state-warning-900 dark:bg-state-warning-900/20 dark:text-state-warning-200">
+                <p>{{ w.message }}</p>
+                <ul role="list" class="mt-2 list-disc pl-5">
+                  @for (loop of w.loops; track loop.id) {
+                    <li>{{ loop.text }}</li>
+                  }
+                </ul>
+                <div class="mt-3 flex flex-wrap justify-end gap-2">
+                  <button type="button" [class]="secondary" [disabled]="savingSources()" (click)="keepSources()">Keep {{ w.loops.length === 1 ? 'it' : 'them' }} checkable</button>
+                  <button type="button" [class]="secondary" [disabled]="savingSources()" (click)="saveSources(true)">Remove anyway</button>
+                </div>
+              </div>
+            }
             <div class="mt-4 flex items-center justify-end gap-3">
               @if (sourcesMessage()) {
                 <p role="status" class="text-sm/6 text-gray-600 dark:text-gray-400">{{ sourcesMessage() }}</p>
@@ -349,6 +364,8 @@ export class AssistantPage implements OnInit {
   protected readonly sourcesError = signal<string | null>(null);
   protected readonly savingSources = signal(false);
   protected readonly sourcesMessage = signal<string | null>(null);
+  /** A save refused because open loops depend on a source it removes (§6.4), until confirmed or undone. */
+  protected readonly loopWarning = signal<{ message: string; loops: DependentOpenLoop[] } | null>(null);
   protected readonly sourcesChanged = computed(
     () => selectedRefs(this.options(), this.picks()).join('\n') !== this.savedRefs().join('\n'),
   );
@@ -389,8 +406,9 @@ export class AssistantPage implements OnInit {
     this.about.set(a?.aboutUser ?? '');
   }
 
-  private async loadSources(): Promise<void> {
-    this.sourcesLoading.set(true);
+  /** `quiet` re-reads behind the list already shown, with no skeleton. */
+  private async loadSources(quiet = false): Promise<void> {
+    if (!quiet) this.sourcesLoading.set(true);
     this.sourcesError.set(null);
     try {
       const listing = await this.service.sources();
@@ -426,24 +444,36 @@ export class AssistantPage implements OnInit {
     }
   }
 
-  protected async saveSources(): Promise<void> {
+  protected async saveSources(confirmOpenLoops = false): Promise<void> {
     const refs = selectedRefs(this.options(), this.picks());
     this.savingSources.set(true);
     this.sourcesMessage.set(null);
+    this.loopWarning.set(null);
     try {
-      await this.service.update({ sources: refs });
-      this.savedRefs.set(refs);
+      await this.service.update(confirmOpenLoops ? { sources: refs, confirmOpenLoops } : { sources: refs });
       this.sourcesMessage.set('Saved. Your next message uses these sources.');
+      // Re-read the list: a loop source's read tool may have joined or left the required ones.
+      await this.loadSources(true);
       const providers = this.signIns();
       if (providers.length) {
         this.connectors.ensureLoaded();
         void this.status.ensure(providers);
       }
     } catch (err) {
-      this.sourcesMessage.set(err instanceof Error ? err.message : 'Couldn’t save your sources.');
+      if (err instanceof PersonalAssistantError && err.openLoops.length) {
+        this.loopWarning.set({ message: err.message, loops: err.openLoops });
+      } else {
+        this.sourcesMessage.set(err instanceof Error ? err.message : 'Couldn’t save your sources.');
+      }
     } finally {
       this.savingSources.set(false);
     }
+  }
+
+  /** Back out of a removal open loops depend on: the picks go back to what is saved. */
+  protected keepSources(): void {
+    this.loopWarning.set(null);
+    this.picks.set(initialPicks(this.options(), 'settings'));
   }
 
   protected signIn(providerId: string): void {

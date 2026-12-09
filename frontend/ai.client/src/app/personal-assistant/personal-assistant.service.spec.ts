@@ -116,6 +116,19 @@ describe('PersonalAssistantService', () => {
     await expect(setUp).rejects.toEqual(new PersonalAssistantError(400, 'Your assistant can’t use mail.'));
   });
 
+  it('carries the open loops a sources change would leave unchecked', async () => {
+    const service = setup();
+    const saving = service.update({ sources: [] });
+    const loop = { id: 'loop-1', text: 'Reply to the budget email', source: 'gmail' };
+    http
+      .expectOne(URL)
+      .flush(
+        { detail: '1 open loop depends on gmail.', code: 'open_loops', openLoops: [loop, { id: 'bad' }] },
+        { status: 409, statusText: 'Conflict' },
+      );
+    await expect(saving).rejects.toEqual(new PersonalAssistantError(409, '1 open loop depends on gmail.', [loop]));
+  });
+
   it('adds a schedule back with the browser zone and only the hour it was given', async () => {
     const service = setup();
     const adding = service.addSchedule('s-0000000b', 'America/Boise');

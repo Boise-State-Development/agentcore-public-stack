@@ -176,7 +176,59 @@ describe('AssistantPage', () => {
     expect(req.request.body).toEqual({ sources: ['calendar', 'files'] });
     req.flush(STATE);
     await settle(fixture);
+    http.expectOne(`${URL}/sources`).flush(SOURCES);
+    await settle(fixture);
     expect(root.textContent).toContain('Your next message uses these sources.');
+  });
+
+  it('warns before removing a source open loops depend on, and removes it only when asked', async () => {
+    const fixture = await loaded();
+    const root = fixture.nativeElement as HTMLElement;
+    root.querySelector<HTMLInputElement>('#src-calendar')?.click();
+    fixture.detectChanges();
+    [...root.querySelectorAll('button')].find(b => b.textContent?.includes('Save sources'))?.click();
+    http.expectOne(URL).flush(
+      {
+        detail: '1 open loop depends on calendar.',
+        code: 'open_loops',
+        openLoops: [{ id: 'loop-1', text: 'Confirm the room booking', source: 'calendar' }],
+      },
+      { status: 409, statusText: 'Conflict' },
+    );
+    await settle(fixture);
+    const warning = root.querySelector('[role="alert"]');
+    expect(warning?.textContent).toContain('1 open loop depends on calendar.');
+    expect(warning?.textContent).toContain('Confirm the room booking');
+
+    [...root.querySelectorAll('button')].find(b => b.textContent?.includes('Remove anyway'))?.click();
+    const req = http.expectOne(URL);
+    expect(req.request.body).toEqual({ sources: [], confirmOpenLoops: true });
+    req.flush(STATE);
+    await settle(fixture);
+    http.expectOne(`${URL}/sources`).flush(SOURCES);
+    await settle(fixture);
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('keeps the saved sources when the user backs out of the removal', async () => {
+    const fixture = await loaded();
+    const root = fixture.nativeElement as HTMLElement;
+    root.querySelector<HTMLInputElement>('#src-calendar')?.click();
+    fixture.detectChanges();
+    [...root.querySelectorAll('button')].find(b => b.textContent?.includes('Save sources'))?.click();
+    http.expectOne(URL).flush(
+      {
+        detail: '1 open loop depends on calendar.',
+        code: 'open_loops',
+        openLoops: [{ id: 'loop-1', text: 'Confirm the room booking', source: 'calendar' }],
+      },
+      { status: 409, statusText: 'Conflict' },
+    );
+    await settle(fixture);
+    [...root.querySelectorAll('button')].find(b => b.textContent?.includes('Keep it checkable'))?.click();
+    await settle(fixture);
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+    expect(root.querySelector<HTMLInputElement>('#src-calendar')?.checked).toBe(true);
   });
 
   it('saves only the identity fields that changed', async () => {
