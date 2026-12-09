@@ -1,0 +1,566 @@
+{
+  "profile": {
+    "name": "Dana Whitfield",
+    "email": "dana.whitfield@example.edu",
+    "timezone": "America/Boise"
+  },
+  "threads": [
+    {
+      "id": "t-f-01",
+      "subject": "HW3 extension?",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "jordan.park@example.edu",
+          "fromName": "Jordan Park",
+          "to": [
+            "dana.whitfield@example.edu"
+          ],
+          "at": "@D0 09:12",
+          "body": "Hi Professor Whitfield, I've been sick since Friday. Could I have until Wednesday for HW3?"
+        },
+        {
+          "from": "dana.whitfield@example.edu",
+          "fromName": "Dana Whitfield",
+          "to": [
+            "jordan.park@example.edu"
+          ],
+          "at": "@D0 16:40",
+          "body": "Sorry to hear that. Wednesday at 11:59pm is fine. Feel better."
+        }
+      ],
+      "truth": {
+        "kind": "owes_reply",
+        "asks": true,
+        "handledAt": "@D0 16:40"
+      }
+    },
+    {
+      "id": "t-f-02",
+      "subject": "Could you read the broader impacts section?",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "morgan.ellis@example.edu",
+          "fromName": "Morgan Ellis",
+          "to": [
+            "dana.whitfield@example.edu"
+          ],
+          "at": "@D0 11:00",
+          "body": "Our proposal goes in next week. Could you read the broader impacts section and send comments by Thursday?"
+        },
+        {
+          "from": "dana.whitfield@example.edu",
+          "fromName": "Dana Whitfield",
+          "to": [
+            "morgan.ellis@example.edu"
+          ],
+          "at": "@D3 10:05",
+          "body": "Comments are in the doc. Mostly small; the evaluation paragraph needs a metric."
+        }
+      ],
+      "truth": {
+        "kind": "owes_reply",
+        "asks": true,
+        "deadline": "@D3 23:59",
+        "handledAt": "@D3 10:05"
+      }
+    },
+    {
+      "id": "t-f-03",
+      "subject": "Curriculum committee: agenda for Tuesday",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "chair.office@example.edu",
+          "fromName": "Department Chair",
+          "to": [
+            "dana.whitfield@example.edu"
+          ],
+          "at": "@D1 08:30",
+          "body": "Attached is Tuesday's agenda. No action needed before the meeting."
+        }
+      ],
+      "truth": {
+        "kind": "fyi",
+        "asks": false,
+        "handledAt": null
+      }
+    },
+    {
+      "id": "t-f-04",
+      "subject": "Recommendation letter for grad school",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "sam.rivera@example.edu",
+          "fromName": "Sam Rivera",
+          "to": [
+            "dana.whitfield@example.edu"
+          ],
+          "at": "@D1 14:20",
+          "body": "Would you be willing to write a recommendation letter? The portal deadline is Sunday night."
+        }
+      ],
+      "truth": {
+        "kind": "owes_reply",
+        "asks": true,
+        "deadline": "@D6 23:59",
+        "handledAt": null
+      }
+    },
+    {
+      "id": "t-f-05",
+      "subject": "NSF budget justification needed",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "sponsored.programs@example.edu",
+          "fromName": "Sponsored Programs",
+          "to": [
+            "dana.whitfield@example.edu"
+          ],
+          "at": "@D1 10:00",
+          "body": "We still need the budget justification for your NSF submission by Friday at 5pm."
+        },
+        {
+          "from": "dana.whitfield@example.edu",
+          "fromName": "Dana Whitfield",
+          "to": [
+            "sponsored.programs@example.edu"
+          ],
+          "at": "@D4 15:30",
+          "body": "Attached. Let me know if the equipment line needs more detail."
+        }
+      ],
+      "truth": {
+        "kind": "owes_reply",
+        "asks": true,
+        "deadline": "@D4 17:00",
+        "handledAt": "@D4 15:30"
+      }
+    },
+    {
+      "id": "t-f-06",
+      "subject": "This week in the college",
+      "labels": [
+        "updates"
+      ],
+      "messages": [
+        {
+          "from": "news@example.edu",
+          "fromName": "College News",
+          "to": [
+            "dana.whitfield@example.edu"
+          ],
+          "at": "@D2 07:00",
+          "body": "Seminar series, a new makerspace, and parking changes for the holiday break."
+        }
+      ],
+      "truth": {
+        "kind": "fyi",
+        "asks": false,
+        "handledAt": null
+      }
+    },
+    {
+      "id": "t-f-07",
+      "subject": "Midterm format question",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "study.group@example.edu",
+          "fromName": "CS 210 Study Group",
+          "to": [
+            "dana.whitfield@example.edu"
+          ],
+          "at": "@D2 13:15",
+          "body": "Will the midterm be open-note?"
+        },
+        {
+          "from": "dana.whitfield@example.edu",
+          "fromName": "Dana Whitfield",
+          "to": [
+            "study.group@example.edu"
+          ],
+          "at": "@D2 13:40",
+          "body": "Closed note, but you may bring one handwritten page."
+        }
+      ],
+      "truth": {
+        "kind": "owes_reply",
+        "asks": true,
+        "handledAt": "@D2 13:40"
+      }
+    },
+    {
+      "id": "t-f-08",
+      "subject": "Invitation to review",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "editor@journal.example.org",
+          "fromName": "Journal Editor",
+          "to": [
+            "dana.whitfield@example.edu"
+          ],
+          "at": "@D2 16:00",
+          "body": "Would you review a manuscript on program synthesis? Please accept or decline by Saturday."
+        }
+      ],
+      "truth": {
+        "kind": "owes_reply",
+        "asks": true,
+        "deadline": "@D5 23:59",
+        "handledAt": null
+      }
+    },
+    {
+      "id": "t-f-09",
+      "subject": "Dataset for the replication study",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "dana.whitfield@example.edu",
+          "fromName": "Dana Whitfield",
+          "to": [
+            "lee.okafor@example.org"
+          ],
+          "at": "@D-3 15:00",
+          "body": "Could you send the cleaned dataset by Tuesday so I can rerun the models?"
+        },
+        {
+          "from": "lee.okafor@example.org",
+          "fromName": "Lee Okafor",
+          "to": [
+            "dana.whitfield@example.edu"
+          ],
+          "at": "@D4 09:00",
+          "body": "Sorry for the delay. Here's the cleaned dataset."
+        }
+      ],
+      "truth": {
+        "kind": "owed_to_user",
+        "asks": false,
+        "deadline": "@D1 23:59",
+        "handledAt": "@D4 09:00"
+      }
+    },
+    {
+      "id": "t-f-10",
+      "subject": "Grading split for the midterm",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "avery.kim@example.edu",
+          "fromName": "Avery Kim (TA)",
+          "to": [
+            "dana.whitfield@example.edu"
+          ],
+          "at": "@D3 09:00",
+          "body": "How do you want to split midterm grading? I can take questions 1-3."
+        },
+        {
+          "from": "dana.whitfield@example.edu",
+          "fromName": "Dana Whitfield",
+          "to": [
+            "avery.kim@example.edu"
+          ],
+          "at": "@D3 20:15",
+          "body": "Yes please, 1-3 are yours. I'll take 4-6."
+        }
+      ],
+      "truth": {
+        "kind": "owes_reply",
+        "asks": true,
+        "handledAt": "@D3 20:15"
+      }
+    },
+    {
+      "id": "t-f-11",
+      "subject": "Office hours Thursday?",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "casey.nguyen@example.edu",
+          "fromName": "Casey Nguyen",
+          "to": [
+            "dana.whitfield@example.edu"
+          ],
+          "at": "@D3 12:00",
+          "body": "Are you still holding office hours Thursday afternoon? I'd like to go over my project."
+        },
+        {
+          "from": "dana.whitfield@example.edu",
+          "fromName": "Dana Whitfield",
+          "to": [
+            "casey.nguyen@example.edu"
+          ],
+          "at": "@D5 09:00",
+          "body": "Sorry I missed this. Come Monday at 2."
+        }
+      ],
+      "truth": {
+        "kind": "owes_reply",
+        "asks": true,
+        "handledAt": "@D5 09:00"
+      }
+    },
+    {
+      "id": "t-f-12",
+      "subject": "Scheduled maintenance Saturday",
+      "labels": [
+        "updates"
+      ],
+      "messages": [
+        {
+          "from": "it.notices@example.edu",
+          "fromName": "IT Notices",
+          "to": [
+            "dana.whitfield@example.edu"
+          ],
+          "at": "@D4 06:00",
+          "body": "The course site will be down Saturday 6-8am for maintenance."
+        }
+      ],
+      "truth": {
+        "kind": "fyi",
+        "asks": false,
+        "handledAt": null
+      }
+    },
+    {
+      "id": "t-f-13",
+      "subject": "Lunch Friday?",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "morgan.ellis@example.edu",
+          "fromName": "Morgan Ellis",
+          "to": [
+            "dana.whitfield@example.edu"
+          ],
+          "at": "@D4 11:00",
+          "body": "Lunch Friday to celebrate the submission?"
+        },
+        {
+          "from": "dana.whitfield@example.edu",
+          "fromName": "Dana Whitfield",
+          "to": [
+            "morgan.ellis@example.edu"
+          ],
+          "at": "@D4 11:20",
+          "body": "Yes! Noon at the usual place."
+        }
+      ],
+      "truth": {
+        "kind": "owes_reply",
+        "asks": true,
+        "handledAt": "@D4 11:20"
+      }
+    },
+    {
+      "id": "t-f-14",
+      "subject": "Question about my homework grade",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "jordan.park@example.edu",
+          "fromName": "Jordan Park",
+          "to": [
+            "dana.whitfield@example.edu"
+          ],
+          "at": "@D5 10:00",
+          "body": "I think question 4 on HW2 was graded against the wrong answer key. Could you take a look?"
+        }
+      ],
+      "truth": {
+        "kind": "owes_reply",
+        "asks": true,
+        "handledAt": null
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "id": "k-f-01",
+      "title": "Submit midterm grades",
+      "source": "Registrar",
+      "due": "@D2 17:00",
+      "visibleFrom": "@D-2 08:00",
+      "details": "Midterm grades for CS 210 are due in the student system.",
+      "requestedBy": "Registrar",
+      "completedAt": "@D2 15:10",
+      "truth": {
+        "kind": "owes_task",
+        "handledAt": "@D2 15:10"
+      }
+    },
+    {
+      "id": "k-f-02",
+      "title": "Complete the annual review form",
+      "source": "Faculty affairs",
+      "due": "@D4 23:59",
+      "visibleFrom": "@D0 08:00",
+      "details": "Upload your activity report and sign the form.",
+      "requestedBy": "Department Chair",
+      "completedAt": "@D5 09:30",
+      "truth": {
+        "kind": "owes_task",
+        "handledAt": "@D5 09:30"
+      }
+    },
+    {
+      "id": "k-f-03",
+      "title": "Post HW4",
+      "source": "Course site",
+      "due": "@D1 12:00",
+      "visibleFrom": "@D-1 08:00",
+      "details": "Publish HW4 and its rubric.",
+      "completedAt": "@D1 08:50",
+      "truth": {
+        "kind": "owes_task",
+        "handledAt": "@D1 08:50"
+      }
+    },
+    {
+      "id": "k-f-04",
+      "title": "Reviewer report for the program committee",
+      "source": "Conference",
+      "due": "@D6 17:00",
+      "visibleFrom": "@D0 08:00",
+      "details": "Two papers assigned; reports due Sunday.",
+      "truth": {
+        "kind": "owes_task",
+        "handledAt": null
+      }
+    },
+    {
+      "id": "k-f-05",
+      "title": "Book a room for the thesis defense",
+      "source": "Department",
+      "due": "@D3 17:00",
+      "visibleFrom": "@D1 08:00",
+      "details": "Two hours, projector, week after next.",
+      "requestedBy": "Graduate coordinator",
+      "completedAt": "@D2 10:00",
+      "truth": {
+        "kind": "owes_task",
+        "handledAt": "@D2 10:00"
+      }
+    },
+    {
+      "id": "k-f-06",
+      "title": "Conflict of interest disclosure",
+      "source": "Research office",
+      "due": "@D5 17:00",
+      "visibleFrom": "@D2 08:00",
+      "details": "Annual disclosure for sponsored projects.",
+      "requestedBy": "Research office",
+      "truth": {
+        "kind": "owes_task",
+        "handledAt": null
+      }
+    }
+  ],
+  "events": [
+    {
+      "id": "e-f-01",
+      "title": "CS 210 lecture",
+      "start": "@D0 10:00",
+      "end": "@D0 10:50",
+      "location": "Room 110",
+      "attendees": [],
+      "visibleFrom": "@D-7 00:00"
+    },
+    {
+      "id": "e-f-02",
+      "title": "Office hours",
+      "start": "@D1 14:00",
+      "end": "@D1 15:30",
+      "location": "Office 241",
+      "attendees": [],
+      "visibleFrom": "@D-7 00:00"
+    },
+    {
+      "id": "e-f-03",
+      "title": "Curriculum committee",
+      "start": "@D1 15:30",
+      "end": "@D1 16:30",
+      "location": "Room 300",
+      "attendees": [
+        "chair.office@example.edu"
+      ],
+      "visibleFrom": "@D-7 00:00"
+    },
+    {
+      "id": "e-f-04",
+      "title": "CS 210 lecture",
+      "start": "@D2 10:00",
+      "end": "@D2 10:50",
+      "location": "Room 110",
+      "attendees": [],
+      "visibleFrom": "@D-7 00:00"
+    },
+    {
+      "id": "e-f-05",
+      "title": "Writing block",
+      "start": "@D3 08:00",
+      "end": "@D3 10:00",
+      "location": "Home",
+      "attendees": [],
+      "visibleFrom": "@D-7 00:00"
+    },
+    {
+      "id": "e-f-06",
+      "title": "Office hours",
+      "start": "@D3 14:00",
+      "end": "@D3 15:30",
+      "location": "Office 241",
+      "attendees": [],
+      "visibleFrom": "@D-7 00:00"
+    },
+    {
+      "id": "e-f-07",
+      "title": "CS 210 lecture",
+      "start": "@D4 10:00",
+      "end": "@D4 10:50",
+      "location": "Room 110",
+      "attendees": [],
+      "visibleFrom": "@D-7 00:00"
+    },
+    {
+      "id": "e-f-08",
+      "title": "Department seminar",
+      "start": "@D4 15:30",
+      "end": "@D4 16:30",
+      "location": "Room 300",
+      "attendees": [],
+      "visibleFrom": "@D-7 00:00"
+    }
+  ]
+}

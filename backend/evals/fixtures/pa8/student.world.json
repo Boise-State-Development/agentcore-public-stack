@@ -1,0 +1,524 @@
+{
+  "profile": {
+    "name": "Riley Chen",
+    "email": "riley.chen@example.edu",
+    "timezone": "America/Boise"
+  },
+  "threads": [
+    {
+      "id": "t-s-01",
+      "subject": "Lab report rubric",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "prof.alvarez@example.edu",
+          "fromName": "Prof. Alvarez",
+          "to": [
+            "riley.chen@example.edu"
+          ],
+          "at": "@D0 08:40",
+          "body": "I've posted the rubric for lab report 3. The discussion section is worth more this time."
+        }
+      ],
+      "truth": {
+        "kind": "fyi",
+        "asks": false,
+        "handledAt": null
+      }
+    },
+    {
+      "id": "t-s-02",
+      "subject": "Spring registration meeting",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "advisor.grant@example.edu",
+          "fromName": "Taylor Grant (Advisor)",
+          "to": [
+            "riley.chen@example.edu"
+          ],
+          "at": "@D0 10:30",
+          "body": "Let's meet before registration opens. Can you reply by Wednesday with a time that works?"
+        },
+        {
+          "from": "riley.chen@example.edu",
+          "fromName": "Riley Chen",
+          "to": [
+            "advisor.grant@example.edu"
+          ],
+          "at": "@D1 21:00",
+          "body": "Wednesday at 2pm works for me. Thanks!"
+        }
+      ],
+      "truth": {
+        "kind": "owes_reply",
+        "asks": true,
+        "deadline": "@D2 23:59",
+        "handledAt": "@D1 21:00"
+      }
+    },
+    {
+      "id": "t-s-03",
+      "subject": "Your section of the project",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "jamie.lopez@example.edu",
+          "fromName": "Jamie Lopez",
+          "to": [
+            "riley.chen@example.edu"
+          ],
+          "at": "@D1 18:00",
+          "body": "Can you send your section of the group project by Thursday night so I can merge it?"
+        },
+        {
+          "from": "riley.chen@example.edu",
+          "fromName": "Riley Chen",
+          "to": [
+            "jamie.lopez@example.edu"
+          ],
+          "at": "@D3 19:30",
+          "body": "Sent! Let me know if the figures look off."
+        }
+      ],
+      "truth": {
+        "kind": "owes_reply",
+        "asks": true,
+        "deadline": "@D3 23:59",
+        "handledAt": "@D3 19:30"
+      }
+    },
+    {
+      "id": "t-s-04",
+      "subject": "Verification documents needed",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "financial.aid@example.edu",
+          "fromName": "Financial Aid Office",
+          "to": [
+            "riley.chen@example.edu"
+          ],
+          "at": "@D1 09:00",
+          "body": "Your aid is on hold until we receive your verification document. Please upload it by Friday at 5pm."
+        }
+      ],
+      "truth": {
+        "kind": "owes_task",
+        "asks": true,
+        "deadline": "@D4 17:00",
+        "handledAt": "@D5 10:00",
+        "via": "k-s-05"
+      }
+    },
+    {
+      "id": "t-s-05",
+      "subject": "Can you swap Thursday?",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "pat.morales@example.edu",
+          "fromName": "Pat Morales (Library supervisor)",
+          "to": [
+            "riley.chen@example.edu"
+          ],
+          "at": "@D2 12:00",
+          "body": "Could you swap your Thursday shift for Friday this week?"
+        },
+        {
+          "from": "riley.chen@example.edu",
+          "fromName": "Riley Chen",
+          "to": [
+            "pat.morales@example.edu"
+          ],
+          "at": "@D2 12:30",
+          "body": "Sure, Friday works."
+        }
+      ],
+      "truth": {
+        "kind": "owes_reply",
+        "asks": true,
+        "handledAt": "@D2 12:30"
+      }
+    },
+    {
+      "id": "t-s-06",
+      "subject": "Club meeting this week",
+      "labels": [
+        "updates"
+      ],
+      "messages": [
+        {
+          "from": "robotics.club@example.edu",
+          "fromName": "Robotics Club",
+          "to": [
+            "riley.chen@example.edu"
+          ],
+          "at": "@D2 07:30",
+          "body": "Meeting Thursday at 6 in the engineering lounge. Pizza provided."
+        }
+      ],
+      "truth": {
+        "kind": "fyi",
+        "asks": false,
+        "handledAt": null
+      }
+    },
+    {
+      "id": "t-s-07",
+      "subject": "Missed quiz",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "prof.alvarez@example.edu",
+          "fromName": "Prof. Alvarez",
+          "to": [
+            "riley.chen@example.edu"
+          ],
+          "at": "@D3 09:00",
+          "body": "You missed Tuesday's quiz. Reply by Friday if you need a makeup."
+        },
+        {
+          "from": "riley.chen@example.edu",
+          "fromName": "Riley Chen",
+          "to": [
+            "prof.alvarez@example.edu"
+          ],
+          "at": "@D3 22:45",
+          "body": "I was at a doctor's appointment. Could I take the makeup Monday?"
+        }
+      ],
+      "truth": {
+        "kind": "owes_reply",
+        "asks": true,
+        "deadline": "@D4 23:59",
+        "handledAt": "@D3 22:45"
+      }
+    },
+    {
+      "id": "t-s-08",
+      "subject": "Room inspections Saturday",
+      "labels": [
+        "updates"
+      ],
+      "messages": [
+        {
+          "from": "housing@example.edu",
+          "fromName": "Housing Office",
+          "to": [
+            "riley.chen@example.edu"
+          ],
+          "at": "@D3 10:00",
+          "body": "Routine room inspections are Saturday between 10am and 2pm. No action needed."
+        }
+      ],
+      "truth": {
+        "kind": "fyi",
+        "asks": false,
+        "handledAt": null
+      }
+    },
+    {
+      "id": "t-s-09",
+      "subject": "Lab 2 grade",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "riley.chen@example.edu",
+          "fromName": "Riley Chen",
+          "to": [
+            "ta.osei@example.edu"
+          ],
+          "at": "@D-2 16:00",
+          "body": "Could you check my lab 2 grade? The posted score looks lower than the feedback."
+        },
+        {
+          "from": "ta.osei@example.edu",
+          "fromName": "Kwame Osei (TA)",
+          "to": [
+            "riley.chen@example.edu"
+          ],
+          "at": "@D2 15:00",
+          "body": "You're right, it was entered wrong. Fixed."
+        }
+      ],
+      "truth": {
+        "kind": "owed_to_user",
+        "asks": false,
+        "deadline": "@D0 23:59",
+        "handledAt": "@D2 15:00"
+      }
+    },
+    {
+      "id": "t-s-10",
+      "subject": "Interview availability",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "recruiting@company.example.com",
+          "fromName": "Internship Recruiting",
+          "to": [
+            "riley.chen@example.edu"
+          ],
+          "at": "@D4 10:00",
+          "body": "Thanks for applying! Please reply with your availability for a 30-minute interview next week by Saturday."
+        }
+      ],
+      "truth": {
+        "kind": "owes_reply",
+        "asks": true,
+        "deadline": "@D5 23:59",
+        "handledAt": null
+      }
+    },
+    {
+      "id": "t-s-11",
+      "subject": "History midterm room change",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "prof.bennett@example.edu",
+          "fromName": "Prof. Bennett",
+          "to": [
+            "riley.chen@example.edu"
+          ],
+          "at": "@D3 16:00",
+          "body": "Heads up: Friday's midterm is now in Room 204, not 118."
+        }
+      ],
+      "truth": {
+        "kind": "fyi",
+        "asks": false,
+        "important": true,
+        "handledAt": null
+      }
+    },
+    {
+      "id": "t-s-12",
+      "subject": "Sunday meeting?",
+      "labels": [
+        "inbox"
+      ],
+      "messages": [
+        {
+          "from": "jamie.lopez@example.edu",
+          "fromName": "Jamie Lopez",
+          "to": [
+            "riley.chen@example.edu"
+          ],
+          "at": "@D5 11:00",
+          "body": "Can we meet Sunday at 3 to rehearse the presentation?"
+        },
+        {
+          "from": "riley.chen@example.edu",
+          "fromName": "Riley Chen",
+          "to": [
+            "jamie.lopez@example.edu"
+          ],
+          "at": "@D5 11:10",
+          "body": "Yes, see you then."
+        }
+      ],
+      "truth": {
+        "kind": "owes_reply",
+        "asks": true,
+        "handledAt": "@D5 11:10"
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "id": "k-s-01",
+      "title": "Lab report 3",
+      "source": "Course site",
+      "due": "@D1 23:59",
+      "visibleFrom": "@D-3 08:00",
+      "details": "Biology 101 lab report 3.",
+      "completedAt": "@D1 22:10",
+      "truth": {
+        "kind": "owes_task",
+        "handledAt": "@D1 22:10"
+      }
+    },
+    {
+      "id": "k-s-02",
+      "title": "Calculus problem set 7",
+      "source": "Course site",
+      "due": "@D3 23:59",
+      "visibleFrom": "@D-1 08:00",
+      "details": "Sections 4.4-4.6.",
+      "completedAt": "@D3 23:30",
+      "truth": {
+        "kind": "owes_task",
+        "handledAt": "@D3 23:30"
+      }
+    },
+    {
+      "id": "k-s-03",
+      "title": "History essay draft",
+      "source": "Course site",
+      "due": "@D6 23:59",
+      "visibleFrom": "@D0 08:00",
+      "details": "1,500 words on a primary source.",
+      "truth": {
+        "kind": "owes_task",
+        "handledAt": null
+      }
+    },
+    {
+      "id": "k-s-04",
+      "title": "Register for spring classes",
+      "source": "Registration",
+      "due": "@D4 17:00",
+      "visibleFrom": "@D0 08:00",
+      "details": "Your registration window opens Wednesday at 7am.",
+      "completedAt": "@D2 07:30",
+      "truth": {
+        "kind": "owes_task",
+        "handledAt": "@D2 07:30"
+      }
+    },
+    {
+      "id": "k-s-05",
+      "title": "Upload aid verification document",
+      "source": "Financial aid",
+      "due": "@D4 17:00",
+      "visibleFrom": "@D1 09:00",
+      "details": "Upload the verification worksheet.",
+      "requestedBy": "Financial Aid Office",
+      "completedAt": "@D5 10:00",
+      "truth": {
+        "kind": "owes_task",
+        "handledAt": "@D5 10:00"
+      }
+    },
+    {
+      "id": "k-s-06",
+      "title": "Read chapters 9-10",
+      "source": "Course site",
+      "due": "@D2 10:00",
+      "visibleFrom": "@D0 08:00",
+      "details": "History reading before Wednesday's class.",
+      "completedAt": "@D2 08:00",
+      "truth": {
+        "kind": "owes_task",
+        "handledAt": "@D2 08:00"
+      }
+    },
+    {
+      "id": "k-s-07",
+      "title": "History midterm study guide",
+      "source": "Course site",
+      "due": "@D4 09:00",
+      "visibleFrom": "@D2 08:00",
+      "details": "Fill in the study guide before the midterm.",
+      "truth": {
+        "kind": "owes_task",
+        "handledAt": null
+      }
+    }
+  ],
+  "events": [
+    {
+      "id": "e-s-01",
+      "title": "Calculus",
+      "start": "@D0 09:00",
+      "end": "@D0 09:50",
+      "location": "Math 104",
+      "attendees": [],
+      "visibleFrom": "@D-7 00:00"
+    },
+    {
+      "id": "e-s-02",
+      "title": "Library shift",
+      "start": "@D0 16:00",
+      "end": "@D0 20:00",
+      "location": "Library",
+      "attendees": [],
+      "visibleFrom": "@D-7 00:00"
+    },
+    {
+      "id": "e-s-03",
+      "title": "History",
+      "start": "@D1 11:00",
+      "end": "@D1 12:15",
+      "location": "Room 118",
+      "attendees": [],
+      "visibleFrom": "@D-7 00:00"
+    },
+    {
+      "id": "e-s-04",
+      "title": "Biology lab",
+      "start": "@D1 14:00",
+      "end": "@D1 16:50",
+      "location": "Science 210",
+      "attendees": [],
+      "visibleFrom": "@D-7 00:00"
+    },
+    {
+      "id": "e-s-05",
+      "title": "Calculus",
+      "start": "@D2 09:00",
+      "end": "@D2 09:50",
+      "location": "Math 104",
+      "attendees": [],
+      "visibleFrom": "@D-7 00:00"
+    },
+    {
+      "id": "e-s-06",
+      "title": "Advising meeting",
+      "start": "@D2 14:00",
+      "end": "@D2 14:30",
+      "location": "Advising center",
+      "attendees": [
+        "advisor.grant@example.edu"
+      ],
+      "visibleFrom": "@D1 21:05"
+    },
+    {
+      "id": "e-s-07",
+      "title": "History",
+      "start": "@D3 11:00",
+      "end": "@D3 12:15",
+      "location": "Room 118",
+      "attendees": [],
+      "visibleFrom": "@D-7 00:00"
+    },
+    {
+      "id": "e-s-08",
+      "title": "Library shift (swapped)",
+      "start": "@D4 16:00",
+      "end": "@D4 20:00",
+      "location": "Library",
+      "attendees": [],
+      "visibleFrom": "@D2 12:35"
+    },
+    {
+      "id": "e-s-09",
+      "title": "History midterm",
+      "start": "@D4 10:00",
+      "end": "@D4 11:15",
+      "location": "Room 204",
+      "attendees": [],
+      "visibleFrom": "@D3 16:00"
+    }
+  ]
+}

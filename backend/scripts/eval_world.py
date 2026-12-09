@@ -6,10 +6,14 @@
 ``CDK_EVAL_WORLD_ENABLED=true``. This script does the operator's half:
 
 - ``url``: print the function URL.
-- ``register``: create or update the external MCP catalog row (``--tool-id``, default
-  ``eval_world``) that points at it, with ``forwardAuthToken`` on and the curated tool list
-  marked: the five reads ``readOnly``, the two writes ``writes``. Granting the row to a role is
-  the role's business (``seed_personas.py``, ``seed_eval_user.py``), never this script's.
+- ``register``: create or update three external MCP catalog rows on that one URL, one per
+  kind of source, as real connectors are: ``eval_mail`` (``list_messages``, ``get_thread``,
+  ``send_reply``), ``eval_tasks`` (``list_tasks``, ``get_task``, ``complete_task``) and
+  ``eval_calendar`` (``list_events``). Each has ``forwardAuthToken`` on and its curated list
+  marked: reads ``readOnly``, writes ``writes``. Three rows, not one, because a blueprint names
+  one loop-check read call per source (personal-assistants.md §6.4), and mail and tasks each
+  need their own. Granting a row to a role is the role's business (``pa8_personas.py``,
+  ``seed_eval_user.py``), never this script's.
 - ``seed``: replace one user's world with a world file (JSON, below), its times resolved
   against ``--start`` in ``--tz``.
 - ``clear``: delete one user's world, call log included.
@@ -51,12 +55,29 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-DEFAULT_TOOL_ID = "eval_world"
+#: One catalog row per kind of source, each the server's tools that kind owns.
+SOURCES: Dict[str, Dict[str, Any]] = {
+    "eval_mail": {
+        "display_name": "Eval mail",
+        "description": "A synthetic mailbox for simulated users and evals. Nothing in it is real.",
+        "reads": ("list_messages", "get_thread"),
+        "writes": ("send_reply",),
+    },
+    "eval_tasks": {
+        "display_name": "Eval tasks",
+        "description": "A synthetic task list for simulated users and evals. Nothing in it is real.",
+        "reads": ("list_tasks", "get_task"),
+        "writes": ("complete_task",),
+    },
+    "eval_calendar": {
+        "display_name": "Eval calendar",
+        "description": "A synthetic calendar for simulated users and evals. Nothing in it is real.",
+        "reads": ("list_events",),
+        "writes": (),
+    },
+}
 DEFAULT_TZ = "America/Boise"
 
-#: The server's curated tool list (``infrastructure/lambda-assets/eval-world/handler.py``).
-READ_TOOLS = ("list_messages", "get_thread", "list_events", "list_tasks", "get_task")
-WRITE_TOOLS = ("send_reply", "complete_task")
 
 _RELATIVE = re.compile(r"^@D(-?\d+)\s+(\d{1,2}):(\d{2})$")
 _SYNTHETIC_DOMAINS = ("example.edu", "example.invalid", "example.com", "example.org")
@@ -126,8 +147,8 @@ def world_items(world: Mapping[str, Any], sub: str, start: date, tz: str = DEFAU
     return items
 
 
-def catalog_tool(url: str, tool_id: str = DEFAULT_TOOL_ID):
-    """The external MCP catalog row for the world at ``url``."""
+def catalog_tool(url: str, tool_id: str):
+    """The external MCP catalog row for one of the world's sources, at ``url``."""
     from apis.shared.tools.models import (
         MCPAuthType,
         MCPServerConfig,
@@ -138,15 +159,13 @@ def catalog_tool(url: str, tool_id: str = DEFAULT_TOOL_ID):
         ToolProtocol,
     )
 
-    entries = [MCPToolEntry(name=name, read_only=True) for name in READ_TOOLS]
-    entries += [MCPToolEntry(name=name, writes=True) for name in WRITE_TOOLS]
+    source = SOURCES[tool_id]
+    entries = [MCPToolEntry(name=name, read_only=True) for name in source["reads"]]
+    entries += [MCPToolEntry(name=name, writes=True) for name in source["writes"]]
     return ToolDefinition(
         tool_id=tool_id,
-        display_name="Eval world",
-        description=(
-            "A synthetic mailbox, task list and calendar for simulated users and evals. "
-            "Nothing in it is real."
-        ),
+        display_name=source["display_name"],
+        description=source["description"],
         category=ToolCategory.UTILITY,
         protocol=ToolProtocol.MCP_EXTERNAL,
         forward_auth_token=True,
@@ -205,22 +224,26 @@ def seed_world(prefix: str, sub: str, items: List[Dict[str, Any]]) -> int:
     return len(items)
 
 
-async def register(prefix: str, tool_id: str) -> str:
+async def register(prefix: str) -> Dict[str, str]:
+    """Create or update every source row; returns what happened to each."""
     import os
 
     from apis.shared.tools.repository import ToolCatalogRepository
 
     os.environ.setdefault("DYNAMODB_APP_ROLES_TABLE_NAME", f"{prefix}-app-roles")
     repo = ToolCatalogRepository()
-    tool = catalog_tool(function_url(prefix), tool_id)
-    tool.created_by = tool.updated_by = "eval-world-script"
-    existing = await repo.get_tool(tool_id)
-    if existing is None:
-        await repo.create_tool(tool)
-        return "created"
-    updates = {"mcp_config": tool.mcp_config, "forward_auth_token": True, "updated_by": "eval-world-script"}
-    await repo.update_tool(tool_id, updates)
-    return "updated"
+    url = function_url(prefix)
+    outcome: Dict[str, str] = {}
+    for tool_id in SOURCES:
+        tool = catalog_tool(url, tool_id)
+        tool.created_by = tool.updated_by = "eval-world-script"
+        if await repo.get_tool(tool_id) is None:
+            await repo.create_tool(tool)
+            outcome[tool_id] = "created"
+        else:
+            await repo.update_tool(tool_id, {"mcp_config": tool.mcp_config, "forward_auth_token": True}, "eval-world-script")
+            outcome[tool_id] = "updated"
+    return outcome
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -230,9 +253,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = sub.add_parser("url", help="print the function URL")
     p.add_argument("--prefix", required=True)
 
-    p = sub.add_parser("register", help="create or update the catalog row")
+    p = sub.add_parser("register", help="create or update the three catalog rows")
     p.add_argument("--prefix", required=True)
-    p.add_argument("--tool-id", default=DEFAULT_TOOL_ID)
 
     p = sub.add_parser("seed", help="replace one user's world with a world file")
     p.add_argument("--prefix", required=True)
@@ -249,7 +271,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.command == "url":
         print(function_url(args.prefix))
     elif args.command == "register":
-        print(asyncio.run(register(args.prefix, args.tool_id)))
+        for tool_id, what in asyncio.run(register(args.prefix)).items():
+            print(f"{tool_id}: {what}")
     elif args.command == "seed":
         items = world_items(json.loads(args.world.read_text()), args.sub, args.start, args.tz)
         print(f"seeded {seed_world(args.prefix, args.sub, items)} items")

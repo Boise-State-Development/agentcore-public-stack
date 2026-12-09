@@ -65,24 +65,18 @@ def test_duplicate_ids_are_refused() -> None:
         mod.world_items(world, "s", date(2026, 12, 9))
 
 
-def test_the_catalog_row_forwards_the_token_and_marks_every_tool() -> None:
-    tool = mod.catalog_tool("https://example.lambda-url.us-west-2.on.aws/")
+@pytest.mark.parametrize("tool_id", sorted(mod.SOURCES))
+def test_each_source_row_forwards_the_token_and_marks_its_tools(tool_id: str) -> None:
+    tool = mod.catalog_tool("https://example.lambda-url.us-west-2.on.aws/", tool_id)
     assert getattr(tool.protocol, "value", tool.protocol) == "mcp_external"
     assert tool.forward_auth_token is True
     assert tool.enabled_by_default is False and tool.is_public is False
+    source = mod.SOURCES[tool_id]
     marks = {e.name: (e.read_only, e.writes) for e in tool.mcp_config.tools}
-    assert marks == {
-        "list_messages": (True, False),
-        "get_thread": (True, False),
-        "list_events": (True, False),
-        "list_tasks": (True, False),
-        "get_task": (True, False),
-        "send_reply": (False, True),
-        "complete_task": (False, True),
-    }
+    assert marks == {**{n: (True, False) for n in source["reads"]}, **{n: (False, True) for n in source["writes"]}}
 
 
-def test_the_catalog_list_matches_the_server() -> None:
+def test_the_sources_split_the_server_exactly() -> None:
     handler = Path(__file__).resolve().parents[2] / "infrastructure" / "lambda-assets" / "eval-world" / "handler.py"
     spec = importlib.util.spec_from_file_location("eval_world_handler_for_list", handler)
     assert spec and spec.loader
@@ -90,4 +84,7 @@ def test_the_catalog_list_matches_the_server() -> None:
     spec.loader.exec_module(server)
     reads = {t["name"] for t in server.TOOLS if t["annotations"]["readOnlyHint"]}
     writes = {t["name"] for t in server.TOOLS if not t["annotations"]["readOnlyHint"]}
-    assert reads == set(mod.READ_TOOLS) and writes == set(mod.WRITE_TOOLS)
+    claimed_reads = [n for s in mod.SOURCES.values() for n in s["reads"]]
+    claimed_writes = [n for s in mod.SOURCES.values() for n in s["writes"]]
+    # Every tool in exactly one row, and each row's marks agree with the server's own hints.
+    assert sorted(claimed_reads) == sorted(reads) and sorted(claimed_writes) == sorted(writes)
