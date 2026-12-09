@@ -1,5 +1,16 @@
 import { describe, it, expect } from 'vitest';
-import { assistantsLabel, copyCount, emptyContent, publishPreviewText } from './blueprint.model';
+import {
+  BlueprintTools,
+  actEntry,
+  assistantsLabel,
+  copyCount,
+  emptyContent,
+  listHolding,
+  parseActEntry,
+  publishPreviewText,
+  refsCollide,
+  resolveListSelection,
+} from './blueprint.model';
 
 describe('copyCount', () => {
   it('adds every version and reads a missing map as none', () => {
@@ -45,5 +56,73 @@ describe('publishPreviewText', () => {
     expect(publishPreviewText({ copies: 3, instructionTokens: 1000, estimatedUsd: null })).toBe(
       '3 assistants will each rewrite their cached prompt once.',
     );
+  });
+});
+
+describe('refsCollide', () => {
+  it('collides on the same ref and on a whole server against any of its tools', () => {
+    expect(refsCollide('gmail', 'gmail')).toBe(true);
+    expect(refsCollide('gmail', 'gmail::send')).toBe(true);
+    expect(refsCollide('gmail::send', 'gmail')).toBe(true);
+    expect(refsCollide('gmail::send', 'gmail::send')).toBe(true);
+  });
+
+  it('lets two tools of one server, or two servers, sit apart', () => {
+    expect(refsCollide('gmail::get_thread', 'gmail::send')).toBe(false);
+    expect(refsCollide('gmail', 'calendar')).toBe(false);
+  });
+});
+
+describe('listHolding', () => {
+  const tools: BlueprintTools = { required: ['gmail::get_thread'], recommended: ['calendar'], forbidden: ['gmail::send'] };
+
+  it('names the other list a ref would collide with', () => {
+    expect(listHolding('gmail', tools, 'recommended')).toBe('required');
+    expect(listHolding('gmail::send', tools, 'required')).toBe('forbidden');
+    expect(listHolding('calendar::list', tools, 'forbidden')).toBe('recommended');
+  });
+
+  it('ignores the list being edited and refs that sit apart', () => {
+    expect(listHolding('gmail::get_thread', tools, 'required')).toBeNull();
+    expect(listHolding('gmail::create_draft', tools, 'recommended')).toBeNull();
+  });
+});
+
+describe('resolveListSelection', () => {
+  const serverTools = (id: string) => (id === 'gmail' ? ['get_thread', 'send', 'create_draft'] : []);
+
+  it('keeps every ref the selector reported, in its order, the uncataloged ones included', () => {
+    const tools: BlueprintTools = { required: ['zeta', 'old_tool', 'alpha'], recommended: [], forbidden: [] };
+    expect(resolveListSelection(tools, 'required', ['zeta', 'old_tool', 'alpha', 'gmail'], serverTools)).toEqual([
+      'zeta',
+      'old_tool',
+      'alpha',
+      'gmail',
+    ]);
+  });
+
+  it('adds a server another list holds tools of as its other tools', () => {
+    const tools: BlueprintTools = { required: [], recommended: [], forbidden: ['gmail::send'] };
+    expect(resolveListSelection(tools, 'required', ['gmail'], serverTools)).toEqual([
+      'gmail::get_thread',
+      'gmail::create_draft',
+    ]);
+  });
+
+  it('adds nothing when every tool of the server is held elsewhere', () => {
+    const tools: BlueprintTools = { required: [], recommended: [], forbidden: ['calendar::list'] };
+    expect(resolveListSelection(tools, 'required', ['calendar'], serverTools)).toEqual([]);
+  });
+
+  it('keeps a whole server the list already held', () => {
+    const tools: BlueprintTools = { required: ['gmail'], recommended: [], forbidden: ['gmail::send'] };
+    expect(resolveListSelection(tools, 'required', ['gmail'], serverTools)).toEqual(['gmail']);
+  });
+});
+
+describe('actEntry', () => {
+  it('writes and reads {catalogId}/{toolName}', () => {
+    expect(actEntry('gmail', 'create_draft')).toBe('gmail/create_draft');
+    expect(parseActEntry('gmail/create_draft')).toEqual({ source: 'gmail', toolName: 'create_draft' });
   });
 });

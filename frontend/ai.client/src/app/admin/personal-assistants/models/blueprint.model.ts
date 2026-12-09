@@ -192,3 +192,94 @@ export function emptyContent(): BlueprintContent {
     standingInstructions: '',
   };
 }
+
+// ---- Tool lists ------------------------------------------------------------------------
+
+/** The three tool lists of a blueprint (§3.1). */
+export type ToolListName = keyof BlueprintTools;
+
+export const TOOL_LISTS: ReadonlyArray<{ name: ToolListName; label: string }> = [
+  { name: 'required', label: 'Required' },
+  { name: 'recommended', label: 'Recommended' },
+  { name: 'forbidden', label: 'Forbidden' },
+];
+
+/** The catalog id a ref names: `gmail::send` → `gmail`. */
+export function refBase(ref: string): string {
+  const at = ref.indexOf('::');
+  return at === -1 ? ref : ref.slice(0, at);
+}
+
+/** One server tool's name in a scoped ref, or `null` for a whole tool or server. */
+export function refToolName(ref: string): string | null {
+  const at = ref.indexOf('::');
+  return at === -1 ? null : ref.slice(at + 2) || null;
+}
+
+/**
+ * Whether two refs can't sit in two lists together: the same ref, or one server where
+ * either side is the whole server. Two different tools of one server don't collide, so a
+ * blueprint can require a mail tool's read call and forbid its send. This is the overlap
+ * the backend refuses (`materialize.is_forbidden`, `tool_redundant`); the UI only keeps
+ * the admin from making it, and the save's check stays the verdict.
+ */
+export function refsCollide(a: string, b: string): boolean {
+  if (refBase(a) !== refBase(b)) return false;
+  return a === b || refToolName(a) === null || refToolName(b) === null;
+}
+
+/** The first other list holding a ref that collides with `ref`, or `null`. */
+export function listHolding(
+  ref: string,
+  tools: BlueprintTools,
+  except: ToolListName,
+): ToolListName | null {
+  for (const { name } of TOOL_LISTS) {
+    if (name !== except && tools[name].some((held) => refsCollide(held, ref))) return name;
+  }
+  return null;
+}
+
+/**
+ * The refs `list` holds after the tool selector reports `next`.
+ *
+ * The selector adds a server whole. When another list already holds some of that server's
+ * tools, the whole server would collide with them, so it is added as its tools that no
+ * other list holds instead (none of them: nothing is added). Every other ref is kept as the
+ * selector reported it, in its order, so refs it never touched (one no longer in the
+ * catalog included) stay exactly where they were.
+ */
+export function resolveListSelection(
+  tools: BlueprintTools,
+  list: ToolListName,
+  next: Iterable<string>,
+  serverTools: (toolId: string) => readonly string[],
+): string[] {
+  const before = new Set(tools[list]);
+  const out: string[] = [];
+  const push = (ref: string) => {
+    if (!out.includes(ref)) out.push(ref);
+  };
+  for (const ref of next) {
+    if (before.has(ref) || refToolName(ref) !== null || listHolding(ref, tools, list) === null) {
+      push(ref);
+      continue;
+    }
+    for (const name of serverTools(ref)) {
+      const scoped = `${ref}::${name}`;
+      if (listHolding(scoped, tools, list) === null) push(scoped);
+    }
+  }
+  return out;
+}
+
+/** A schedule's `actWithoutAsking` entry: `{catalogId}/{toolName}` (proactive-trust §7.5). */
+export function actEntry(source: string, toolName: string): string {
+  return `${source}/${toolName}`;
+}
+
+/** An `actWithoutAsking` entry's two parts. */
+export function parseActEntry(entry: string): { source: string; toolName: string } {
+  const at = entry.indexOf('/');
+  return at === -1 ? { source: entry, toolName: '' } : { source: entry.slice(0, at), toolName: entry.slice(at + 1) };
+}

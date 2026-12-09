@@ -9,6 +9,13 @@ export interface ToolSelectorChild {
   summary?: string;
   /** The rest of the docstring (`Args:` and so on), behind "Show details". */
   detail?: string;
+  /**
+   * Can be turned off but not on, as the row's `addBlocked`: the surface keeps this
+   * tool elsewhere, such as in another of a blueprint's lists.
+   */
+  addBlocked?: boolean;
+  /** A visible line under the name, such as why it can't be turned on. */
+  note?: string;
 }
 
 /**
