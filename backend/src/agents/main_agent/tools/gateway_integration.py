@@ -8,6 +8,7 @@ from agents.main_agent.integrations.gateway_mcp_client import (
     GatewayAuthError,
     get_gateway_client_if_enabled,
 )
+from apis.shared.tools.read_only import register_catalog_read_only
 from apis.shared.tools.scoped_ids import parse_scoped_tool_id
 from apis.shared.security.log_sanitize import scrub_log
 
@@ -30,6 +31,9 @@ class GatewayToolResolution:
     #: Names (same shape) whose catalog entry an admin marked ``writes``, and the
     #: catalog tool id each name came from (the action audit, proactive-trust §7.1).
     write_names: Set[str] = field(default_factory=set)
+    #: Names (same shape) an admin marked ``readOnly``, which ``runs_in_parallel`` reads
+    #: (personal-assistants §6.4).
+    read_only_names: Set[str] = field(default_factory=set)
     tool_ids: Dict[str, str] = field(default_factory=dict)
 
 
@@ -47,6 +51,7 @@ async def resolve_gateway_tools(
     expanded: List[str] = []
     approval_names: Set[str] = set()
     write_names: Set[str] = set()
+    read_only_names: Set[str] = set()
     tool_ids: Dict[str, str] = {}
     for tool_id in gateway_tool_ids:
         if "___" in tool_id:
@@ -70,6 +75,11 @@ async def resolve_gateway_tools(
                 f"{target}___{entry.name}"
                 for entry in entries or []
                 if getattr(entry, "writes", False)
+            )
+            read_only_names.update(
+                f"{target}___{entry.name}"
+                for entry in entries or []
+                if getattr(entry, "read_only", False) is True
             )
             for entry in entries or []:
                 tool_ids.setdefault(f"{target}___{entry.name}", base)
@@ -97,7 +107,11 @@ async def resolve_gateway_tools(
     seen: set = set()
     runtime_ids = [x for x in expanded if not (x in seen or seen.add(x))]
     return GatewayToolResolution(
-        runtime_ids=runtime_ids, approval_names=approval_names, write_names=write_names, tool_ids=tool_ids
+        runtime_ids=runtime_ids,
+        approval_names=approval_names,
+        write_names=write_names,
+        read_only_names=read_only_names,
+        tool_ids=tool_ids,
     )
 
 
@@ -169,6 +183,7 @@ class GatewayIntegration:
         approval_names: Optional[Set[str]] = None,
         write_names: Optional[Set[str]] = None,
         tool_ids: Optional[Dict[str, str]] = None,
+        read_only_names: Optional[Set[str]] = None,
     ) -> Optional[Any]:
         """
         Get Gateway MCP client if gateway tools are enabled
@@ -211,6 +226,7 @@ class GatewayIntegration:
 
         self._approval_names = set(approval_names or ()) if self.client else set()
         self._write_names = set(write_names or ()) if self.client else set()
+        register_catalog_read_only(self.client, read_only_names or ())
         self._tool_ids = dict(tool_ids or {}) if self.client else {}
         if self.client:
             logger.info(f"✅ Gateway MCP client created (Managed Integration with Strands 1.16+)")

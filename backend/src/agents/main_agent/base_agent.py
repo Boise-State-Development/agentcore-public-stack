@@ -743,6 +743,7 @@ class BaseAgent(ABC):
                 approval_names=resolution.approval_names,
                 write_names=getattr(resolution, "write_names", None),
                 tool_ids=getattr(resolution, "tool_ids", None),
+                read_only_names=getattr(resolution, "read_only_names", None),
             )
             if gateway_client:
                 local_tools = self.gateway_integration.add_to_tool_list(local_tools)
