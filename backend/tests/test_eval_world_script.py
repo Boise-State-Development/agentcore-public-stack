@@ -88,3 +88,14 @@ def test_the_sources_split_the_server_exactly() -> None:
     claimed_writes = [n for s in mod.SOURCES.values() for n in s["writes"]]
     # Every tool in exactly one row, and each row's marks agree with the server's own hints.
     assert sorted(claimed_reads) == sorted(reads) and sorted(claimed_writes) == sorted(writes)
+
+
+def test_each_source_is_its_own_connection() -> None:
+    from agents.main_agent.integrations.external_mcp_client import _same_server_key
+
+    base = "https://example.lambda-url.us-west-2.on.aws/"
+    rows = [mod.catalog_tool(base, tool_id) for tool_id in sorted(mod.SOURCES)]
+    # One key for all three would load them as one server with the first row's tools.
+    assert len({_same_server_key(row) for row in rows}) == len(rows)
+    assert all(row.mcp_config.server_url.startswith(base + "?source=") for row in rows)
+    assert mod.source_url(base + "?source=mail", "eval_tasks") == base + "?source=tasks"
