@@ -10,6 +10,7 @@ import { AdminToolService } from '../tools/services/admin-tool.service';
 import { BlueprintEditorPage, activeHours, readMark, serverEntries } from './blueprint-editor.page';
 import { BlueprintContent, BlueprintDetail, emptyContent } from './models/blueprint.model';
 import { PersonalAssistantsAdminService } from './services/personal-assistants-admin.service';
+import { expectNamedDialog } from '../../../testing/cdk-dialog';
 
 describe('activeHours', () => {
   it('is a window only when both times are set', () => {
@@ -168,6 +169,27 @@ function button(el: HTMLElement, text: string): HTMLButtonElement {
   return [...el.querySelectorAll('button')].find((b) => b.textContent!.trim() === text) as HTMLButtonElement;
 }
 
+/** Opens a list's picker dialog from its card's button; resolves to the CDK container. */
+async function openList(el: HTMLElement, fixture: { detectChanges(): void }, list: string): Promise<HTMLElement> {
+  (el.querySelector(`#pa-choose-${list}`) as HTMLButtonElement).click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  fixture.detectChanges();
+  const containers = document.querySelectorAll<HTMLElement>('.cdk-dialog-container');
+  return containers[containers.length - 1];
+}
+
+function pickerRow(container: HTMLElement, name: string): HTMLElement {
+  return [...container.querySelectorAll<HTMLElement>('app-tool-selector li')].find(
+    (li) => li.querySelector('[id$="-name"]')?.textContent?.trim() === name,
+  )!;
+}
+
+async function closeWith(container: HTMLElement, fixture: { detectChanges(): void; whenStable(): Promise<unknown> }, text: string) {
+  button(container, text).click();
+  await fixture.whenStable();
+  fixture.detectChanges();
+}
+
 describe('BlueprintEditorPage', () => {
   beforeEach(() => vi.clearAllMocks());
 
@@ -200,13 +222,10 @@ describe('BlueprintEditorPage', () => {
 
   it('groups two or more tools of one server under its name, and removes the group at once', async () => {
     const { el, fixture, save } = await render();
-    button(el, 'Recommended').click();
+    const dialog = await openList(el, fixture, 'recommended');
+    (pickerRow(dialog, 'Mail').querySelector('input') as HTMLInputElement).click();
     fixture.detectChanges();
-    const mailRow = [...el.querySelectorAll('app-tool-selector li')].find(
-      (li) => li.querySelector('[id$="-name"]')?.textContent?.trim() === 'Mail',
-    )!;
-    (mailRow.querySelector('input') as HTMLInputElement).click();
-    fixture.detectChanges();
+    await closeWith(dialog, fixture, 'Done');
 
     // The server's tools no other list holds, in the catalog's order.
     expect((await save()).tools.recommended).toEqual(['calendar', 'mail_server::create_draft', 'mail_server::list_labels']);
@@ -232,13 +251,39 @@ describe('BlueprintEditorPage', () => {
 
   it('keeps a tool out of a second list', async () => {
     const { el, fixture } = await render();
-    button(el, 'Forbidden').click();
+    const dialog = await openList(el, fixture, 'forbidden');
+    expect(pickerRow(dialog, 'Calculator').textContent).toContain('In Required');
+    expect((pickerRow(dialog, 'Calculator').querySelector('input') as HTMLInputElement).disabled).toBe(true);
+    expect(pickerRow(dialog, 'Mail').textContent).toContain('Some of its tools are in Required');
+    await closeWith(dialog, fixture, 'Cancel');
+  });
+
+  it('opens each list in its own named dialog, focused on search, and returns focus to its button', async () => {
+    const { el, fixture } = await render();
+    const opener = el.querySelector('#pa-choose-required') as HTMLButtonElement;
+    opener.focus();
+    const dialog = await openList(el, fixture, 'required');
+    expectNamedDialog(dialog, { name: 'Choose required tools' });
+    expect(document.activeElement?.getAttribute('type')).toBe('search');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await closeWith(dialog, fixture, 'Cancel');
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('applies ticks only on Done; Cancel drops them and an unchanged Done writes nothing', async () => {
+    const { el, fixture, save, service } = await render();
+    let dialog = await openList(el, fixture, 'required');
+    (pickerRow(dialog, 'Calculator').querySelector('input') as HTMLInputElement).click();
     fixture.detectChanges();
-    const rowText = (name: string) =>
-      [...el.querySelectorAll('app-tool-selector li')].find((li) => li.querySelector('[id$="-name"]')?.textContent?.trim() === name)!;
-    expect(rowText('Calculator').textContent).toContain('In Required');
-    expect((rowText('Calculator').querySelector('input') as HTMLInputElement).disabled).toBe(true);
-    expect(rowText('Mail').textContent).toContain('Some of its tools are in Required');
+    expect(dialog.textContent).toContain('2 entries');
+    await closeWith(dialog, fixture, 'Cancel');
+    expect(chipLabels(el, 'required')).toContain('Calculator');
+
+    dialog = await openList(el, fixture, 'required');
+    await closeWith(dialog, fixture, 'Done');
+    // Nothing changed, so the form is still clean and saves exactly what loaded.
+    expect(await save()).toEqual(draft());
+    expect(service.saveDraft).toHaveBeenCalledTimes(1);
   });
 
   it('shows a loop check with its catalog mark and its finding, and adds one by source and call', async () => {

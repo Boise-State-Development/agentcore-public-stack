@@ -1,4 +1,5 @@
-import { NgTemplateOutlet } from '@angular/common';
+import { Dialog } from '@angular/cdk/dialog';
+import { LowerCasePipe, NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, Injector, afterNextRender, computed, inject, signal } from '@angular/core';
 import { FormArray, FormBuilder, FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
@@ -6,8 +7,7 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import { heroArrowLeft, heroPlus, heroTrash, heroXMark } from '@ng-icons/heroicons/outline';
-import { map, merge } from 'rxjs';
-import { ToolSelectorComponent } from '../../components/tool-selector/tool-selector.component';
+import { firstValueFrom, map, merge } from 'rxjs';
 import { ToolSelectorItem } from '../../components/tool-selector/tool-selector.model';
 import { ToastService } from '../../services/toast/toast.service';
 import { splitToolDescription } from '../../shared/utils/tool-description';
@@ -47,6 +47,11 @@ import {
   refsCollide,
   resolveListSelection,
 } from './models/blueprint.model';
+import {
+  BlueprintToolListDialogComponent,
+  BlueprintToolListDialogData,
+  BlueprintToolListDialogResult,
+} from './components/blueprint-tool-list-dialog.component';
 import { PersonalAssistantsAdminService } from './services/personal-assistants-admin.service';
 
 type ScheduleForm = FormGroup<{
@@ -122,6 +127,11 @@ type ChipRow =
 /** A group with more tools than this starts collapsed. */
 const GROUP_OPEN_MAX = 6;
 
+/** The same refs in the same order: a Done that changed nothing leaves the draft untouched. */
+function sameRefs(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((ref, i) => ref === b[i]);
+}
+
 const FIELD_FOR_LIST: Record<ToolListName, string> = {
   required: 'tools.required',
   recommended: 'tools.recommended',
@@ -138,8 +148,8 @@ const CHIP =
   'inline-flex max-w-full items-center gap-1 rounded-full border border-gray-300 bg-gray-50 py-0.5 pr-1.5 pl-2.5 text-xs/5 font-medium text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200';
 const CHIP_MISSING =
   'inline-flex max-w-full items-center gap-1 rounded-full border border-state-warning-300 bg-state-warning-50 py-0.5 pr-1.5 pl-2.5 text-xs/5 font-medium text-state-warning-800 dark:border-state-warning-700 dark:bg-state-warning-900/20 dark:text-state-warning-200';
-const SEGMENT =
-  'rounded-full border border-gray-300 bg-white px-3 py-1 text-xs/5 font-medium text-gray-700 not-aria-pressed:hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 aria-pressed:border-gray-900 aria-pressed:bg-gray-900 aria-pressed:text-white dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300 dark:not-aria-pressed:hover:bg-gray-700 dark:aria-pressed:border-white dark:aria-pressed:bg-white dark:aria-pressed:text-gray-900';
+const CHOOSE =
+  'shrink-0 rounded-full px-2 py-0.5 text-xs/5 font-medium text-primary-700 hover:bg-primary-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-primary-300 dark:hover:bg-white/10';
 const PRIMARY =
   'inline-flex items-center gap-1.5 rounded-2xl bg-primary-accessible px-4 py-2 text-sm/6 font-medium text-white hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:cursor-not-allowed disabled:opacity-50';
 
@@ -150,7 +160,7 @@ const PRIMARY =
  */
 @Component({
   selector: 'app-blueprint-editor-page',
-  imports: [ReactiveFormsModule, RouterLink, NgIcon, NgTemplateOutlet, ToolSelectorComponent, BlueprintCallPickerComponent],
+  imports: [ReactiveFormsModule, RouterLink, NgIcon, NgTemplateOutlet, LowerCasePipe, BlueprintCallPickerComponent],
   providers: [provideIcons({ heroArrowLeft, heroPlus, heroTrash, heroXMark })],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -272,7 +282,18 @@ const PRIMARY =
               <div class="grid gap-4 sm:grid-cols-3">
                 @for (list of toolLists; track list.name) {
                   <div [id]="'pa-list-' + list.name" tabindex="-1" class="rounded-2xl focus:outline-none">
-                    <h3 [id]="'pa-list-' + list.name + '-label'" [class]="LABEL">{{ list.label }}</h3>
+                    <div class="flex items-center justify-between gap-2">
+                      <h3 [id]="'pa-list-' + list.name + '-label'" [class]="LABEL">{{ list.label }}</h3>
+                      <button
+                        type="button"
+                        [id]="'pa-choose-' + list.name"
+                        (click)="openListDialog(list.name)"
+                        [disabled]="toolsLoading() || toolsError()"
+                        [class]="CHOOSE"
+                      >
+                        Choose<span class="sr-only"> {{ list.label | lowercase }} tools</span>…
+                      </button>
+                    </div>
                     @if (chips()[list.name]; as chipRows) {
                       @if (chipRows.length) {
                         <ul class="mt-2 flex flex-wrap gap-1.5" [attr.aria-labelledby]="'pa-list-' + list.name + '-label'">
@@ -326,34 +347,11 @@ const PRIMARY =
                 }
               </div>
 
-              <div class="space-y-3 rounded-2xl border border-gray-200 p-4 dark:border-gray-700">
-                <div class="flex flex-wrap items-center gap-2">
-                  <h3 id="pa-tool-picker-label" class="text-sm/6 font-medium text-gray-900 dark:text-white">Choose {{ activeListLabel() }} tools</h3>
-                  <div role="group" aria-label="List to choose for" class="ml-auto flex flex-wrap gap-1.5">
-                    @for (list of toolLists; track list.name) {
-                      <button type="button" [attr.aria-pressed]="activeList() === list.name" (click)="activeList.set(list.name)" [class]="SEGMENT">
-                        {{ list.label }}
-                      </button>
-                    }
-                  </div>
-                </div>
-                @if (toolsLoading()) {
-                  <p role="status" class="text-sm/6 text-gray-600 dark:text-gray-400">Loading the tool catalog…</p>
-                } @else if (toolsError()) {
-                  <p role="alert" class="text-sm/6 text-state-danger-700 dark:text-state-danger-300">Couldn't load the tool catalog. The lists above are kept as they are.</p>
-                } @else {
-                  <app-tool-selector
-                    [items]="toolItems()"
-                    [selected]="activeSelection()"
-                    (selectedChange)="setListSelection($event)"
-                    labelledBy="pa-tool-picker-label"
-                    describedBy="pa-tools-blurb"
-                    helperText="A tool already in another list can't be added here. Open a server to choose some of its tools."
-                    emptyText="No tools in the catalog."
-                    maxHeight="sm"
-                  />
-                }
-              </div>
+              @if (toolsLoading()) {
+                <p role="status" class="text-sm/6 text-gray-600 dark:text-gray-400">Loading the tool catalog…</p>
+              } @else if (toolsError()) {
+                <p role="alert" class="text-sm/6 text-state-danger-700 dark:text-state-danger-300">Couldn't load the tool catalog. The lists above are kept as they are.</p>
+              }
 
               <div>
                 <h3 id="pa-loop-label" [class]="LABEL">Loop checks</h3>
@@ -654,6 +652,7 @@ export class BlueprintEditorPage {
   private readonly managedModels = inject(ManagedModelsService);
   private readonly adminTools = inject(AdminToolService);
   private readonly toast = inject(ToastService);
+  private readonly dialog = inject(Dialog);
   private readonly injector = inject(Injector);
   private readonly fb = inject(FormBuilder).nonNullable;
 
@@ -665,7 +664,7 @@ export class BlueprintEditorPage {
   protected readonly PRIMARY = PRIMARY;
   protected readonly CHIP = CHIP;
   protected readonly CHIP_MISSING = CHIP_MISSING;
-  protected readonly SEGMENT = SEGMENT;
+  protected readonly CHOOSE = CHOOSE;
   protected readonly toolLists = TOOL_LISTS;
   protected readonly fieldForList = FIELD_FOR_LIST;
   protected readonly memoryTemplates = MEMORY_TEMPLATE_OPTIONS;
@@ -774,12 +773,6 @@ export class BlueprintEditorPage {
     { initialValue: this.currentTools() },
   );
 
-  protected readonly activeList = signal<ToolListName>('required');
-  protected readonly activeListLabel = computed(
-    () => TOOL_LISTS.find((l) => l.name === this.activeList())?.label.toLowerCase() ?? '',
-  );
-  protected readonly activeSelection = computed<ReadonlySet<string>>(() => new Set(this.tools()[this.activeList()]));
-
   protected readonly chips = computed<Record<ToolListName, ChipRow[]>>(() => {
     const tools = this.tools();
     return {
@@ -811,13 +804,13 @@ export class BlueprintEditorPage {
   }
 
   /**
-   * The selector's rows for the list being edited. A tool another list holds whole can't
-   * be added; one whose server tools another list holds some of can be, as its other tools
-   * (`resolveListSelection`), and those tools can't be turned on here.
+   * The picker's rows for one list. A tool another list holds whole can't be added; one
+   * whose server tools another list holds some of can be, as its other tools
+   * (`resolveListSelection`), and those tools can't be turned on here. Only the other lists
+   * decide this, so the rows stay right while the list's own dialog is open.
    */
-  protected readonly toolItems = computed<ToolSelectorItem[]>(() => {
+  private toolItemsFor(list: ToolListName): ToolSelectorItem[] {
     const tools = this.tools();
-    const list = this.activeList();
     const others = TOOL_LISTS.filter((l) => l.name !== list);
     return this.sortedTools().map((tool) => {
       const id = tool.toolId;
@@ -849,7 +842,7 @@ export class BlueprintEditorPage {
         children,
       };
     });
-  });
+  }
 
   // ---- loop checks ---------------------------------------------------------------------
 
@@ -1097,10 +1090,27 @@ export class BlueprintEditorPage {
     this.formDirty.set(true);
   }
 
-  protected setListSelection(next: ReadonlySet<string>): void {
-    const list = this.activeList();
-    const refs = resolveListSelection(this.tools(), list, next, (id) => this.serverToolNames(id));
-    this.form.controls[list].setValue(refs);
+  /** Opens one list's picker; Done replaces the list, and an unchanged list writes nothing. */
+  protected async openListDialog(list: ToolListName): Promise<void> {
+    const listLabel = TOOL_LISTS.find((l) => l.name === list)!.label;
+    const control = this.form.controls[list];
+    const ref = this.dialog.open<BlueprintToolListDialogResult, BlueprintToolListDialogData>(
+      BlueprintToolListDialogComponent,
+      {
+        data: {
+          listLabel,
+          items: this.toolItemsFor(list),
+          selected: control.value,
+          resolve: (current, next) =>
+            resolveListSelection({ ...this.tools(), [list]: current }, list, next, (id) => this.serverToolNames(id)),
+        },
+        // The search field, not the header's close button.
+        autoFocus: 'app-tool-selector input[type="search"]',
+      },
+    );
+    const refs = await firstValueFrom(ref.closed);
+    if (!refs || sameRefs(refs, control.value)) return;
+    control.setValue(refs);
     this.markEdited();
   }
 
