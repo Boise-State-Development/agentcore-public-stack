@@ -74,7 +74,7 @@ struct SignedInTabs: View {
             Tab(value: Section.today) {
                 TodayView(
                     today: today, inbox: inbox, connectors: connectors, assistant: assistant,
-                    createAssistant: { assistantFlow = .onboarding }, pushModel: pushModel,
+                    createAssistant: startOnboarding, pushModel: pushModel,
                     push: push, session: session, user: user)
             } label: {
                 TabIcon(title: "Today", symbol: "message", selected: selection == .today, width: tabIconWidth)
@@ -134,11 +134,9 @@ struct SignedInTabs: View {
         }
         .sheet(item: $assistantFlow, onDismiss: { Task { await today.refresh() } }) { flow in
             switch flow {
-            case .onboarding:
-                if let offer = assistant.offer {
-                    AssistantSetupView(
-                        model: assistant, offer: offer, connectors: connectors, pushModel: pushModel, push: push)
-                }
+            case .onboarding(let offer):
+                AssistantSetupView(
+                    model: assistant, offer: offer, connectors: connectors, pushModel: pushModel, push: push)
             case .deviceSetup(let setup):
                 AssistantDeviceSetupView(setup: setup, connectors: connectors, pushModel: pushModel, push: push) {
                     assistantFlow = nil
@@ -193,11 +191,19 @@ struct SignedInTabs: View {
             break
         case .intro:
             assistant.onboardingShown()
-            assistantFlow = .onboarding
+            startOnboarding()
         case .deviceSetup(let setup):
             assistant.deviceSetUp()
             assistantFlow = .deviceSetup(setup)
         }
+    }
+
+    /// Open the onboarding for the assistant on offer. The sheet keeps the offer it
+    /// opened with: once the assistant is made the server stops sending one, and the
+    /// sheet still has its last screen to show.
+    private func startOnboarding() {
+        guard let offer = assistant.offer else { return }
+        assistantFlow = .onboarding(offer)
     }
 
     /// How wide each tab's icon is drawn, so that on a phone the floating tab bar
@@ -238,7 +244,7 @@ struct SignedInTabs: View {
     }
 
     private enum AssistantFlow: Identifiable {
-        case onboarding
+        case onboarding(AssistantOffer)
         case deviceSetup(AssistantDeviceSetup)
 
         var id: String {
