@@ -18,6 +18,7 @@ import logging
 
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 
 from apis.shared.auth.dependencies import get_current_user_from_session
 from apis.shared.auth.models import User
@@ -107,10 +108,17 @@ async def add_assistant_schedule(
 
 @router.patch("", response_model=None)
 async def update_assistant(body: AssistantUpdateRequest, user: User = Depends(require_assistant_user)):
-    """Change the assistant's name, what it knows about the user, or its sources."""
+    """Change the assistant's name, what it knows about the user, or its sources.
+
+    Removing a source that open loops depend on answers 409 with ``code: "open_loops"`` and
+    the loops (``openLoops: [{id, text, source}]``) beside ``detail``, until the request
+    says ``confirmOpenLoops`` (§6.4).
+    """
     try:
         return _dump(await get_personal_assistant_service().update(user, body))
     except PersonalAssistantError as e:
+        if e.extra:
+            return JSONResponse(status_code=e.status_code, content={"detail": e.message, **e.extra})
         raise _refuse(e)
     except (ClientError, BotoCoreError) as e:
         raise _unavailable(e)

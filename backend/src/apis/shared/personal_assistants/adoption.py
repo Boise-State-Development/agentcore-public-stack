@@ -42,10 +42,12 @@ from .materialize import (
     SOURCES_RULE,
     copies_attribute,
     copy_bindings,
+    effective_required,
     materialize_instructions,
     model_config,
     own_sources,
     split_sources,
+    unbound_loop_reads,
     version_tools,
 )
 
@@ -178,14 +180,25 @@ def copy_fields_for_version(
     same bytes for the same inputs.
     """
     content = version_item.get("content") or {}
-    required, _recommended, forbidden = version_tools(content)
-    kept, removed = split_sources(own_sources(sources, required), forbidden)
+    blueprint_required, _recommended, forbidden = version_tools(content)
+    kept, removed = split_sources(own_sources(sources, blueprint_required), forbidden)
+    # The read tools of the loop sources the user connected join the required tools
+    # (PA.6b, §6.4), so the brief can make the call that checks a loop.
+    required, kept = effective_required(content, kept)
+    bindings = copy_bindings(required, kept, forbidden)
+    missing = unbound_loop_reads(content, [b["ref"] for b in bindings])
+    if missing:
+        logger.warning(
+            "Personal assistant binds a loop source without its read call",
+            extra={"event": "personal_assistant_loop_read_unbound", "read_tools": missing},
+        )
     return {
         "instructions": materialize_instructions(content.get("instructions") or "", about_user),
         "modelConfig": model_config(content.get("modelId"), version_item.get("modelProvider")),
-        "bindings": copy_bindings(required, kept, forbidden),
+        "bindings": bindings,
         "sources": kept,
         "sourcesRemoved": removed,
+        "required": required,
     }
 
 

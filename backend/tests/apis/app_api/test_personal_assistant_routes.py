@@ -110,6 +110,17 @@ def test_a_refusal_carries_its_status(api):
     assert response.status_code == 409 and response.json()["detail"] == "You already have an assistant."
 
 
+def test_an_open_loops_refusal_carries_the_loops(api):
+    """PA.6b (§6.4): the client shows the loops a source removal would leave unchecked."""
+    loops = [{"id": "l-1", "text": "Reply to the dean", "source": "gmail"}]
+    api.fake.refuse = PersonalAssistantError(
+        409, "1 open loop depends on gmail.", extra={"code": "open_loops", "openLoops": loops}
+    )
+    response = api.client.patch("/assistant", json={"sources": ["drive"]})
+    assert response.status_code == 409
+    assert response.json() == {"detail": "1 open loop depends on gmail.", "code": "open_loops", "openLoops": loops}
+
+
 def test_a_storage_failure_is_503(api):
     api.fake.refuse = ClientError({"Error": {"Code": "ProvisionedThroughputExceededException"}}, "GetItem")
     assert api.client.get("/assistant").status_code == 503

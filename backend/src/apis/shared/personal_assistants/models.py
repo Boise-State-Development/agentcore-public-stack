@@ -101,6 +101,46 @@ class BlueprintTools(_Camel):
         return _clean_ids(values)
 
 
+#: The most loop sources a blueprint names: one per source tool, at most the tool lists' cap.
+MAX_LOOP_SOURCES = 20
+
+
+class LoopSource(_Camel):
+    """One source tool that can carry an open loop, and the read call that checks one (§6.4).
+
+    ``source`` is the catalog id a loop's ``ref.source`` names (the Runtime's stamp of the call
+    an item was found with, OL.2); ``readTool`` is that source's read call, the scoped ref
+    ``source::toolName`` of an MCP server's tool or the source itself for a built-in. The
+    blueprint check requires it to be read-only (``checks.check_loop_sources``), and a copy
+    that connects the source binds it as a required tool (``materialize.loop_read_tools``).
+    """
+
+    source: str = Field(..., min_length=1, max_length=MAX_TOOL_ID_LENGTH)
+    read_tool: str = Field(..., min_length=1, max_length=MAX_TOOL_ID_LENGTH)
+
+    @field_validator("source")
+    @classmethod
+    def _source(cls, value: str) -> str:
+        value = canonical_ref(value)
+        if not value or "::" in value:
+            raise ValueError("A loop source is a catalog tool id, without a ::tool part")
+        return value
+
+    @field_validator("read_tool")
+    @classmethod
+    def _read_tool(cls, value: str) -> str:
+        value = canonical_ref(value)
+        if not value:
+            raise ValueError("Name the read call that checks a loop")
+        return value
+
+    @model_validator(mode="after")
+    def _same_source(self) -> "LoopSource":
+        if self.read_tool.split("::", 1)[0] != self.source:
+            raise ValueError(f"{self.read_tool} isn't a tool of {self.source}")
+        return self
+
+
 #: A blueprint schedule's id: ``s-`` and eight hex characters.
 SCHEDULE_ID_RE = r"^s-[a-f0-9]{8}$"
 
@@ -188,6 +228,8 @@ class BlueprintContent(_Camel):
     model_id: Optional[str] = Field(None, max_length=200)
     memory_template: str = Field(DEFAULT_MEMORY_TEMPLATE, max_length=64)
     tools: BlueprintTools = Field(default_factory=BlueprintTools)
+    #: For each source tool that can carry an open loop, the read call that checks one (PA.6b).
+    loop_sources: List[LoopSource] = Field(default_factory=list, max_length=MAX_LOOP_SOURCES)
     schedules: List[BlueprintSchedule] = Field(default_factory=list, max_length=MAX_SCHEDULES)
     standing_instructions: str = Field("", max_length=MAX_STANDING_INSTRUCTIONS_LENGTH)
 
@@ -212,6 +254,9 @@ class BlueprintContent(_Camel):
         ids = [s.id for s in self.schedules if s.id]
         if len(ids) != len(set(ids)):
             raise ValueError("Each schedule in a blueprint needs its own id")
+        loop_ids = [ls.source for ls in self.loop_sources]
+        if len(loop_ids) != len(set(loop_ids)):
+            raise ValueError("Each loop source names its read call once")
         return self
 
     def with_schedule_ids(self, previous: Optional["BlueprintContent"] = None) -> "BlueprintContent":
@@ -454,6 +499,10 @@ class AssistantUpdateRequest(_Camel):
     name: Optional[str] = Field(None, max_length=MAX_NAME_LENGTH)
     about_user: Optional[str] = Field(None, max_length=MAX_ABOUT_USER_CHARS)
     sources: Optional[List[str]] = Field(None, max_length=MAX_SOURCES)
+    #: Go ahead with a sources change that stops binding a source open loops depend on.
+    #: Without it such a change is refused (409, ``code: "open_loops"``) so the client can
+    #: warn first (§6.4).
+    confirm_open_loops: bool = False
 
     @field_validator("sources")
     @classmethod

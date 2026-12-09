@@ -687,3 +687,111 @@ class TestMemory:
         await svc.service.delete(USER)  # the copy goes after this reader read it
         assert await svc.service._ensure_space(USER, item) is None
         assert memory.list_spaces_for_user(USER.user_id, USER.email) == []
+
+
+# ── loop sources (PA.6b, §6.4) ──────────────────────────────────────────────
+
+_LOOPS = [{"source": "gmail", "readTool": "gmail::get_thread"}, {"source": "github", "readTool": "github::get_issue"}]
+
+
+def _loop(source: str, item_id: str, text: str) -> Dict[str, Any]:
+    return {"text": text, "ref": {"source": source, "kind": "item", "id": item_id}, "waitingOn": "user", "since": "2026-12-01"}
+
+
+@pytest.fixture()
+def thread_notes(monkeypatch):
+    """A fake thread repository holding the copy's notes, counting its reads."""
+    from apis.shared.threads import repository as thread_repository
+    from apis.shared.threads.models import ThreadNotes
+
+    state = SimpleNamespace(loops=[], reads=0, fail=False)
+
+    class FakeThreads:
+        enabled = True
+
+        async def get(self, user_id, scope):
+            state.reads += 1
+            if state.fail:
+                raise RuntimeError("unreadable")
+            notes = ThreadNotes.model_validate({"openLoops": state.loops})
+            return SimpleNamespace(notes=notes)
+
+    monkeypatch.setattr(thread_repository, "ThreadRepository", FakeThreads)
+    return state
+
+
+@pytest.mark.asyncio
+class TestLoopSources:
+    """PA.6b: loop sources' read calls are required on the copy; removing a source warns."""
+
+    async def test_setup_requires_the_read_call_of_a_connected_source(self, svc):
+        svc.publish(_content(loop_sources=_LOOPS))
+        state = await svc.service.set_up(USER, _setup(sources=["drive", "gmail::search_threads"]))
+        assert state.assistant.required_tools == ["calendar", "gmail::get_thread"]
+        assert state.assistant.sources == ["drive", "gmail::search_threads"]
+        item = read_copy_item(state.assistant.assistant_id)
+        assert [b["ref"] for b in item["bindings"]] == ["calendar", "gmail::get_thread", "drive", "gmail::search_threads"]
+
+    async def test_adoption_adds_the_read_call_once(self, svc):
+        svc.publish(_content())
+        created = await svc.service.set_up(USER, _setup(sources=["gmail::search_threads"]))
+        assert created.assistant.required_tools == ["calendar"]
+        svc.publish(_content(loop_sources=_LOOPS))
+        state = await svc.service.get(USER)
+        assert state.assistant.blueprint_version == 2
+        assert state.assistant.required_tools == ["calendar", "gmail::get_thread"]
+        item = read_copy_item(created.assistant.assistant_id)
+        assert [b["ref"] for b in item["bindings"]] == ["calendar", "gmail::get_thread", "gmail::search_threads"]
+        updated_at = item["updatedAt"]
+        await svc.service.get(USER)
+        assert read_copy_item(created.assistant.assistant_id)["updatedAt"] == updated_at
+
+    async def test_the_sources_screen_locks_the_read_call(self, svc):
+        svc.publish(_content(loop_sources=_LOOPS))
+        await svc.service.set_up(USER, _setup(sources=["gmail::send"]))
+        listing = await svc.service.sources(USER)
+        gmail = next(o for o in listing.sources if o.tool_id == "gmail")
+        tools = {t.name: (t.required, t.selected) for t in gmail.server_tools}
+        assert tools == {"get_thread": (True, False), "send": (False, True)}
+
+    async def test_resending_the_locked_read_call_writes_nothing(self, svc):
+        svc.publish(_content(loop_sources=_LOOPS))
+        state = await svc.service.set_up(USER, _setup(sources=["gmail::send"]))
+        before = read_copy_item(state.assistant.assistant_id)["updatedAt"]
+        await svc.service.update(USER, AssistantUpdateRequest(sources=["gmail::send", "gmail::get_thread"]))
+        assert read_copy_item(state.assistant.assistant_id)["updatedAt"] == before
+
+    async def test_removing_a_source_with_open_loops_is_refused_until_confirmed(self, svc, thread_notes):
+        svc.publish(_content(loop_sources=_LOOPS))
+        state = await svc.service.set_up(USER, _setup(sources=["drive", "gmail::send"]))
+        thread_notes.loops = [_loop("gmail", "t-1", "Reply to the dean"), _loop("github", "o/r#2", "Review the PR")]
+        with pytest.raises(PersonalAssistantError) as e:
+            await svc.service.update(USER, AssistantUpdateRequest(sources=["drive"]))
+        assert e.value.status_code == 409
+        assert e.value.extra["code"] == "open_loops"
+        assert [loop["text"] for loop in e.value.extra["openLoops"]] == ["Reply to the dean"]
+        assert "1 open loop depends on gmail" in e.value.message
+        assert read_copy_item(state.assistant.assistant_id)["sources"] == ["drive", "gmail::send"]
+        done = await svc.service.update(USER, AssistantUpdateRequest(sources=["drive"], confirm_open_loops=True))
+        assert done.assistant.sources == ["drive"] and done.assistant.required_tools == ["calendar"]
+        item = read_copy_item(state.assistant.assistant_id)
+        assert [b["ref"] for b in item["bindings"]] == ["calendar", "drive"]
+
+    async def test_the_notes_are_read_only_when_a_server_is_unbound(self, svc, thread_notes):
+        svc.granted = svc.granted | {"github"}
+        svc.publish(_content(loop_sources=_LOOPS))
+        await svc.service.set_up(USER, _setup(sources=["drive", "gmail::send"]))
+        thread_notes.loops = [_loop("gmail", "t-1", "Reply to the dean")]
+        await svc.service.update(USER, AssistantUpdateRequest(name="Mine"))
+        await svc.service.update(USER, AssistantUpdateRequest(sources=["drive", "gmail::send", "github"]))
+        await svc.service.update(USER, AssistantUpdateRequest(sources=["gmail::send", "github"]))  # drops drive
+        assert thread_notes.reads == 1  # only the drive removal unbound a server
+        await svc.service.get(USER)
+        assert thread_notes.reads == 1
+
+    async def test_an_unreadable_thread_doesnt_block_the_save(self, svc, thread_notes):
+        svc.publish(_content(loop_sources=_LOOPS))
+        await svc.service.set_up(USER, _setup(sources=["drive", "gmail::send"]))
+        thread_notes.fail = True
+        state = await svc.service.update(USER, AssistantUpdateRequest(sources=["drive"]))
+        assert state.assistant.sources == ["drive"]
