@@ -32,6 +32,7 @@ from apis.shared.tools.models import (
     ToolDefinition,
     is_disabled_status,
 )
+from apis.shared.tools.read_only import register_catalog_read_only
 from apis.shared.tools.scoped_ids import base_tool_id, collect_tool_name_filters
 from agents.main_agent.integrations import oauth_token_cache
 from agents.main_agent.integrations.mcp_apps import (
@@ -1008,6 +1009,8 @@ class ExternalMCPIntegration:
                 write_names = marked() if callable(marked) else set()
                 if write_names:
                     self._write_names_for_client_id[id(client)] = write_names
+                read_only = getattr(tool.mcp_config, "read_only_marked_names", None)
+                register_catalog_read_only(client, read_only() if callable(read_only) else ())
                 self._tool_id_for_client_id[id(client)] = tool_id
                 auth_label = (
                     " (with OIDC forwarding)" if forward_auth and static_token

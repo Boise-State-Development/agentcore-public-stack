@@ -182,6 +182,16 @@ class MCPToolEntry(BaseModel):
             "tool's metadata already is, so it changes no turn's request."
         ),
     )
+    read_only: bool = Field(
+        default=False,
+        description=(
+            "If true, an admin vouches that this tool only reads, for a server that "
+            "doesn't say so with an MCP readOnlyHint. Read by the one read-only "
+            "judgement (apis/shared/tools/read_only.py): a personal-assistant "
+            "blueprint's loop check must be read-only (personal-assistants.md §6.4). "
+            "A server's own destructiveHint still wins. Can't be set with `writes`."
+        ),
+    )
     always_on: bool = Field(
         default=False,
         description=(
@@ -202,6 +212,7 @@ class MCPToolEntry(BaseModel):
             "name": self.name,
             "needsApproval": self.needs_approval,
             "writes": self.writes,
+            "readOnly": self.read_only,
             "alwaysOn": self.always_on,
             "description": self.description,
         }
@@ -213,6 +224,8 @@ class MCPToolEntry(BaseModel):
             needs_approval=bool(data.get("needsApproval", False)),
             # Absent on every row written before the action audit, so it reads False.
             writes=bool(data.get("writes", False)),
+            # Absent on every row written before PA.6b, so it reads False.
+            read_only=bool(data.get("readOnly", False)),
             # Absent on every row written before always-on shipped, so it reads
             # back False and the entry behaves exactly as it did.
             always_on=bool(data.get("alwaysOn", False)),
@@ -466,6 +479,13 @@ class MCPServerConfig(BaseModel):
     def write_marked_names(self) -> set[str]:
         """Return the names of tools an admin marked ``writes`` (proactive-trust §7.1)."""
         return {entry.name for entry in self.tools if entry.writes}
+
+    def read_only_marked_names(self) -> set[str]:
+        """Return the names of tools an admin marked ``readOnly`` (personal-assistants §6.4).
+
+        An entry somehow stored with ``writes`` too is a write: the mark fails closed.
+        """
+        return {entry.name for entry in self.tools if entry.read_only and not entry.writes}
 
 
 _DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
@@ -784,6 +804,13 @@ class MCPGatewayConfig(BaseModel):
     def write_marked_names(self) -> set[str]:
         """Return the names of tools an admin marked ``writes`` (proactive-trust §7.1)."""
         return {entry.name for entry in self.tools if entry.writes}
+
+    def read_only_marked_names(self) -> set[str]:
+        """Return the names of tools an admin marked ``readOnly`` (personal-assistants §6.4).
+
+        An entry somehow stored with ``writes`` too is a write: the mark fails closed.
+        """
+        return {entry.name for entry in self.tools if entry.read_only and not entry.writes}
 
 
 class A2AAgentConfig(BaseModel):
@@ -1496,16 +1523,24 @@ class MCPToolEntryPayload(BaseModel):
     name: str
     needs_approval: bool = Field(default=False, alias="needsApproval")
     writes: bool = False
+    read_only: bool = Field(default=False, alias="readOnly")
     always_on: bool = Field(default=False, alias="alwaysOn")
     description: Optional[str] = None
 
     model_config = {"populate_by_name": True}
+
+    @model_validator(mode="after")
+    def _not_both(self) -> "MCPToolEntryPayload":
+        if self.writes and self.read_only:
+            raise ValueError(f"{self.name} can't be marked both writes and read-only")
+        return self
 
     def to_model(self) -> MCPToolEntry:
         return MCPToolEntry(
             name=self.name,
             needs_approval=self.needs_approval,
             writes=self.writes,
+            read_only=self.read_only,
             always_on=self.always_on,
             description=self.description,
         )
@@ -1516,6 +1551,7 @@ class MCPToolEntryPayload(BaseModel):
             name=entry.name,
             needs_approval=entry.needs_approval,
             writes=entry.writes,
+            read_only=entry.read_only,
             always_on=entry.always_on,
             description=entry.description,
         )

@@ -62,6 +62,28 @@ import {
   isReservedHeaderName,
 } from '../models/admin-tool.model';
 
+export interface MCPToolRowValue {
+  name?: string;
+  needsApproval?: boolean;
+  alwaysOn?: boolean;
+  readOnly?: boolean;
+  writes?: boolean;
+  description?: string | null;
+}
+
+/** One per-tool row as the API takes it. `readOnly` gives way to `writes`: a tool can't be both. */
+export function toolEntryOf(row: MCPToolRowValue): MCPToolEntry {
+  const writes = !!row.writes;
+  return {
+    name: (row.name ?? '').trim(),
+    needsApproval: !!row.needsApproval,
+    alwaysOn: !!row.alwaysOn,
+    readOnly: !writes && !!row.readOnly,
+    writes,
+    description: row.description?.trim() || null,
+  };
+}
+
 function reservedHeaderValidator(control: AbstractControl): ValidationErrors | null {
   return isReservedHeaderName(control.value ?? '') ? { reservedHeader: true } : null;
 }
@@ -436,6 +458,17 @@ function reservedHeaderValidator(control: AbstractControl): ValidationErrors | n
                               class="size-4 rounded border-gray-300 text-primary-600 focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-800"
                             />
                             <span>Always on</span>
+                          </label>
+                          <label class="flex items-center gap-1.5 whitespace-nowrap pt-1.5 text-xs/5 text-gray-700 dark:text-gray-300" title="Only reads. A personal assistant's loop check must be read-only.">
+                            <input
+                              type="checkbox"
+                              formControlName="readOnly"
+                              class="size-4 rounded border-gray-300 text-primary-600 focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-800"
+                            />
+                            <span>Read-only</span>
+                            @if (row.get('writes')?.value) {
+                              <span class="text-gray-500 dark:text-gray-400">(not with a write)</span>
+                            }
                           </label>
                           <button
                             type="button"
@@ -934,6 +967,17 @@ function reservedHeaderValidator(control: AbstractControl): ValidationErrors | n
                                 class="size-4 rounded border-gray-300 text-primary-600 focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-800"
                               />
                               <span>Always on</span>
+                            </label>
+                            <label class="flex items-center gap-1.5 whitespace-nowrap pt-1.5 text-xs/5 text-gray-700 dark:text-gray-300" title="Only reads. A personal assistant's loop check must be read-only.">
+                              <input
+                                type="checkbox"
+                                formControlName="readOnly"
+                                class="size-4 rounded border-gray-300 text-primary-600 focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-800"
+                              />
+                              <span>Read-only</span>
+                              @if (row.get('writes')?.value) {
+                                <span class="text-gray-500 dark:text-gray-400">(not with a write)</span>
+                              }
                             </label>
                             <button
                               type="button"
@@ -1593,6 +1637,11 @@ export class ToolFormPage implements OnInit {
       name: [entry?.name ?? '', [Validators.required]],
       needsApproval: [entry?.needsApproval ?? false],
       alwaysOn: [entry?.alwaysOn ?? false],
+      // A tool is never both read-only and a write (the catalog refuses it), so a row
+      // marked as a write offers Read-only disabled and says why.
+      readOnly: [{ value: !entry?.writes && (entry?.readOnly ?? false), disabled: !!entry?.writes }],
+      // Not edited here, but carried so a save never clears it.
+      writes: [entry?.writes ?? false],
       description: [entry?.description ?? ''],
     });
   }
@@ -2051,12 +2100,7 @@ export class ToolFormPage implements OnInit {
       let mcpConfig: MCPServerConfig | undefined;
       if (formValue.protocol === 'mcp_external' && formValue.mcpServerUrl) {
         const mcpTools: MCPToolEntry[] = (formValue.mcpTools ?? [])
-          .map((row: { name?: string; needsApproval?: boolean; alwaysOn?: boolean; description?: string | null }) => ({
-            name: (row.name ?? '').trim(),
-            needsApproval: !!row.needsApproval,
-            alwaysOn: !!row.alwaysOn,
-            description: row.description?.trim() || null,
-          }))
+          .map((row: MCPToolRowValue) => toolEntryOf(row))
           .filter((row: MCPToolEntry) => row.name.length > 0);
 
         mcpConfig = {
@@ -2117,12 +2161,7 @@ export class ToolFormPage implements OnInit {
         };
       } else if (formValue.protocol === 'mcp' && formValue.gwTargetName && formValue.gwEndpointUrl) {
         const gwTools: MCPToolEntry[] = (formValue.gwTools ?? [])
-          .map((row: { name?: string; needsApproval?: boolean; alwaysOn?: boolean; description?: string | null }) => ({
-            name: (row.name ?? '').trim(),
-            needsApproval: !!row.needsApproval,
-            alwaysOn: !!row.alwaysOn,
-            description: row.description?.trim() || null,
-          }))
+          .map((row: MCPToolRowValue) => toolEntryOf(row))
           .filter((row: MCPToolEntry) => row.name.length > 0);
 
         const credentialType = formValue.gwCredentialType;

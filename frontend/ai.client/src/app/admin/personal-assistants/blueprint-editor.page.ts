@@ -17,6 +17,7 @@ import {
   BlueprintSchedule,
   BlueprintScheduleRole,
   IntervalUnit,
+  LoopSource,
   MEMORY_TEMPLATE_OPTIONS,
   ScheduleCadence,
   assistantsLabel,
@@ -53,6 +54,19 @@ export function activeHours(start: string, end: string): BlueprintActiveHours | 
 }
 
 /** One id per line (or comma), trimmed, blanks dropped. */
+/** Loop checks, one read call per line; each names its source by its catalog id (the part before `::`). */
+export function parseLoopSources(text: string): LoopSource[] {
+  const seen = new Set<string>();
+  const sources: LoopSource[] = [];
+  for (const readTool of parseIdList(text)) {
+    const source = readTool.split('::')[0].trim();
+    if (!source || seen.has(source)) continue;
+    seen.add(source);
+    sources.push({ source, readTool });
+  }
+  return sources;
+}
+
 export function parseIdList(text: string): string[] {
   return text
     .split(/[\n,]/)
@@ -180,6 +194,15 @@ const PRIMARY =
                   <label for="pa-forbidden" [class]="LABEL">Forbidden</label>
                   <textarea id="pa-forbidden" formControlName="forbidden" rows="4" [class]="INPUT + ' font-mono'"></textarea>
                 </div>
+              </div>
+              <div>
+                <label for="pa-loop-sources" [class]="LABEL">Loop checks</label>
+                <textarea id="pa-loop-sources" formControlName="loopSources" rows="3" aria-describedby="pa-loop-sources-hint" [class]="INPUT + ' font-mono'"></textarea>
+                <p id="pa-loop-sources-hint" [class]="HINT">
+                  For each source that can carry an open loop, the read call that checks one, one per line
+                  (<code>toolId::toolName</code>, for example a mail tool's get-thread). It must be read-only. A user who
+                  connects the source gets it as a required tool, so their brief can check a loop before it reminds them.
+                </p>
               </div>
             </section>
 
@@ -427,6 +450,7 @@ export class BlueprintEditorPage {
     required: [''],
     recommended: [''],
     forbidden: [''],
+    loopSources: [''],
     schedules: this.fb.array<ScheduleForm>([]),
     standingInstructions: [''],
   });
@@ -509,6 +533,7 @@ export class BlueprintEditorPage {
       required: content.tools.required.join('\n'),
       recommended: content.tools.recommended.join('\n'),
       forbidden: content.tools.forbidden.join('\n'),
+      loopSources: (content.loopSources ?? []).map(l => l.readTool).join('\n'),
       standingInstructions: content.standingInstructions,
     });
     this.form.markAsPristine();
@@ -561,6 +586,7 @@ export class BlueprintEditorPage {
         recommended: parseIdList(v.recommended),
         forbidden: parseIdList(v.forbidden),
       },
+      loopSources: parseLoopSources(v.loopSources),
       schedules: v.schedules.map(s => {
         const interval = s.cadence === 'interval';
         return {

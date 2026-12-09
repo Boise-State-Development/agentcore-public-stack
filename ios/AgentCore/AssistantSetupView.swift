@@ -456,6 +456,7 @@ struct AssistantProblemText: View {
     var body: some View {
         switch problem {
         case .refused(let sentence): Text(sentence)
+        case .openLoops(let sentence, _): Text(sentence)
         case .notFound: Text("Your assistant isn't available any more. Pull to refresh the Today tab.")
         case .unreachable: Text("Couldn't reach the server. Check your connection and try again.")
         case .signedOut: Text("Your session ended. Sign in again.")

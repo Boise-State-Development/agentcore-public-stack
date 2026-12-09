@@ -182,3 +182,82 @@ def copies_attribute(version: int) -> str:
 
 
 COPIES_ATTRIBUTE_PREFIX = "copiesV"
+
+
+# ── loop sources (PA.6b, §6.4) ───────────────────────────────────────────────
+#
+# A blueprint names, for each source tool that can carry an open loop, the read call
+# that checks one (``{"source": "<catalog id>", "readTool": "<catalog id>::<tool>"}``).
+# The brief can only close a loop with a successful call to that source (OL.2's guard),
+# so the copy must be able to make the call: the read tool joins the copy's required
+# tools whenever the user has connected its source, and leaves with it.
+
+
+def loop_source_pairs(content: Dict[str, Any]) -> List[Tuple[str, str]]:
+    """``(source, readTool)`` for each of a version's loop sources, in the blueprint's order."""
+    pairs: List[Tuple[str, str]] = []
+    seen: set = set()
+    for entry in content.get("loopSources") or []:
+        if not isinstance(entry, dict):
+            continue
+        source = canonical_ref(str(entry.get("source") or ""))
+        read = canonical_ref(str(entry.get("readTool") or ""))
+        if not source or not read or base_tool_id(read) != source or source in seen:
+            continue
+        seen.add(source)
+        pairs.append((source, read))
+    return pairs
+
+
+def connects(source: str, refs: Sequence[str]) -> bool:
+    """Whether any of ``refs`` binds ``source``, whole or one of its tools."""
+    return any(base_tool_id(ref) == source for ref in _clean(refs))
+
+
+def loop_read_tools(
+    pairs: Sequence[Tuple[str, str]],
+    required: Sequence[str],
+    sources: Sequence[str],
+    forbidden: Sequence[str],
+) -> List[str]:
+    """The loop sources' read tools a copy must carry beyond the blueprint's required list.
+
+    A read tool joins when its source is connected by a required ref or by one of the
+    user's sources **other than the read tool itself**, and is not already bound: not
+    required already, and its server not bound whole. A source the user picked only as
+    that one read tool keeps it as their own pick, so they can still remove it. A
+    forbidden read tool never joins (the blueprint check refuses one, so this is only a
+    guard). ``sources`` are the user's own picks (``own_sources``), blueprint order wins.
+    """
+    required = _clean(required)
+    sources = _clean(sources)
+    added: List[str] = []
+    for source, read in pairs:
+        if is_forbidden(read, forbidden) or is_covered(read, required) or source in sources:
+            continue
+        others = [r for r in required + sources if r != read]
+        if connects(source, others) and read not in added:
+            added.append(read)
+    return added
+
+
+def effective_required(
+    content: Dict[str, Any], sources: Sequence[str]
+) -> Tuple[List[str], List[str]]:
+    """``(required, sources)`` as a copy binds them: the version's required tools plus the
+    read tools of the loop sources ``sources`` connect, and the user's own picks minus
+    what that list covers (§5.2: a required ref is never a user source)."""
+    required, _recommended, forbidden = version_tools(content)
+    own = own_sources(sources, required)
+    reads = loop_read_tools(loop_source_pairs(content), required, own, forbidden)
+    return required + reads, [s for s in own if s not in reads]
+
+
+def unbound_loop_reads(content: Dict[str, Any], refs: Sequence[str]) -> List[str]:
+    """Loop sources ``refs`` connect whose read call ``refs`` don't carry (§6.4).
+
+    Empty for every copy the rules above write; setup and adoption log anything else, since
+    such a copy's brief can only report those sources' loops ``unchecked``.
+    """
+    refs = _clean(refs)
+    return [read for source, read in loop_source_pairs(content) if connects(source, refs) and not is_covered(read, refs)]

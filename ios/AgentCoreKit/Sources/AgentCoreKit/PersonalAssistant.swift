@@ -623,11 +623,44 @@ public struct SourceSelection: Sendable, Equatable {
 /// own sentence (`{detail: "…"}`), which the screen shows as is.
 public enum AssistantProblem: Error, Equatable, Sendable {
     case refused(String)
+    /// A sources change would leave these open loops with nothing to check
+    /// them (409, `code: "open_loops"`, spec §6.4). Save again with
+    /// `confirmOpenLoops` to go ahead.
+    case openLoops(String, [DependentOpenLoop])
     /// No assistant here any more, or nothing offered (404).
     case notFound
     case unreachable
     case signedOut
     case failed
+}
+
+/// An open loop a sources change would leave unchecked, as a `PATCH /assistant`
+/// 409 names it.
+public struct DependentOpenLoop: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let text: String
+    public let source: String
+
+    public init(id: String, text: String, source: String) {
+        self.id = id
+        self.text = text
+        self.source = source
+    }
+
+    /// The loops in a refusal's body, or `nil` when it isn't an open-loops refusal.
+    static func refusal(in data: Data) -> [DependentOpenLoop]? {
+        guard let body = try? JSONDecoder().decode([String: JSONValue].self, from: data),
+            body["code"]?.stringValue == "open_loops",
+            let loops = body["openLoops"]?.arrayValue
+        else { return nil }
+        let parsed = loops.compactMap { value -> DependentOpenLoop? in
+            guard let object = value.objectValue, let id = object["id"]?.stringValue,
+                let text = object["text"]?.stringValue, let source = object["source"]?.stringValue
+            else { return nil }
+            return DependentOpenLoop(id: id, text: text, source: source)
+        }
+        return parsed.isEmpty ? nil : parsed
+    }
 }
 
 /// The setup form (spec §4.4): name, about you, sources, the brief's hour and
@@ -819,7 +852,12 @@ extension AgentCoreClient {
         case 401: throw .signedOut
         case 404: throw .notFound
         default:
-            if let sentence = RefusalDetail.sentence(in: data) { throw .refused(sentence) }
+            if let sentence = RefusalDetail.sentence(in: data) {
+                if response.statusCode == 409, let loops = DependentOpenLoop.refusal(in: data) {
+                    throw .openLoops(sentence, loops)
+                }
+                throw .refused(sentence)
+            }
             throw .failed
         }
     }

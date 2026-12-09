@@ -64,6 +64,8 @@ from apis.shared.personal_assistants.assignment import resolve_blueprint_for_use
 from apis.shared.personal_assistants import schedules as copy_schedules
 from apis.shared.personal_assistants.materialize import (
     SOURCES_RULE,
+    connects,
+    effective_required,
     forbidden_server_tools,
     is_forbidden,
     is_scoped,
@@ -95,12 +97,17 @@ logger = logging.getLogger(__name__)
 
 
 class PersonalAssistantError(Exception):
-    """A refused request, with the status the route answers."""
+    """A refused request, with the status the route answers.
 
-    def __init__(self, status_code: int, message: str):
+    ``extra`` is added beside ``detail`` in the body, for a refusal a client acts on
+    (the open loops a source removal would leave unchecked, §6.4).
+    """
+
+    def __init__(self, status_code: int, message: str, extra: Optional[Dict[str, Any]] = None):
         super().__init__(message)
         self.status_code = status_code
         self.message = message
+        self.extra = extra
 
 
 # ── views ────────────────────────────────────────────────────────────────────
@@ -347,7 +354,7 @@ class PersonalAssistantService:
     ) -> AssistantStateResponse:
         version_item = await self._version(str(item["blueprintId"]), int(item["blueprintVersion"]))
         content = version_item.get("content") or {}
-        required, _recommended, _forbidden = version_tools(content)
+        required, _sources = effective_required(content, list(item.get("sources") or []))
         if scheduled_runs_enabled is None and schedules:
             # A read or an edit (§8.1): setup and "add it back" already know, from the grant
             # they made. A copy with no schedules has nothing that needs scheduled runs.
@@ -648,7 +655,8 @@ class PersonalAssistantService:
         item = (await asyncio.to_thread(adopt_latest_sync, item)).item
         version = int(item["blueprintVersion"])
         version_item = await self._version(str(item["blueprintId"]), version)
-        required, _recommended, forbidden = version_tools(version_item.get("content") or {})
+        content = version_item.get("content") or {}
+        required, _recommended, forbidden = version_tools(content)
 
         sets: Dict[str, Any] = {}
         if body.name is not None and body.name != item.get("name"):
@@ -659,12 +667,16 @@ class PersonalAssistantService:
         if body.about_user is not None and body.about_user.strip() != about.strip():
             about = body.about_user
             materialize = True
-        wanted = None if body.sources is None else own_sources(body.sources, required)
+        # The user's own picks as the copy would store them: a loop source's read tool the
+        # copy requires (PA.6b) is not one, so re-sending it changes nothing.
+        wanted = None if body.sources is None else effective_required(content, own_sources(body.sources, required))[1]
         if wanted is not None and wanted != sources:
             # Kept sources were checked when added; only new ones are checked against the
             # caller's access now, as an Agent save re-checks only what it adds.
             added = [s for s in wanted if s not in sources]
             await _validate_sources(user, wanted, forbidden, added=added)
+            if not body.confirm_open_loops:
+                await _refuse_open_loop_removal(user, item, content, wanted)
             sources = wanted
             materialize = True
         if materialize:
@@ -727,7 +739,10 @@ class PersonalAssistantService:
         tools = await _user_tools(user)
         if tools is None:
             raise PersonalAssistantError(503, "Your sources can't be read right now. Try again.")
-        required, recommended, forbidden = version_tools(version_item.get("content") or {})
+        content = version_item.get("content") or {}
+        _blueprint_required, recommended, forbidden = version_tools(content)
+        # Required includes the read tools of the loop sources the selection connects (PA.6b).
+        required, _own = effective_required(content, selected)
         return AssistantSourcesResponse(
             blueprint_id=blueprint_id,
             version=version,
@@ -1022,6 +1037,59 @@ def source_options(
             )
         )
     return options
+
+
+def _bound_refs(item: Dict[str, Any]) -> List[str]:
+    return [b.get("ref") for b in item.get("bindings") or [] if b.get("kind") == "tool" and b.get("ref")]
+
+
+async def _refuse_open_loop_removal(
+    user: User, item: Dict[str, Any], content: Dict[str, Any], sources: List[str]
+) -> None:
+    """409 when the new sources stop binding a source that open loops depend on (§6.4).
+
+    A loop's ``ref.source`` is the catalog id of the tool it came from (OL.2), so a source
+    whose server the copy no longer binds at all can't check it: the brief would report it
+    ``unchecked`` every day. The client shows the loops and sends ``confirmOpenLoops`` to go
+    ahead. The thread's notes are read only here, on a ``PATCH`` that unbinds a server,
+    never on the turn path. An unreadable thread doesn't block the save.
+    """
+    from apis.shared.threads.models import thread_scope
+    from apis.shared.threads.repository import ThreadRepository
+
+    before = _bound_refs(item)
+    required, own = effective_required(content, sources)
+    after = required + own
+    dropped = sorted({base_tool_id(r).lower() for r in before if not connects(base_tool_id(r), after)})
+    if not dropped:
+        return
+    try:
+        repo = ThreadRepository()
+        if not repo.enabled:
+            return
+        thread = await repo.get(user.user_id, thread_scope(str(item["assistantId"])))
+    except Exception:
+        logger.warning("Couldn't read a personal assistant's open loops before a source removal", exc_info=True)
+        return
+    if thread is None:
+        return
+    loops = [loop for loop in thread.notes.open_loops if loop.ref.source.strip().lower() in dropped]
+    if not loops:
+        return
+    sources_named = sorted({loop.ref.source for loop in loops})
+    count = len(loops)
+    noun = "open loop depends" if count == 1 else "open loops depend"
+    raise PersonalAssistantError(
+        409,
+        f"{count} {noun} on {', '.join(sources_named)}. Without it your assistant can't check "
+        "whether they're done, so they'll stay open until you mark them done.",
+        extra={
+            "code": "open_loops",
+            "openLoops": [
+                {"id": loop.id, "text": loop.text, "source": loop.ref.source} for loop in loops
+            ],
+        },
+    )
 
 
 async def _delete_thread_pointer(user_id: str, assistant_id: str) -> None:

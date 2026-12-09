@@ -574,3 +574,112 @@ class TestPublishPreview:
         monkeypatch.setattr(service_module, "resolve_effective_model", resolve)
         preview = await service_module.publish_preview(self._blueprint({2: 4}))
         assert preview.copies == 4 and preview.estimated_usd is None
+
+
+# ── loop sources (PA.6b, §6.4) ─────────────────────────────────────────────
+
+
+def _mcp_tool(tool_id: str, entries, protocol="mcp_external"):
+    from apis.shared.tools.models import MCPToolEntry, ToolProtocol
+
+    config = SimpleNamespace(
+        tools=[MCPToolEntry(name=n, read_only=ro) for n, ro in entries], target_name="gw"
+    )
+    proto = ToolProtocol(protocol)
+    return SimpleNamespace(
+        tool_id=tool_id,
+        display_name=tool_id,
+        status=ToolStatus.ACTIVE,
+        protocol=proto,
+        mcp_config=config if proto == ToolProtocol.MCP_EXTERNAL else None,
+        mcp_gateway_config=config if proto == ToolProtocol.MCP_GATEWAY else None,
+    )
+
+
+def _loops(*reads):
+    return [{"source": r.split("::")[0], "readTool": r} for r in reads]
+
+
+class TestLoopSourceModel:
+    def test_the_read_call_must_be_a_tool_of_its_source(self):
+        with pytest.raises(ValueError):
+            _content(loop_sources=[{"source": "gmail", "readTool": "github::get_issue"}])
+
+    def test_a_source_is_a_catalog_id_and_appears_once(self):
+        with pytest.raises(ValueError):
+            _content(loop_sources=[{"source": "gmail::get_thread", "readTool": "gmail::get_thread"}])
+        with pytest.raises(ValueError):
+            _content(loop_sources=_loops("gmail::get_thread", "gmail::get_message"))
+
+    def test_refs_are_canonical_and_round_trip(self):
+        content = _content(loop_sources=[{"source": " gmail", "readTool": "gmail:: get_thread"}])
+        assert content.loop_sources[0].read_tool == "gmail::get_thread"
+        assert content.to_item()["loopSources"] == [{"source": "gmail", "readTool": "gmail::get_thread"}]
+        assert BlueprintContent.model_validate(content.to_item()).canonical() == content.canonical()
+
+    def test_a_draft_saved_before_loop_sources_still_matches_its_version(self):
+        old = {k: v for k, v in _content().canonical().items() if k != "loopSources"}
+        assert BlueprintContent.model_validate(old).canonical() == _content().canonical()
+
+
+@pytest.mark.asyncio
+class TestLoopSourceChecks:
+    async def test_a_role_granting_a_sibling_but_not_the_read_call_warns(self, catalogs):
+        catalogs.tools["gmail"] = _mcp_tool("gmail", [("get_thread", True), ("send_message", False)])
+        content = _content(loop_sources=_loops("gmail::get_thread"))
+        sibling_only = _role("staff", models=["*"], tools=["gmail::send_message"])
+        issues = await checks_module.check_blueprint(content, [sibling_only])
+        found = [i for i in issues if i.code == "role_tool_not_granted" and i.field == "loopSources"]
+        assert len(found) == 1 and not found[0].blocking
+        assert "gmail::get_thread" in found[0].message
+
+    async def test_a_role_granting_the_read_call_or_nothing_of_the_source_is_quiet(self, catalogs):
+        catalogs.tools["gmail"] = _mcp_tool("gmail", [("get_thread", True), ("send_message", False)])
+        content = _content(loop_sources=_loops("gmail::get_thread"))
+        roles = [
+            _role("whole", models=["*"], tools=["gmail"]),
+            _role("scoped", models=["*"], tools=["gmail::get_thread", "gmail::send_message"]),
+            _role("other", models=["*"], tools=["calendar"]),
+            _role("admin", models=["*"], tools=["*"]),
+        ]
+        issues = await checks_module.check_blueprint(content, roles)
+        assert not [i for i in issues if i.field == "loopSources"]
+
+    async def test_a_required_source_whose_read_call_a_role_lacks_warns(self, catalogs):
+        catalogs.tools["gmail"] = _mcp_tool("gmail", [("get_thread", True), ("send_message", False)])
+        content = _content(tools={"required": ["gmail::send_message"]}, loop_sources=_loops("gmail::get_thread"))
+        issues = await checks_module.check_blueprint(content, [_role("other", models=["*"], tools=["calendar"])])
+        assert [i.field for i in issues if i.code == "role_tool_not_granted"] == ["tools.required", "loopSources"]
+
+    async def test_a_read_call_the_catalog_marks_read_only_passes(self, catalogs):
+        catalogs.tools["gmail"] = _mcp_tool("gmail", [("get_thread", True), ("send", False)])
+        codes = _codes(await checks_module.check_blueprint(_content(loop_sources=_loops("gmail::get_thread"))))
+        assert not any(code.startswith("loop_") or code == "tool_unknown" for code in codes)
+
+    async def test_a_call_not_known_to_be_read_only_blocks(self, catalogs):
+        catalogs.tools["gmail"] = _mcp_tool("gmail", [("get_thread", False), ("send", False)])
+        issues = await checks_module.check_blueprint(_content(loop_sources=_loops("gmail::send")))
+        found = [i for i in issues if i.code == "loop_read_not_read_only"]
+        assert found and found[0].blocking and found[0].field == "loopSources"
+
+    async def test_a_gateway_call_is_judged_by_its_entry(self, catalogs):
+        catalogs.tools["issues"] = _mcp_tool("issues", [("get_issue", True)], protocol="mcp")
+        assert not [i for i in await checks_module.check_blueprint(_content(loop_sources=_loops("issues::get_issue"))) if i.blocking]
+
+    async def test_a_known_read_only_built_in_passes_and_an_unknown_one_blocks(self, catalogs):
+        catalogs.tools["fetch_url_content"] = _tool("fetch_url_content")
+        assert not [i for i in await checks_module.check_blueprint(_content(loop_sources=_loops("fetch_url_content"))) if i.blocking]
+        codes = _codes(await checks_module.check_blueprint(_content(loop_sources=_loops("calendar"))))
+        assert codes["loop_read_not_read_only"] is True
+
+    async def test_a_whole_server_unknown_tool_or_unknown_source_blocks(self, catalogs):
+        catalogs.tools["gmail"] = _mcp_tool("gmail", [("get_thread", True)])
+        assert _codes(await checks_module.check_blueprint(_content(loop_sources=_loops("gmail"))))["loop_read_whole_server"]
+        assert _codes(await checks_module.check_blueprint(_content(loop_sources=_loops("gmail::nope"))))["tool_unknown"]
+        assert _codes(await checks_module.check_blueprint(_content(loop_sources=_loops("nope::x"))))["tool_unknown"]
+
+    async def test_a_forbidden_read_call_blocks(self, catalogs):
+        catalogs.tools["gmail"] = _mcp_tool("gmail", [("get_thread", True)])
+        for forbidden in (["gmail::get_thread"], ["gmail"]):
+            content = _content(tools={"forbidden": forbidden}, loop_sources=_loops("gmail::get_thread"))
+            assert _codes(await checks_module.check_blueprint(content))["tool_conflict"] is True

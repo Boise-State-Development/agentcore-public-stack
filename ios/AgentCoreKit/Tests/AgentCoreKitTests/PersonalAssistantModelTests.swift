@@ -39,7 +39,7 @@ struct PersonalAssistantModelTests {
         return PersonalAssistantModel(api: api)
     }
 
-    private static func body(_ request: URLRequest) throws -> [String: JSONValue] {
+    nonisolated private static func body(_ request: URLRequest) throws -> [String: JSONValue] {
         try JSONDecoder().decode([String: JSONValue].self, from: try #require(request.httpBody))
     }
 
@@ -153,6 +153,45 @@ struct PersonalAssistantModelTests {
         #expect(request.httpMethod == "PATCH")
         #expect(request.path == "/api/assistant")
         #expect(try Self.body(request) == ["name": .string("My assistant")])
+    }
+
+    nonisolated static let openLoopsRefusal = """
+        {"detail": "1 open loop depends on gmail. Without it your assistant can't check whether it's done.",
+         "code": "open_loops",
+         "openLoops": [{"id": "loop-1", "text": "Reply to the budget email", "source": "gmail"}]}
+        """
+
+    @Test func aSourcesSaveThatOpenLoopsDependOnIsRefusedUntilConfirmed() async throws {
+        let transport = StubTransport { request in
+            guard request.httpMethod == "PATCH" else { return (200, Self.created) }
+            let confirmed = (try? Self.body(request))?["confirmOpenLoops"] == .bool(true)
+            return confirmed ? (200, Self.created) : (409, Self.openLoopsRefusal)
+        }
+        let model = try Self.model(transport)
+        await model.refresh()
+        var edit = AssistantEdit(try #require(model.assistant))
+        edit.name = "My assistant"
+        let loop = DependentOpenLoop(id: "loop-1", text: "Reply to the budget email", source: "gmail")
+        await #expect(
+            throws: AssistantProblem.openLoops(
+                "1 open loop depends on gmail. Without it your assistant can't check whether it's done.", [loop])
+        ) {
+            try await model.save(edit)
+        }
+        try await model.save(edit, confirmOpenLoops: true)
+        let request = try #require(transport.requests.last)
+        #expect(try Self.body(request)["confirmOpenLoops"] == .bool(true))
+    }
+
+    @Test func aPlain409IsStillARefusal() async throws {
+        let transport = StubTransport { request in
+            request.httpMethod == "PATCH" ? (409, #"{"detail": "Busy."}"#) : (200, Self.created)
+        }
+        let model = try Self.model(transport)
+        await model.refresh()
+        var edit = AssistantEdit(try #require(model.assistant))
+        edit.name = "My assistant"
+        await #expect(throws: AssistantProblem.refused("Busy.")) { try await model.save(edit) }
     }
 
     @Test func aNoticeIsHeldUntilDismissedThoughTheServerSendsItOnce() async throws {

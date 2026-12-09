@@ -68,6 +68,10 @@ export interface MCPToolEntry {
   needsApproval: boolean;
   /** Pinned into every turn for users whose roles grant this server (§2.3). */
   alwaysOn?: boolean;
+  /** An admin vouches it only reads (personal-assistants §6.4); a loop check must be. */
+  readOnly?: boolean;
+  /** It changes something outside the conversation (proactive-trust §7.1). Never both. */
+  writes?: boolean;
   description?: string | null;
 }
 
