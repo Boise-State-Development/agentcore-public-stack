@@ -216,6 +216,14 @@ def extract_backup_vector_indexes() -> set[str]:
 # ============================================================
 
 
+# CDK tables deliberately absent from both inventories. Every entry needs a reason:
+# a table lands here only when losing it loses no user data (the NON_DATA_BUCKETS rule).
+NON_DATA_TABLES: dict[str, str] = {
+    "eval-world": "synthetic test data (CDK_EVAL_WORLD_ENABLED, off in prod), re-seeded from "
+    "committed fixtures by backend/scripts/eval_world.py",
+}
+
+
 class TestBackupCoversAllTables:
     """Every DynamoDB table in the CDK constructs must be in the backup inventory."""
 
@@ -240,7 +248,7 @@ class TestBackupCoversAllTables:
             "user-artifacts": "artifacts",  # SSM resolves to same table
         }
         mapped_cdk = set()
-        for t in self.cdk_tables:
+        for t in self.cdk_tables - set(NON_DATA_TABLES):
             mapped_cdk.add(cdk_to_backup_aliases.get(t, t))
 
         missing = mapped_cdk - self.backup_tables
@@ -260,7 +268,7 @@ class TestBackupCoversAllTables:
         # Ephemeral tables don't need restore
         ephemeral = {"bff-sessions", "oidc-state", "voice-ticket-replay"}
         mapped_cdk = set()
-        for t in self.cdk_tables:
+        for t in self.cdk_tables - set(NON_DATA_TABLES):
             if t in ephemeral:
                 continue
             mapped_cdk.add(cdk_to_restore_aliases.get(t, t))
@@ -283,6 +291,8 @@ class TestBackupCoversAllTables:
         # Logical names in backup that map to different CDK names
         known_aliases = {"artifacts", "fine-tuning-data", "rag-documents"}
         phantom = self.backup_tables - self.cdk_tables - ephemeral - known_aliases
+        assert not set(NON_DATA_TABLES) & self.backup_tables, "a NON_DATA_TABLES entry is backed up; drop it from the list"
+        assert set(NON_DATA_TABLES) <= self.cdk_tables, "a NON_DATA_TABLES entry is no longer a CDK table"
         assert phantom == set(), (
             f"Tables in backup script but NOT in CDK constructs:\n"
             + "\n".join(f"  - {t}" for t in sorted(phantom))
