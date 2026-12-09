@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
@@ -86,7 +87,7 @@ def _as_usd(cost: Any) -> float:
     """A final frame's ``cost`` (``{total, …}`` or a bare number) as dollars; anything else is 0."""
     if isinstance(cost, dict):
         cost = cost.get("total")
-    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or cost != cost or cost < 0:
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or math.isnan(cost) or cost < 0:
         return 0.0
     return float(cost)
 

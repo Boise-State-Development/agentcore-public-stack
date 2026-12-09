@@ -5233,6 +5233,7 @@ class StreamCoordinator:
         except Exception as e:
             # Log but don't raise - metadata storage failures shouldn't break streaming
             logger.error(f"Failed to store message metadata: {e}")
+        return None
 
     def _extract_model_name(self, model_id: str) -> str:
         """

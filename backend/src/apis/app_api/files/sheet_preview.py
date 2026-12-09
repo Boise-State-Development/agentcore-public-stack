@@ -21,10 +21,11 @@ re-implementing the same formatting decisions in TypeScript.
 """
 
 import logging
+import math
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from io import BytesIO
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable
 
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
@@ -355,7 +356,7 @@ def _format_cell(value: Any) -> str:
 
 def _format_number(value: float) -> str:
     """Format a float without exposing binary-float noise."""
-    if value != value or value in (float("inf"), float("-inf")):
+    if math.isnan(value) or math.isinf(value):
         return str(value)
     if value.is_integer() and abs(value) < 1e15:
         return str(int(value))

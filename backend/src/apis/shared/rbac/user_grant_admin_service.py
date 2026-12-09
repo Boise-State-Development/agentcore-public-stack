@@ -36,7 +36,6 @@ from typing import Awaitable, Callable, List, Optional, Sequence, Set
 from apis.shared.audit import AuditService, get_audit_service
 from apis.shared.audit.models import TARGET_USER_GRANT, AuditAction
 from apis.shared.auth.models import User
-from apis.shared.timestamps import utc_now_iso
 from apis.shared.tools.scoped_ids import SCOPE_DELIMITER
 
 from .cache import AppRoleCache, get_app_role_cache

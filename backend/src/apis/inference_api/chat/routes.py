@@ -108,7 +108,7 @@ from apis.shared.files.attachment_plan import (
     reads_from_original,
     refine_for_model,
 )
-from apis.shared.files.folder_attachments import FOLDERS_PER_MESSAGE, FolderAttachment
+from apis.shared.files.folder_attachments import FOLDERS_PER_MESSAGE
 from apis.shared.files.held_bytes import held_native_bytes
 from apis.shared.files.folder_manifest import (
     attached_entries,

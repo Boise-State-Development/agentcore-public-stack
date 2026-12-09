@@ -82,7 +82,7 @@ def _document_read_counts(event: Any) -> Optional[Dict[str, int]]:
             try:
                 pages += int(payload.get("pages_returned") or 0)
             except (TypeError, ValueError):
-                pass
+                pass  # a malformed count adds nothing; the ledger is best-effort
         document = block.get("document")
         if isinstance(document, dict):
             raw = (document.get("source") or {}).get("bytes")

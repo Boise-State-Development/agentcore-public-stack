@@ -34,6 +34,7 @@ exception, so a broken chart costs its data and nothing else.
 from __future__ import annotations
 
 import datetime
+import math
 import posixpath
 import re
 import zipfile
@@ -223,7 +224,7 @@ def _format_value(raw: str, fmt: str, date1904: bool) -> str:
         number = float(raw)
     except ValueError:
         return _clip(raw)
-    if number != number or number in (float("inf"), float("-inf")):
+    if math.isnan(number) or math.isinf(number):
         return raw
     plain = _QUOTED.sub("", fmt or "")
     if "%" in plain:

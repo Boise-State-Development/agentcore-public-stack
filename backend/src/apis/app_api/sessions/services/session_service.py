@@ -423,8 +423,6 @@ class SessionService:
             - Designed to run as a FastAPI BackgroundTask (fire-and-forget)
             - Failures are logged but don't affect the session deletion response
         """
-        import asyncio
-
         try:
             file_service = get_file_upload_service()
 

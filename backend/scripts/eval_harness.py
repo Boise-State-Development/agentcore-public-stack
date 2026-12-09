@@ -92,7 +92,6 @@ from apis.shared.evals.cases import (  # noqa: E402
     CEILING_ENV,
     CEILINGS,
     DEFAULT_FAMILIES,
-    DELIVERY_FAMILY,
     FAMILIES,
     OPT_IN_FAMILIES,
     PACED_FAMILIES,
