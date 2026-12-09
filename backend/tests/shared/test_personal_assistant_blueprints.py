@@ -397,6 +397,15 @@ class TestStore:
         again = await store.service.save_draft(created.blueprint_id, _content(), ADMIN)
         assert again.blueprint.updated_at == created.updated_at and len(store.audit.records) == audits
 
+    async def test_a_save_that_changes_only_the_loop_sources_writes(self, store):
+        """Every field counts toward the no-op check, not a list kept by hand (PA.6b)."""
+        created = (await store.service.create(_content(), ADMIN)).blueprint
+        saved = await store.service.save_draft(
+            created.blueprint_id, _content(loop_sources=[{"source": "gmail", "readTool": "gmail::get_thread"}]), ADMIN
+        )
+        assert [loop.read_tool for loop in saved.blueprint.draft.loop_sources] == ["gmail::get_thread"]
+        assert store.audit.records[-1]["changes"] == ["loopSources"]
+
     async def test_a_draft_save_audits_field_names_not_text(self, store):
         bp = (await store.service.create(_content(), ADMIN)).blueprint.blueprint_id
         await store.service.save_draft(bp, _content(instructions="Different."), ADMIN)
