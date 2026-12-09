@@ -184,6 +184,9 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     platformCosts: {
       enabled: false,
     },
+    evalWorld: {
+      enabled: false,
+    },
     memorySpaces: {
       enabled: false,
     },

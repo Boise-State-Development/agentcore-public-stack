@@ -639,6 +639,10 @@ jobs:
       # the `CDK_PLATFORM_COSTS_ENABLED` variable to "true" in an environment to
       # deploy the daily sync Lambda there.
       CDK_PLATFORM_COSTS_ENABLED: ${{ vars.CDK_PLATFORM_COSTS_ENABLED }}
+      # Eval world (docs/specs/personal-assistants.md §14, PA.8): a synthetic MCP server
+      # for simulated users and the personal_assistant eval family. Test infrastructure,
+      # default OFF: only the literal "true" deploys it (a table, a Lambda, a function URL).
+      CDK_EVAL_WORLD_ENABLED: ${{ vars.CDK_EVAL_WORLD_ENABLED }}
       # MCP user-identity forwarding — optional Cognito Pre-Token-Generation v2
       # Lambda that copies user attributes into access-token claims so
       # personalized MCP tools can identify the caller

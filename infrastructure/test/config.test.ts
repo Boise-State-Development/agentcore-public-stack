@@ -1368,6 +1368,29 @@ describe('RAG Ingestion Configuration', () => {
     });
   });
 
+  describe('Eval world (test infrastructure)', () => {
+    afterEach(() => {
+      delete process.env.CDK_EVAL_WORLD_ENABLED;
+    });
+
+    test('defaults to off when CDK_EVAL_WORLD_ENABLED is unset', () => {
+      delete process.env.CDK_EVAL_WORLD_ENABLED;
+      expect(loadConfig(app).evalWorld.enabled).toBe(false);
+    });
+
+    test('treats empty string (unset GitHub Actions variable) as off', () => {
+      process.env.CDK_EVAL_WORLD_ENABLED = '';
+      expect(loadConfig(app).evalWorld.enabled).toBe(false);
+    });
+
+    test('only "true" turns it on', () => {
+      process.env.CDK_EVAL_WORLD_ENABLED = ' True ';
+      expect(loadConfig(app).evalWorld.enabled).toBe(true);
+      process.env.CDK_EVAL_WORLD_ENABLED = '1';
+      expect(loadConfig(app).evalWorld.enabled).toBe(false);
+    });
+  });
+
   // ============================================================
   // Organize lists feature flag — opt-in while in development
   // ============================================================

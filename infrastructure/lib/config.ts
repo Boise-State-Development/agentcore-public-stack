@@ -84,6 +84,7 @@ export interface AppConfig {
   scheduledRuns: ScheduledRunsConfig;
   proactiveRuns: ProactiveRunsConfig;
   platformCosts: PlatformCostsConfig;
+  evalWorld: EvalWorldConfig;
   memorySpaces: MemorySpacesConfig;
   projects: ProjectsConfig;
   userGrants: UserGrantsConfig;
@@ -550,6 +551,19 @@ export function parseScheduleDefaultMaxCostPerDay(raw: unknown): string {
  * inference cost only, exactly as it did before.
  */
 export interface PlatformCostsConfig {
+  enabled: boolean;
+}
+
+/**
+ * Eval world (docs/specs/personal-assistants.md §14, PA.8): a synthetic mail, task and
+ * calendar MCP server that simulated users and the `personal_assistant` eval family read.
+ * Test infrastructure, so **default OFF**: only the literal "true" enables
+ * (CDK_EVAL_WORLD_ENABLED, or an `evalWorld.enabled: true` cdk.json context), and an unset
+ * workflow variable (an empty string) never does. On, it adds a table, a Lambda and its
+ * function URL (`EvalWorldConstruct`); off, nothing. No product code reads it, so no service
+ * gets a variable.
+ */
+export interface EvalWorldConfig {
   enabled: boolean;
 }
 
@@ -2311,6 +2325,13 @@ export function loadConfig(scope: cdk.App): AppConfig {
       enabled: process.env.CDK_PLATFORM_COSTS_ENABLED
         ? process.env.CDK_PLATFORM_COSTS_ENABLED === 'true'
         : scope.node.tryGetContext('platformCosts')?.enabled ?? false,
+    },
+    evalWorld: {
+      // Default OFF, opt-in test infrastructure (EvalWorldConfig). Only the literal "true"
+      // enables; the workflow forwards '' when unset.
+      enabled: process.env.CDK_EVAL_WORLD_ENABLED
+        ? process.env.CDK_EVAL_WORLD_ENABLED.trim().toLowerCase() === 'true'
+        : scope.node.tryGetContext('evalWorld')?.enabled === true,
     },
     feedbackEvalSampling: {
       // Default OFF, opt-in (the `fineTuning`-style deferred pattern inverted):

@@ -30,6 +30,7 @@ import { AuthProvidersConstruct } from './constructs/identity/auth-providers-con
 import { AuthSecretConstruct } from './constructs/identity/auth-secret-construct';
 import { BffCookieKeyConstruct } from './constructs/identity/bff-cookie-key-construct';
 import { CognitoConstruct } from './constructs/identity/cognito-construct';
+import { EvalWorldConstruct } from './constructs/evals/eval-world-construct';
 import { OAuthTablesConstruct } from './constructs/identity/oauth-tables-construct';
 import { PlatformIdentityConstruct } from './constructs/identity/platform-identity-construct';
 import { TokenEnrichmentConstruct } from './constructs/identity/token-enrichment-construct';
@@ -457,6 +458,15 @@ export class PlatformStack extends cdk.Stack {
         'PlatformCostSync',
         { config, systemCostRollupTable: this.systemCostRollupTable },
       );
+    }
+
+    // Eval world (personal-assistants.md §14): test infrastructure, zero resources while off.
+    if (config.evalWorld.enabled) {
+      new EvalWorldConstruct(this, 'EvalWorld', {
+        config,
+        userPool: this.userPool,
+        bffAppClient: this.bffAppClient,
+      });
     }
 
     const adminTables = new AdminTablesConstruct(this, 'AdminTables', {
