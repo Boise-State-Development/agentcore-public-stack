@@ -208,7 +208,32 @@ async def check_tools(content: BlueprintContent, roles: Sequence[AppRole]) -> Li
                     blocking=False,
                 )
             )
+        unchecked = [
+            loop.read_tool
+            for loop in content.loop_sources
+            if _role_reaches_source(role, loop.source, tools.required)
+            and not _role_grants_tool(role, loop.read_tool)
+        ]
+        if unchecked:
+            issues.append(
+                _issue(
+                    "role_tool_not_granted",
+                    "loopSources",
+                    f"{_role_label(role)} doesn't grant {', '.join(unchecked)}. "
+                    "Its members' briefs can't check those loops and will say so.",
+                    blocking=False,
+                )
+            )
     return issues
+
+
+def _role_reaches_source(role: AppRole, source: str, required: Sequence[str]) -> bool:
+    """Whether a member of ``role`` can have ``source`` on their copy: the blueprint
+    requires it, or the role grants it whole or any one of its tools."""
+    if any(base_tool_id(ref) == source for ref in required):
+        return True
+    granted: Set[str] = set(role.effective_permissions.tools or role.granted_tools)
+    return "*" in granted or any(base_tool_id(tool_id) == source for tool_id in granted)
 
 
 def _server_config(tool: ToolDefinition):

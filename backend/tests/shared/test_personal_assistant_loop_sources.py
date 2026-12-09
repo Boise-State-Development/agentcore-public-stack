@@ -74,7 +74,6 @@ class TestEffectiveRequired:
         fields = copy_fields_for_version(version, about_user=None, sources=["gmail::search_threads", "drive"])
         assert [b["ref"] for b in fields["bindings"]] == ["calendar", "gmail::get_thread", "gmail::search_threads", "drive"]
         assert fields["sources"] == ["gmail::search_threads", "drive"]
-        assert fields["required"] == ["calendar", "gmail::get_thread"]
         assert unbound_loop_reads(version["content"], [b["ref"] for b in fields["bindings"]]) == []
 
     def test_a_version_without_loop_sources_binds_exactly_as_before(self):

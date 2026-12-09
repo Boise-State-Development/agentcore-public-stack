@@ -198,7 +198,6 @@ def copy_fields_for_version(
         "bindings": bindings,
         "sources": kept,
         "sourcesRemoved": removed,
-        "required": required,
     }
 
 

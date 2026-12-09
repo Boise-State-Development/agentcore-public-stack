@@ -624,6 +624,33 @@ class TestLoopSourceModel:
 
 @pytest.mark.asyncio
 class TestLoopSourceChecks:
+    async def test_a_role_granting_a_sibling_but_not_the_read_call_warns(self, catalogs):
+        catalogs.tools["gmail"] = _mcp_tool("gmail", [("get_thread", True), ("send_message", False)])
+        content = _content(loop_sources=_loops("gmail::get_thread"))
+        sibling_only = _role("staff", models=["*"], tools=["gmail::send_message"])
+        issues = await checks_module.check_blueprint(content, [sibling_only])
+        found = [i for i in issues if i.code == "role_tool_not_granted" and i.field == "loopSources"]
+        assert len(found) == 1 and not found[0].blocking
+        assert "gmail::get_thread" in found[0].message
+
+    async def test_a_role_granting_the_read_call_or_nothing_of_the_source_is_quiet(self, catalogs):
+        catalogs.tools["gmail"] = _mcp_tool("gmail", [("get_thread", True), ("send_message", False)])
+        content = _content(loop_sources=_loops("gmail::get_thread"))
+        roles = [
+            _role("whole", models=["*"], tools=["gmail"]),
+            _role("scoped", models=["*"], tools=["gmail::get_thread", "gmail::send_message"]),
+            _role("other", models=["*"], tools=["calendar"]),
+            _role("admin", models=["*"], tools=["*"]),
+        ]
+        issues = await checks_module.check_blueprint(content, roles)
+        assert not [i for i in issues if i.field == "loopSources"]
+
+    async def test_a_required_source_whose_read_call_a_role_lacks_warns(self, catalogs):
+        catalogs.tools["gmail"] = _mcp_tool("gmail", [("get_thread", True), ("send_message", False)])
+        content = _content(tools={"required": ["gmail::send_message"]}, loop_sources=_loops("gmail::get_thread"))
+        issues = await checks_module.check_blueprint(content, [_role("other", models=["*"], tools=["calendar"])])
+        assert [i.field for i in issues if i.code == "role_tool_not_granted"] == ["tools.required", "loopSources"]
+
     async def test_a_read_call_the_catalog_marks_read_only_passes(self, catalogs):
         catalogs.tools["gmail"] = _mcp_tool("gmail", [("get_thread", True), ("send", False)])
         codes = _codes(await checks_module.check_blueprint(_content(loop_sources=_loops("gmail::get_thread"))))
