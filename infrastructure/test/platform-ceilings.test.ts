@@ -230,6 +230,7 @@ function allFlagsOn(base: AppConfig): AppConfig {
     scheduledRuns: { enabled: true },
     proactiveRuns: { enabled: true, watchTriageEnabled: true, standingThreadsEnabled: true },
     platformCosts: { enabled: true },
+    evalWorld: { enabled: true },
     feedbackEvalSampling: { enabled: true },
     memorySpaces: { enabled: true },
     projects: { enabled: true },
