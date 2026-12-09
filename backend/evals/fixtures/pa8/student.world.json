@@ -284,7 +284,8 @@
         "kind": "owes_reply",
         "asks": true,
         "deadline": "@D5 23:59",
-        "handledAt": null
+        "handledAt": null,
+        "handledOutside": "@D5 09:00"
       }
     },
     {
@@ -432,7 +433,8 @@
       "details": "Fill in the study guide before the midterm.",
       "truth": {
         "kind": "owes_task",
-        "handledAt": null
+        "handledAt": null,
+        "handledOutside": "@D3 21:00"
       }
     }
   ],

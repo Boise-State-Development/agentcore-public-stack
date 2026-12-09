@@ -19,6 +19,10 @@ up through the app; this script never touches that account.
   (``POST /assistant``) with its "about you", the world as its sources and a 07:00 brief.
   A persona that already has an assistant is left alone.
 - ``status``: each persona's assistant, version, schedules and whether scheduled runs are on.
+- ``simulate``: turn the simulator (§14.3) on for each persona from day 0 (``--start``) to the
+  end of day 6, with its committed script (``evals/fixtures/pa8/<persona>.script.json``), times
+  resolved; ``--off`` turns it off. It writes one ``SIM`` / ``PERSONA#<key>`` row per persona
+  in the eval world's table; the simulator Lambda reads nothing else to know who to be.
 
 Usage (from ``backend/``, with credentials for the deployment's account)::
 
@@ -26,6 +30,7 @@ Usage (from ``backend/``, with credentials for the deployment's account)::
     uv run python scripts/pa8_personas.py world --prefix dev-boisestateai-v2 --start 2026-12-14
     uv run python scripts/pa8_personas.py setup --prefix dev-boisestateai-v2 --base-url https://dev.example.edu/api
     uv run python scripts/pa8_personas.py status --prefix dev-boisestateai-v2 --base-url https://dev.example.edu/api
+    uv run python scripts/pa8_personas.py simulate --prefix dev-boisestateai-v2 --start 2026-12-14
 """
 
 from __future__ import annotations
@@ -62,6 +67,10 @@ class Persona:
     @property
     def world_file(self) -> Path:
         return FIXTURES / f"{self.key}.world.json"
+
+    @property
+    def script_file(self) -> Path:
+        return FIXTURES / f"{self.key}.script.json"
 
 
 PERSONAS: Dict[str, Persona] = {
@@ -189,6 +198,50 @@ def seed_worlds(prefix: str, region: str, start: date, personas: Sequence[Person
         print(f"{persona.key:8} seeded {eval_world.seed_world(prefix, sub, items)} items")
 
 
+def simulation_row(prefix: str, persona: Persona, sub: str, start: date, script: Dict[str, Any]) -> Dict[str, Any]:
+    """The simulator's row for one persona (§14.3): who to sign in as, whose world, the week. Pure."""
+    import eval_world
+    from seed_eval_user import credentials_parameter
+
+    return {
+        "PK": "SIM",
+        "SK": f"PERSONA#{persona.key}",
+        "key": persona.key,
+        "username": persona.username,
+        "credentialsParameter": credentials_parameter(prefix, account_for(persona)),
+        "sub": sub,
+        "timezone": TIMEZONE,
+        "from": eval_world.resolve_time("@D0 00:00", start, TIMEZONE),
+        "until": eval_world.resolve_time("@D7 00:00", start, TIMEZONE),
+        "enabled": True,
+        "script": {
+            "done": [{"item": e["item"], "at": eval_world.resolve_time(e["at"], start, TIMEZONE)} for e in script.get("done") or []],
+            "replies": [{"at": eval_world.resolve_time(e["at"], start, TIMEZONE), "text": e["text"]} for e in script.get("replies") or []],
+        },
+    }
+
+
+def simulate(prefix: str, region: str, start: Optional[date], personas: Sequence[Persona], *, on: bool) -> None:
+    import eval_world
+
+    table = eval_world._world_table(prefix)
+    for persona in personas:
+        key = {"PK": "SIM", "SK": f"PERSONA#{persona.key}"}
+        if not on:
+            table.update_item(
+                Key=key,
+                UpdateExpression="SET enabled = :f",
+                ConditionExpression="attribute_exists(PK)",
+                ExpressionAttributeValues={":f": False},
+            )
+            print(f"{persona.key:8} simulator off")
+            continue
+        sub = persona_sub(prefix, region, persona)
+        row = simulation_row(prefix, persona, sub, start, json.loads(persona.script_file.read_text()))
+        table.put_item(Item=row)
+        print(f"{persona.key:8} simulator on {row['from']} → {row['until']}")
+
+
 async def _signed_in(prefix: str, region: str, base_url: str, persona: Persona):
     import smoke_turns
     from seed_eval_user import read_credentials
@@ -249,7 +302,7 @@ async def status(prefix: str, region: str, base_url: str, personas: Sequence[Per
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("seed", "world", "setup", "status"):
+    for name in ("seed", "world", "setup", "status", "simulate"):
         p = sub.add_parser(name)
         p.add_argument("--prefix", required=True)
         p.add_argument("--region", default="us-west-2")
@@ -258,6 +311,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             p.add_argument("--model", default=DEFAULT_MODEL)
         if name == "world":
             p.add_argument("--start", required=True, type=date.fromisoformat, help="day 0, a Monday")
+        if name == "simulate":
+            p.add_argument("--start", type=date.fromisoformat, help="day 0, a Monday (the world's)")
+            p.add_argument("--off", action="store_true", help="turn the simulator off")
         if name in ("setup", "status"):
             p.add_argument("--base-url", required=True, help="app-api, e.g. https://<host>/api")
     args = parser.parse_args(argv)
@@ -268,6 +324,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.start.weekday() != 0:
             parser.error("--start must be a Monday: the timelines put classes on weekdays")
         seed_worlds(args.prefix, args.region, args.start, personas)
+    elif args.command == "simulate":
+        if not args.off and (args.start is None or args.start.weekday() != 0):
+            parser.error("--start is required and must be the world's day 0, a Monday")
+        simulate(args.prefix, args.region, args.start, personas, on=not args.off)
     elif args.command == "setup":
         asyncio.run(set_up(args.prefix, args.region, args.base_url, personas))
     else:
