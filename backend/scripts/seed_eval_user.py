@@ -155,16 +155,19 @@ def ensure_credentials(ssm, prefix: str, account: Account = MAIN) -> Dict[str, s
     return creds
 
 
-def ensure_cognito_user(idp, pool_id: str, password: str, account: Account = MAIN) -> str:
+def ensure_cognito_user(
+    idp,
+    pool_id: str,
+    password: str,
+    account: Account = MAIN,
+    group: str = GROUP,
+    group_description: str = "Eval harness account (maps to the eval_harness app role)",
+) -> str:
     """Create or confirm the user with a permanent password, in the group. Returns its ``sub``."""
     try:
-        idp.get_group(UserPoolId=pool_id, GroupName=GROUP)
+        idp.get_group(UserPoolId=pool_id, GroupName=group)
     except idp.exceptions.ResourceNotFoundException:
-        idp.create_group(
-            UserPoolId=pool_id,
-            GroupName=GROUP,
-            Description="Eval harness account (maps to the eval_harness app role)",
-        )
+        idp.create_group(UserPoolId=pool_id, GroupName=group, Description=group_description)
     try:
         idp.admin_get_user(UserPoolId=pool_id, Username=account.username)
     except idp.exceptions.UserNotFoundException:
@@ -180,7 +183,7 @@ def ensure_cognito_user(idp, pool_id: str, password: str, account: Account = MAI
     # Permanent, so the scripted login never meets a forced password change;
     # re-applying the stored password keeps the user and the parameter in step.
     idp.admin_set_user_password(UserPoolId=pool_id, Username=account.username, Password=password, Permanent=True)
-    idp.admin_add_user_to_group(UserPoolId=pool_id, Username=account.username, GroupName=GROUP)
+    idp.admin_add_user_to_group(UserPoolId=pool_id, Username=account.username, GroupName=group)
     attrs = idp.admin_get_user(UserPoolId=pool_id, Username=account.username)["UserAttributes"]
     return next(a["Value"] for a in attrs if a["Name"] == "sub")
 

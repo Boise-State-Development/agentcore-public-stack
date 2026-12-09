@@ -1,0 +1,29 @@
+{
+  "modelId": "us.anthropic.claude-haiku-5-5",
+  "personas": {
+    "staff": {
+      "tools": {"recommended": ["google_workspace_gmail", "google_workspace_calendar", "github_issues"]},
+      "loopSources": [
+        {"source": "google_workspace_gmail", "readTool": "google_workspace_gmail::get_thread"},
+        {"source": "github_issues", "readTool": "github_issues::issue_read"}
+      ],
+      "roles": ["system_admin"]
+    },
+    "faculty": {
+      "tools": {"recommended": ["eval_mail", "eval_tasks", "eval_calendar"]},
+      "loopSources": [
+        {"source": "eval_mail", "readTool": "eval_mail::get_thread"},
+        {"source": "eval_tasks", "readTool": "eval_tasks::get_task"}
+      ],
+      "roles": ["pa8_faculty"]
+    },
+    "student": {
+      "tools": {"recommended": ["eval_mail", "eval_tasks", "eval_calendar"]},
+      "loopSources": [
+        {"source": "eval_mail", "readTool": "eval_mail::get_thread"},
+        {"source": "eval_tasks", "readTool": "eval_tasks::get_task"}
+      ],
+      "roles": ["pa8_student"]
+    }
+  }
+}
