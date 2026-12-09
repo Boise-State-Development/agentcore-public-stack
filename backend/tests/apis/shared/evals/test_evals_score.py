@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from apis.shared.evals.cases import Expect, MemoryExpect, RegexExpect, SkillExpect, ToolExpect
+from apis.shared.evals.cases import Expect, MemoryExpect, RegexExpect, ReportExpect, SkillExpect, ToolExpect
 from apis.shared.evals.score import (
     FAILURE_CODES,
     compare_family,
@@ -298,6 +298,9 @@ class TestFailureCode:
               memory_state={"project": "", "before": {}}), {("memory", None)}),
         (dict(expect=Expect(memory=(MemoryExpect(scope="mine", contains_any=("x",)),))), {("memory", None)}),
         (dict(expect=Expect(proposals=1), memory_state={"proposals": 0, "before": {}}), {("proposals", None)}),
+        (dict(expect=Expect(report=ReportExpect(outcome="notify"))), {("report", None)}),
+        (dict(expect=Expect(report=ReportExpect(outcome="notify")),
+              tools=[{"name": "report", "input": {"outcome": "nothing_new"}}]), {("report", None)}),
     ]
 
     @pytest.mark.parametrize("kwargs,expected", CASES)

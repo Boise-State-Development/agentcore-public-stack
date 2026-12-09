@@ -508,3 +508,11 @@ It is a **feature switch** once finished: it costs money per user and is a produ
 - **The record.** Each action writes one `SIM#<key>` / `ACT#<action>#<id>` row before it acts, conditionally, so a retried or repeated tick never acts twice: the notification, loop or reply, the world item it matched, the verdict and its reason, the post, and the app's status, with a 30-day TTL. A finding's title is read to match it and never stored. The readout (PA.8d) joins these rows with the assistant's posts.
 - **Its scripts.** `backend/evals/fixtures/pa8/<persona>.script.json`: two Done items and two thread replies each.
 
+### 14.4 The eval family (PA.8c)
+
+`personal_assistant` in the eval harness (`eval-harness.md` §20). Each case is one headless watch run of the eval user's own copy, built with the worker's own message builders, against a committed faculty world (`backend/evals/fixtures/personal_assistant/world.json`). It is scored on the `report` call: the outcome, the items, and one correct `loopUpdates` entry per open loop. A `closed` or `changed` entry must rest on a read of the loop's item.
+- **The copy** comes from `[eval] personal assistant`: the faculty blueprint with no schedules, assigned to the eval role. `backend/scripts/seed_eval_personal_assistant.py` publishes it and sets up the copy.
+- **The world** is reseeded before every run, from the run's own day.
+- **How it runs.** Advisory and opt-in, because the world is dev-only.
+- **The baseline**, k=3 on Haiku 5.5, follows once the eval user's dev quota allows.
+

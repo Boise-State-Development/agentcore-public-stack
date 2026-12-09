@@ -40,6 +40,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from eval_fixtures import entities  # noqa: E402
 
+from apis.shared.evals.cases import PERSONAL_ASSISTANT_FIXTURE  # noqa: E402
+
 logger = logging.getLogger("seed_eval_fixtures")
 
 #: How long a fixture's files may take to become ``complete``, by default.
@@ -92,7 +94,24 @@ async def resolve(transport) -> Dict[str, str]:
         ids[f"agent:{name}"] = a["assistantId"]
         if name in entities.AGENTS and a.get("description") != entities.description(entities.AGENTS[name]):
             logger.warning("fixture agent %s is stale; run seed_eval_fixtures.py", name)
+    copy_id = await personal_assistant_id(transport)
+    if copy_id:
+        ids[f"agent:{PERSONAL_ASSISTANT_FIXTURE}"] = copy_id
     return ids
+
+
+async def personal_assistant_id(transport) -> Optional[str]:
+    """The eval user's own personal assistant copy (``seed_eval_personal_assistant.py``), if any.
+
+    A copy is hidden from every Agent list, so it is found the way the app finds it, by
+    ``GET /assistant``. ``None`` when the deployment has personal assistants off (404) or the
+    eval user has no copy yet.
+    """
+    status, body = await transport.call("GET", "/assistant")
+    if status != 200 or not isinstance(body, dict):
+        return None
+    assistant = body.get("assistant") or {}
+    return assistant.get("assistantId") or None
 
 
 async def _upload(transport, base: str, f: entities.FixtureFile) -> str:

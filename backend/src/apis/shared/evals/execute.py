@@ -276,7 +276,13 @@ async def run_sample(
     """
     if case.large_documents and staged is None:
         raise ValueError(f"{case.id} names large documents but none were staged for it")
-    session_id = staged.session_id if staged is not None else new_session_id()
+    watch = case.run.watch
+    if watch is not None:
+        from apis.shared.evals.watch import new_watch_session_id
+
+        session_id = new_watch_session_id()
+    else:
+        session_id = staged.session_id if staged is not None else new_session_id()
     started_at = _now_iso()
 
     upload_ids: List[str] = list(staged.upload_ids) if staged is not None else []
@@ -323,6 +329,10 @@ async def run_sample(
     specs = client_tool_specs(case)
     if specs:
         extra["client_tools"] = specs
+    if watch is not None:
+        from apis.shared.evals.watch import WATCH_REQUEST
+
+        extra.update(WATCH_REQUEST)
     sessions: Dict[int, str] = {1: session_id}
     for index, prompt in enumerate(case.turns):
         meta = case.meta_for(index)
@@ -331,6 +341,11 @@ async def run_sample(
             await sleep(meta.pause_seconds)
         turn_session = sessions.setdefault(meta.session, new_session_id())
         per_user: Dict[str, Any] = {"as_user": meta.as_user} if meta.as_user != "eval" else {}
+        if watch is not None:
+            from apis.shared.evals.watch import watch_message
+
+            # The schedule's prompt, wrapped as the worker wraps it, at the moment it is sent.
+            prompt = watch_message(watch, prompt, now=datetime.now(timezone.utc))
         result = await run_turn(
             **extra,
             **per_user,
