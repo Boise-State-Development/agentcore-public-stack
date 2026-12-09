@@ -466,6 +466,9 @@ function reservedHeaderValidator(control: AbstractControl): ValidationErrors | n
                               class="size-4 rounded border-gray-300 text-primary-600 focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-800"
                             />
                             <span>Read-only</span>
+                            @if (row.get('writes')?.value) {
+                              <span class="text-gray-500 dark:text-gray-400">(not with a write)</span>
+                            }
                           </label>
                           <button
                             type="button"
@@ -972,6 +975,9 @@ function reservedHeaderValidator(control: AbstractControl): ValidationErrors | n
                                 class="size-4 rounded border-gray-300 text-primary-600 focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-800"
                               />
                               <span>Read-only</span>
+                              @if (row.get('writes')?.value) {
+                                <span class="text-gray-500 dark:text-gray-400">(not with a write)</span>
+                              }
                             </label>
                             <button
                               type="button"
@@ -1631,8 +1637,10 @@ export class ToolFormPage implements OnInit {
       name: [entry?.name ?? '', [Validators.required]],
       needsApproval: [entry?.needsApproval ?? false],
       alwaysOn: [entry?.alwaysOn ?? false],
-      readOnly: [entry?.readOnly ?? false],
-      // Not edited here, but carried so a save never clears it (an admin can't mark both).
+      // A tool is never both read-only and a write (the catalog refuses it), so a row
+      // marked as a write offers Read-only disabled and says why.
+      readOnly: [{ value: !entry?.writes && (entry?.readOnly ?? false), disabled: !!entry?.writes }],
+      // Not edited here, but carried so a save never clears it.
       writes: [entry?.writes ?? false],
       description: [entry?.description ?? ''],
     });

@@ -260,7 +260,7 @@ def check_loop_sources(content: BlueprintContent, catalog: Dict[str, ToolDefinit
                 continue
             target = getattr(config, "target_name", None)
             call_name = f"{target}___{name}" if config is getattr(tool, "mcp_gateway_config", None) and target else str(name)
-            marked = bool(entry is not None and entry.read_only)
+            marked = bool(entry is not None and entry.read_only and not getattr(entry, "writes", False))
         if not is_read_only(call_name, catalog_read_only=marked):
             issues.append(
                 _issue(

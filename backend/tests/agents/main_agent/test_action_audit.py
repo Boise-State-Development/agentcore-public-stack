@@ -181,6 +181,31 @@ async def test_a_read_only_call_is_not_recorded(table):
     assert chain.calls == 1 and _rows(table) == [] and run.audited == {}
 
 
+class _CatalogClient:
+    """Stands in for an MCP client the agent build registered (weakly referenceable)."""
+
+
+async def test_a_call_the_catalog_marks_read_only_writes_no_runact_row(table):
+    """PA.6b: an admin's ``readOnly`` mark drops the call's ``RUNACT#`` row; the same call
+    unmarked is recorded ``unclassified``."""
+    from apis.shared.tools.read_only import register_catalog_read_only
+
+    client = _CatalogClient()
+    tool = SimpleNamespace(tool_name="get_item", mcp_tool=SimpleNamespace(name="get_item", annotations=None), mcp_client=client)
+
+    run = _run()
+    await _drain(HeadlessActionAudit().middleware, _context("get_item", run=run, tool=tool), Chain())
+    assert [row["SK"] for row in _rows(table)] == ["RUNACT#run-1#tu-1"]
+
+    register_catalog_read_only(client, {"get_item"})
+    marked_run = _run(run_id="run-2")
+    chain = Chain()
+    await _drain(HeadlessActionAudit().middleware, _context("get_item", run=marked_run, tool=tool, tool_use_id="tu-2"), chain)
+    assert chain.calls == 1
+    assert [row["SK"] for row in _rows(table)] == ["RUNACT#run-1#tu-1"]
+    assert marked_run.audited == {}
+
+
 async def test_a_write_is_recorded_before_it_runs_and_its_outcome_after(table):
     run = _run()
     seen_before = []

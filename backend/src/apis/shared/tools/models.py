@@ -481,8 +481,11 @@ class MCPServerConfig(BaseModel):
         return {entry.name for entry in self.tools if entry.writes}
 
     def read_only_marked_names(self) -> set[str]:
-        """Return the names of tools an admin marked ``readOnly`` (personal-assistants §6.4)."""
-        return {entry.name for entry in self.tools if entry.read_only}
+        """Return the names of tools an admin marked ``readOnly`` (personal-assistants §6.4).
+
+        An entry somehow stored with ``writes`` too is a write: the mark fails closed.
+        """
+        return {entry.name for entry in self.tools if entry.read_only and not entry.writes}
 
 
 _DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
@@ -803,8 +806,11 @@ class MCPGatewayConfig(BaseModel):
         return {entry.name for entry in self.tools if entry.writes}
 
     def read_only_marked_names(self) -> set[str]:
-        """Return the names of tools an admin marked ``readOnly`` (personal-assistants §6.4)."""
-        return {entry.name for entry in self.tools if entry.read_only}
+        """Return the names of tools an admin marked ``readOnly`` (personal-assistants §6.4).
+
+        An entry somehow stored with ``writes`` too is a write: the mark fails closed.
+        """
+        return {entry.name for entry in self.tools if entry.read_only and not entry.writes}
 
 
 class A2AAgentConfig(BaseModel):

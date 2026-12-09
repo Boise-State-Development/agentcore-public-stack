@@ -79,7 +79,7 @@ async def resolve_gateway_tools(
             read_only_names.update(
                 f"{target}___{entry.name}"
                 for entry in entries or []
-                if getattr(entry, "read_only", False) is True
+                if getattr(entry, "read_only", False) is True and not getattr(entry, "writes", False)
             )
             for entry in entries or []:
                 tool_ids.setdefault(f"{target}___{entry.name}", base)

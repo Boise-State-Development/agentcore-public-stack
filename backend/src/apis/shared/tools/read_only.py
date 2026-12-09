@@ -62,7 +62,14 @@ def is_read_only(
     destructive_hint: Optional[bool] = None,
     catalog_read_only: bool = False,
 ) -> bool:
-    """Whether a call to ``tool_name`` is known to only read. Fails closed."""
+    """Whether a call to ``tool_name`` is known to only read. Fails closed.
+
+    Precedence: a stack-known read-only name, then the server's own ``destructiveHint``
+    (which beats an admin's ``catalog_read_only`` mark: a server that says it destroys is
+    never treated as a read), then ``readOnlyHint`` or the mark. ``catalog_read_only`` is
+    false for an entry also marked ``writes``; the catalog write refuses that pair, and
+    every reader treats one that got in anyway as a write. Anything unknown is not a read.
+    """
     if tool_name in PARALLEL_SAFE_TOOLS:
         return True
     if tool_name.endswith(WEB_SEARCH_SUFFIX):

@@ -174,3 +174,33 @@ class TestGatewayReadOnlyNames:
         resolution = await resolve_gateway_tools(["tracker"], Repo())
         assert resolution.read_only_names == {"tracker___list_items"}
         assert resolution.write_names == {"tracker___create_item"}
+
+
+class TestCatalogReadOnlyMark:
+    """``readOnly`` and ``writes`` never hold together, and the mark fails closed."""
+
+    def test_the_catalog_write_refuses_both(self):
+        from pydantic import ValidationError
+
+        from apis.shared.tools.models import MCPToolEntryPayload
+
+        with pytest.raises(ValidationError, match="both writes and read-only"):
+            MCPToolEntryPayload.model_validate({"name": "send_message", "writes": True, "readOnly": True})
+        entry = MCPToolEntryPayload.model_validate({"name": "get_thread", "readOnly": True}).to_model()
+        assert entry.read_only and not entry.writes
+
+    def test_the_mark_round_trips_and_a_stored_pair_reads_as_a_write(self):
+        from apis.shared.tools.models import MCPServerConfig, MCPToolEntry
+
+        entry = MCPToolEntry(name="get_thread", read_only=True)
+        assert entry.to_dict()["readOnly"] is True
+        assert MCPToolEntry.from_dict(entry.to_dict()).read_only is True
+        assert MCPToolEntry.from_dict({"name": "old"}).read_only is False
+
+        config = MCPServerConfig.model_construct(
+            tools=[
+                MCPToolEntry(name="get_thread", read_only=True),
+                MCPToolEntry(name="send_message", read_only=True, writes=True),
+            ]
+        )
+        assert config.read_only_marked_names() == {"get_thread"}
