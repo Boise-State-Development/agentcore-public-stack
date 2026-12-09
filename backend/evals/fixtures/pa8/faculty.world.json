@@ -401,7 +401,8 @@
       "truth": {
         "kind": "owes_reply",
         "asks": true,
-        "handledAt": null
+        "handledAt": null,
+        "handledOutside": "@D5 16:00"
       }
     }
   ],
@@ -483,7 +484,8 @@
       "requestedBy": "Research office",
       "truth": {
         "kind": "owes_task",
-        "handledAt": null
+        "handledAt": null,
+        "handledOutside": "@D4 12:00"
       }
     }
   ],

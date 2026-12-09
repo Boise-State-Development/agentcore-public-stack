@@ -99,3 +99,53 @@ def test_the_dev_blueprint_file_matches_the_personas_and_the_world() -> None:
             assert tool in world_script.SOURCES[server]["reads"]
     staff = seed.build_content("staff", deployment, None)
     assert staff.model_id == personas.DEFAULT_MODEL and staff.loop_sources
+
+
+# --------------------------------------------------------------------------
+# The simulator's scripts (§14.3)
+# --------------------------------------------------------------------------
+
+
+def _world_items(key: str) -> dict:
+    world = json.loads(personas.PERSONAS[key].world_file.read_text())
+    return {i["id"]: i for kind in ("threads", "tasks") for i in world[kind]}
+
+
+@pytest.mark.parametrize("key", sorted(personas.PERSONAS))
+def test_a_scripted_done_is_the_world_truth_handled_outside(key: str) -> None:
+    """Done says the user handled it where the world can't see; the world's truth says when."""
+    script = json.loads(personas.PERSONAS[key].script_file.read_text())
+    items = _world_items(key)
+    done = {e["item"]: e["at"] for e in script["done"]}
+    assert done, "each week marks something done outside the world"
+    for ref, at in done.items():
+        assert RELATIVE.match(at), at
+        truth = items[ref]["truth"]
+        assert truth["kind"] in ("owes_reply", "owes_task")
+        assert truth["handledAt"] is None, f"{ref}: handled in the world already, so Done would be noise"
+        assert truth["handledOutside"] == at
+    outside = {ref for ref, item in items.items() if "handledOutside" in item["truth"]}
+    assert outside == set(done), "a handledOutside with no Done would never reach the assistant"
+
+
+@pytest.mark.parametrize("key", sorted(personas.PERSONAS))
+def test_a_scripted_reply_is_a_short_line_in_the_week(key: str) -> None:
+    script = json.loads(personas.PERSONAS[key].script_file.read_text())
+    assert script["replies"]
+    for entry in script["replies"]:
+        match = RELATIVE.match(entry["at"])
+        assert match and 0 <= int(match.group(1)) <= 6
+        assert 0 < len(entry["text"]) <= 300
+
+
+def test_the_simulation_row_resolves_the_week() -> None:
+    persona = personas.PERSONAS["faculty"]
+    script = json.loads(persona.script_file.read_text())
+    row = personas.simulation_row("pfx", persona, "sub-1", date(2026, 12, 14), script)
+    assert (row["PK"], row["SK"]) == ("SIM", "PERSONA#faculty")
+    assert row["credentialsParameter"] == "/pfx/pa8-faculty/credentials"
+    # Day 0 to the end of day 6 in Boise (UTC-7 in December).
+    assert row["from"] == "2026-12-14T07:00:00Z" and row["until"] == "2026-12-21T07:00:00Z"
+    assert row["script"]["done"][0] == {"item": "k-f-06", "at": "2026-12-18T19:00:00Z"}
+    assert all(r["at"].endswith("Z") for r in row["script"]["replies"])
+    assert row["enabled"] is True and row["sub"] == "sub-1"
