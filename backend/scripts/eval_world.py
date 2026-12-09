@@ -147,8 +147,20 @@ def world_items(world: Mapping[str, Any], sub: str, start: date, tz: str = DEFAU
     return items
 
 
+def source_url(url: str, tool_id: str) -> str:
+    """The function URL with a query naming the source, so each row is its own connection.
+
+    The agent loads catalog rows that would open the very same connection as one server and
+    keeps the first row's tool list (``_same_server_key`` in ``external_mcp_client.py``), so
+    three rows on one bare URL gave a turn only the mail tools. A query makes a different
+    server to that key, and the handler ignores it.
+    """
+    base = url.split("?", 1)[0]
+    return f"{base}?source={tool_id.removeprefix('eval_')}"
+
+
 def catalog_tool(url: str, tool_id: str):
-    """The external MCP catalog row for one of the world's sources, at ``url``."""
+    """The external MCP catalog row for one of the world's sources, served from ``url``."""
     from apis.shared.tools.models import (
         MCPAuthType,
         MCPServerConfig,
@@ -172,7 +184,7 @@ def catalog_tool(url: str, tool_id: str):
         is_public=False,
         enabled_by_default=False,
         mcp_config=MCPServerConfig(
-            server_url=url,
+            server_url=source_url(url, tool_id),
             transport=MCPTransport.STREAMABLE_HTTP,
             auth_type=MCPAuthType.NONE,
             tools=entries,
