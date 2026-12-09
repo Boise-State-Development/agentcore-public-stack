@@ -148,10 +148,13 @@ public final class PersonalAssistantModel {
     }
 
     /// `PATCH /assistant` with only what changed; nothing at all when nothing did.
-    public func save(_ edit: AssistantEdit) async throws(AssistantProblem) {
+    /// `confirmOpenLoops` goes ahead with a sources change that a first save was
+    /// refused for (`AssistantProblem.openLoops`).
+    public func save(_ edit: AssistantEdit, confirmOpenLoops: Bool = false) async throws(AssistantProblem) {
         guard let assistant else { throw .notFound }
-        let body = edit.body(from: assistant)
+        var body = edit.body(from: assistant)
         guard !body.isEmpty else { return }
+        if confirmOpenLoops { body["confirmOpenLoops"] = .bool(true) }
         let answer = try await api.assistantWrite { client, sealed throws(AssistantProblem) in
             try await client.updateAssistant(session: sealed, body: body)
         }

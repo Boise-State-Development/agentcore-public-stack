@@ -13,6 +13,8 @@ struct AssistantSettingsView: View {
     @State private var saving = false
     @State private var problem: AssistantProblem?
     @State private var deleting = false
+    /// A sources save refused because open loops depend on a source it removes (§6.4).
+    @State private var dependentLoops: DependentLoopsRefusal?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -55,6 +57,16 @@ struct AssistantSettingsView: View {
             if edit?.selection == nil, let sources = model.sources {
                 edit?.selection = SourceSelection(sources, start: .selected)
             }
+        }
+        .alert(
+            "Open loops depend on this source",
+            isPresented: Binding(get: { dependentLoops != nil }, set: { if !$0 { dependentLoops = nil } }),
+            presenting: dependentLoops
+        ) { _ in
+            Button("Remove anyway", role: .destructive) { save(confirmOpenLoops: true) }
+            Button("Keep it", role: .cancel) { keepSources() }
+        } message: { refusal in
+            Text(refusal.message)
         }
         .sheet(isPresented: $deleting) {
             DeleteAssistantSheet(model: model) {
@@ -136,13 +148,17 @@ struct AssistantSettingsView: View {
     }
 
     private func save() {
+        save(confirmOpenLoops: false)
+    }
+
+    private func save(confirmOpenLoops: Bool) {
         guard let edit else { return }
         saving = true
         problem = nil
         Task {
             defer { saving = false }
             do throws(AssistantProblem) {
-                try await model.save(edit)
+                try await model.save(edit, confirmOpenLoops: confirmOpenLoops)
                 if let assistant = model.assistant {
                     var fresh = AssistantEdit(assistant)
                     fresh.selection = nil
@@ -153,9 +169,31 @@ struct AssistantSettingsView: View {
                     self.edit?.selection = SourceSelection(sources, start: .selected)
                 }
             } catch {
-                problem = error
+                if case .openLoops(let sentence, let loops) = error {
+                    dependentLoops = DependentLoopsRefusal(sentence: sentence, loops: loops)
+                } else {
+                    problem = error
+                }
             }
         }
+    }
+
+    /// Back out of the removal: Sources go back to what is saved.
+    private func keepSources() {
+        dependentLoops = nil
+        if let sources = model.sources {
+            edit?.selection = SourceSelection(sources, start: .selected)
+        }
+    }
+}
+
+/// The open loops a sources save would leave with nothing to check them.
+struct DependentLoopsRefusal {
+    let sentence: String
+    let loops: [DependentOpenLoop]
+
+    var message: String {
+        ([sentence] + loops.map { "• \($0.text)" }).joined(separator: "\n")
     }
 }
 
