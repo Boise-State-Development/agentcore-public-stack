@@ -15,6 +15,7 @@ from apis.shared.arrangements.repository import ArrangementRepository, Arrangeme
 from apis.shared.auth.dependencies import get_current_user_from_session
 from apis.shared.auth.models import User
 from apis.shared.feature_flags import organize_lists_enabled
+from apis.shared.security.log_sanitize import scrub_log
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +55,7 @@ async def get_arrangement(
     try:
         return await repo.get(user.user_id, surface)
     except ClientError:
-        logger.warning("Arrangement read failed for %s", surface, exc_info=True)
+        logger.warning("Arrangement read failed for %s", scrub_log(surface), exc_info=True)
         return Arrangement()
 
 
@@ -75,7 +76,7 @@ async def put_arrangement(
             detail="Arrangement storage is not configured on this server.",
         )
     except ClientError:
-        logger.error("Arrangement write failed for %s", surface, exc_info=True)
+        logger.error("Arrangement write failed for %s", scrub_log(surface), exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Could not save your arrangement. Please try again.",
