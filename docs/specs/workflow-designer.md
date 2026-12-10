@@ -327,6 +327,15 @@ run started by mentions.
 - From a conversation: the composer's `+` menu lists the user's workflows.
 - Either way the same sheet opens, titled with the workflow's name, and it shows again on every start
   (`workflow-runs.md` §4).
+- *2026-12-10, #2786: a workflow whose Starts with takes files (`one` or `any`) leads with them.* The sheet's
+  body opens on a drop zone with Attach (headed with the default request when the author wrote one, else
+  "Drop the file this workflow needs here"), then the files list, then the request. A default request is
+  pre-filled and folded behind a "Request" disclosure; an emptied request opens again. For `one`, Start stays
+  off with "Attach the file to start." beside it. A file dropped or picked there is uploaded into the
+  conversation and ticked (`WorkflowRunService.attachFiles`; for `one` it replaces the ticked file), and it
+  comes off the app-wide upload list at once, so it is the sheet's and never a composer card. That also gives
+  the designer's test run, which has no composer, a way to take its file. `any` keeps its meaning (none, one
+  or several), so it gets the drop zone but never holds Start. `none` and a run of mentions are unchanged.
 
 ## 9. The file and the API (sketch)
 
@@ -1088,7 +1097,7 @@ half (Reads, stage columns, the Result card) is D.5b-1. Where it differs from th
   merge's rule that the run's own files are no draft stays, for drafts written before this. Every place Start is
   offered goes through `WorkflowRunService.start`. The designer's test run has nothing to release: its "Test:"
   conversation has no composer, so nothing can be attached there, and a `files: one` workflow's test run cannot
-  start (its sheet asks for a file it has no way to take).
+  start (its sheet asks for a file it has no way to take). *Since #2786 the sheet's own drop zone takes it (§8.3).*
 - **The sheet fits its column on small screens.** A fixed 14rem reserve clipped the sheet's title at 375 px under
   a composer with a file card. The chat page now passes `fitAbove`: the sheet measures everything else in its
   column (the composer, with its cards or a long draft) and caps itself to the room above it, below a 72 px top
