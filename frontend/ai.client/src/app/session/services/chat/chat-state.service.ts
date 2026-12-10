@@ -429,7 +429,7 @@ export class ChatStateService {
         this.stateFor(sessionId).contextBreakdown.set(breakdown);
     }
 
-    /** Add the cost of a completed turn to a session's running total. */
+    /** Add the cost of a completed turn, or of a settled workflow step's calls, to a session's running total. */
     addTurnCost(sessionId: string, amount: number): void {
         if (!Number.isFinite(amount) || amount <= 0) return;
         this.stateFor(sessionId).costDollars.update(prev => prev + amount);

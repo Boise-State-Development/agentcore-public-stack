@@ -3,6 +3,7 @@ import { EventSourceMessage, fetchEventSource } from '@microsoft/fetch-event-sou
 
 import { SessionService as BffSessionService } from '../../../auth/session.service';
 import { ConfigService } from '../../../services/config.service';
+import { ChatStateService } from '../chat/chat-state.service';
 import { SessionAffinityService } from '../session/session-affinity.service';
 import { PromptStopReason } from './handoff.models';
 
@@ -66,12 +67,18 @@ export function workflowPromptBody(sourceSessionId: string, runId: string, stepI
  * No text is streamed: each step's frame says how it settled, and its answer is read from its row.
  * A closed tab does not cancel the calls (they finish and write their rows); Stop run does, through
  * the run row the Runtime watches.
+ *
+ * A settled step's frame carries `cost`, the sum of the `C#` rows it wrote on the source, which the
+ * server already added to the source's `totalCost`. It goes onto the source's live cost figure the
+ * way a turn's `metadata` cost does (#2788), so the meter moves without a reload; a reload re-seeds
+ * from `totalCost`, which holds the same rows.
  */
 @Injectable({ providedIn: 'root' })
 export class WorkflowPromptService {
   private readonly config = inject(ConfigService);
   private readonly bffSession = inject(BffSessionService);
   private readonly sessionAffinity = inject(SessionAffinityService);
+  private readonly chatState = inject(ChatStateService);
   private readonly sse = inject(WORKFLOW_PROMPT_SSE);
 
   /**
@@ -114,6 +121,8 @@ export class WorkflowPromptService {
           const frame = asFrame(data);
           if (!frame || seen.has(frame.stepId)) return;
           seen.add(frame.stepId);
+          const cost = data['cost'];
+          if (frame.status !== 'skipped' && typeof cost === 'number') this.chatState.addTurnCost(sourceSessionId, cost);
           handlers.onStep(frame);
         },
         onerror: (err) => {

@@ -662,6 +662,25 @@ describe('StreamParserService - concurrent session isolation', () => {
     expect(chatState.costDollars()).toBe(0.25);
     expect(chatState.contextTokens()).toBe(100);
   });
+
+  it('still adds a turn’s cost after a workflow step’s has moved the meter (#2788)', () => {
+    const chatState = TestBed.inject(ChatStateService);
+    chatState.setViewedSession('a');
+    service.reset('a');
+    // A settled workflow step's frame added its rows' cost (WorkflowPromptService)...
+    chatState.addTurnCost('a', 0.02);
+
+    // ...and the next ordinary turn's metadata adds on top, as before.
+    service.parseEventSourceMessage('a', 'message_start', { role: 'assistant' });
+    service.parseEventSourceMessage('a', 'metadata', {
+      usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+      cost: { total: 0.25 },
+      contextWindow: 200000,
+    });
+
+    expect(chatState.costDollars()).toBeCloseTo(0.27);
+    expect(chatState.contextTokens()).toBe(100);
+  });
 });
 
 describe('StreamParserService - session_title events', () => {

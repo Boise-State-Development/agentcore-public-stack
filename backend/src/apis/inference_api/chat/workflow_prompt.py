@@ -20,12 +20,13 @@ saving 3.6–3.9× on input (§21.1).
 
 Nothing here is on a turn's path, and nothing reaches the source conversation but a ``C#`` row
 per call (``callKind: "workflow_prompt"``, no ``messageId``, ``runId`` and ``stepId``), which never
-counts as a turn and never moves the context meter. A step's answer reaches the source later as a
-delivery part, appended like any other.
+counts as a turn and never moves the meter's context tokens, only its cost. A step's answer reaches
+the source later as a delivery part, appended like any other.
 
 The stream carries ``workflow_prompt_step`` frames as each step settles, then ``done``; no text
-is streamed. A closed tab does not cancel: the work runs in a task of its own, finishes, and writes
-its rows, and the run refresh reads them. A stopped run does: the run row is re-read every
+is streamed. A settled step's frame carries ``cost``, the sum of its rows (#2788). A closed tab
+does not cancel: the work runs in a task of its own, finishes, and writes its rows, and the run
+refresh reads them. A stopped run does: the run row is re-read every
 ``RUN_POLL_SECONDS``, and on ``stopped`` the calls in flight are cancelled and every claimed step
 stops ``user_stopped``.
 
@@ -136,6 +137,7 @@ def step_frame(
     stopped_reason: Optional[str] = None,
     reason: Optional[str] = None,
     kind: Optional[str] = None,
+    cost: Optional[float] = None,
 ) -> str:
     """One step settled: ``done``, ``stopped`` (with ``stoppedReason``), or ``skipped`` (with ``reason``).
 
@@ -146,10 +148,16 @@ def step_frame(
 
     ``kind`` (``prompt`` or ``checklist``, §22.3) is additive: present whenever the step is one of
     the run's, absent on a ``not_in_run`` skip.
+
+    ``cost`` (USD, additive) is the sum of the ``C#`` rows this invocation wrote for the step, so
+    the source conversation's meter can add it live, as it adds a turn's (#2788). Absent when no
+    row with a cost was written (a skip, or a step stopped before its call was billed).
     """
     data: Dict[str, Any] = {"type": "workflow_prompt_step", "runId": run_id, "stepId": step_id, "status": status}
     if kind:
         data["kind"] = kind
+    if cost:
+        data["cost"] = cost
     if stopped_reason:
         data["stoppedReason"] = stopped_reason
     if reason:
@@ -464,13 +472,17 @@ async def meter_call(
     attributes: Dict[str, Any],
     usage_estimate: Optional[Dict[str, Any]] = None,
     call_kind: str = CALL_KIND,
-) -> Optional[str]:
-    """Write one step call's ``C#`` row on the source session. Returns its ``cacheStatus``. Never raises.
+) -> Optional[float]:
+    """Write one step call's ``C#`` row on the source session. Returns the row's cost total. Never raises.
+
+    The return is what the row stored (and what it added to the session's ``totalCost``): 0.0 for
+    a row that could not be priced, ``None`` when no row was written. The step's frame carries the
+    sum, so the source's meter moves without a reload (#2788).
 
     Priced from the catalog like ``document_extract``'s call, with the coordinator's long-context
     rule (``CostCalculator`` applies it). ``callKind`` (``workflow_prompt``, or
     ``workflow_checklist`` for a checklist step's call) and no ``messageId`` keep it off the turn
-    counts and the context meter.
+    counts and the context tokens.
     """
     from apis.shared.costs.calculator import CostCalculator
     from apis.shared.costs.pricing_config import create_pricing_snapshot
@@ -542,10 +554,8 @@ async def meter_call(
             cost=cost,
             **extra,
         )
-        observability = await store_message_metadata(
-            session_id=session_id, user_id=user_id, message_id=None, message_metadata=metadata
-        )
-        return (observability or {}).get("cacheStatus")
+        await store_message_metadata(session_id=session_id, user_id=user_id, message_id=None, message_metadata=metadata)
+        return float(cost["total"]) if cost else 0.0
     except asyncio.CancelledError:
         raise
     except Exception:  # noqa: BLE001 - metering must never fail a step that ran
@@ -721,7 +731,7 @@ class PromptStepRun:
         read_document: Callable[..., Awaitable[WholeDocument]] = read_whole_document,
         model_plan: Callable[[User, str], Awaitable[ModelPlan]] = resolve_model_plan,
         quota: Callable[[User, str], Awaitable[bool]] = check_quota,
-        meter: Callable[..., Awaitable[Optional[str]]] = meter_call,
+        meter: Callable[..., Awaitable[Optional[float]]] = meter_call,
         enabled: Callable[[], bool] = prompt_steps_enabled,
         step_timeout: float = STEP_TIMEOUT_SECONDS,
         poll_seconds: float = RUN_POLL_SECONDS,
@@ -761,6 +771,9 @@ class PromptStepRun:
         self._cancels: Dict[str, threading.Event] = {}
         self._stopped = False
         self._settled: Set[str] = set()
+        #: Each step's metered cost so far (USD), the sum of the ``C#`` rows written for it; its
+        #: frame carries it when it settles.
+        self._step_costs: Dict[str, float] = {}
         self._claimed: List[StepPlan] = []
         self._slots = asyncio.Semaphore(1)
         #: Order the calls started in: a prompt step's id, or ``<step id>:<field set>`` for a
@@ -890,7 +903,16 @@ class PromptStepRun:
         except Exception:
             logger.warning("workflow prompt: stopping a step failed", exc_info=True)
         logger.info("workflow prompt: step stopped (%s)", reason)
-        self._emit(step_frame(self.run_id, plan.step_id, "stopped", stopped_reason=reason, kind=plan.kind))
+        self._emit(
+            step_frame(
+                self.run_id,
+                plan.step_id,
+                "stopped",
+                stopped_reason=reason,
+                kind=plan.kind,
+                cost=self._step_costs.get(plan.step_id),
+            )
+        )
 
     async def _finish(self, plan: StepPlan, text: str, output_tokens: int) -> None:
         self._settled.add(plan.step_id)
@@ -901,10 +923,13 @@ class PromptStepRun:
         except Exception:
             logger.warning("workflow prompt: finishing a step failed", exc_info=True)
             written = False
+        cost = self._step_costs.get(plan.step_id)
         if written:
-            self._emit(step_frame(self.run_id, plan.step_id, "done", kind=plan.kind))
+            self._emit(step_frame(self.run_id, plan.step_id, "done", kind=plan.kind, cost=cost))
         else:
-            self._emit(step_frame(self.run_id, plan.step_id, "stopped", stopped_reason="error", kind=plan.kind))
+            self._emit(
+                step_frame(self.run_id, plan.step_id, "stopped", stopped_reason="error", kind=plan.kind, cost=cost)
+            )
 
     async def _watch_run(self) -> None:
         """Re-read the run every ``poll_seconds``; on ``stopped`` cancel every call in flight."""
@@ -1131,7 +1156,7 @@ class PromptStepRun:
             return
         if warm["prefix"] is None and estimate is None:
             warm["prefix"] = int(usage.get("cacheWriteInputTokens") or 0) + int(usage.get("cacheReadInputTokens") or 0)
-        await self._meter(
+        cost = await self._meter(
             user_id=self.user.user_id,
             session_id=self.session_id,
             model_id=model_plan.model_id,
@@ -1147,6 +1172,9 @@ class PromptStepRun:
             usage_estimate=estimate,
             call_kind=call_kind,
         )
+        step_id = attributes.get("stepId")
+        if cost and step_id:
+            self._step_costs[step_id] = self._step_costs.get(step_id, 0.0) + cost
 
     async def _call_step(
         self,

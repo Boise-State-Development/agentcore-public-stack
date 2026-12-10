@@ -1334,10 +1334,16 @@ reads work as they do for Agent steps. The envelope is unchanged: 8 steps.
   attributes `{runId, stepId}`.
 - `ledger_rollups.CALL_KINDS` gains the kind, because an unlisted kind counts as `other`. The admin cost view
   maps it too.
-- It is never a turn and never moves the context meter.
+- It is never a turn and never moves the context meter's token count. It does add to the session's
+  `totalCost`, so the meter's cost moves (#2788): the step's frame carries `cost`, the sum of the rows this
+  invocation wrote for it, and the SPA (`WorkflowPromptService`) adds it to the source's live figure the way a turn's
+  `metadata` cost is added. A reload re-seeds from `totalCost`, which already holds the same rows.
+  Agent steps bill their own step conversations, so their spend is not in the source's meter.
 
 **The stream.** It exists on its own stream only, never on a turn's:
-- `workflow_prompt_step {runId, stepId, status, stoppedReason?}` is sent as each step settles, then `done`.
+- `workflow_prompt_step {runId, stepId, status, stoppedReason?, cost?}` is sent as each step settles, then
+  `done`. `cost` (USD, additive) is present when a priced row was written for the step, on `done` or
+  `stopped`; never on `skipped`.
 - No text is streamed. The run row shows the step's status, and the answer is read from the step's row.
 - It is added to the SSE table. The terminal client never sees it, since it never sends `workflow_prompt`.
 

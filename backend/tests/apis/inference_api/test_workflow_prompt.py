@@ -169,12 +169,15 @@ def _plan(**overrides: Any) -> ModelPlan:
 
 
 class Meter:
-    def __init__(self) -> None:
-        self.calls: List[Dict[str, Any]] = []
+    """Records each call; returns ``cost`` as the stored row's total (``None``: no row written)."""
 
-    async def __call__(self, **kwargs: Any) -> Optional[str]:
+    def __init__(self, cost: Optional[float] = None) -> None:
+        self.calls: List[Dict[str, Any]] = []
+        self.cost = cost
+
+    async def __call__(self, **kwargs: Any) -> Optional[float]:
         self.calls.append(kwargs)
-        return "hit"
+        return self.cost
 
 
 def _work(
@@ -613,7 +616,7 @@ async def test_a_stop_mid_run_cancels_the_calls_in_flight_and_stops_every_claime
     run = _run([_step(1), _step(2), _step(3)])
     steps = StepStore({"h1": "open", "h2": "open", "h3": "open"})
     model = Model(wait_for_cancel=True)
-    meter = Meter()
+    meter = Meter(cost=0.004)
     work = _work(run, steps, model, meter=meter, poll_seconds=0.01)
 
     async def stop_soon() -> None:
@@ -621,6 +624,13 @@ async def test_a_stop_mid_run_cancels_the_calls_in_flight_and_stops_every_claime
         run.status = "stopped"
 
     frames, _ = await asyncio.gather(_drain(work), stop_soon())
+
+    # The billed warm call's estimate reaches the meter on its stopped frame; the others never ran.
+    assert {f["stepId"]: f.get("cost") for f in frames if f["event"] == "workflow_prompt_step"} == {
+        "s1": 0.004,
+        "s2": None,
+        "s3": None,
+    }
 
     assert {f["stepId"]: f.get("stoppedReason") for f in frames if f["event"] == "workflow_prompt_step"} == {
         "s1": "user_stopped",
@@ -732,14 +742,70 @@ async def test_the_cost_row_is_a_workflow_prompt_call_with_no_message_id():
             attributes={"runId": "r1", "stepId": "s2"},
         )
 
-    assert status == "hit"
     assert stored["message_id"] is None
     row = stored["message_metadata"].model_dump(by_alias=True, exclude_none=True)
     assert row["callKind"] == "workflow_prompt"
     assert (row["runId"], row["stepId"]) == ("r1", "s2")
     assert row["cost"]["total"] > 0
+    # What it returns is what the row stored, so the step's frame carries the meter's figure (#2788).
+    assert status == row["cost"]["total"]
     assert row["tokenUsage"]["cacheReadInputTokens"] == 10_080
     assert "prefixFingerprints" in row
+
+
+@pytest.mark.asyncio
+async def test_meter_call_returns_none_when_no_row_was_written():
+    store = AsyncMock(side_effect=RuntimeError("table down"))
+    snapshot = {"snapshotAt": "2026-11-21T00:00:00Z", "inputPricePerMtok": 1.0, "outputPricePerMtok": 5.0}
+    with patch("apis.shared.sessions.metadata.store_message_metadata", store), patch(
+        "apis.shared.costs.pricing_config.create_pricing_snapshot", AsyncMock(return_value=snapshot)
+    ):
+        cost = await wp.meter_call(
+            user_id="alice",
+            session_id="src",
+            model_id=MODEL,
+            usage={"inputTokens": 40, "outputTokens": 300, "totalTokens": 340},
+            metrics={},
+            started=time.time(),
+            ended=time.time(),
+            fingerprint=None,
+            attributes={"runId": "r1", "stepId": "s1"},
+        )
+
+    # Nothing reached the session's totalCost, so nothing may reach the meter.
+    assert cost is None
+
+
+@pytest.mark.asyncio
+async def test_each_settled_steps_frame_carries_the_cost_its_rows_stored():
+    """#2788: the source's meter adds a step's cost from its frame, so it must be the stored figure."""
+    meter = Meter(cost=0.0125)
+    frames = await _drain(
+        _work(_run([_step(1), _step(2)]), StepStore({"h1": "open", "h2": "open"}), Model(), meter=meter)
+    )
+
+    step_frames = [f for f in frames if f["event"] == "workflow_prompt_step"]
+    assert [(f["stepId"], f["status"], f["cost"]) for f in step_frames] == [("s1", "done", 0.0125), ("s2", "done", 0.0125)]
+    assert sum(f["cost"] for f in step_frames) == pytest.approx(0.0125 * len(meter.calls))
+    assert "cost" not in frames[-1]
+
+
+@pytest.mark.asyncio
+async def test_a_frame_carries_no_cost_when_no_row_was_written():
+    frames = await _drain(_work(_run([_step(1)]), StepStore({"h1": "open"}), Model(), meter=Meter(cost=None)))
+
+    assert [f for f in frames if f["event"] == "workflow_prompt_step" and "cost" in f] == []
+
+
+@pytest.mark.asyncio
+async def test_a_skipped_step_carries_no_cost():
+    frames = await _drain(
+        _work(_run([_step(1), _step(2)]), StepStore({"h1": "open", "h2": "running"}), Model(), meter=Meter(cost=0.01))
+    )
+
+    by_step = {f["stepId"]: f for f in frames if f["event"] == "workflow_prompt_step"}
+    assert by_step["s1"]["cost"] == 0.01
+    assert by_step["s2"]["status"] == "skipped" and "cost" not in by_step["s2"]
 
 
 def test_a_cancelled_calls_estimate_reads_the_warm_prefix():
