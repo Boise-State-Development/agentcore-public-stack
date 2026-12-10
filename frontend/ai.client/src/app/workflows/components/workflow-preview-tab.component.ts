@@ -50,7 +50,8 @@ interface PreviewRow {
  * estimate's inputs. Start test run and Try in a chat are the starting half (PR-D.2's
  * `WorkflowStartService`), offered only for a saved workflow with no unsaved edits, because a run
  * reads the saved file. Both open a new conversation with the sheet up, so nothing runs until the
- * author presses Start there; the run drawn on the canvas is D.4.
+ * author presses Start there; the run drawn on the canvas is D.4. Can use gets neither: the
+ * designer's header has Start for them (#2785).
  */
 @Component({
   selector: 'app-workflow-preview-tab',
@@ -171,37 +172,40 @@ interface PreviewRow {
           </p>
         </section>
 
-        <section aria-labelledby="wf-start-title" class="space-y-2">
-          <h2 id="wf-start-title" class="sr-only">Start</h2>
-          <div class="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              (click)="startTestRun()"
-              [disabled]="!canStart()"
-              [attr.aria-describedby]="startBlockedReason() ? 'wf-start-blocked' : null"
-              class="inline-flex items-center gap-1.5 rounded-2xl bg-primary-accessible px-4 py-2 text-sm/6 font-semibold text-white shadow-xs transition hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:outline-primary-accessible-dark"
-            >
-              {{ starting() === 'test' ? 'Opening…' : 'Start test run' }}
-            </button>
-            <button
-              type="button"
-              (click)="tryInChat()"
-              [disabled]="!canStart()"
-              [attr.aria-describedby]="startBlockedReason() ? 'wf-start-blocked' : null"
-              class="inline-flex items-center gap-1.5 rounded-2xl border border-gray-300 bg-white px-4 py-2 text-sm/6 font-medium text-gray-700 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700 dark:focus-visible:outline-primary-accessible-dark"
-            >
-              {{ starting() === 'chat' ? 'Opening…' : 'Try in a chat' }}
-            </button>
-          </div>
-          @if (startBlockedReason(); as reason) {
-            <p id="wf-start-blocked" class="text-xs/5 text-gray-700 dark:text-gray-300">{{ reason }}</p>
-          } @else {
-            <p class="text-xs/5 text-gray-600 dark:text-gray-400">
-              Start test run opens this sheet here, in a new conversation titled “Test: {{ doc.workflow.title }}”, and draws the run on the canvas.
-              Try in a chat opens it in a new conversation and takes you there. Nothing runs until you press Start on the sheet.
-            </p>
-          }
-        </section>
+        <!-- Can use starts from the header's Start (#2785): a test run is the author's tool. -->
+        @if (store.canEdit()) {
+          <section aria-labelledby="wf-start-title" class="space-y-2">
+            <h2 id="wf-start-title" class="sr-only">Start</h2>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                (click)="startTestRun()"
+                [disabled]="!canStart()"
+                [attr.aria-describedby]="startBlockedReason() ? 'wf-start-blocked' : null"
+                class="inline-flex items-center gap-1.5 rounded-2xl bg-primary-accessible px-4 py-2 text-sm/6 font-semibold text-white shadow-xs transition hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:outline-primary-accessible-dark"
+              >
+                {{ starting() === 'test' ? 'Opening…' : 'Start test run' }}
+              </button>
+              <button
+                type="button"
+                (click)="tryInChat()"
+                [disabled]="!canStart()"
+                [attr.aria-describedby]="startBlockedReason() ? 'wf-start-blocked' : null"
+                class="inline-flex items-center gap-1.5 rounded-2xl border border-gray-300 bg-white px-4 py-2 text-sm/6 font-medium text-gray-700 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700 dark:focus-visible:outline-primary-accessible-dark"
+              >
+                {{ starting() === 'chat' ? 'Opening…' : 'Try in a chat' }}
+              </button>
+            </div>
+            @if (startBlockedReason(); as reason) {
+              <p id="wf-start-blocked" class="text-xs/5 text-gray-700 dark:text-gray-300">{{ reason }}</p>
+            } @else {
+              <p class="text-xs/5 text-gray-600 dark:text-gray-400">
+                Start test run opens this sheet here, in a new conversation titled “Test: {{ doc.workflow.title }}”, and draws the run on the canvas.
+                Try in a chat opens it in a new conversation and takes you there. Nothing runs until you press Start on the sheet.
+              </p>
+            }
+          </section>
+        }
 
         <p class="flex items-start gap-1.5 text-xs/5 text-gray-600 dark:text-gray-400">
           <ng-icon name="heroInformationCircle" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />

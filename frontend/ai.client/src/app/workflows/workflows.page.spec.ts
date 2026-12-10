@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WorkflowsPage } from './workflows.page';
 import { WorkflowSummary } from './workflow.models';
+import { WorkflowStartService } from '../services/workflows/workflow-start.service';
 import { WorkflowsApiService } from '../services/workflows/workflows-api.service';
 
 function summary(overrides: Partial<WorkflowSummary>): WorkflowSummary {
@@ -13,11 +14,13 @@ function summary(overrides: Partial<WorkflowSummary>): WorkflowSummary {
 
 describe('WorkflowsPage', () => {
   let list: ReturnType<typeof vi.fn>;
+  let start: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    start = vi.fn().mockResolvedValue('new-session');
     TestBed.configureTestingModule({
       imports: [WorkflowsPage],
-      providers: [provideRouter([]), provideHttpClient()],
+      providers: [provideRouter([]), provideHttpClient(), { provide: WorkflowStartService, useValue: { start } }],
     });
     list = vi.spyOn(TestBed.inject(WorkflowsApiService), 'listQuietly') as unknown as ReturnType<typeof vi.fn>;
   });
@@ -67,6 +70,74 @@ describe('WorkflowsPage', () => {
     expect(rows[1]).toContain('Can edit');
     expect(rows[2]).toContain('Can use');
     expect(rows[3]).toContain('Can use');
+  });
+
+  it('offers Start on every row, whatever the permission, and starts through the composer’s path', async () => {
+    list.mockResolvedValue([
+      summary({ skillId: 'S1', title: 'Mine' }),
+      summary({ skillId: 'S2', title: 'Edit me', isOwned: false, permission: 'editor' }),
+      summary({ skillId: 'S3', name: 'use-me', title: 'Use me', isOwned: false, permission: 'viewer' }),
+    ]);
+    const el = await render();
+
+    const starts = [...el.querySelectorAll<HTMLButtonElement>('[data-testid="wf-row-start"]')];
+    // The accessible name follows the visible label, plus the title for screen readers.
+    expect(starts.map((b) => b.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['Start Mine', 'Start Edit me', 'Start Use me']);
+    expect(starts.map((b) => b.querySelector('.sr-only')!.textContent!.trim())).toEqual(['Mine', 'Edit me', 'Use me']);
+    expect(starts.every((b) => !b.hasAttribute('aria-label'))).toBe(true);
+    // A 44px target, since a near miss lands on the row's link.
+    expect(starts.every((b) => b.classList.contains('min-h-11'))).toBe(true);
+
+    starts[2].click();
+    expect(start).toHaveBeenCalledWith({ skillId: 'S3', name: 'use-me' });
+  });
+
+  it('turns every Start off while one is opening its conversation', async () => {
+    let opened!: (id: string | null) => void;
+    start.mockReturnValue(new Promise<string | null>((resolve) => (opened = resolve)));
+    list.mockResolvedValue([summary({ skillId: 'S1', title: 'Mine' }), summary({ skillId: 'S2', title: 'Other' })]);
+    const fixture = TestBed.createComponent(WorkflowsPage);
+    fixture.detectChanges();
+    await settle(fixture);
+    const el = fixture.nativeElement as HTMLElement;
+    const starts = () => [...el.querySelectorAll<HTMLButtonElement>('[data-testid="wf-row-start"]')];
+
+    starts()[0].click();
+    fixture.detectChanges();
+    expect(starts().map((b) => b.disabled)).toEqual([true, true]);
+    // The busy state is in the accessible name too.
+    expect(starts()[0].textContent!.replace(/\s+/g, ' ').trim()).toBe('Opening… Mine');
+
+    opened(null);
+    await settle(fixture);
+    expect(starts().map((b) => b.disabled)).toEqual([false, false]);
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the designer for owner and Can edit, and the read-only view for Can use', async () => {
+    list.mockResolvedValue([
+      summary({ skillId: 'S1', title: 'Mine' }),
+      summary({ skillId: 'S2', title: 'Edit me', isOwned: false, permission: 'editor' }),
+      summary({ skillId: 'S3', title: 'Use me', isOwned: false, permission: 'viewer' }),
+      summary({ skillId: 'S4', title: 'Old server', isOwned: false }),
+    ]);
+    const el = await render();
+
+    const rows = [...el.querySelectorAll('li')];
+    expect(rows.map((li) => li.querySelector('a')!.getAttribute('href'))).toEqual([
+      '/workflows/S1/review',
+      '/workflows/S2/review',
+      '/workflows/S3/review',
+      '/workflows/S4/review',
+    ]);
+    const labels = rows.map((li) => li.querySelector('[data-testid="wf-row-open"]')!.textContent!.trim());
+    expect(labels).toEqual(['Open', 'Open', 'View', 'View']);
+  });
+
+  it('offers no Start on a workflow whose file can’t be read', async () => {
+    list.mockResolvedValue([summary({ title: undefined, stepCount: undefined, version: undefined, problem: 'a step reads itself' })]);
+    const el = await render();
+    expect(el.querySelector('[data-testid="wf-row-start"]')).toBeNull();
   });
 
   it('says why a workflow whose file no longer parses can’t be read', async () => {

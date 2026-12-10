@@ -321,6 +321,9 @@ run started by mentions.
 ### 8.3 Starting a saved workflow
 
 - From the Workflows page: **Start** opens a new conversation with the sheet up.
+  *2026-12-10, #2785: built. Every row has Start, at every permission, through `WorkflowStartService` (the
+  `+` menu's path, so a workflow with its own Agent opens in that Agent's conversation). A row whose file
+  can't be read has none.*
 - From a conversation: the composer's `+` menu lists the user's workflows.
 - Either way the same sheet opens, titled with the workflow's name, and it shows again on every start
   (`workflow-runs.md` §4).
@@ -436,6 +439,11 @@ flagged: it extends saved workflows and is gated by `WORKFLOWS_ENABLED`, which i
 | Owner | `owner` | Everything below, plus add a workflow to the skill, delete it, and share it |
 | **Can edit** | `editor` | Open, preview and start it; save changes to its definition (the version check still applies); Mark as reviewed and Use version on the run sheet; see who it is shared with |
 | **Can use** | `viewer` | Open, preview (`?validate=true` writes nothing) and start it. A role grant on the skill is Can use too |
+
+*2026-12-10, #2785: Can use opens a view, not the designer. It is the same route, read-only from the
+permission the server returns: the panel opens on Preview (the sheet), the header has Start and no Save, Share
+or Delete, and a step opened from the canvas shows its fields read-only. The Workflows page labels the row
+View instead of Open.*
 
 - **The share is on the carrying skill**, a row beside it in the AppRoles table: `PK=SKILL#{skillId}`,
   `SK=WFSHARE#{email}`, with `GSI4PK=WFSHARE#{email}` on the existing `SkillOwnerIndex` (its other partitions are
