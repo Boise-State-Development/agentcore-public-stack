@@ -312,6 +312,14 @@ export class WorkflowRunService {
     void this.loadShareableFiles(sourceSessionId);
   }
 
+  /**
+   * Files the sheet's own drop zone just uploaded (#2786): list the conversation's files again and
+   * tick these. A workflow that takes one file swaps to the new one; any other keeps what was ticked.
+   */
+  async attachFiles(sourceSessionId: string, uploadIds: readonly string[]): Promise<void> {
+    await this.loadShareableFiles(sourceSessionId, uploadIds);
+  }
+
   setRequest(sourceSessionId: string, request: string): void {
     this.state.updateReview(sourceSessionId, { request });
   }
@@ -671,7 +679,7 @@ export class WorkflowRunService {
    * List the source's files for the sheet's checkboxes, as the single sheet does (§4.9), with
    * each one's token count for the estimate. A failed listing leaves the sheet without files.
    */
-  private async loadShareableFiles(sourceSessionId: string): Promise<void> {
+  private async loadShareableFiles(sourceSessionId: string, attached: readonly string[] = []): Promise<void> {
     const review = this.state.reviewFor(sourceSessionId);
     let files: RunShareableFile[];
     try {
@@ -700,8 +708,10 @@ export class WorkflowRunService {
     const ticked = files.filter((f) => recent.has(f.uploadId)).slice(0, MAX_SHARED_FILES).map((f) => f.uploadId);
     const listed = new Set(files.map((f) => f.uploadId));
     // A second listing (Look again, or a file attached while the sheet is open) keeps what the user already ticked.
-    const kept = current.fileIds.filter((id) => listed.has(id));
     const rule = current.workflow?.document.workflow.files;
+    const added = attached.filter((id) => listed.has(id));
+    const before = current.fileIds.filter((id) => listed.has(id) && !added.includes(id));
+    const kept = (rule === 'one' && added.length ? added : [...before, ...added]).slice(0, MAX_SHARED_FILES);
     this.state.updateReview(sourceSessionId, { files, fileIds: withinFileRule(initialFileIds(kept, ticked, files, rule), rule) });
   }
 

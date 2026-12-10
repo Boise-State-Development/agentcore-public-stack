@@ -108,8 +108,10 @@ describe('WorkflowRunSheetComponent, for a saved workflow', () => {
     start: vi.fn(),
     markReviewed: vi.fn(),
     refreshFiles: vi.fn(),
+    attachFiles: vi.fn(),
   };
   const composerReady = signal<string[]>([]);
+  let upload: Record<string, unknown> = {};
 
   async function render(r: RunReview): Promise<void> {
     await TestBed.configureTestingModule({
@@ -117,7 +119,7 @@ describe('WorkflowRunSheetComponent, for a saved workflow', () => {
       providers: [
         { provide: WorkflowRunService, useValue: runs },
         { provide: ModelService, useClass: ModelServiceStub },
-        { provide: FileUploadService, useValue: { readyUploadIds: composerReady } },
+        { provide: FileUploadService, useValue: upload },
       ],
     }).compileComponents();
     state = TestBed.inject(WorkflowRunStateService);
@@ -129,7 +131,9 @@ describe('WorkflowRunSheetComponent, for a saved workflow', () => {
 
   beforeEach(() => {
     Object.values(runs).forEach((fn) => fn.mockClear());
+    runs.attachFiles.mockReset();
     composerReady.set([]);
+    upload = { readyUploadIds: composerReady };
   });
   afterEach(() => TestBed.resetTestingModule());
 
@@ -138,7 +142,7 @@ describe('WorkflowRunSheetComponent, for a saved workflow', () => {
   const start = (): HTMLButtonElement => buttons().find((b) => b.textContent?.includes('Start '))!;
 
   it('scrolls its body between a fixed header and footer, so Start stays on screen', async () => {
-    await render(review());
+    await render(review({}, { files: 'none' }));
     const body = el().querySelector('[data-testid="run-sheet-body"]')!;
     const footer = el().querySelector('[data-testid="run-sheet-footer"]')!;
     expect(body.className).toContain('overflow-y-auto');
@@ -345,19 +349,165 @@ describe('WorkflowRunSheetComponent, for a saved workflow', () => {
     expect(start().disabled).toBe(true);
     // No figure without the file: it is most of what the steps are sent, and a figure for the
     // requests alone read a tenth of the bill on dev (2026-12-01).
-    expect(el().textContent).toContain('The cost estimate appears once a file is ticked');
+    expect(el().textContent).toContain('The cost estimate appears once the file is attached');
     expect(el().textContent).not.toContain('for what the steps are sent');
     state.updateReview('src', { fileIds: ['f1'] });
     fixture.detectChanges();
     expect(start().disabled).toBe(false);
-    expect(el().textContent).not.toContain('The cost estimate appears once a file is ticked');
+    expect(el().textContent).not.toContain('The cost estimate appears once the file is attached');
     expect(el().textContent).toContain('for what the steps are sent (estimate)');
   });
 
-  it('a workflow that takes one file, in a conversation with none, says how to add it', async () => {
-    await render(review({ files: [] }, { files: 'one' }));
-    buttons().find((b) => b.textContent?.trim() === 'look again')!.click();
-    expect(runs.refreshFiles).toHaveBeenCalledWith('src');
+  describe('leading with the file (#2786)', () => {
+    const drop = (): HTMLElement | null => el().querySelector('[data-testid="run-file-drop"]');
+    const body = (): HTMLElement => el().querySelector('[data-testid="run-sheet-body"]')!;
+    const reason = (): HTMLElement | null => el().querySelector('[data-testid="run-start-reason"]');
+    const toggle = (): HTMLButtonElement | null => el().querySelector('[data-testid="run-request-toggle"]');
+    const attach = (): HTMLButtonElement => buttons().find((b) => b.textContent?.includes('Attach a file') || b.textContent?.includes('Attach files') || b.textContent?.includes('Choose'))!;
+    const pdf = { uploadId: 'f1', filename: 'proposal.pdf', mimeType: 'application/pdf', sizeBytes: 10, estimatedTokens: 100, pages: 2 };
+
+    function noDefault(r: RunReview): RunReview {
+      const doc = { ...r.workflow!.document, workflow: { ...r.workflow!.document.workflow, request: undefined } };
+      return { ...r, request: '', workflow: { ...r.workflow!, document: doc }, draft: { ...r.draft, request: '' } };
+    }
+
+    function dropEvent(files: File[]): Event {
+      const event = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { files, types: ['Files'] } });
+      return event;
+    }
+
+    it('puts the drop zone first, above the request, for a workflow that takes one file', async () => {
+      await render(review({ files: [] }, { files: 'one' }));
+      const zone = drop()!;
+      expect(zone).not.toBeNull();
+      // Document order: the zone comes before the request's disclosure and the steps.
+      expect(zone.compareDocumentPosition(toggle()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(zone.compareDocumentPosition(body().querySelector('ul[role="list"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(attach().textContent).toContain('Attach a file');
+      // A 44 px target: a near miss on a phone must not land on the sheet behind it.
+      expect(attach().className).toContain('min-h-11');
+    });
+
+    it('uses the author’s default request as the zone’s heading, else plain words', async () => {
+      await render(review({ files: [] }, { files: 'one' }));
+      expect(el().querySelector('[data-testid="run-file-heading"]')?.textContent?.trim()).toBe('Review this proposal');
+      TestBed.resetTestingModule();
+
+      await render(noDefault(review({ files: [] }, { files: 'one' })));
+      expect(el().querySelector('[data-testid="run-file-heading"]')?.textContent?.trim()).toBe('Drop the file this workflow needs here');
+    });
+
+    it('also leads with the files for a workflow that takes any, without holding Start', async () => {
+      await render(review({ files: [] }, { files: 'any' }));
+      expect(drop()).not.toBeNull();
+      expect(attach().textContent).toContain('Attach files');
+      expect(el().textContent).toContain('Optional, up to');
+      expect(start().disabled).toBe(false);
+      expect(reason()).toBeNull();
+    });
+
+    it('has no drop zone for a workflow that takes no files, and keeps the request open on top', async () => {
+      await render(review({ files: [] }, { files: 'none' }));
+      expect(drop()).toBeNull();
+      expect(toggle()).toBeNull();
+      expect(body().querySelector('textarea')).not.toBeNull();
+    });
+
+    it('folds a default request away, pre-filled, and opens it on demand', async () => {
+      await render(review({ files: [] }, { files: 'one' }));
+      expect(body().querySelector('textarea')).toBeNull();
+      expect(toggle()!.getAttribute('aria-expanded')).toBe('false');
+      expect(toggle()!.textContent).toContain('the workflow’s default');
+
+      toggle()!.click();
+      fixture.detectChanges();
+      expect(toggle()!.getAttribute('aria-expanded')).toBe('true');
+      const textarea = body().querySelector('textarea')!;
+      expect(toggle()!.getAttribute('aria-controls')).toBe(textarea.id);
+      await fixture.whenStable();
+      expect(textarea.value).toBe('Review this proposal');
+    });
+
+    it('a folded request the starter changed says what it now asks', async () => {
+      await render(review({ files: [], request: 'Only the budget, please' }, { files: 'one' }));
+      expect(toggle()!.textContent).toContain('Only the budget, please');
+    });
+
+    it('with no default request, the request stays open', async () => {
+      await render(noDefault(review({ files: [] }, { files: 'one' })));
+      expect(toggle()).toBeNull();
+      expect(body().querySelector('textarea')).not.toBeNull();
+    });
+
+    it('keeps Start off with the reason shown until the file is attached, then enables it', async () => {
+      await render(review({ files: [] }, { files: 'one' }));
+      expect(start().disabled).toBe(true);
+      expect(reason()?.textContent?.trim()).toBe('Attach the file to start.');
+      expect(start().getAttribute('aria-describedby')).toBe(reason()!.id);
+
+      state.updateReview('src', { files: [pdf], fileIds: ['f1'] });
+      fixture.detectChanges();
+      expect(start().disabled).toBe(false);
+      expect(reason()).toBeNull();
+      expect(start().getAttribute('aria-describedby')).toBeNull();
+      // The zone shrinks to a line once the file is there, and offers a different one.
+      expect(el().querySelector('[data-testid="run-file-heading"]')).toBeNull();
+      expect(drop()!.textContent).toContain('Drop a different file here');
+      expect(el().textContent).toContain('proposal.pdf');
+    });
+
+    it('uploads a dropped file into this conversation, takes it off the composer, and ticks it', async () => {
+      const uploadFile = vi.fn().mockResolvedValue({ uploadId: 'up-1', status: 'ready', filename: 'a.pdf', sizeBytes: 3 });
+      const clearPendingUpload = vi.fn();
+      Object.assign(upload, { uploadFile, clearPendingUpload });
+      runs.attachFiles.mockImplementation(async () => {
+        state.updateReview('src', { files: [{ ...pdf, uploadId: 'up-1', filename: 'a.pdf' }], fileIds: ['up-1'] });
+      });
+      await render(review({ files: [] }, { files: 'one' }));
+
+      const first = new File(['abc'], 'a.pdf', { type: 'application/pdf' });
+      const second = new File(['def'], 'b.pdf', { type: 'application/pdf' });
+      drop()!.dispatchEvent(dropEvent([first, second]));
+      await new Promise((resolve) => setTimeout(resolve));
+      fixture.detectChanges();
+
+      // One file for a one-file workflow: the first, and the sheet says so.
+      expect(uploadFile).toHaveBeenCalledTimes(1);
+      expect(uploadFile).toHaveBeenCalledWith('src', first);
+      expect(clearPendingUpload).toHaveBeenCalledWith('up-1');
+      expect(runs.attachFiles).toHaveBeenCalledWith('src', ['up-1']);
+      expect(el().textContent).toContain('only a.pdf was attached');
+      expect(start().disabled).toBe(false);
+    });
+
+    it('says why an upload was refused, and Start stays off', async () => {
+      Object.assign(upload, {
+        uploadFile: vi.fn().mockRejectedValue(new Error('File too large: 90 MB. Maximum: 50 MB')),
+        clearPendingUpload: vi.fn(),
+      });
+      await render(review({ files: [] }, { files: 'one' }));
+
+      const picker = el().querySelector<HTMLInputElement>('[data-testid="run-file-input"]')!;
+      Object.defineProperty(picker, 'files', { value: [new File(['x'], 'big.pdf', { type: 'application/pdf' })], configurable: true });
+      picker.dispatchEvent(new Event('change'));
+      await new Promise((resolve) => setTimeout(resolve));
+      fixture.detectChanges();
+
+      expect(el().querySelector('[role="alert"]')?.textContent).toContain('big.pdf: File too large');
+      expect(runs.attachFiles).not.toHaveBeenCalled();
+      expect(start().disabled).toBe(true);
+    });
+
+    it('Attach opens the device’s file picker, which takes one file for a one-file workflow', async () => {
+      await render(review({ files: [] }, { files: 'one' }));
+      const picker = el().querySelector<HTMLInputElement>('[data-testid="run-file-input"]')!;
+      const click = vi.spyOn(picker, 'click').mockImplementation(() => undefined);
+      attach().click();
+      expect(click).toHaveBeenCalled();
+      expect(picker.multiple).toBe(false);
+      expect(picker.accept).toContain('.pdf');
+    });
   });
 
   it('a file attached while the sheet is open is listed as soon as its upload finishes, once', async () => {

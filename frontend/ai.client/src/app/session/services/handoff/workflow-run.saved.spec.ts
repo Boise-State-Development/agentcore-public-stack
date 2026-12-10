@@ -396,6 +396,34 @@ describe('WorkflowRunService, for a saved workflow', () => {
     expect(state.reviewFor('src')?.fileIds).toEqual(['f1']);
   });
 
+  it('a file dropped on the sheet (#2786) replaces the ticked one for a one-file workflow', async () => {
+    files = [pdf('f1'), pdf('f2')];
+    await openOneFileSheet();
+    service.setFileShared('src', 'f1', true);
+
+    files = [pdf('f1'), pdf('f2'), pdf('dropped')];
+    await service.attachFiles('src', ['dropped']);
+
+    expect(state.reviewFor('src')?.files?.map((f) => f.uploadId)).toEqual(['f1', 'f2', 'dropped']);
+    expect(state.reviewFor('src')?.fileIds).toEqual(['dropped']);
+    expect(canStart(state.reviewFor('src')!)).toBe(true);
+  });
+
+  it('a file dropped on the sheet (#2786) joins the ticked ones for an any-files workflow', async () => {
+    files = [pdf('f1')];
+    const document = doc([savedStep('generalist', 'a1')], { files: 'any' });
+    const opened = service.open('src', draftFor(document));
+    http.expectOne(RUNS).flush(created([{ name: 'generalist', agentId: 'a1' }]));
+    await opened;
+    await new Promise((resolve) => setTimeout(resolve));
+    service.setFileShared('src', 'f1', true);
+
+    files = [pdf('f1'), pdf('dropped')];
+    await service.attachFiles('src', ['dropped']);
+
+    expect(state.reviewFor('src')?.fileIds).toEqual(['f1', 'dropped']);
+  });
+
   it('initialFileIds: what was ticked, else recent, else the only file for a one-file workflow', () => {
     const only: Parameters<typeof initialFileIds>[2] = [{ uploadId: 'x', filename: 'x.pdf', mimeType: 'application/pdf', sizeBytes: 1 }];
     expect(initialFileIds(['k'], ['r'], only, 'one')).toEqual(['k']);
