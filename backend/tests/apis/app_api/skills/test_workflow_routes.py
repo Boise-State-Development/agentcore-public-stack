@@ -1366,6 +1366,44 @@ class TestTheWorkflowsAgent:
         assert resp.status_code == 400 and "not an Agent id" in resp.json()["detail"]
 
 
+DESCRIPTION = "Reviews a draft against the solicitation. Not an official review."
+
+
+class TestTheDescription:
+    """``description`` (#2787): saved, read back, and on the list row without a second read."""
+
+    def test_it_is_saved_read_back_and_listed(self, client, world, author_user):
+        path = _saved(client, dict(DEFINITION, description=f"  {DESCRIPTION} "))
+        doc = client.get(path).json()
+
+        assert doc["workflow"]["description"] == DESCRIPTION
+        listed = client.get("/workflows").json()["workflows"]
+        assert [w.get("description") for w in listed] == [DESCRIPTION]
+
+    def test_a_save_without_it_clears_it(self, client):
+        path = _saved(client, dict(DEFINITION, description=DESCRIPTION))
+        cleared = client.put(path, json=dict(DEFINITION, description="")).json()
+
+        assert "description" not in cleared["workflow"]
+        assert "description" not in client.get("/workflows").json()["workflows"][0]
+
+    def test_only_a_description_change_moves_the_version(self, client):
+        path = _saved(client, DEFINITION)
+        before = client.get(path).json()["workflow"]
+        after = client.put(path, json=dict(DEFINITION, description=DESCRIPTION)).json()
+
+        assert after["written"] is True and after["workflow"]["version"] == before["version"] + 1
+        assert after["workflow"]["fingerprint"] != before["fingerprint"]
+
+    def test_too_long_or_two_lines_is_refused(self, client):
+        wf = _create(client, title="Proposal review")
+        path = f"/workflows/{wf['skillId']}/{wf['name']}"
+
+        assert client.put(path, json=dict(DEFINITION, description="x" * 601)).status_code == 422
+        resp = client.put(path, json=dict(DEFINITION, description="first\nsecond"))
+        assert resp.status_code == 400 and "line break" in resp.json()["detail"]
+
+
 class TestSharingTheAgents:
     def _people(self, client, path, *emails, agent_ids=()):
         return client.post(f"{path}/shares", json={"emails": list(emails), "agentIds": list(agent_ids)})

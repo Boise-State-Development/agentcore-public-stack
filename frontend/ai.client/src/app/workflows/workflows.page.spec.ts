@@ -55,6 +55,24 @@ describe('WorkflowsPage', () => {
     expect(el.textContent).toContain('4 steps · version 2');
   });
 
+  it('shows a description under the title as plain text, and nothing for a row without one (#2787)', async () => {
+    list.mockResolvedValue([
+      summary({ skillId: 'S1', title: 'Described', description: 'Reviews a draft. <b>Not</b> an official review.' }),
+      summary({ skillId: 'S2', title: 'Bare' }),
+      summary({ skillId: 'S3', title: 'Blank', description: '   ' }),
+    ]);
+    const el = await render();
+
+    const rows = [...el.querySelectorAll('li')];
+    const shown = rows.map((li) => li.querySelector('[data-testid="wf-row-description"]'));
+    expect(shown[0]!.textContent!.trim()).toBe('Reviews a draft. <b>Not</b> an official review.');
+    // Text, never markup: the tag is shown, not rendered.
+    expect(shown[0]!.querySelector('b')).toBeNull();
+    // Under the title, before the meta line.
+    expect(rows[0].querySelector('h3')!.nextElementSibling).toBe(shown[0]);
+    expect(shown.slice(1)).toEqual([null, null]);
+  });
+
   it('marks each shared workflow Can use or Can edit, and names who shared it', async () => {
     list.mockResolvedValue([
       summary({ skillId: 'S1', title: 'Mine' }),

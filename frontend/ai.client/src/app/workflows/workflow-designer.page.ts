@@ -46,7 +46,7 @@ import {
 } from './components/share-workflow-dialog.component';
 import { WorkflowStepTabComponent } from './components/workflow-step-tab.component';
 import { WorkflowTestRunPanelComponent } from './components/workflow-test-run-panel.component';
-import { DraftStep, stepReads } from './workflow-draft';
+import { DraftStep, oneLine, stepReads } from './workflow-draft';
 import { RESULT_NODE, START_NODE, WorkflowDesignerStore } from './workflow-designer.store';
 import { WorkflowTestRunService, isStartedRun } from './workflow-test-run.service';
 import { WorkflowStartService } from '../services/workflows/workflow-start.service';
@@ -397,6 +397,8 @@ export class WorkflowDesignerPage {
       data: {
         ref,
         title: this.store.draft().title.trim() || document.workflow.title,
+        // The description as edited, as the title is: the header reads what the author sees.
+        description: oneLine(this.store.draft().description),
         permission: this.store.permission(),
         agentNames,
       } satisfies ShareWorkflowDialogData,

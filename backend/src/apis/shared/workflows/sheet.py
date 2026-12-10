@@ -254,6 +254,9 @@ class WorkflowView(BaseModel):
     skill_id: str = Field(..., alias="skillId")
     name: str
     title: str
+    description: Optional[str] = Field(
+        None, description="What a starter reads about the workflow (#2787); absent for none. Plain text"
+    )
     version: int
     files: str
     request: Optional[str] = None
@@ -908,6 +911,7 @@ def document_from(
         skill_id=skill.skill_id,
         name=workflow.name,
         title=workflow.title,
+        description=workflow.description,
         version=workflow.version,
         files=workflow.files,
         request=workflow.request,

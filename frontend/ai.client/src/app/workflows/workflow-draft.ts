@@ -60,6 +60,8 @@ export const MAX_CHECKLIST_FIELD_SETS = 16;
 
 export interface WorkflowDraft {
   title: string;
+  /** What a starter reads about it (#2787): one line of plain text; empty for none. */
+  description: string;
   files: WorkflowFiles;
   request: string;
   steps: DraftStep[];
@@ -77,6 +79,7 @@ function nextKey(): string {
 export function blankDraft(title = 'Untitled workflow'): WorkflowDraft {
   return {
     title,
+    description: '',
     files: 'any',
     request: '',
     steps: [],
@@ -104,6 +107,7 @@ export function templateDraft(template: string): WorkflowDraft | null {
   });
   return {
     title: 'Proposal review',
+    description: '',
     files: 'one',
     request: 'Review this proposal against the solicitation.',
     steps: [step('generalist'), step('colleague'), step('emotional_outsider'), step('fiscal_outsider')],
@@ -115,6 +119,7 @@ export function templateDraft(template: string): WorkflowDraft | null {
 export function draftFrom(view: WorkflowView): WorkflowDraft {
   return {
     title: view.title,
+    description: view.description ?? '',
     files: view.files,
     request: view.request ?? '',
     steps: view.steps.map((step) => {
@@ -179,6 +184,7 @@ export function toWrite(
   if (!isComplete(draft)) return null;
   const body: WorkflowWrite = {
     title: draft.title.trim() || 'Untitled workflow',
+    description: oneLine(draft.description) || null,
     files: draft.files,
     request: draft.request.trim() ? draft.request : null,
     steps: draft.steps.map((step) => {
@@ -219,10 +225,19 @@ export function toWrite(
   return body;
 }
 
+/**
+ * A description as the file holds it: one line, trimmed. The format's `description:` is a single
+ * frontmatter line, so a pasted line break becomes a space rather than a refused save.
+ */
+export function oneLine(text: string): string {
+  return text.replace(/\s*[\r\n]+\s*/g, ' ').trim();
+}
+
 /** Whether two drafts would save the same definition (the dirty check; keys are ignored). */
 export function sameDraft(a: WorkflowDraft, b: WorkflowDraft): boolean {
   const strip = (d: WorkflowDraft) => ({
     title: d.title.trim(),
+    description: oneLine(d.description),
     files: d.files,
     request: d.request.trim(),
     steps: d.steps.map((s) => ({

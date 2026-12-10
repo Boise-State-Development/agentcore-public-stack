@@ -5,6 +5,7 @@ import { NgIcon, provideIcons } from '@ng-icons/core';
 import { heroChevronDown, heroInformationCircle, heroMagnifyingGlass, heroPlus, heroTrash } from '@ng-icons/heroicons/outline';
 import { Subject, catchError, debounceTime, distinctUntilChanged, of, switchMap } from 'rxjs';
 
+import { DialogDescriptionDirective } from '../../components/dialog/dialog-description.directive';
 import { DialogShellComponent } from '../../components/dialog/dialog-shell.component';
 import { UserApiService } from '../../users/services/user-api.service';
 import { UserSearchResult } from '../../assistants/models/assistant.model';
@@ -24,6 +25,8 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export interface ShareWorkflowDialogData {
   ref: WorkflowRef;
   title: string;
+  /** What a starter reads about the workflow (#2787), shown under the title; absent or empty for none. */
+  description?: string;
   /** The caller's permission: the owner manages shares, Can edit sees them read-only. */
   permission: WorkflowPermission;
   /**
@@ -55,15 +58,20 @@ export type ShareWorkflowDialogResult = void;
 @Component({
   selector: 'app-share-workflow-dialog',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DialogShellComponent, NgIcon],
+  imports: [DialogDescriptionDirective, DialogShellComponent, NgIcon],
   providers: [provideIcons({ heroChevronDown, heroInformationCircle, heroMagnifyingGlass, heroPlus, heroTrash })],
   host: { class: 'block' },
   template: `
-    <app-dialog-shell
-      [title]="'Share ' + data.title"
-      description="Choose who can use this workflow, and who can also change it."
-      (closed)="close()"
-    >
+    <app-dialog-shell [title]="'Share ' + data.title" (closed)="close()">
+      <!-- One description element, so the dialog's accessible description is both lines (#2787). -->
+      <div appDialogDescription class="mt-1">
+        @if (description) {
+          <p class="text-sm/6 text-gray-700 dark:text-gray-300" data-testid="wf-share-description">{{ description }}</p>
+        }
+        <p class="text-sm/6 text-gray-600 dark:text-gray-400" [class.mt-2]="!!description">
+          Choose who can use this workflow, and who can also change it.
+        </p>
+      </div>
       @if (!canManage()) {
         <p class="rounded-2xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm/6 text-gray-600 dark:border-gray-700 dark:bg-white/5 dark:text-gray-400">
           Only the owner can change who this workflow is shared with.
@@ -315,6 +323,8 @@ export type ShareWorkflowDialogResult = void;
 })
 export class ShareWorkflowDialogComponent {
   protected readonly data = inject<ShareWorkflowDialogData>(DIALOG_DATA);
+  /** The workflow's description (#2787), plain text; empty for none. */
+  protected readonly description = (this.data.description ?? '').trim();
   private readonly dialogRef = inject<DialogRef<ShareWorkflowDialogResult>>(DialogRef);
   private readonly workflows = inject(WorkflowsApiService);
   private readonly users = inject(UserApiService);

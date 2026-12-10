@@ -19,6 +19,7 @@ import {
   renameStep,
   setStepKind,
   moveStep,
+  oneLine,
   readersOf,
   removeStep,
   resultSteps,
@@ -228,6 +229,23 @@ describe('toWrite', () => {
   it('sends a blank own request as the run’s', () => {
     const body = toWrite(draft([step('a', 'one', { ownRequest: '  ' })]))!;
     expect(body.steps[0].request).toBeNull();
+  });
+});
+
+describe('the description (#2787)', () => {
+  it('is sent as one trimmed line, and as null when blank', () => {
+    expect(toWrite({ ...draft([]), description: '  First.\r\n\n  Second. ' })!.description).toBe('First. Second.');
+    expect(toWrite({ ...draft([]), description: ' \n ' })!.description).toBeNull();
+    expect(oneLine('a\nb')).toBe('a b');
+  });
+
+  it('is read from the document, empty when it has none, and is a change to the draft', () => {
+    const view = { skillId: 'S', name: 'n', title: 'T', version: 1, files: 'any' as const, steps: [], result: { mode: 'card', steps: [] }, fingerprint: 'f', isOwned: true };
+    expect(draftFrom({ ...view, description: 'Reviews.' }).description).toBe('Reviews.');
+    expect(draftFrom(view).description).toBe('');
+    const d = draft([]);
+    expect(sameDraft(d, { ...d, description: 'Reviews.' })).toBe(false);
+    expect(sameDraft(d, { ...d, description: '  ' })).toBe(true);
   });
 });
 

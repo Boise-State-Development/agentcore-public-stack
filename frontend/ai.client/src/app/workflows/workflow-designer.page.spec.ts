@@ -1,8 +1,10 @@
 import { LiveAnnouncer } from '@angular/cdk/a11y';
+import { Dialog } from '@angular/cdk/dialog';
 import { Location } from '@angular/common';
 import { Component, input, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentMentionService, MentionableAgent } from '../agents/services/agent-mention.service';
@@ -11,6 +13,7 @@ import { WorkflowRunView } from '../session/services/handoff/workflow-run.models
 import { ModelService } from '../session/services/model/model.service';
 import { FEATURES } from '../services/features';
 import { environment } from '../../environments/environment';
+import { ShareWorkflowDialogData } from './components/share-workflow-dialog.component';
 import { fitScale } from './components/workflow-graph.component';
 import { WorkflowTestRunPanelComponent } from './components/workflow-test-run-panel.component';
 import { WorkflowDesignerPage, elapsedLabel } from './workflow-designer.page';
@@ -449,6 +452,58 @@ describe('WorkflowDesignerPage', () => {
       button('Save workflow').click();
       await settle();
       expect((service.write.mock.calls[0][1] as WorkflowWrite).agentId).toBe('AST-col');
+    });
+
+    it('edits the description on Starts with, as one line, saves it, and hands it to Share (#2787)', async () => {
+      service.read.mockResolvedValue({ ok: true, document: doc({ description: 'Reviews a draft.' }) });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+
+      const field = el.querySelector<HTMLTextAreaElement>('#wf-description')!;
+      expect(field.value).toBe('Reviews a draft.');
+      expect(field.getAttribute('maxlength')).toBe('600');
+      expect(field.getAttribute('aria-describedby')).toBe('wf-description-help');
+      expect(el.querySelector('label[for="wf-description"]')!.textContent!.trim()).toBe('Description');
+      expect(el.querySelector('[data-testid="wf-description-count"]')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('16 / 600');
+      // Enter adds no line: the file holds one.
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true });
+      field.dispatchEvent(enter);
+      expect(enter.defaultPrevented).toBe(true);
+
+      // A pasted line break is saved as a space.
+      field.value = 'Reviews a draft.\nNot an official review.  ';
+      field.dispatchEvent(new Event('input'));
+      await settle();
+      expect(el.textContent).toContain('Unsaved changes');
+      service.write.mockResolvedValue({ ok: true, document: doc({ version: 4, description: 'Reviews a draft. Not an official review.' }, true) });
+      button('Save workflow').click();
+      await settle();
+      expect((service.write.mock.calls[0][1] as WorkflowWrite).description).toBe('Reviews a draft. Not an official review.');
+
+      const opened = vi.spyOn(TestBed.inject(Dialog), 'open').mockReturnValue({ closed: of(undefined) } as never);
+      button('Share').click();
+      await settle();
+      expect((opened.mock.calls[0][1]!.data as ShareWorkflowDialogData).description).toBe('Reviews a draft. Not an official review.');
+    });
+
+    it('saves no description when the field is empty, and shows it read-only to Can use', async () => {
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+      expect(el.querySelector<HTMLTextAreaElement>('#wf-description')!.value).toBe('');
+      el.querySelector<HTMLTextAreaElement>('#wf-request')!.value = 'Changed';
+      el.querySelector<HTMLTextAreaElement>('#wf-request')!.dispatchEvent(new Event('input'));
+      await settle();
+      service.write.mockResolvedValue({ ok: true, document: doc({ version: 4 }, true) });
+      button('Save workflow').click();
+      await settle();
+      expect((service.write.mock.calls[0][1] as WorkflowWrite).description).toBeNull();
+      fixture.destroy();
+
+      service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: false, permission: 'viewer', description: 'Reviews a draft.' }) });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+      expect(el.querySelector('[data-testid="wf-preview-description"]')!.textContent!.trim()).toBe('Reviews a draft.');
+      button('Starts with').click();
+      await settle();
+      expect(el.querySelector<HTMLTextAreaElement>('#wf-description')!.readOnly).toBe(true);
+      expect(el.querySelector('[data-testid="wf-description-count"]')).toBeNull();
     });
 
     it('shows the server’s message when it refuses a save', async () => {

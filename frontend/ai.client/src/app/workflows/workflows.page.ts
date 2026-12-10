@@ -15,6 +15,8 @@ interface ListRow {
   /** `skillId/name`: tracks the row, and which one is starting. */
   key: string;
   title: string;
+  /** What a starter reads about it (#2787), under the title; empty for none. */
+  description: string;
   meta: string;
   /**
    * The workflow's page. Owner and Can edit get the designer; Can use gets the same route, which
@@ -150,6 +152,10 @@ interface ListRow {
           <h3 class="truncate text-sm/6 font-semibold text-gray-900 dark:text-white">
             <a [routerLink]="row.link" class="after:absolute after:inset-0 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:focus-visible:outline-primary-accessible-dark">{{ row.title }}</a>
           </h3>
+          @if (row.description) {
+            <!-- Plain text, never HTML. Two lines here; the sheet shows all of it before Start. -->
+            <p class="line-clamp-2 max-w-3xl text-sm/6 text-gray-700 dark:text-gray-300" data-testid="wf-row-description">{{ row.description }}</p>
+          }
           @if (row.summary.problem) {
             <p class="flex items-center gap-1 text-xs/5 font-medium text-state-warning-700 dark:text-state-warning-300">
               <ng-icon name="heroExclamationTriangle" class="size-3.5 shrink-0" aria-hidden="true" />
@@ -214,6 +220,7 @@ export class WorkflowsPage {
         summary,
         key: `${summary.skillId}/${summary.name}`,
         title: summary.title || summary.name,
+        description: summary.problem ? '' : (summary.description ?? '').trim(),
         meta: parts.join(' · '),
         link: designerLink(summary),
         openLabel: permission === 'viewer' ? 'View' : 'Open',

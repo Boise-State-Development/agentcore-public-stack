@@ -16,12 +16,15 @@ import { WorkflowRunSheetComponent, changedLine } from './workflow-run-sheet.com
  * has moved on says so, with Mark as reviewed for the workflow's owner only.
  */
 
-function document(options: { isOwned?: boolean; files?: WorkflowFilesRule } = {}): WorkflowDocument {
+type DocOptions = { isOwned?: boolean; files?: WorkflowFilesRule; description?: string };
+
+function document(options: DocOptions = {}): WorkflowDocument {
   return {
     workflow: {
       skillId: 'skill-1',
       name: 'review',
       title: 'Proposal review',
+      ...(options.description !== undefined ? { description: options.description } : {}),
       version: 3,
       files: options.files ?? 'any',
       request: 'Review this proposal',
@@ -65,7 +68,7 @@ function step(index: number, name: string, agentName: string, extra: Partial<Run
   };
 }
 
-function review(overrides: Partial<RunReview> = {}, docOptions: { isOwned?: boolean; files?: WorkflowFilesRule } = {}): RunReview {
+function review(overrides: Partial<RunReview> = {}, docOptions: DocOptions = {}): RunReview {
   const doc = document(docOptions);
   return {
     draft: {
@@ -163,6 +166,29 @@ describe('WorkflowRunSheetComponent, for a saved workflow', () => {
     fixture.detectChanges();
     // jsdom lays nothing out, so the room measures as nothing and the floor applies.
     expect(section().style.maxHeight).toBe('240px');
+  });
+
+  it('shows the description first in the body, as plain text, before the file, steps and Start (#2787)', async () => {
+    const text = 'Reviews a draft against the solicitation. <b>Not</b> an official review.';
+    await render(review({}, { files: 'one', description: text }));
+    const shown = el().querySelector('[data-testid="run-description"]')!;
+    const body = el().querySelector('[data-testid="run-sheet-body"]')!;
+
+    expect(shown.textContent!.trim()).toBe(text);
+    expect(shown.querySelector('b')).toBeNull();
+    expect(body.contains(shown)).toBe(true);
+    const before = (other: Element) => !!(shown.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(before(el().querySelector('[data-testid="run-file-drop"]')!)).toBe(true);
+    expect(before(el().querySelector('ol, ul')!)).toBe(true);
+    expect(before(start())).toBe(true);
+  });
+
+  it('shows no description when the workflow has none', async () => {
+    for (const description of [undefined, '', '   ']) {
+      await render(review({}, { files: 'none', description }));
+      expect(el().querySelector('[data-testid="run-description"]')).toBeNull();
+      TestBed.resetTestingModule();
+    }
   });
 
   it('is titled with the workflow’s name', async () => {

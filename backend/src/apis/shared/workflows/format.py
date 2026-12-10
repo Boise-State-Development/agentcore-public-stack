@@ -13,6 +13,7 @@ THE GRAMMAR
 
     ---
     title: Proposal review          (required, one line)
+    description: Reviews a draft …  (optional: one line of plain text, at most 600 characters)
     version: 3                      (a positive integer; the server moves it on a change)
     files: one                      (none | one | any; any when absent)
     result: card                    (card | merge; card when absent)
@@ -76,6 +77,10 @@ THE GRAMMAR
   Agent's turn, with its skills and tools. It records no version: the
   conversation runs the Agent as any conversation with it does. Absent, the run
   stays in whatever conversation it was started from.
+- **``description:``** tells a starter what the workflow does, what it is for and
+  where it stops (a disclaimer belongs here too). Plain text on one line, at most
+  :data:`MAX_DESCRIPTION_CHARS` characters. No step and no prompt reads it: it is
+  shown on the Workflows page, the run sheet and the Share dialog.
 - **A checklist step's ``## Step:`` section** is required and opens with a
   ``Field sets:`` line: one or more field-set names, comma-separated, in the
   order the step runs them. The rest of the section is guidance, appended to
@@ -181,6 +186,9 @@ _READS_LINE_RE = re.compile(r"^reads:(?P<rest>.*)$", re.IGNORECASE)
 
 _MAX_TITLE_CHARS = 200
 
+#: A description's limit (``description:``, #2787): a short paragraph a starter reads at a glance.
+MAX_DESCRIPTION_CHARS = 600
+
 
 class WorkflowError(ValueError):
     """A workflow file or definition that cannot be read or written.
@@ -265,6 +273,8 @@ class Workflow:
     result: WorkflowResult = dataclass_field(default_factory=WorkflowResult)
     #: The Agent the run's conversation uses (§11.2); ``None`` for whatever conversation starts it.
     agent_id: Optional[str] = None
+    #: What a starter reads about the workflow (``description:``); ``None`` for none.
+    description: Optional[str] = None
 
     def step(self, name: str) -> Optional[WorkflowStep]:
         return next((s for s in self.steps if s.name == name), None)
@@ -403,6 +413,14 @@ def check_envelope(workflow: Workflow) -> None:
     if len(workflow.title) > _MAX_TITLE_CHARS:
         raise WorkflowError(
             f"workflow '{name}': the title is longer than {_MAX_TITLE_CHARS} characters"
+        )
+    description = (workflow.description or "").strip()
+    if "\n" in description or "\r" in description:
+        raise WorkflowError(f"workflow '{name}': the description is one line, so it cannot contain a line break")
+    if len(description) > MAX_DESCRIPTION_CHARS:
+        raise WorkflowError(
+            f"workflow '{name}': the description is {len(description):,} characters; the limit is "
+            f"{MAX_DESCRIPTION_CHARS:,}"
         )
     if not isinstance(workflow.version, int) or isinstance(workflow.version, bool) or workflow.version < 1:
         raise WorkflowError(f"workflow '{name}': version must be a positive whole number")
@@ -667,7 +685,7 @@ def _check_acyclic(workflow: Workflow) -> None:
 # Parsing
 # ---------------------------------------------------------------------------
 
-_WORKFLOW_KEYS = frozenset({"title", "version", "files", "result", "agent"})
+_WORKFLOW_KEYS = frozenset({"title", "description", "version", "files", "result", "agent"})
 
 #: Column headers, mapped to what they set. Matched case-insensitively.
 _COLUMN_ALIASES: Dict[str, str] = {
@@ -952,6 +970,7 @@ def read_workflow_file(text: str, *, name: str) -> Tuple[Workflow, WorkflowLayou
             instruction=instruction,
         ),
         agent_id=(meta.get("agent") or "").strip().strip("`") or None,
+        description=(meta.get("description") or "").strip() or None,
     )
     check_envelope(workflow)
     layout = WorkflowLayout(
@@ -1003,7 +1022,7 @@ def serialize_workflow(workflow: Workflow, *, layout: Optional[WorkflowLayout] =
     """The file for ``workflow``, the inverse of :func:`read_workflow_file`.
 
     One fixed shape, so two saves of one definition are byte-identical: the
-    frontmatter (``title``, ``version``, then ``files`` and ``result`` when they
+    frontmatter (``title``, ``description`` when there is one, ``version``, then ``files`` and ``result`` when they
     are not the default, ``agent`` when there is one, then the layout's other lines), the preamble, the table
     with canonical columns then any unread ones, the postscript, then
     ``## Request``, each ``## Step:`` in table order, and ``## Result``.
@@ -1044,7 +1063,10 @@ def serialize_workflow(workflow: Workflow, *, layout: Optional[WorkflowLayout] =
         if prose and _SECTION_RE.search(prose):
             raise WorkflowError(f"workflow '{name}': {what} cannot contain a section heading")
 
-    lines = ["---", f"title: {title}", f"version: {workflow.version}"]
+    lines = ["---", f"title: {title}"]
+    if workflow.description:
+        lines.append(f"description: {workflow.description}")
+    lines.append(f"version: {workflow.version}")
     if workflow.files != FILES_ANY:
         lines.append(f"files: {workflow.files}")
     if workflow.result.mode != RESULT_CARD:
@@ -1165,6 +1187,7 @@ def normalized(workflow: Workflow) -> Workflow:
             instruction=text(workflow.result.instruction),
         ),
         agent_id=text(workflow.agent_id),
+        description=text(workflow.description),
     )
 
 
@@ -1213,6 +1236,9 @@ def workflow_fingerprint(workflow: Workflow) -> str:
     if w.agent_id:
         # Only when set, so a file with no Agent keeps the digest it always had.
         payload["agent"] = w.agent_id
+    if w.description:
+        # The same rule: only when set, so every file written before descriptions keeps its digest.
+        payload["description"] = w.description
     encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
 
@@ -1262,6 +1288,7 @@ __all__ = [
     "KIND_CHECKLIST",
     "KIND_PROMPT",
     "MAX_CHECKLIST_FIELD_SETS",
+    "MAX_DESCRIPTION_CHARS",
     "MAX_REQUEST_CHARS",
     "MAX_STEPS",
     "MODEL_STEP_KINDS",

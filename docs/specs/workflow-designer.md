@@ -213,13 +213,26 @@ Save workflow), the canvas on the left taking the spare width, and a panel on th
 
 | Card | Fields |
 |---|---|
-| Starts with | Files (none, exactly one, any), whether a request is required, a default request |
+| Starts with | Description (#2787), Files (none, exactly one, any), whether a request is required, a default request |
 | Agent step | Name, the Agent (picked from those the author can use, shown by name and icon), its model as read-only meta, the run's request or its own, Reads, Move up / Move down, Remove |
 | Prompt step | Name, the instruction (a textarea, the widest control, as `find` is on a field card), model, Reads, Move, Remove |
 | Checklist step | Name, the field sets it runs (from this workflow's skill), Reads, Move, Remove |
 | Result | A card on the composer or a merge that starts by itself, the merge instruction, which results it includes |
 
 **The Preview tab** is §6.
+
+*2026-12-10, #2787: a workflow has an optional **description**,* what a starter reads about it: what it does,
+what it is for, its limits and methods, and any disclaimer (a disclaimer is part of the description; there is no
+separate field). It is the `description:` frontmatter line (§9.1), plain text on one line, at most 600
+characters (`MAX_DESCRIPTION_CHARS`), refused past that or with a line break, and absent when blank. It is
+edited on the **Starts with** card, as its first field, rather than in the header: the header holds the name
+and the save state in one row, and 600 characters needs a textarea, while Starts with is already "what a
+person starting this workflow reads and is asked for". Enter adds no line there and a pasted line break is
+saved as a space, so the one-line rule never refuses a save. It is shown, as text and never as markup, in
+three places: under the title on the Workflows page row (two lines, from `GET /workflows`'s `description`,
+so the page makes no second read), first in the run sheet's body, before the file, the steps and Start (the
+whole of it), and in the Share dialog's header, where it joins the dialog's accessible description. The
+Preview tab's sheet shows it too. No step and no prompt reads it.
 
 **House style.** The canvas is the page's one bold surface: the graph-paper grid and two still blobs in the brand
 blue, with frosted cards on top. The panel is a dense form, so it stays plain. Tokens are
@@ -375,6 +388,8 @@ Merge the four reviews into inline notes. Keep each reviewer's strongest point a
 
 - *2026-11-20, PR-D.1:* the request is a `## Request` section, not a frontmatter line; the exact grammar is
   the *Built (PR-D.1)* note in §20.3.
+- *2026-12-10, #2787:* an optional `description: <one line>` follows `title` (§5). It joins the fingerprint only
+  when set, as `agent:` does (§11.2).
 - Ids appear only in the file. The designer shows names and icons.
 - `reads` is the whole graph. There is no `after` column and no stage column.
 - The parser enforces the envelope: at most 8 steps, no cycle, a step reads only steps that exist, a checklist
@@ -491,7 +506,9 @@ owner-authored skills bound to it.
 - **The workflow names its Agent.** An optional `agent: <id>` frontmatter line (`Workflow.agent_id`, `agentId` on
   the wire) is the Agent the run's conversation uses. It records no version: the conversation runs the Agent as
   any conversation with it does, so the pin rules of §23 do not apply to it. Absent, nothing changes. It joins the
-  fingerprint only when set, so every existing file keeps its digest. The designer picks it on the Result tab
+  fingerprint only when set, so every existing file keeps its digest. `description:` (§5, #2787) follows the same
+  rule: a file with none hashes as it always did, and setting one moves the digest and the version, as any
+  saved change does. The designer picks it on the Result tab
   (**Runs in**), from the Agents the user can `@`-mention, keeping a saved one they haven't pinned.
   `Workflow.agent_ids` lists every Agent a workflow uses: its own, then each Agent step's, once each.
 - **Starting it opens in that Agent's conversation**, wherever it starts (`WorkflowStartService`): a new
@@ -746,7 +763,7 @@ stages".
 
 - **The grammar.** Frontmatter holds `title` (required, one line), `version` (a positive integer), `files`
   (`none` / `one` / `any`, default `any`) and `result` (`card` / `merge`, default `card`). Any other frontmatter
-  line is kept and nothing reads it. The step table is found by a header naming `step`, `kind` and `worker`, and
+  line is kept and nothing reads it. (Since added: `agent`, §11.2, and `description`, §5 and #2787.) The step table is found by a header naming `step`, `kind` and `worker`, and
   `reads` is its fourth column. Any other column is kept cell by cell, and its cells follow their step by name
   through a structured save. A `worker` is an Agent id, optionally `@ <n>` for the `listing.published_version`
   recorded when the step was added. `reads` is a set, held and written in one order: `request`, `files`, then

@@ -98,6 +98,27 @@ describe('ShareWorkflowDialogComponent', () => {
     expect(container.querySelector<HTMLSelectElement>('#wf-share-perm-0')!.value).toBe('viewer');
   });
 
+  it('shows the workflow’s description in its header, as plain text and in the accessible description (#2787)', async () => {
+    const container = await open(data({ description: 'Reviews a draft. <i>Not</i> an official review.' }));
+    const shown = container.querySelector('[data-testid="wf-share-description"]')!;
+
+    expect(shown.textContent!.trim()).toBe('Reviews a draft. <i>Not</i> an official review.');
+    expect(shown.querySelector('i')).toBeNull();
+    expectNamedDialog(container, {
+      name: 'Share Proposal review',
+      description: /Reviews a draft\. <i>Not<\/i> an official review\.\s+Choose who can use this workflow/,
+    });
+  });
+
+  it('shows no description without one, and keeps its own line as the accessible description', async () => {
+    for (const description of [undefined, '', '  ']) {
+      const container = await open(data({ description }));
+      expect(container.querySelector('[data-testid="wf-share-description"]')).toBeNull();
+      expectNamedDialog(container, { name: 'Share Proposal review', description: /^\s*Choose who can use this workflow/ });
+      TestBed.inject(Dialog).closeAll();
+    }
+  });
+
   it('says that sharing doesn’t share the Agents, naming them', async () => {
     const container = await open();
     expect(container.querySelector('[data-testid="wf-share-agents-note"]')!.textContent).toContain('Generalist, Fiscal reader');

@@ -24,6 +24,8 @@ export type WorkflowSharePermission = 'viewer' | 'editor';
 export interface WorkflowSummary extends WorkflowRef {
   skillName: string;
   title?: string;
+  /** What a starter reads about it (#2787), plain text; absent for none. */
+  description?: string;
   version?: number;
   stepCount?: number;
   isOwned: boolean;
@@ -205,6 +207,8 @@ export interface WorkflowResultView {
 
 export interface WorkflowView extends WorkflowRef {
   title: string;
+  /** What a starter reads about the workflow (#2787), plain text; absent for none. */
+  description?: string;
   version: number;
   files: WorkflowFilesRule;
   request?: string;
@@ -271,6 +275,8 @@ export interface WorkflowDocument {
 /** The body of `PUT /workflows/{skillId}/{name}`. `version` is the server's and is never sent. */
 export interface WorkflowDefinition {
   title: string;
+  /** One line of plain text, at most `MAX_WORKFLOW_DESCRIPTION_CHARS`; null or empty for none. */
+  description?: string | null;
   files: WorkflowFilesRule;
   request?: string | null;
   steps: {
