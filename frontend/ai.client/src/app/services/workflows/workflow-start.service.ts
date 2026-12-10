@@ -10,6 +10,7 @@ import { MessageMapService } from '../../session/services/session/message-map.se
 import { SessionPrewarmService } from '../../session/services/session/session-prewarm.service';
 import { SessionService } from '../../session/services/session/session.service';
 import { ToastService } from '../toast/toast.service';
+import { WORKFLOW_LINK_DENIED } from './workflow-link';
 import { WorkflowsApiService } from './workflows-api.service';
 import { WorkflowDocument, WorkflowRef } from './workflow.models';
 
@@ -30,6 +31,12 @@ export interface WorkflowStartOptions {
    * gives its row, is bound to it too: on its URL and on its row. Absent: an unbound conversation.
    */
   assistantId?: string;
+  /**
+   * Started from a workflow's share link (#2789). A workflow the opener can't read (403 or 404, which
+   * is also a deleted one) then says to ask its owner, as a notice rather than an error: following a
+   * link to something not shared with you yet is not a failure.
+   */
+  fromLink?: boolean;
 }
 
 /**
@@ -84,7 +91,11 @@ export class WorkflowStartService {
       // Read first, so a workflow that is gone never leaves an empty conversation behind.
       document = await this.api.get(ref);
     } catch (error) {
-      this.toast.error('This workflow couldn’t be opened', describeReadError(error));
+      if (options.fromLink && isDenied(error)) {
+        this.toast.info(WORKFLOW_LINK_DENIED.title, WORKFLOW_LINK_DENIED.message);
+      } else {
+        this.toast.error('This workflow couldn’t be opened', describeReadError(error, options.fromLink));
+      }
       return null;
     }
 
@@ -182,12 +193,20 @@ function rowFor(title: string, assistantId?: string): { title: string; assistant
   return assistantId ? { title, assistantId } : { title };
 }
 
-function describeReadError(error: unknown): string {
+/** Not the caller's to read: not shared with them, or gone. */
+function isDenied(error: unknown): boolean {
+  return error instanceof HttpErrorResponse && (error.status === 403 || error.status === 404);
+}
+
+function describeReadError(error: unknown, fromLink = false): string {
   if (error instanceof HttpErrorResponse && error.status === 404) {
     return 'It may have been deleted, or it isn’t shared with you any more.';
   }
   if (error instanceof HttpErrorResponse && error.status === 400) {
-    return 'Its file has a problem. Open it in the designer to fix it.';
+    // A link's opener may only be able to use it (Can use has no designer): the owner fixes it.
+    return fromLink
+      ? 'Its file has a problem. Ask the owner to fix it.'
+      : 'Its file has a problem. Open it in the designer to fix it.';
   }
   return 'Try again.';
 }

@@ -86,8 +86,9 @@ export class WorkflowsApiService {
     return sortOwnedFirst(response.workflows ?? []);
   }
 
+  /** Read a workflow to start it. Quiet: its one caller, `WorkflowStartService`, says why it failed. */
   get(ref: WorkflowRef): Promise<WorkflowDocument> {
-    return firstValueFrom(this.http.get<WorkflowDocument>(this.url(ref)));
+    return firstValueFrom(this.http.get<WorkflowDocument>(this.url(ref), { context: quiet() }));
   }
 
   /** Write a workflow the caller owns. A save that changes nothing writes nothing (`written: false`). */

@@ -9,7 +9,7 @@ import { WorkflowsApiService } from '../../services/workflows/workflows-api.serv
 import { WorkflowAgentShare, WorkflowShares } from '../../services/workflows/workflow.models';
 import { ShareWorkflowDialogComponent, ShareWorkflowDialogData } from './share-workflow-dialog.component';
 
-const REF = { skillId: 'SKL-1', name: 'proposal-review' };
+const REF = { skillId: 'skl_1', name: 'proposal-review' };
 
 function shares(overrides: Partial<WorkflowShares> = {}): WorkflowShares {
   return { ...REF, sharedWith: [{ email: 'pat@example.com', permission: 'viewer' }], canManage: true, ...overrides };
@@ -190,6 +190,139 @@ describe('ShareWorkflowDialogComponent', () => {
     expect(container.querySelector('#wf-share-perm-0')).toBeNull();
     expect(container.textContent).toContain('Only the owner can change who this workflow is shared with.');
     expect(container.querySelector('[aria-label="People with access"] li')!.textContent).toContain('Can use');
+  });
+
+  describe('the link (#2789)', () => {
+    const LINK = `${window.location.origin}/?workflow=skl_1/proposal-review`;
+    let writeText: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      writeText = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    function copyButton(container: HTMLElement): HTMLButtonElement {
+      return container.querySelector<HTMLButtonElement>('[data-testid="wf-share-link"] button')!;
+    }
+
+    it('shows the workflow’s link, labelled, read-only', async () => {
+      const container = await open();
+      const input = container.querySelector<HTMLInputElement>('#wf-share-link')!;
+      expect(input.value).toBe(LINK);
+      expect(input.readOnly).toBe(true);
+      expect(container.querySelector('label[for="wf-share-link"]')!.textContent).toContain('Link to this workflow');
+      expect(copyButton(container).textContent!.trim()).toBe('Copy');
+    });
+
+    it('copies the link, says so, and reads Copy again after a moment', async () => {
+      const container = await open();
+      vi.useFakeTimers();
+      try {
+        copyButton(container).click();
+        await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(LINK));
+        await Promise.resolve();
+        TestBed.tick();
+        expect(copyButton(container).textContent!.trim()).toBe('Copied');
+        expect(container.querySelector('[aria-live="polite"]')!.textContent).toContain('Link copied.');
+        vi.advanceTimersByTime(2000);
+        TestBed.tick();
+        expect(copyButton(container).textContent!.trim()).toBe('Copy');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('is there for Can edit too, who can’t change the people', async () => {
+      api.listShares.mockResolvedValue(shares({ canManage: false }));
+      const container = await open(data({ permission: 'editor' }));
+      expect(container.querySelector<HTMLInputElement>('#wf-share-link')!.value).toBe(LINK);
+      expect(container.textContent).toContain('You can still copy the link below.');
+      copyButton(container).click();
+      await settle();
+      expect(writeText).toHaveBeenCalledWith(LINK);
+    });
+
+    it('says plainly when the browser refuses the copy', async () => {
+      writeText.mockRejectedValue(new Error('NotAllowedError'));
+      const container = await open();
+      copyButton(container).click();
+      await settle();
+      expect(container.querySelector('[role="alert"]')!.textContent).toContain('The link couldn’t be copied.');
+      expect(container.textContent).not.toContain('NotAllowedError');
+    });
+
+    it('with no Clipboard API, says to copy it by hand, and focusing the field selects it all', async () => {
+      vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
+      const container = await open();
+      copyButton(container).click();
+      TestBed.tick();
+      expect(container.querySelector('[role="alert"]')!.textContent).toContain('Select it and copy it instead.');
+
+      const input = container.querySelector<HTMLInputElement>('#wf-share-link')!;
+      input.dispatchEvent(new Event('focus'));
+      expect([input.selectionStart, input.selectionEnd]).toEqual([0, LINK.length]);
+    });
+
+    it('a copy after a refused one clears the message', async () => {
+      writeText.mockRejectedValueOnce(new Error('NotAllowedError'));
+      const container = await open();
+      copyButton(container).click();
+      await settle();
+      expect(container.querySelector('[role="alert"]')).not.toBeNull();
+
+      copyButton(container).click();
+      await settle();
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(copyButton(container).textContent!.trim()).toBe('Copied');
+    });
+
+    it('a second copy restarts the 2 s, and is announced again', async () => {
+      const container = await open();
+      const live = () => container.querySelector('[aria-live="polite"]')!.textContent;
+      vi.useFakeTimers();
+      try {
+        const copy = async () => {
+          copyButton(container).click();
+          await Promise.resolve();
+          await Promise.resolve();
+          TestBed.tick();
+        };
+        await copy();
+        const first = live();
+        vi.advanceTimersByTime(1500);
+        await copy();
+        // A live region reads changes only: the second copy must not write the same text.
+        expect(live()).not.toBe(first);
+        expect(live()!.trim()).toBe('Link copied.');
+        vi.advanceTimersByTime(1000);
+        TestBed.tick();
+        expect(copyButton(container).textContent!.trim()).toBe('Copied');
+        vi.advanceTimersByTime(1000);
+        TestBed.tick();
+        expect(copyButton(container).textContent!.trim()).toBe('Copy');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('closing clears the pending timer', async () => {
+      const container = await open();
+      const set = vi.spyOn(globalThis, 'setTimeout');
+      const clear = vi.spyOn(globalThis, 'clearTimeout');
+      try {
+        copyButton(container).click();
+        await vi.waitFor(() => expect(set.mock.calls.some((call) => call[1] === 2000)).toBe(true));
+        const handle = set.mock.results[set.mock.calls.findIndex((call) => call[1] === 2000)].value;
+        clear.mockClear();
+        TestBed.inject(Dialog).closeAll();
+        await settle();
+        expect(clear).toHaveBeenCalledWith(handle);
+      } finally {
+        set.mockRestore();
+        clear.mockRestore();
+      }
+    });
   });
 
   describe('the Agents it uses (§11.2)', () => {
