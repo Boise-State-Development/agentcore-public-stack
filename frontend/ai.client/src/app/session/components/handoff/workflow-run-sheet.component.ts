@@ -29,7 +29,13 @@ import {
 import { AgentIconComponent } from '../../../agents/components/agent-icon.component';
 import { AgentMentionService } from '../../../agents/services/agent-mention.service';
 import { FEATURES } from '../../../services/features';
-import { ALLOWED_EXTENSIONS, FileUploadService } from '../../../services/file-upload/file-upload.service';
+import {
+  ALLOWED_EXTENSIONS,
+  FileTooLargeError,
+  FileUploadService,
+  InvalidFileTypeError,
+  formatBytes,
+} from '../../../services/file-upload/file-upload.service';
 import { pinnedVersionLine } from '../../../services/workflows/workflow-pins';
 import { ChecklistStepIconComponent } from '../../../workflows/components/checklist-step-icon.component';
 import { PromptStepIconComponent } from '../../../workflows/components/prompt-step-icon.component';
@@ -129,6 +135,8 @@ interface StepRow {
         [attr.aria-label]="title()"
         tabindex="-1"
         [style.max-height.px]="fitMaxHeight()"
+        (dragover)="onSheetDragOver($event)"
+        (drop)="onSheetDrop($event)"
         class="mb-2 flex max-h-[min(42rem,calc(100dvh-14rem))] flex-col rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900"
       >
         <div class="shrink-0 border-b border-gray-200 px-4 pt-4 pb-3 dark:border-gray-700">
@@ -148,6 +156,9 @@ interface StepRow {
 
         <!-- The body scrolls between the fixed header and footer, so Start never leaves the screen. -->
         <div class="min-h-0 flex-1 overflow-y-auto px-4 pb-3" data-testid="run-sheet-body">
+
+        <!-- Always present, so a screen reader hears the upload start, finish or fail (#2786). -->
+        <p class="sr-only" aria-live="polite" data-testid="run-file-announce">{{ uploadAnnouncement() }}</p>
 
         <!-- A workflow that takes files leads with them (#2786): the drop zone, then what is ticked. -->
         @if (leadsWithFile() && r.phase !== 'error') {
@@ -187,7 +198,7 @@ interface StepRow {
             } @else {
               <div class="flex flex-col items-center gap-2 px-4 py-6 text-center">
                 <ng-icon name="heroDocumentArrowUp" class="size-8 text-gray-500 dark:text-gray-400" aria-hidden="true" />
-                <p class="line-clamp-3 text-sm/6 font-semibold text-gray-900 dark:text-white" data-testid="run-file-heading">{{ dropHeading() }}</p>
+                <p class="line-clamp-3 text-sm/6 font-semibold text-gray-900 dark:text-white" [attr.title]="dropHeading()" data-testid="run-file-heading">{{ dropHeading() }}</p>
                 <p class="text-xs/5 text-gray-600 dark:text-gray-400">{{ dropHint() }}</p>
                 <ng-container [ngTemplateOutlet]="attachButton" />
               </div>
@@ -199,22 +210,24 @@ interface StepRow {
               class="inline-flex min-h-11 items-center gap-1.5 rounded-2xl border border-gray-300 bg-white px-4 text-sm/6 font-medium text-gray-900 shadow-xs hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-accessible disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:hover:bg-gray-700 dark:focus-visible:outline-primary-accessible-dark"
               [disabled]="uploading().length > 0 || r.phase === 'starting'"
               (click)="openFilePicker()"
+              data-testid="run-file-attach"
             >
               <ng-icon name="heroPaperClip" class="size-4" aria-hidden="true" />
               {{ attachLabel() }}
             </button>
           </ng-template>
+          <!-- Not live regions themselves: the one above says each of these once, politely. -->
           @if (uploading().length) {
-            <p class="mt-2 flex items-center gap-2 text-sm/6 text-gray-600 dark:text-gray-400" role="status">
+            <p class="mt-2 flex items-center gap-2 text-sm/6 text-gray-600 dark:text-gray-400" aria-hidden="true">
               <app-spinner size="sm" />
               Uploading {{ joinNames(uploading()) }}…
             </p>
           }
           @if (uploadNote()) {
-            <p class="mt-2 text-xs/5 text-gray-600 dark:text-gray-400" role="status">{{ uploadNote() }}</p>
+            <p class="mt-2 text-xs/5 text-gray-600 dark:text-gray-400">{{ uploadNote() }}</p>
           }
           @if (uploadError()) {
-            <p class="mt-2 text-sm/6 text-state-danger-700 dark:text-state-danger-300" role="alert">{{ uploadError() }}</p>
+            <p class="mt-2 text-sm/6 text-state-danger-700 dark:text-state-danger-300" data-testid="run-file-error">{{ uploadError() }}</p>
           }
           <ng-container [ngTemplateOutlet]="fileList" />
         }
@@ -642,6 +655,8 @@ export class WorkflowRunSheetComponent {
   protected readonly uploading = signal<string[]>([]);
   protected readonly uploadError = signal('');
   protected readonly uploadNote = signal('');
+  /** What the always-present live region says: uploading, attached, or why not. */
+  protected readonly uploadAnnouncement = signal('');
   protected readonly dragging = signal(false);
   private dragDepth = 0;
   private readonly filePicker = viewChild<ElementRef<HTMLInputElement>>('filePicker');
@@ -792,9 +807,15 @@ export class WorkflowRunSheetComponent {
   /** Why Start is off, beside it, when the cause is the file the workflow needs (#2786). */
   protected readonly startReason = computed(() => {
     const r = this.review();
-    if (!r || r.phase === 'error' || r.phase === 'starting') return '';
-    if (this.fileRule() !== 'one' || r.fileIds.length > 0) return '';
-    return this.uploading().length ? 'Start waits for the upload to finish.' : 'Attach the file to start.';
+    if (!r || r.phase === 'error' || r.phase === 'starting' || !this.leadsWithFile()) return '';
+    if (this.fileRule() === 'one' && r.fileIds.length === 0) {
+      return this.uploading().length ? 'Start waits for the upload to finish.' : 'Attach the file to start.';
+    }
+    // The file is there, so the footer's promise is kept for the other thing Start needs.
+    if (r.phase === 'ready' && keptSteps(r).some((step) => step.kind !== 'checklist' && !stepRequest(r, step))) {
+      return 'Write a request to start.';
+    }
+    return '';
   });
 
   /** A merging Result's instruction, as the server's sheet words it (PR-D.5b). */
@@ -1004,6 +1025,7 @@ export class WorkflowRunSheetComponent {
         this.requestShown.set(false);
         this.uploadError.set('');
         this.uploadNote.set('');
+        this.uploadAnnouncement.set('');
         this.dragging.set(false);
         this.dragDepth = 0;
       }
@@ -1139,7 +1161,8 @@ export class WorkflowRunSheetComponent {
   }
 
   protected onDragEnter(event: DragEvent): void {
-    if (!carriesFiles(event)) return;
+    // No highlight while an upload runs: a drop then is not taken.
+    if (!carriesFiles(event) || this.uploading().length > 0) return;
     event.preventDefault();
     this.dragDepth++;
     this.dragging.set(true);
@@ -1167,6 +1190,21 @@ export class WorkflowRunSheetComponent {
   }
 
   /**
+   * The whole sheet accepts a file drag, so a drop that misses the dashed box never makes the
+   * browser open the file in this tab and lose the sheet. The box stays the visual target.
+   */
+  protected onSheetDragOver(event: DragEvent): void {
+    if (carriesFiles(event)) event.preventDefault();
+  }
+
+  /** A file dropped anywhere on the sheet: taken when the workflow takes files, else just kept from the browser. */
+  protected onSheetDrop(event: DragEvent): void {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    if (this.leadsWithFile() && this.review()?.phase !== 'error') this.onDrop(event);
+  }
+
+  /**
    * Upload files dropped or picked on the sheet into this conversation, then list and tick them
    * (#2786). They are the sheet's, not the composer's: each comes off the app-wide upload list as
    * soon as it is done, so it never sits on a composer and goes with the next message as well (and
@@ -1182,27 +1220,43 @@ export class WorkflowRunSheetComponent {
     this.uploadError.set('');
     this.uploadNote.set('');
     this.uploading.set(picked.map((file) => file.name));
+    this.uploadAnnouncement.set(`Uploading ${joinNames(picked.map((file) => file.name))}…`);
     const uploaded: string[] = [];
+    const attachedNames: string[] = [];
     const failed: string[] = [];
     for (const file of picked) {
       try {
         const done = await this.fileUpload.uploadFile(sessionId, file);
         this.fileUpload.clearPendingUpload(done.uploadId);
         uploaded.push(done.uploadId);
+        attachedNames.push(file.name);
       } catch (error) {
-        failed.push(`${file.name}: ${error instanceof Error ? error.message : 'Upload failed'}`);
+        // A failure after presign leaves the service's card in `error`, which a composer would
+        // show with Retry (sending it as a message attachment): take it off the list too.
+        const card = this.fileUpload.pendingUploadsList().find((upload) => upload.file === file);
+        if (card) this.fileUpload.clearPendingUpload(card.uploadId);
+        failed.push(uploadRefusal(file, error));
       }
     }
     if (uploaded.length > 0) await this.runs.attachFiles(sessionId, uploaded);
     this.uploading.set([]);
+    let note = '';
     if (uploaded.length > 0 && files.length > picked.length) {
-      this.uploadNote.set(
-        one
-          ? `This workflow takes one file, so only ${picked[0].name} was attached.`
-          : `A run takes up to ${MAX_SHARED_FILES} files, so only the first ${MAX_SHARED_FILES} were attached.`,
-      );
+      note = one
+        ? `This workflow takes one file, so only ${picked[0].name} was attached.`
+        : `A run takes up to ${MAX_SHARED_FILES} files, so only the first ${MAX_SHARED_FILES} were attached.`;
     }
+    this.uploadNote.set(note);
     this.uploadError.set(failed.join(' '));
+    this.uploadAnnouncement.set(
+      [attachedNames.length ? `${joinNames(attachedNames)} attached.` : '', note, ...failed].filter(Boolean).join(' '),
+    );
+    // The button that was focused is gone (the zone shrinks once a file is ticked) or was disabled
+    // during the upload, so focus would fall to the page: put it on the zone's button again.
+    afterNextRender(
+      () => this.host.nativeElement.querySelector<HTMLButtonElement>('[data-testid="run-file-attach"]')?.focus(),
+      { injector: this.injector },
+    );
   }
 
   protected markReviewed(row: StepRow): void {
@@ -1271,6 +1325,20 @@ export function promptReadsLine(readsFiles: boolean, results: number): string {
   if (readsFiles) parts.push('the files');
   if (results) parts.push(`${results} ${results === 1 ? 'result' : 'results'}`);
   return parts.length ? `reads ${parts.join(' and ')}` : '';
+}
+
+/** Why an upload was refused, in the composer's words for the two refusals it words itself. */
+function uploadRefusal(file: File, error: unknown): string {
+  if (error instanceof InvalidFileTypeError) {
+    return `${file.name} is not a supported file type. Allowed: ${ALLOWED_EXTENSIONS.join(', ')}`;
+  }
+  if (error instanceof FileTooLargeError) {
+    const max = Number(error.details?.['maxSize']);
+    return Number.isFinite(max)
+      ? `${file.name} is ${formatBytes(file.size)}. The maximum for this file type is ${formatBytes(max)}.`
+      : `${file.name} is too large.`;
+  }
+  return `${file.name}: ${error instanceof Error ? error.message : 'Upload failed'}`;
 }
 
 /** A drag that holds files, not text or a link dragged from the page. */

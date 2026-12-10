@@ -3,7 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WorkflowDocument, WorkflowFilesRule } from '../../../services/workflows/workflow.models';
-import { FileUploadService } from '../../../services/file-upload/file-upload.service';
+import { FileTooLargeError, FileUploadService, InvalidFileTypeError } from '../../../services/file-upload/file-upload.service';
 import { ModelService } from '../../services/model/model.service';
 import { WorkflowRunStateService } from '../../services/handoff/workflow-run-state.service';
 import { RunReview, RunReviewStep } from '../../services/handoff/workflow-run.models';
@@ -481,22 +481,140 @@ describe('WorkflowRunSheetComponent, for a saved workflow', () => {
       expect(start().disabled).toBe(false);
     });
 
-    it('says why an upload was refused, and Start stays off', async () => {
+    it('announces the upload in one live region that is always there, and puts focus back on the zone’s button', async () => {
+      let finish!: (value: unknown) => void;
       Object.assign(upload, {
-        uploadFile: vi.fn().mockRejectedValue(new Error('File too large: 90 MB. Maximum: 50 MB')),
+        uploadFile: vi.fn().mockReturnValue(new Promise((resolve) => (finish = resolve))),
         clearPendingUpload: vi.fn(),
+      });
+      runs.attachFiles.mockImplementation(async () => {
+        state.updateReview('src', { files: [{ ...pdf, uploadId: 'up-1', filename: 'a.pdf' }], fileIds: ['up-1'] });
+      });
+      await render(review({ files: [] }, { files: 'one' }));
+      const live = el().querySelector('[data-testid="run-file-announce"]')!;
+      expect(live.getAttribute('aria-live')).toBe('polite');
+      expect(live.textContent?.trim()).toBe('');
+
+      attach().focus();
+      drop()!.dispatchEvent(dropEvent([new File(['abc'], 'a.pdf', { type: 'application/pdf' })]));
+      fixture.detectChanges();
+      expect(el().querySelector('[data-testid="run-file-announce"]')).toBe(live);
+      expect(live.textContent?.trim()).toBe('Uploading a.pdf…');
+      expect(attach().disabled).toBe(true);
+
+      finish({ uploadId: 'up-1', status: 'ready', filename: 'a.pdf', sizeBytes: 3 });
+      await new Promise((resolve) => setTimeout(resolve));
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(el().querySelector('[data-testid="run-file-announce"]')).toBe(live);
+      expect(live.textContent?.trim()).toBe('a.pdf attached.');
+      // The zone shrank, so this is a new button: focus is on it rather than lost to the page.
+      expect(attach().textContent).toContain('Choose another');
+      expect(globalThis.document.activeElement).toBe(attach());
+    });
+
+    it('a failure after presign takes the failed card off the composer too, and says why in plain words', async () => {
+      const file = new File(['x'], 'proposal.doc', { type: 'application/msword' });
+      const clearPendingUpload = vi.fn();
+      Object.assign(upload, {
+        // The service has made its card by the time the upload fails (an S3 PUT, a complete 400).
+        pendingUploadsList: () => [{ file, uploadId: 'up-9', status: 'error', progress: 0 }],
+        uploadFile: vi.fn().mockRejectedValue(new InvalidFileTypeError('application/msword')),
+        clearPendingUpload,
       });
       await render(review({ files: [] }, { files: 'one' }));
 
       const picker = el().querySelector<HTMLInputElement>('[data-testid="run-file-input"]')!;
-      Object.defineProperty(picker, 'files', { value: [new File(['x'], 'big.pdf', { type: 'application/pdf' })], configurable: true });
+      Object.defineProperty(picker, 'files', { value: [file], configurable: true });
       picker.dispatchEvent(new Event('change'));
       await new Promise((resolve) => setTimeout(resolve));
       fixture.detectChanges();
 
-      expect(el().querySelector('[role="alert"]')?.textContent).toContain('big.pdf: File too large');
+      expect(clearPendingUpload).toHaveBeenCalledWith('up-9');
+      const error = el().querySelector('[data-testid="run-file-error"]')!.textContent!;
+      expect(error).toContain('proposal.doc is not a supported file type. Allowed: ');
+      expect(error).not.toContain('application/msword');
+      expect(el().querySelector('[data-testid="run-file-announce"]')!.textContent).toContain('proposal.doc is not a supported file type');
       expect(runs.attachFiles).not.toHaveBeenCalled();
       expect(start().disabled).toBe(true);
+    });
+
+    it('words a file that is too large as the composer does', async () => {
+      const file = new File(['x'], 'big.pdf', { type: 'application/pdf' });
+      Object.assign(upload, {
+        pendingUploadsList: () => [],
+        uploadFile: vi.fn().mockRejectedValue(new FileTooLargeError(90 * 1024 * 1024, 50 * 1024 * 1024)),
+        clearPendingUpload: vi.fn(),
+      });
+      await render(review({ files: [] }, { files: 'one' }));
+      drop()!.dispatchEvent(dropEvent([file]));
+      await new Promise((resolve) => setTimeout(resolve));
+      fixture.detectChanges();
+
+      expect(el().querySelector('[data-testid="run-file-error"]')!.textContent).toContain(
+        'big.pdf is 1 B. The maximum for this file type is 50 MB.',
+      );
+    });
+
+    it('a file dropped anywhere on the sheet is taken, and never left for the browser to open', async () => {
+      const uploadFile = vi.fn().mockResolvedValue({ uploadId: 'up-1', status: 'ready', filename: 'a.pdf', sizeBytes: 3 });
+      Object.assign(upload, { uploadFile, clearPendingUpload: vi.fn() });
+      await render(review({ files: [] }, { files: 'one' }));
+      const footer = el().querySelector<HTMLElement>('[data-testid="run-sheet-footer"]')!;
+
+      const over = new Event('dragover', { bubbles: true, cancelable: true });
+      Object.defineProperty(over, 'dataTransfer', { value: { types: ['Files'] } });
+      footer.dispatchEvent(over);
+      expect(over.defaultPrevented).toBe(true);
+
+      const missed = dropEvent([new File(['abc'], 'a.pdf', { type: 'application/pdf' })]);
+      footer.dispatchEvent(missed);
+      expect(missed.defaultPrevented).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(uploadFile).toHaveBeenCalledTimes(1);
+      expect(runs.attachFiles).toHaveBeenCalledWith('src', ['up-1']);
+    });
+
+    it('a workflow that takes no files keeps a dropped file from the browser but uploads nothing', async () => {
+      const uploadFile = vi.fn();
+      Object.assign(upload, { uploadFile, clearPendingUpload: vi.fn() });
+      await render(review({ files: [] }, { files: 'none' }));
+      const missed = dropEvent([new File(['abc'], 'a.pdf', { type: 'application/pdf' })]);
+      el().querySelector<HTMLElement>('[data-testid="run-sheet-body"]')!.dispatchEvent(missed);
+      expect(missed.defaultPrevented).toBe(true);
+      expect(uploadFile).not.toHaveBeenCalled();
+    });
+
+    it('unticking the attached file turns Start off again and brings the reason back', async () => {
+      await render(review({ files: [pdf], fileIds: ['f1'] }, { files: 'one' }));
+      expect(start().disabled).toBe(false);
+      expect(reason()).toBeNull();
+
+      state.updateReview('src', { fileIds: [] });
+      fixture.detectChanges();
+      expect(start().disabled).toBe(true);
+      expect(reason()?.textContent?.trim()).toBe('Attach the file to start.');
+    });
+
+    it('with the file in and the request empty, Start says to write one', async () => {
+      await render(noDefault(review({ files: [pdf], fileIds: ['f1'] }, { files: 'one' })));
+      expect(start().disabled).toBe(true);
+      expect(reason()?.textContent?.trim()).toBe('Write a request to start.');
+
+      state.updateReview('src', { request: 'Review it' });
+      fixture.detectChanges();
+      expect(start().disabled).toBe(false);
+      expect(reason()).toBeNull();
+    });
+
+    it('an emptied default request opens again, so nothing hidden holds Start', async () => {
+      await render(review({ files: [pdf], fileIds: ['f1'] }, { files: 'one' }));
+      expect(body().querySelector('textarea')).toBeNull();
+      state.updateReview('src', { request: '   ' });
+      fixture.detectChanges();
+      expect(body().querySelector('textarea')).not.toBeNull();
+      expect(reason()?.textContent?.trim()).toBe('Write a request to start.');
     });
 
     it('Attach opens the device’s file picker, which takes one file for a one-file workflow', async () => {
