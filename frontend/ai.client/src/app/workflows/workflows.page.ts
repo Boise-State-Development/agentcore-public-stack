@@ -169,15 +169,14 @@ interface ListRow {
             type="button"
             (click)="start(row)"
             [disabled]="starting() !== null"
-            [attr.aria-label]="'Start ' + row.title"
             data-testid="wf-row-start"
-            class="relative z-10 inline-flex shrink-0 items-center gap-1.5 rounded-2xl bg-primary-accessible px-3 py-1.5 text-sm/6 font-semibold text-white shadow-xs transition hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:outline-primary-accessible-dark"
+            class="relative z-10 inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-2xl bg-primary-accessible px-3 py-1.5 text-sm/6 font-semibold text-white shadow-xs transition hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:outline-primary-accessible-dark"
           >
             <ng-icon name="heroPlay" class="size-4" aria-hidden="true" />
-            {{ starting() === row.key ? 'Opening…' : 'Start' }}
+            {{ starting() === row.key ? 'Opening…' : 'Start' }}<span class="sr-only"> {{ row.title }}</span>
           </button>
         }
-        <span class="hidden shrink-0 items-center gap-1 text-sm/6 font-medium text-primary-accessible sm:flex dark:text-primary-accessible-dark" aria-hidden="true">
+        <span class="hidden shrink-0 items-center gap-1 text-sm/6 font-medium text-primary-accessible sm:flex dark:text-primary-accessible-dark" aria-hidden="true" data-testid="wf-row-open">
           {{ row.openLabel }}
           <ng-icon name="heroChevronRight" class="size-4" />
         </span>

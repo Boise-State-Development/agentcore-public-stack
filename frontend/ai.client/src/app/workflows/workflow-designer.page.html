@@ -12,23 +12,28 @@
         <div class="min-w-0 flex-1">
           <h1 class="sr-only">{{ store.load() === 'ready' && !store.canEdit() ? 'Workflow' : 'Workflow designer' }}</h1>
           @if (store.load() === 'ready') {
-            <label for="wf-title" class="sr-only">Workflow name</label>
-            <input
-              id="wf-title"
-              type="text"
-              maxlength="200"
-              [value]="store.draft().title"
-              [readOnly]="!store.canEdit()"
-              (input)="store.setTitle(titleOf($event))"
-              class="block w-full max-w-md truncate rounded-2xl border border-transparent bg-transparent px-2 py-0.5 text-base/7 font-semibold text-gray-900 hover:border-gray-300 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:focus:ring-primary-accessible-dark dark:text-white dark:hover:border-gray-600"
-            />
+            @if (store.canEdit()) {
+              <label for="wf-title" class="sr-only">Workflow name</label>
+              <input
+                id="wf-title"
+                type="text"
+                maxlength="200"
+                [value]="store.draft().title"
+                (input)="store.setTitle(titleOf($event))"
+                class="block w-full max-w-md truncate rounded-2xl border border-transparent bg-transparent px-2 py-0.5 text-base/7 font-semibold text-gray-900 hover:border-gray-300 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:focus:ring-primary-accessible-dark dark:text-white dark:hover:border-gray-600"
+              />
+            } @else {
+              <p class="max-w-md truncate border border-transparent px-2 py-0.5 text-base/7 font-semibold text-gray-900 dark:text-white" data-testid="wf-title-text">
+                {{ store.draft().title }}
+              </p>
+            }
             <p class="flex items-center gap-1 px-2 text-xs/5 text-gray-600 dark:text-gray-400" role="status">
-              @if (!store.canEdit()) {
-                <!-- Can use: a version, never a save state, since there is nothing to save. -->
-              } @else if (store.savedState() === 'saved') {
-                <ng-icon name="heroCheckCircle" class="size-3.5" aria-hidden="true" />
-              } @else if (store.savedState() === 'unsaved' || store.savedState() === 'new') {
-                <ng-icon name="heroPencilSquare" class="size-3.5" aria-hidden="true" />
+              @if (store.canEdit()) {
+                @if (store.savedState() === 'saved') {
+                  <ng-icon name="heroCheckCircle" class="size-3.5" aria-hidden="true" />
+                } @else if (store.savedState() === 'unsaved' || store.savedState() === 'new') {
+                  <ng-icon name="heroPencilSquare" class="size-3.5" aria-hidden="true" />
+                }
               }
               {{ savedLabel() }}
             </p>

@@ -81,8 +81,12 @@ describe('WorkflowsPage', () => {
     const el = await render();
 
     const starts = [...el.querySelectorAll<HTMLButtonElement>('[data-testid="wf-row-start"]')];
-    expect(starts.map((b) => b.getAttribute('aria-label'))).toEqual(['Start Mine', 'Start Edit me', 'Start Use me']);
-    expect(starts.every((b) => b.textContent!.trim() === 'Start')).toBe(true);
+    // The accessible name follows the visible label, plus the title for screen readers.
+    expect(starts.map((b) => b.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['Start Mine', 'Start Edit me', 'Start Use me']);
+    expect(starts.map((b) => b.querySelector('.sr-only')!.textContent!.trim())).toEqual(['Mine', 'Edit me', 'Use me']);
+    expect(starts.every((b) => !b.hasAttribute('aria-label'))).toBe(true);
+    // A 44px target, since a near miss lands on the row's link.
+    expect(starts.every((b) => b.classList.contains('min-h-11'))).toBe(true);
 
     starts[2].click();
     expect(start).toHaveBeenCalledWith({ skillId: 'S3', name: 'use-me' });
@@ -101,7 +105,8 @@ describe('WorkflowsPage', () => {
     starts()[0].click();
     fixture.detectChanges();
     expect(starts().map((b) => b.disabled)).toEqual([true, true]);
-    expect(starts()[0].textContent!.trim()).toBe('Opening…');
+    // The busy state is in the accessible name too.
+    expect(starts()[0].textContent!.replace(/\s+/g, ' ').trim()).toBe('Opening… Mine');
 
     opened(null);
     await settle(fixture);
@@ -125,7 +130,7 @@ describe('WorkflowsPage', () => {
       '/workflows/S3/review',
       '/workflows/S4/review',
     ]);
-    const labels = rows.map((li) => li.querySelector('span[aria-hidden="true"].hidden')!.textContent!.trim());
+    const labels = rows.map((li) => li.querySelector('[data-testid="wf-row-open"]')!.textContent!.trim());
     expect(labels).toEqual(['Open', 'Open', 'View', 'View']);
   });
 

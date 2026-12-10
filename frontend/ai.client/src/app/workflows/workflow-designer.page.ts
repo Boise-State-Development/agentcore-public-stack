@@ -134,7 +134,6 @@ export class WorkflowDesignerPage {
       shownFor = key;
       if (untracked(() => this.testRuns.recordFor(ref))) this.tab.set('test');
       else if (!untracked(() => this.store.canEdit())) this.tab.set('preview');
-      
     });
 
     // The test run was cancelled on its sheet, or closed: back to the Preview it started from.
