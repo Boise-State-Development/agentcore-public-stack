@@ -308,13 +308,20 @@ describe('ShareWorkflowDialogComponent', () => {
 
     it('closing clears the pending timer', async () => {
       const container = await open();
-      copyButton(container).click();
-      await settle();
+      const set = vi.spyOn(globalThis, 'setTimeout');
       const clear = vi.spyOn(globalThis, 'clearTimeout');
-      TestBed.inject(Dialog).closeAll();
-      await settle();
-      expect(clear).toHaveBeenCalled();
-      clear.mockRestore();
+      try {
+        copyButton(container).click();
+        await vi.waitFor(() => expect(set.mock.calls.some((call) => call[1] === 2000)).toBe(true));
+        const handle = set.mock.results[set.mock.calls.findIndex((call) => call[1] === 2000)].value;
+        clear.mockClear();
+        TestBed.inject(Dialog).closeAll();
+        await settle();
+        expect(clear).toHaveBeenCalledWith(handle);
+      } finally {
+        set.mockRestore();
+        clear.mockRestore();
+      }
     });
   });
 
