@@ -217,10 +217,14 @@ class TestEntities:
     def test_every_case_names_a_defined_fixture(self):
         from eval_fixtures import entities
 
+        from apis.shared.evals.cases import PERSONAL_ASSISTANT_FIXTURE
+
         for case in load_cases(CASES_DIR):
             if case.run.project and case.run.project != "@ephemeral":
                 assert case.run.project in entities.PROJECTS, case.id
-            if case.run.agent:
+            # The personal assistant copy is the eval user's own, made by
+            # seed_eval_personal_assistant.py and found by GET /assistant, not by name.
+            if case.run.agent and case.run.agent != PERSONAL_ASSISTANT_FIXTURE:
                 assert case.run.agent in entities.AGENTS, case.id
 
     def test_digests_are_stable_and_distinct(self):
