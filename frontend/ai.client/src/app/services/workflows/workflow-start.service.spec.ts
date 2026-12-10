@@ -283,12 +283,45 @@ describe('WorkflowStartService', () => {
       });
     }
 
-    it('any other failure still says to try again', async () => {
+    it('a server failure still says to try again', async () => {
       const sessionId = await readDoc(service.start(REF, { fromLink: true }), DOC, 500);
 
       expect(sessionId).toBeNull();
       expect(toastError).toHaveBeenCalledWith('This workflow couldn’t be opened', 'Try again.');
       expect(toastInfo).not.toHaveBeenCalled();
+    });
+
+    it('no connection (status 0) says to try again, and creates nothing', async () => {
+      const result = service.start(REF, { fromLink: true });
+      http.expectOne(`${API}/workflows/skill-1/review`).error(new ProgressEvent('error'), { status: 0 });
+      expect(await result).toBeNull();
+
+      expect(calls).toEqual([]);
+      expect(toastError).toHaveBeenCalledWith('This workflow couldn’t be opened', 'Try again.');
+      expect(toastInfo).not.toHaveBeenCalled();
+    });
+
+    it('a broken file (400) asks the owner to fix it, never points a Can-use opener at the designer', async () => {
+      const sessionId = await readDoc(service.start(REF, { fromLink: true }), DOC, 400);
+
+      expect(sessionId).toBeNull();
+      expect(toastError).toHaveBeenCalledWith('This workflow couldn’t be opened', 'Its file has a problem. Ask the owner to fix it.');
+    });
+
+    it('from anywhere else a broken file still points at the designer', async () => {
+      await readDoc(service.start(REF), DOC, 400);
+      expect(toastError).toHaveBeenCalledWith('This workflow couldn’t be opened', 'Its file has a problem. Open it in the designer to fix it.');
+    });
+
+    it('with the link’s Agent and none of the workflow’s own, the new conversation is that Agent’s', async () => {
+      await readDoc(service.start(REF, { fromLink: true, assistantId: 'ast-1' }));
+      expect(updateSessionMetadata).toHaveBeenCalledWith('new-conv', { title: 'Proposal review', assistantId: 'ast-1' });
+      expect(navigate).toHaveBeenCalledWith(['s', 'new-conv'], { queryParams: { project: null, assistantId: 'ast-1' } });
+    });
+
+    it('the workflow’s own Agent wins over the link’s', async () => {
+      await readDoc(service.start(REF, { fromLink: true, assistantId: 'ast-1' }), OWN);
+      expect(navigate).toHaveBeenCalledWith(['s', 'new-conv'], { queryParams: { project: null, assistantId: 'ast-own' } });
     });
 
     it('a workflow they can use opens its sheet in a new conversation, as Start does', async () => {

@@ -9,7 +9,7 @@ import { WorkflowsApiService } from '../../services/workflows/workflows-api.serv
 import { WorkflowAgentShare, WorkflowShares } from '../../services/workflows/workflow.models';
 import { ShareWorkflowDialogComponent, ShareWorkflowDialogData } from './share-workflow-dialog.component';
 
-const REF = { skillId: 'SKL-1', name: 'proposal-review' };
+const REF = { skillId: 'skl_1', name: 'proposal-review' };
 
 function shares(overrides: Partial<WorkflowShares> = {}): WorkflowShares {
   return { ...REF, sharedWith: [{ email: 'pat@example.com', permission: 'viewer' }], canManage: true, ...overrides };
@@ -193,7 +193,7 @@ describe('ShareWorkflowDialogComponent', () => {
   });
 
   describe('the link (#2789)', () => {
-    const LINK = `${window.location.origin}/?workflow=SKL-1/proposal-review`;
+    const LINK = `${window.location.origin}/?workflow=skl_1/proposal-review`;
     let writeText: ReturnType<typeof vi.fn>;
 
     beforeEach(() => {
@@ -250,6 +250,71 @@ describe('ShareWorkflowDialogComponent', () => {
       await settle();
       expect(container.querySelector('[role="alert"]')!.textContent).toContain('The link couldn’t be copied.');
       expect(container.textContent).not.toContain('NotAllowedError');
+    });
+
+    it('with no Clipboard API, says to copy it by hand, and focusing the field selects it all', async () => {
+      vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
+      const container = await open();
+      copyButton(container).click();
+      TestBed.tick();
+      expect(container.querySelector('[role="alert"]')!.textContent).toContain('Select it and copy it instead.');
+
+      const input = container.querySelector<HTMLInputElement>('#wf-share-link')!;
+      input.dispatchEvent(new Event('focus'));
+      expect([input.selectionStart, input.selectionEnd]).toEqual([0, LINK.length]);
+    });
+
+    it('a copy after a refused one clears the message', async () => {
+      writeText.mockRejectedValueOnce(new Error('NotAllowedError'));
+      const container = await open();
+      copyButton(container).click();
+      await settle();
+      expect(container.querySelector('[role="alert"]')).not.toBeNull();
+
+      copyButton(container).click();
+      await settle();
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(copyButton(container).textContent!.trim()).toBe('Copied');
+    });
+
+    it('a second copy restarts the 2 s, and is announced again', async () => {
+      const container = await open();
+      const live = () => container.querySelector('[aria-live="polite"]')!.textContent;
+      vi.useFakeTimers();
+      try {
+        const copy = async () => {
+          copyButton(container).click();
+          await Promise.resolve();
+          await Promise.resolve();
+          TestBed.tick();
+        };
+        await copy();
+        const first = live();
+        vi.advanceTimersByTime(1500);
+        await copy();
+        // A live region reads changes only: the second copy must not write the same text.
+        expect(live()).not.toBe(first);
+        expect(live()!.trim()).toBe('Link copied.');
+        vi.advanceTimersByTime(1000);
+        TestBed.tick();
+        expect(copyButton(container).textContent!.trim()).toBe('Copied');
+        vi.advanceTimersByTime(1000);
+        TestBed.tick();
+        expect(copyButton(container).textContent!.trim()).toBe('Copy');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('closing clears the pending timer', async () => {
+      const container = await open();
+      copyButton(container).click();
+      await settle();
+      const clear = vi.spyOn(globalThis, 'clearTimeout');
+      TestBed.inject(Dialog).closeAll();
+      await settle();
+      expect(clear).toHaveBeenCalled();
+      clear.mockRestore();
     });
   });
 

@@ -21,6 +21,7 @@ export const routes: Routes = [
         path: '',
         loadComponent: () => import('./session/session.page').then(m => m.ConversationPage),
         // A workflow's share link (`/?workflow=<skillId>/<name>`, #2789) starts it and drops the param.
+        // Guards don't rerun on a query-only change, so this handles full page loads, not in-app links.
         canActivate: [authGuard, workflowLinkGuard],
         // The conversation page positions the scroll container itself (remembered
         // offset per conversation, latest turn, stick-to-bottom while streaming),

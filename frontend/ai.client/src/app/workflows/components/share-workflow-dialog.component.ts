@@ -329,6 +329,7 @@ export type ShareWorkflowDialogResult = void;
             type="text"
             readonly
             [value]="link"
+            (focus)="$any($event.target).select()"
             class="min-w-0 flex-1 rounded-2xl border border-gray-300 bg-gray-50 px-3 py-2 text-sm/6 text-gray-600 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-300"
           />
           <button
@@ -385,6 +386,9 @@ export class ShareWorkflowDialogComponent {
   /** The share link (#2789), the same for everyone who can open this dialog. */
   protected readonly link = workflowLinkFor(this.data.ref, typeof window !== 'undefined' ? window.location.origin : '');
   protected readonly copied = signal(false);
+  /** The one timer that turns Copied back into Copy: a second copy restarts it, closing clears it. */
+  private copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly destroyRef = inject(DestroyRef);
 
   protected readonly agentList = computed(() => this.data.agentNames.join(', '));
 
@@ -415,12 +419,13 @@ export class ShareWorkflowDialogComponent {
           this.searching.set(true);
           return this.users.searchUsers(q, 10).pipe(catchError(() => of({ users: [] as UserSearchResult[] })));
         }),
-        takeUntilDestroyed(inject(DestroyRef)),
+        takeUntilDestroyed(this.destroyRef),
       )
       .subscribe((response) => {
         this.searching.set(false);
         this.results.set(response.users ?? []);
       });
+    this.destroyRef.onDestroy(() => clearTimeout(this.copiedTimer));
     void this.load();
   }
 
@@ -519,15 +524,24 @@ export class ShareWorkflowDialogComponent {
   }
 
   protected copyLink(): void {
-    if (typeof navigator === 'undefined' || !navigator.clipboard) return;
+    const refused = 'The link couldn’t be copied. Select it and copy it instead.';
+    // No Clipboard API (plain http on a LAN address, some webviews): say so rather than do nothing.
+    if (typeof navigator === 'undefined' || !navigator.clipboard) {
+      this.error.set(refused);
+      return;
+    }
     navigator.clipboard
       .writeText(this.link)
       .then(() => {
+        this.error.set(null);
         this.copied.set(true);
-        this.announcement.set('Link copied.');
-        setTimeout(() => this.copied.set(false), 2000);
+        // A live region announces a change, so a second copy must not write the same text: alternate
+        // a trailing no-break space, which a screen reader doesn't read.
+        this.announcement.update((now) => (now === 'Link copied.' ? 'Link copied.\u00a0' : 'Link copied.'));
+        clearTimeout(this.copiedTimer);
+        this.copiedTimer = setTimeout(() => this.copied.set(false), 2000);
       })
-      .catch(() => this.error.set('The link couldn’t be copied. Select it and copy it instead.'));
+      .catch(() => this.error.set(refused));
   }
 
   private async load(): Promise<void> {

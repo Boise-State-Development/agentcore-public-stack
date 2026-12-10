@@ -94,7 +94,7 @@ export class WorkflowStartService {
       if (options.fromLink && isDenied(error)) {
         this.toast.info(WORKFLOW_LINK_DENIED.title, WORKFLOW_LINK_DENIED.message);
       } else {
-        this.toast.error('This workflow couldn’t be opened', describeReadError(error));
+        this.toast.error('This workflow couldn’t be opened', describeReadError(error, options.fromLink));
       }
       return null;
     }
@@ -198,12 +198,15 @@ function isDenied(error: unknown): boolean {
   return error instanceof HttpErrorResponse && (error.status === 403 || error.status === 404);
 }
 
-function describeReadError(error: unknown): string {
+function describeReadError(error: unknown, fromLink = false): string {
   if (error instanceof HttpErrorResponse && error.status === 404) {
     return 'It may have been deleted, or it isn’t shared with you any more.';
   }
   if (error instanceof HttpErrorResponse && error.status === 400) {
-    return 'Its file has a problem. Open it in the designer to fix it.';
+    // A link's opener may only be able to use it (Can use has no designer): the owner fixes it.
+    return fromLink
+      ? 'Its file has a problem. Ask the owner to fix it.'
+      : 'Its file has a problem. Open it in the designer to fix it.';
   }
   return 'Try again.';
 }

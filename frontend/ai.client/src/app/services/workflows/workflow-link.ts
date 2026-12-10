@@ -27,13 +27,25 @@ export function workflowLinkFor(ref: WorkflowRef, origin: string): string {
   return `${origin}/?${WORKFLOW_LINK_PARAM}=${encodeURIComponent(ref.skillId)}/${encodeURIComponent(ref.name)}`;
 }
 
-/** The workflow a link's (already decoded) `?workflow=` value names, or null when it names none. */
+/** The server's skill id rule (`SKILL_ID_PATTERN`, apis/shared/skills/models.py). */
+const SKILL_ID_PATTERN = /^[a-z][a-z0-9_]{2,49}$/;
+/** The server's workflow name rule (`require_workflow_name`, apis/shared/workflows/format.py). */
+const WORKFLOW_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const WORKFLOW_NAME_MAX = 100;
+
+/**
+ * The workflow a link's (already decoded) `?workflow=` value names, or null when it names none.
+ * Both parts must pass the server's own rules: a name that fails is a 400 from the read, which the
+ * start service would word as a broken file, not as a link to ask the owner about.
+ */
 export function parseWorkflowLink(value: string | null): WorkflowRef | null {
   if (!value) return null;
   const parts = value.split('/');
   if (parts.length !== 2) return null;
-  const [skillId, name] = parts.map((part) => part.trim());
-  return skillId && name ? { skillId, name } : null;
+  const [skillId, name] = parts;
+  if (!SKILL_ID_PATTERN.test(skillId)) return null;
+  if (name.length > WORKFLOW_NAME_MAX || !WORKFLOW_NAME_PATTERN.test(name)) return null;
+  return { skillId, name };
 }
 
 /**
@@ -45,26 +57,41 @@ export function parseWorkflowLink(value: string | null): WorkflowRef | null {
  * Signed out, it lets the link through untouched: `authGuard`, which runs beside it, sends the
  * opener to sign in with the whole URL as `returnUrl`, and the link is handled when they come back.
  *
+ * A link that also carries `?assistantId=` starts the workflow as that Agent's composer would: the
+ * workflow's own Agent still wins, else the conversation is that Agent's. `?project=` is dropped,
+ * because workflows don't run inside a Shared Project (#2791). Both are cleared from the redirect, so
+ * the page never shows that Agent's or project's new conversation before the start navigates.
+ *
  * The start service is imported lazily, so the conversation code it pulls in stays out of the
  * initial bundle every route pays for.
+ *
+ * Guards rerun only when route params change (`runGuardsAndResolvers: 'paramsChange'`), not query
+ * params, so an in-app navigation from `/` to `/?workflow=…` would skip this. Every link today is a
+ * full page load; route an in-app one through `WorkflowStartService` instead.
  */
 export const workflowLinkGuard: CanActivateFn = (route) => {
   if (!route.queryParamMap.has(WORKFLOW_LINK_PARAM)) return true;
   if (!inject(SessionService).isAuthenticated()) return true;
 
-  if (inject(FEATURES).workflows) {
-    const toast = inject(ToastService);
-    const ref = parseWorkflowLink(route.queryParamMap.get(WORKFLOW_LINK_PARAM));
-    if (ref) {
-      const injector = inject(Injector);
-      import('./workflow-start.service')
-        .then(({ WorkflowStartService }) => injector.get(WorkflowStartService).start(ref, { fromLink: true }))
-        .catch(() => toast.error('This workflow couldn’t be opened', 'Try again.'));
-    } else {
-      toast.info(WORKFLOW_LINK_DENIED.title, WORKFLOW_LINK_DENIED.message);
-    }
+  const router = inject(Router);
+  if (!inject(FEATURES).workflows) {
+    // Nothing to start: drop the link and leave any binding as an ordinary new conversation's.
+    return router.createUrlTree(['/'], { queryParams: { ...route.queryParams, [WORKFLOW_LINK_PARAM]: null } });
   }
-  return inject(Router).createUrlTree(['/'], {
-    queryParams: { ...route.queryParams, [WORKFLOW_LINK_PARAM]: null },
+  const toast = inject(ToastService);
+  const ref = parseWorkflowLink(route.queryParamMap.get(WORKFLOW_LINK_PARAM));
+  if (ref) {
+    const injector = inject(Injector);
+    const assistantId = route.queryParamMap.get('assistantId') || undefined;
+    import('./workflow-start.service')
+      .then(({ WorkflowStartService }) =>
+        injector.get(WorkflowStartService).start(ref, { fromLink: true, assistantId }),
+      )
+      .catch(() => toast.error('This workflow couldn’t be opened', 'Try again.'));
+  } else {
+    toast.info(WORKFLOW_LINK_DENIED.title, WORKFLOW_LINK_DENIED.message);
+  }
+  return router.createUrlTree(['/'], {
+    queryParams: { ...route.queryParams, [WORKFLOW_LINK_PARAM]: null, assistantId: null, project: null },
   });
 };

@@ -345,7 +345,12 @@ run started by mentions.
   (`services/workflows/workflow-link.ts`, on the `''` route beside `authGuard`) starts it through
   `WorkflowStartService` with `fromLink`, so Can use lands on the sheet in a new conversation, never the designer,
   and it redirects to the same URL without the param, so a reload or Back starts nothing. Signed out, the link
-  passes through whole and `authGuard`'s `returnUrl` brings it back. Access is unchanged: a 403 or 404 (not shared,
+  passes through whole and `authGuard`'s `returnUrl` brings it back. A link that also carries `?assistantId=`
+  starts as that Agent's composer would: the workflow's own Agent still wins, else the new conversation is that
+  Agent's. `?project=` is ignored, since workflows don't run in a Shared Project (#2791). Both are cleared from
+  the redirect, so that Agent's or project's page never shows first. Both link parts must pass the server's rules
+  (skill id `^[a-z][a-z0-9_]{2,49}$`, name `^[a-z0-9]+(?:-[a-z0-9]+)*$` up to 100 characters), else the link
+  names no workflow and makes no request. Access is unchanged: a 403 or 404 (not shared,
   or gone), or a link that names no workflow, is a notice, "Ask the owner to share this workflow with you.", never
   an error. No public workflows (#2790).
 - Either way the same sheet opens, titled with the workflow's name, and it shows again on every start
