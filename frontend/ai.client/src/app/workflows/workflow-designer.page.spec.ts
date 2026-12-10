@@ -237,6 +237,43 @@ describe('WorkflowDesignerPage', () => {
       expect(el.querySelector('[aria-label="Add step to stage 1"]')).toBeNull();
     });
 
+    it('gives Can use a view, not the designer: the sheet first, Start, and no save control anywhere (#2785)', async () => {
+      service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: false, permission: 'viewer' }) });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+
+      expect(el.querySelector('h1')!.textContent!.trim()).toBe('Workflow');
+      expect(el.querySelector('#wf-tab-preview')!.getAttribute('aria-selected')).toBe('true');
+      expect(el.querySelector('#wf-panel-preview')).not.toBeNull();
+      expect(el.textContent).toContain('Version 3');
+      expect(el.textContent).not.toMatch(/Saved ·|Unsaved changes|Save workflow|Saving/);
+      expect(hasButton(/^Delete$/)).toBe(false);
+
+      const startButton = el.querySelector<HTMLButtonElement>('[data-testid="wf-start"]')!;
+      expect(startButton.textContent!.trim()).toBe('Start');
+      startButton.click();
+      expect(start).toHaveBeenCalledWith({ skillId: 'SKL-1', name: 'proposal-review' });
+
+      // A step opened from the canvas reads, and nothing in it edits.
+      button('Generalist').click();
+      await settle();
+      const panel = el.querySelector('#wf-panel-step')!;
+      const fields = [...panel.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')];
+      expect(fields.length).toBeGreaterThan(0);
+      expect(fields.every((f) => f.disabled || f.readOnly)).toBe(true);
+    });
+
+    it('keeps the designer for owner and Can edit: no view-only Start in the header', async () => {
+      for (const permission of ['owner', 'editor'] as const) {
+        service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: permission === 'owner', permission }) });
+        await open({ skillId: 'SKL-1', name: 'proposal-review' });
+        expect(el.querySelector('h1')!.textContent!.trim()).toBe('Workflow designer');
+        expect(el.querySelector('#wf-tab-step')!.getAttribute('aria-selected')).toBe('true');
+        expect(el.querySelector('[data-testid="wf-start"]')).toBeNull();
+        expect(el.textContent).toContain('Saved · version 3');
+        fixture.destroy();
+      }
+    });
+
     it('reads an older server’s document by ownership alone', async () => {
       service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: false }) });
       await open({ skillId: 'SKL-1', name: 'proposal-review' });
