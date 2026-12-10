@@ -193,12 +193,15 @@ class Checklist:
 
 
 class Meter:
-    def __init__(self) -> None:
-        self.calls: List[Dict[str, Any]] = []
+    """Records each call; returns ``cost`` as the stored row's total (``None``: no row written)."""
 
-    async def __call__(self, **kwargs: Any) -> Optional[str]:
+    def __init__(self, cost: Optional[float] = None) -> None:
+        self.calls: List[Dict[str, Any]] = []
+        self.cost = cost
+
+    async def __call__(self, **kwargs: Any) -> Optional[float]:
         self.calls.append(kwargs)
-        return "hit"
+        return self.cost
 
 
 def _doc() -> WholeDocument:
@@ -377,6 +380,18 @@ async def test_each_call_is_metered_as_a_checklist_call_with_its_set():
     assert prints[0]["extendsMessagesHashes"] == [prints[0]["messagesHash"]]
     assert prints[0]["toolConfigHash"] == prints[1]["toolConfigHash"]
     assert prints[0]["systemPromptHash"] == prints[1]["systemPromptHash"]
+
+
+async def test_a_checklist_steps_frame_carries_the_sum_of_its_sets_costs():
+    """#2788: one call per field set, so the step's frame carries every set's stored cost."""
+    log, meter = Log(), Meter(cost=0.003)
+    steps = StepStore({"h1": "checklist"}, log)
+    frames = await _drain(_work(_run([_checklist(1, ["budget", "plans"])]), steps, Checklist(), log, meter=meter))
+
+    frame = _step_frames(frames)["s1"]
+    assert frame["status"] == "done"
+    assert len(meter.calls) == 2
+    assert frame["cost"] == pytest.approx(0.006)
 
 
 def test_a_checklist_key_is_never_a_prompt_steps_key():

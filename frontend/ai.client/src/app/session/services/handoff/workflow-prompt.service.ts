@@ -3,6 +3,7 @@ import { EventSourceMessage, fetchEventSource } from '@microsoft/fetch-event-sou
 
 import { SessionService as BffSessionService } from '../../../auth/session.service';
 import { ConfigService } from '../../../services/config.service';
+import { ChatStateService } from '../chat/chat-state.service';
 import { SessionAffinityService } from '../session/session-affinity.service';
 import { PromptStopReason } from './handoff.models';
 
@@ -19,10 +20,12 @@ export type PromptRefusedReason = 'flag_off' | 'not_found' | 'not_approved' | 'u
  * One `workflow_prompt_step` frame: a step settled, or was skipped (not started by this call).
  * `kind` says which kind of model step it is (`prompt` or `checklist`, §22.3); the Runtime sends
  * it on every frame but a `not_in_run` skip, and a frame from before it reads as absent.
+ * `cost` (USD, #2788) is the sum of the `C#` rows the step wrote, on a `done` or `stopped` frame
+ * whose step wrote a priced row; never on a skip.
  */
 export type PromptStepFrame = (
-  | { stepId: string; status: 'done' }
-  | { stepId: string; status: 'stopped'; stoppedReason: PromptStopReason }
+  | { stepId: string; status: 'done'; cost?: number }
+  | { stepId: string; status: 'stopped'; stoppedReason: PromptStopReason; cost?: number }
   | { stepId: string; status: 'skipped'; reason: PromptSkipReason }
 ) & { kind?: 'prompt' | 'checklist' };
 
@@ -66,12 +69,18 @@ export function workflowPromptBody(sourceSessionId: string, runId: string, stepI
  * No text is streamed: each step's frame says how it settled, and its answer is read from its row.
  * A closed tab does not cancel the calls (they finish and write their rows); Stop run does, through
  * the run row the Runtime watches.
+ *
+ * A settled step's frame carries `cost`, the sum of the `C#` rows it wrote on the source, which the
+ * server already added to the source's `totalCost`. It goes onto the source's live cost figure the
+ * way a turn's `metadata` cost does (#2788), so the meter moves without a reload; a reload re-seeds
+ * from `totalCost`, which holds the same rows.
  */
 @Injectable({ providedIn: 'root' })
 export class WorkflowPromptService {
   private readonly config = inject(ConfigService);
   private readonly bffSession = inject(BffSessionService);
   private readonly sessionAffinity = inject(SessionAffinityService);
+  private readonly chatState = inject(ChatStateService);
   private readonly sse = inject(WORKFLOW_PROMPT_SSE);
 
   /**
@@ -114,6 +123,7 @@ export class WorkflowPromptService {
           const frame = asFrame(data);
           if (!frame || seen.has(frame.stepId)) return;
           seen.add(frame.stepId);
+          if (frame.status !== 'skipped' && frame.cost !== undefined) this.chatState.addTurnCost(sourceSessionId, frame.cost);
           handlers.onStep(frame);
         },
         onerror: (err) => {
@@ -136,15 +146,19 @@ function asFrame(data: Record<string, unknown>): PromptStepFrame | null {
   if (typeof stepId !== 'string' || !stepId) return null;
   const raw = data['kind'];
   const kind: { kind?: 'prompt' | 'checklist' } = raw === 'prompt' || raw === 'checklist' ? { kind: raw } : {};
+  const rawCost = data['cost'];
+  // A settled step's cost; a skip never carries one, whatever the frame says.
+  const cost: { cost?: number } = typeof rawCost === 'number' && Number.isFinite(rawCost) ? { cost: rawCost } : {};
   switch (data['status']) {
     case 'done':
-      return { stepId, status: 'done', ...kind };
+      return { stepId, status: 'done', ...cost, ...kind };
     case 'stopped': {
       const reason = data['stoppedReason'];
       return {
         stepId,
         status: 'stopped',
         stoppedReason: typeof reason === 'string' && STOP_REASONS.has(reason) ? (reason as PromptStopReason) : 'error',
+        ...cost,
         ...kind,
       };
     }
