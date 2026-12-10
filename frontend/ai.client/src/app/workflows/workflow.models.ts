@@ -28,6 +28,9 @@ export type { WorkflowWrite } from '../services/workflows/workflows-api.service'
 /** `WORKFLOW_RUN_MAX_STEPS`, which the parser pins too. The canvas shows it from the start. */
 export const MAX_WORKFLOW_STEPS = 8;
 
+/** `MAX_DESCRIPTION_CHARS` in the parser: the `description:` line's limit (#2787). */
+export const MAX_WORKFLOW_DESCRIPTION_CHARS = 600;
+
 /** `WORKFLOW_RUN_CONCURRENCY`: a stage with more steps than this runs the rest in a queue. */
 export const WORKFLOW_STAGE_CONCURRENCY = 4;
 

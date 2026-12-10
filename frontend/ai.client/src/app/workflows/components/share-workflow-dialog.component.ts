@@ -24,6 +24,8 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export interface ShareWorkflowDialogData {
   ref: WorkflowRef;
   title: string;
+  /** What a starter reads about the workflow (#2787), shown under the title; absent or empty for none. */
+  description?: string;
   /** The caller's permission: the owner manages shares, Can edit sees them read-only. */
   permission: WorkflowPermission;
   /**
@@ -64,6 +66,18 @@ export type ShareWorkflowDialogResult = void;
       description="Choose who can use this workflow, and who can also change it."
       (closed)="close()"
     >
+      <!--
+        The workflow's description (#2787) opens the body, which scrolls, never the header, which does not:
+        600 characters in the header left no room for the form on a 320px phone.
+      -->
+      @if (description) {
+        <p
+          class="mb-4 rounded-2xl bg-gray-50 px-3 py-2 text-sm/6 break-words text-gray-700 dark:bg-white/5 dark:text-gray-300"
+          data-testid="wf-share-description"
+        >
+          {{ description }}
+        </p>
+      }
       @if (!canManage()) {
         <p class="rounded-2xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm/6 text-gray-600 dark:border-gray-700 dark:bg-white/5 dark:text-gray-400">
           Only the owner can change who this workflow is shared with.
@@ -315,6 +329,8 @@ export type ShareWorkflowDialogResult = void;
 })
 export class ShareWorkflowDialogComponent {
   protected readonly data = inject<ShareWorkflowDialogData>(DIALOG_DATA);
+  /** The workflow's description (#2787), plain text; empty for none. */
+  protected readonly description = (this.data.description ?? '').trim();
   private readonly dialogRef = inject<DialogRef<ShareWorkflowDialogResult>>(DialogRef);
   private readonly workflows = inject(WorkflowsApiService);
   private readonly users = inject(UserApiService);

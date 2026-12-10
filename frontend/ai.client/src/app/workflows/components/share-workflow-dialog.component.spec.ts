@@ -98,6 +98,33 @@ describe('ShareWorkflowDialogComponent', () => {
     expect(container.querySelector<HTMLSelectElement>('#wf-share-perm-0')!.value).toBe('viewer');
   });
 
+  it('shows the workflow’s description first in the scrolling body, never the fixed header, as plain text (#2787)', async () => {
+    const container = await open(data({ description: 'Reviews a draft. <i>Not</i> an official review.' }));
+    const shown = container.querySelector('[data-testid="wf-share-description"]')!;
+
+    expect(shown.textContent!.trim()).toBe('Reviews a draft. <i>Not</i> an official review.');
+    expect(shown.querySelector('i')).toBeNull();
+    // In the header, 600 characters left a 320px phone no room for the form; the body scrolls.
+    const body = shown.closest('.overflow-y-auto')!;
+    expect(body).not.toBeNull();
+    expect(body.contains(container.querySelector('#wf-share-add'))).toBe(true);
+    expect(shown.compareDocumentPosition(container.querySelector('#wf-share-add')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(body.contains(container.querySelector('h2'))).toBe(false);
+    // A long link wraps rather than running under the close button.
+    expect(shown.classList.contains('break-words')).toBe(true);
+    // The header keeps its one short line as the dialog's description.
+    expectNamedDialog(container, { name: 'Share Proposal review', description: /^\s*Choose who can use this workflow, and who can also change it\.\s*$/ });
+  });
+
+  it('shows no description without one, and keeps its own line as the accessible description', async () => {
+    for (const description of [undefined, '', '  ']) {
+      const container = await open(data({ description }));
+      expect(container.querySelector('[data-testid="wf-share-description"]')).toBeNull();
+      expectNamedDialog(container, { name: 'Share Proposal review', description: /^\s*Choose who can use this workflow/ });
+      TestBed.inject(Dialog).closeAll();
+    }
+  });
+
   it('says that sharing doesn’t share the Agents, naming them', async () => {
     const container = await open();
     expect(container.querySelector('[data-testid="wf-share-agents-note"]')!.textContent).toContain('Generalist, Fiscal reader');

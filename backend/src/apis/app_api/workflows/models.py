@@ -7,15 +7,16 @@ about access and storage.
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from apis.shared.workflows.format import (
     FILES_ANY,
     INPUT_READS,
     KIND_AGENT,
     MAX_CHECKLIST_FIELD_SETS,
+    MAX_DESCRIPTION_CHARS,
     MAX_REQUEST_CHARS,
     MAX_STEPS,
     RESULT_CARD,
@@ -91,6 +92,11 @@ class WorkflowDefinitionModel(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     title: str = Field(..., min_length=1, max_length=200)
+    # Trimmed before the limit is checked, so 600 characters with spaces around them is 600 characters.
+    description: Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_DESCRIPTION_CHARS)]] = Field(
+        None,
+        description="What a starter reads about the workflow: plain text, one line; null or empty for none",
+    )
     files: str = FILES_ANY
     request: Optional[str] = Field(None, max_length=MAX_REQUEST_CHARS)
     steps: List[WorkflowStepModel] = Field(default_factory=list, max_length=MAX_STEPS)
@@ -138,6 +144,7 @@ class WorkflowDefinitionModel(BaseModel):
                 instruction=self.result.instruction,
             ),
             agent_id=(self.agent_id or "").strip() or None,
+            description=(self.description or "").strip() or None,
         )
 
 
@@ -164,6 +171,7 @@ class WorkflowSummary(BaseModel):
     skill_name: str = Field(..., alias="skillName")
     name: str
     title: Optional[str] = None
+    description: Optional[str] = Field(None, description="What a starter reads about it; absent for none")
     version: Optional[int] = None
     step_count: Optional[int] = Field(None, alias="stepCount")
     is_owned: bool = Field(..., alias="isOwned")

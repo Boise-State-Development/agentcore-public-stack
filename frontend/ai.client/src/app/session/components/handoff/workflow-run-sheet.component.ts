@@ -160,6 +160,14 @@ interface StepRow {
         <!-- Always present, so a screen reader hears the upload start, finish or fail (#2786). -->
         <p class="sr-only" aria-live="polite" data-testid="run-file-announce">{{ uploadAnnouncement() }}</p>
 
+        <!-- What the workflow is for, and any disclaimer (#2787): plain text, read before the file, steps and Start. -->
+        @if (description(); as text) {
+          <div class="mt-3 rounded-2xl bg-gray-50 px-3 py-2 dark:bg-white/5">
+            <h3 class="sr-only">About this workflow</h3>
+            <p class="text-sm/6 break-words text-gray-700 dark:text-gray-300" data-testid="run-description">{{ text }}</p>
+          </div>
+        }
+
         <!-- A workflow that takes files leads with them (#2786): the drop zone, then what is ticked. -->
         @if (leadsWithFile() && r.phase !== 'error') {
           <input
@@ -745,6 +753,8 @@ export class WorkflowRunSheetComponent {
   protected readonly agents = computed(() => stepsLabel(this.keptCount(), this.hasPromptSteps()));
   /** A saved workflow's sheet is titled with its name (§8.3); a run of mentions says who it goes to. */
   protected readonly title = computed(() => this.review()?.workflow?.document.workflow.title || `Hand off to ${this.agents()}`);
+  /** A saved workflow's description (#2787), read before anything else in the body; empty for none. */
+  protected readonly description = computed(() => (this.review()?.workflow?.document.workflow.description ?? '').trim());
 
   /** The saved workflow's `files` rule, or undefined for a run of mentions. */
   protected readonly fileRule = computed(() => this.review()?.workflow?.document.workflow.files);

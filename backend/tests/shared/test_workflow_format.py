@@ -15,6 +15,7 @@ import pytest
 from apis.shared.handoff.models import HANDOFF_REQUEST_MAX_CHARS
 from apis.shared.handoff.runs import WORKFLOW_RUN_MAX_STEPS
 from apis.shared.workflows.format import (
+    MAX_DESCRIPTION_CHARS,
     MAX_REQUEST_CHARS,
     MAX_STEPS,
     Workflow,
@@ -570,3 +571,66 @@ class TestTheWorkflowsAgent:
         )
         assert workflow.agent_ids == ("AST-1", "AST-2")
         assert replace(workflow, agent_id=None).agent_ids == ("AST-2", "AST-1")
+
+
+class TestTheDescription:
+    """``description:``: what a starter reads about the workflow (#2787)."""
+
+    TEXT = "Reviews a CAREER draft against the solicitation. Not an official NSF review."
+
+    def test_it_reads_writes_and_reads_back(self):
+        text = FULL.replace("title: Proposal review\n", f"title: Proposal review\ndescription:  {self.TEXT}  \n")
+        workflow, layout = read_workflow_file(text, name="proposal-review")
+
+        assert workflow.description == self.TEXT
+        # It is a field, not a kept frontmatter line.
+        assert layout.frontmatter == ("owner-note: kept as written",)
+        written = serialize_workflow(workflow, layout=layout)
+        assert f"title: Proposal review\ndescription: {self.TEXT}\nversion: 3\n" in written
+        assert read_workflow_file(written, name="proposal-review") == (workflow, layout)
+
+    def test_absent_is_none_and_writes_no_line(self):
+        workflow = parse_workflow(FULL, name="proposal-review")
+        assert workflow.description is None
+        assert "description:" not in serialize_workflow(workflow)
+        assert parse_workflow(FULL.replace("version: 3\n", "version: 3\ndescription:   \n"), name="proposal-review").description is None
+
+    def test_a_file_without_one_keeps_its_fingerprint(self):
+        workflow = parse_workflow(FULL, name="proposal-review")
+        assert workflow_fingerprint(workflow) == "2eba911c9973a3c9"
+        assert workflow_fingerprint(replace(workflow, description="  ")) == "2eba911c9973a3c9"
+        assert workflow_fingerprint(replace(workflow, description=self.TEXT)) != "2eba911c9973a3c9"
+
+    def test_it_is_part_of_the_definition(self):
+        workflow = parse_workflow(FULL, name="proposal-review")
+        assert not same_definition(workflow, replace(workflow, description=self.TEXT))
+        assert same_definition(workflow, replace(workflow, description=" "))
+
+    def test_it_is_plain_text_kept_as_written(self):
+        text = "Uses <b>no</b> HTML: a | b, `code`, # not a heading, and a: colon."
+        workflow = parse_workflow(_file("| a | agent | AST-1 | request |\n", front=f"title: T\ndescription: {text}\n"), name="review")
+        assert workflow.description == text
+        assert parse_workflow(serialize_workflow(workflow), name="review").description == text
+
+    def test_the_limit_is_600_characters(self):
+        rows = "| a | agent | AST-1 | request |\n"
+        at_limit = parse_workflow(_file(rows, front=f"title: T\ndescription: {'x' * MAX_DESCRIPTION_CHARS}\n"), name="review")
+        assert len(at_limit.description or "") == MAX_DESCRIPTION_CHARS == 600
+        _refused(_file(rows, front=f"title: T\ndescription: {'x' * 601}\n"), "the description is 601 characters; the limit is 600")
+        with pytest.raises(WorkflowError, match="the limit is 600"):
+            serialize_workflow(replace(at_limit, description="y" * 601))
+
+    def test_a_line_break_is_refused_on_the_wire(self):
+        workflow = parse_workflow(_file("| a | agent | AST-1 | request |\n"), name="review")
+        with pytest.raises(WorkflowError, match="cannot contain a line break"):
+            serialize_workflow(replace(workflow, description="first\nsecond"))
+
+    @pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85", "\v", "\f", "\x1c", "\x1d", "\x1e", "\r\n"])
+    def test_every_separator_the_reader_splits_on_is_refused_by_name(self, separator):
+        # A U+2028 pasted from a PDF used to pass the envelope and fail the round trip with no reason given.
+        workflow = parse_workflow(_file("| a | agent | AST-1 | request |\n"), name="review")
+        with pytest.raises(WorkflowError, match="cannot contain a line break"):
+            serialize_workflow(replace(workflow, description=f"first{separator}second"))
+
+    def test_set_twice_is_refused(self):
+        _refused(_file("| a | agent | AST-1 | request |\n", front="title: T\ndescription: a\ndescription: b\n"), "'description' is set twice")

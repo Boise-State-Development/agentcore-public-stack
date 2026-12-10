@@ -494,6 +494,10 @@ export class WorkflowDesignerStore {
     this.draft.update((d) => ({ ...d, title }));
   }
 
+  setDescription(description: string): void {
+    this.draft.update((d) => ({ ...d, description }));
+  }
+
   setFiles(files: WorkflowFiles): void {
     this.draft.update((d) => ({ ...d, files }));
   }

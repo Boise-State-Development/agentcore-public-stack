@@ -254,7 +254,11 @@ async def list_workflows(user: User = Depends(get_current_user_from_session)) ->
             logger.warning("Workflow list: a file could not be read", exc_info=True)
             return WorkflowSummary(**base, problem="This workflow's file could not be read")
         return WorkflowSummary(
-            **base, title=workflow.title, version=workflow.version, step_count=len(workflow.steps)
+            **base,
+            title=workflow.title,
+            description=workflow.description,
+            version=workflow.version,
+            step_count=len(workflow.steps),
         )
 
     summaries = await asyncio.gather(*(summary(skill, name, permission) for skill, name, permission in found))
