@@ -231,8 +231,10 @@ person starting this workflow reads and is asked for". Enter adds no line there 
 saved as a space, so the one-line rule never refuses a save. It is shown, as text and never as markup, in
 three places: under the title on the Workflows page row (two lines, from `GET /workflows`'s `description`,
 so the page makes no second read), first in the run sheet's body, before the file, the steps and Start (the
-whole of it), and in the Share dialog's header, where it joins the dialog's accessible description. The
-Preview tab's sheet shows it too. No step and no prompt reads it.
+whole of it), and first in the Share dialog's body (not its header, which does not scroll: 600 characters there
+left a 320px phone no room for the form). The Preview tab's sheet shows it too. Every description paragraph
+wraps a long word or link. A line break of any kind `str.splitlines` reads (U+2028 included) is refused by name,
+and the designer turns each into a space. No step and no prompt reads it.
 
 **House style.** The canvas is the page's one bold surface: the graph-paper grid and two still blobs in the brand
 blue, with frosted cards on top. The panel is a dense form, so it stays plain. Tokens are
