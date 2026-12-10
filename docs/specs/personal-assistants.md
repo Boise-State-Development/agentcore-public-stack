@@ -516,3 +516,14 @@ It is a **feature switch** once finished: it costs money per user and is a produ
 - **How it runs.** Advisory and opt-in, because the world is dev-only.
 - **The baseline**, k=3 on Haiku 5.5, follows once the eval user's dev quota allows.
 
+### 14.5 The readout script (PA.8d)
+
+`backend/scripts/pa_readout.py --prefix <dev prefix> --start <day 0>` reads the week's rows and prints the readout. The counting rules are in `apis/shared/personal_assistants/readout.py`, which is pure. It is content-free: it prints labels (faculty, student, staff), dates, counts and dollars, never an id, a post, a title or a note. It runs on partial data: a window still inside its week reads as "day N of 7", and a user with no copy or thread yet reads as such, never as zero.
+
+- **Cost per user per day** is the standing thread's own readout (`threads.readout.summarize`, through `thread_readout.py`'s readers): the posting schedules' runs, the thread's turns and the sweep, over the days elapsed.
+- **Posts acted on.** A finding, brief or waiting post counts as acted on if the user answered it in the thread (`deliveredAt`), marked Useful or Not useful on any of its items (the `agent_item` inbox rows), or ran a task from it (`runClaimedAt`).
+- **The stale reminder rate**, exact for the simulated users. A post item is matched to a world item by the simulator's own matcher, loaded from its Lambda asset, so the two can't disagree on which item a finding is about. It is **stale** if the user had handled it (`truth.handledAt` or `handledOutside`, whichever is first) at least 15 minutes before the post. The rate is stale over stale plus open. Items handled inside those 15 minutes, FYI items, items about nothing owed and unmatched items are counted apart. The staff user has no world, so the Not useful marks are the only proxy, alongside their own tally.
+- **The simulator's record.** Its `SIM#` rows are counted by action. Its Useful / Not useful verdicts are joined to the posts and compared with the readout's; the simulator applies no grace, so the two differ only on an item handled just before a post.
+- **Open loops** at the end of the window, and how many of them are about a world item already handled.
+- **Setup.** The copy's `createdAt` for everyone. The staff user's setup time has no stored start mark and no request log names the user, so it is passed in as measured (`--staff-setup-seconds`), as are the sign-ins still outstanding (`--staff-sign-ins`, from `GET /assistant`'s `access.signIns`).
+
