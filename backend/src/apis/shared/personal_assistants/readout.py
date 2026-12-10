@@ -193,6 +193,11 @@ def summarize_user(data: UserInput, *, start: date, until: datetime, zone_name: 
 
     zone = ZoneInfo(zone_name)
     first, last = start.isoformat(), until.astimezone(zone).date().isoformat()
+    opened = datetime.combine(start, datetime.min.time(), tzinfo=zone)
+
+    def in_window(at: Optional[datetime]) -> bool:
+        return at is not None and opened <= at <= until
+
     days = [d for d in (data.thread.days if data.thread else []) if first <= d.day <= last]
 
     feedback_by_id: Dict[str, str] = {}
@@ -200,7 +205,7 @@ def summarize_user(data: UserInput, *, start: date, until: datetime, zone_name: 
     feedback: Counter = Counter()
     for row in data.notifications:
         mark = row.get("feedback")
-        if mark not in ("useful", "not_useful"):
+        if mark not in ("useful", "not_useful") or not in_window(parse_time(row.get("createdAt"))):
             continue
         feedback[mark] += 1
         feedback_by_id[str(row.get("notificationId"))] = mark
@@ -214,9 +219,7 @@ def summarize_user(data: UserInput, *, start: date, until: datetime, zone_name: 
     items: Dict[str, Counter] = {}
     for post in data.posts:
         posted = parse_time(post.get("postedAt"))
-        if posted is None or local_day(post.get("postedAt"), zone) is None:
-            continue
-        if not first <= posted.astimezone(zone).date().isoformat() <= last or posted > until:
+        if not in_window(posted):
             continue
         kind = str(post.get("kind") or "unknown")
         if kind not in WATCH_POST_KINDS:

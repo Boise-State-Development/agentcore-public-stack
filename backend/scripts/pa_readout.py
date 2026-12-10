@@ -37,6 +37,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from apis.shared.notifications.service import _pk as inbox_pk  # noqa: E402
 from apis.shared.personal_assistants.readout import (  # noqa: E402
     UserInput,
     render,
@@ -144,11 +145,9 @@ def read_user(
         data.open_loops = [loop for loop in notes.get("openLoops") or [] if isinstance(loop, Mapping)]
 
     if email:
-        data.notifications = [
-            row
-            for row in _prefixed(tables.projects, f"INBOX#{email}", "NOTIF#")
-            if row.get("kind") == "agent_item" and str(row.get("createdAt") or "") >= since
-        ]
+        # The inbox's own key function, which lowercases and strips the address as the writer
+        # does. The readout bounds the rows to the window.
+        data.notifications = [row for row in _prefixed(tables.projects, inbox_pk(email), "NOTIF#") if row.get("kind") == "agent_item"]
 
     task_ids = {str(t) for p in data.posts for t in p.get("taskIds") or []}
     ran = set()

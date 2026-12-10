@@ -105,8 +105,10 @@ def _sim_user(**overrides):
             _post("p-old", "finding", [{"key": "t-1"}], at=POSTED - timedelta(days=2)),
         ],
         notifications=[
-            {"notificationId": "n-1", "feedback": "not_useful", "payload": {"postId": "p-1"}},
-            {"notificationId": "n-9", "payload": {}},
+            {"notificationId": "n-1", "feedback": "not_useful", "payload": {"postId": "p-1"}, "createdAt": _iso(POSTED)},
+            {"notificationId": "n-9", "payload": {}, "createdAt": _iso(POSTED)},
+            # Marked, but created after the window: not counted.
+            {"notificationId": "n-late", "feedback": "useful", "createdAt": _iso(POSTED + timedelta(days=1))},
         ],
         tasks_run=frozenset({"h-1"}),
         sim_actions=[
@@ -162,7 +164,11 @@ class TestSummarize:
             has_copy=True,
             setup_seconds=412,
             sign_ins=1,
-            notifications=[{"notificationId": "n", "feedback": "not_useful"}, {"notificationId": "m", "feedback": "useful"}],
+            notifications=[
+                {"notificationId": "n", "feedback": "not_useful", "createdAt": _iso(POSTED)},
+                {"notificationId": "m", "feedback": "useful", "createdAt": _iso(POSTED)},
+                {"notificationId": "early", "feedback": "useful", "createdAt": "2026-12-13T12:00:00Z"},
+            ],
         )
         text = render(summarize([staff], start=START, until=UNTIL))
         assert "| staff | yes | — | 6 min 52 s | 1 |" in text
@@ -225,6 +231,31 @@ class TestScript:
         tables.sessions, tables.assistants, tables.projects, tables.users, tables.world = (Table(), Table(), Table(), Table(), Table())
         data = pa_readout.read_user(tables, label="staff", user_id="u", email=None, since="2026-12-14T07:00:00Z")
         assert not data.has_copy and data.thread is None and tables.sessions.reads == []
+
+    def test_the_inbox_key_is_normalized_as_the_writer_does(self):
+        import pa_readout
+
+        class Table:
+            def __init__(self, items=None):
+                self.items = items or {}
+                self.queried = []
+
+            def get_item(self, Key):
+                hit = self.items.get((Key["PK"], Key["SK"]))
+                return {"Item": hit} if hit else {}
+
+            def query(self, **kwargs):
+                condition = kwargs["KeyConditionExpression"].get_expression()
+                pk = condition["values"][0].get_expression()["values"][1]
+                self.queried.append(pk)
+                return {"Items": [{"PK": pk, "SK": "NOTIF#1", "kind": "agent_item", "feedback": "useful"}]}
+
+        tables = pa_readout.Tables.__new__(pa_readout.Tables)
+        tables.sessions, tables.projects, tables.users, tables.world = Table(), Table(), Table(), Table()
+        tables.assistants = Table({("USER#u", "PERSONAL_ASSISTANT"): {"assistantId": "ast-1"}})
+        data = pa_readout.read_user(tables, label="staff", user_id="u", email="  Staff.User@Example.EDU ", since="2026-12-14T07:00:00Z")
+        assert tables.projects.queried == ["INBOX#staff.user@example.edu"]
+        assert len(data.notifications) == 1
 
     def test_prod_is_refused(self):
         import pa_readout
