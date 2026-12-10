@@ -625,5 +625,12 @@ class TestTheDescription:
         with pytest.raises(WorkflowError, match="cannot contain a line break"):
             serialize_workflow(replace(workflow, description="first\nsecond"))
 
+    @pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85", "\v", "\f", "\x1c", "\x1d", "\x1e", "\r\n"])
+    def test_every_separator_the_reader_splits_on_is_refused_by_name(self, separator):
+        # A U+2028 pasted from a PDF used to pass the envelope and fail the round trip with no reason given.
+        workflow = parse_workflow(_file("| a | agent | AST-1 | request |\n"), name="review")
+        with pytest.raises(WorkflowError, match="cannot contain a line break"):
+            serialize_workflow(replace(workflow, description=f"first{separator}second"))
+
     def test_set_twice_is_refused(self):
         _refused(_file("| a | agent | AST-1 | request |\n", front="title: T\ndescription: a\ndescription: b\n"), "'description' is set twice")

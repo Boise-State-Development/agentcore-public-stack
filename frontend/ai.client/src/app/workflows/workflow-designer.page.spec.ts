@@ -461,9 +461,11 @@ describe('WorkflowDesignerPage', () => {
       const field = el.querySelector<HTMLTextAreaElement>('#wf-description')!;
       expect(field.value).toBe('Reviews a draft.');
       expect(field.getAttribute('maxlength')).toBe('600');
-      expect(field.getAttribute('aria-describedby')).toBe('wf-description-help');
+      // The help and the live count both describe it, so the limit is heard as well as seen.
+      expect(field.getAttribute('aria-describedby')).toBe('wf-description-help wf-description-count');
+      expect(el.querySelector('#wf-description-count')!.textContent).toContain('characters');
       expect(el.querySelector('label[for="wf-description"]')!.textContent!.trim()).toBe('Description');
-      expect(el.querySelector('[data-testid="wf-description-count"]')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('16 / 600');
+      expect(el.querySelector('[data-testid="wf-description-count"]')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('16 / 600 characters');
       // Enter adds no line: the file holds one.
       const enter = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true });
       field.dispatchEvent(enter);
@@ -500,10 +502,21 @@ describe('WorkflowDesignerPage', () => {
       service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: false, permission: 'viewer', description: 'Reviews a draft.' }) });
       await open({ skillId: 'SKL-1', name: 'proposal-review' });
       expect(el.querySelector('[data-testid="wf-preview-description"]')!.textContent!.trim()).toBe('Reviews a draft.');
+      expect(el.querySelector('[data-testid="wf-preview-description"]')!.classList.contains('break-words')).toBe(true);
       button('Starts with').click();
       await settle();
       expect(el.querySelector<HTMLTextAreaElement>('#wf-description')!.readOnly).toBe(true);
       expect(el.querySelector('[data-testid="wf-description-count"]')).toBeNull();
+      // Nothing written for the author: no hint to write one, no limit, no help line.
+      expect(el.querySelector('#wf-description-help')).toBeNull();
+      expect(el.querySelector('#wf-description')!.hasAttribute('aria-describedby')).toBe(false);
+      fixture.destroy();
+
+      service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: false, permission: 'viewer' }) });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+      button('Starts with').click();
+      await settle();
+      expect(el.querySelector<HTMLTextAreaElement>('#wf-description')!.placeholder).toBe('No description');
     });
 
     it('shows the server’s message when it refuses a save', async () => {

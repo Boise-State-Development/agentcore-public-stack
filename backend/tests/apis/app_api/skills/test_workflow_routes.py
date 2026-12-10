@@ -1381,10 +1381,14 @@ class TestTheDescription:
         assert [w.get("description") for w in listed] == [DESCRIPTION]
 
     def test_a_save_without_it_clears_it(self, client):
-        path = _saved(client, dict(DEFINITION, description=DESCRIPTION))
+        path = _saved(client, DEFINITION)
+        bare = client.get(path).json()["workflow"]["fingerprint"]
+        client.put(path, json=dict(DEFINITION, description=DESCRIPTION))
         cleared = client.put(path, json=dict(DEFINITION, description="")).json()
 
         assert "description" not in cleared["workflow"]
+        # The digest goes back to the one it had before the description was added.
+        assert cleared["workflow"]["fingerprint"] == bare
         assert "description" not in client.get("/workflows").json()["workflows"][0]
 
     def test_only_a_description_change_moves_the_version(self, client):
@@ -1400,6 +1404,9 @@ class TestTheDescription:
         path = f"/workflows/{wf['skillId']}/{wf['name']}"
 
         assert client.put(path, json=dict(DEFINITION, description="x" * 601)).status_code == 422
+        # Trimmed before it is measured: 600 characters with spaces around them is saved.
+        padded = client.put(path, json=dict(DEFINITION, description=f"  {'x' * 600}  "))
+        assert padded.status_code == 200 and padded.json()["workflow"]["description"] == "x" * 600
         resp = client.put(path, json=dict(DEFINITION, description="first\nsecond"))
         assert resp.status_code == 400 and "line break" in resp.json()["detail"]
 

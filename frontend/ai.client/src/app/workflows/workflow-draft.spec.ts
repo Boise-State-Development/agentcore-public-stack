@@ -237,6 +237,10 @@ describe('the description (#2787)', () => {
     expect(toWrite({ ...draft([]), description: '  First.\r\n\n  Second. ' })!.description).toBe('First. Second.');
     expect(toWrite({ ...draft([]), description: ' \n ' })!.description).toBeNull();
     expect(oneLine('a\nb')).toBe('a b');
+    // Every separator the server's reader splits on, so the designer never sends one (a PDF's U+2028).
+    for (const separator of ['\u2028', '\u2029', '\x85', '\v', '\f', '\x1c', '\x1d', '\x1e']) {
+      expect(oneLine(`first${separator}second`)).toBe('first second');
+    }
   });
 
   it('is read from the document, empty when it has none, and is a change to the draft', () => {

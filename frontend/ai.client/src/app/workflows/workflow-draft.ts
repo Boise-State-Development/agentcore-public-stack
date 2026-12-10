@@ -230,7 +230,8 @@ export function toWrite(
  * frontmatter line, so a pasted line break becomes a space rather than a refused save.
  */
 export function oneLine(text: string): string {
-  return text.replace(/\s*[\r\n]+\s*/g, ' ').trim();
+  // Every separator the server's reader splits on (Python's `splitlines`), U+2028 from a pasted PDF included.
+  return text.replace(/\s*[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]+\s*/g, ' ').trim();
 }
 
 /** Whether two drafts would save the same definition (the dirty check; keys are ignored). */

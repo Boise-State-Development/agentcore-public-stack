@@ -154,7 +154,7 @@ interface ListRow {
           </h3>
           @if (row.description) {
             <!-- Plain text, never HTML. Two lines here; the sheet shows all of it before Start. -->
-            <p class="line-clamp-2 max-w-3xl text-sm/6 text-gray-700 dark:text-gray-300" data-testid="wf-row-description">{{ row.description }}</p>
+            <p class="line-clamp-2 max-w-3xl text-sm/6 break-words text-gray-700 dark:text-gray-300" data-testid="wf-row-description">{{ row.description }}</p>
           }
           @if (row.summary.problem) {
             <p class="flex items-center gap-1 text-xs/5 font-medium text-state-warning-700 dark:text-state-warning-300">

@@ -68,6 +68,7 @@ describe('WorkflowsPage', () => {
     expect(shown[0]!.textContent!.trim()).toBe('Reviews a draft. <b>Not</b> an official review.');
     // Text, never markup: the tag is shown, not rendered.
     expect(shown[0]!.querySelector('b')).toBeNull();
+    expect(shown[0]!.classList.contains('break-words')).toBe(true);
     // Under the title, before the meta line.
     expect(rows[0].querySelector('h3')!.nextElementSibling).toBe(shown[0]);
     expect(shown.slice(1)).toEqual([null, null]);

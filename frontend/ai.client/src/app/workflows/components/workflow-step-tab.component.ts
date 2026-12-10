@@ -83,8 +83,8 @@ const FILE_CHOICES: { value: WorkflowFiles; label: string; hint: string }[] = [
             <div class="flex items-baseline justify-between gap-3">
               <label for="wf-description" class="block text-sm/6 font-medium text-gray-700 dark:text-gray-300">Description</label>
               @if (editable()) {
-                <span class="text-xs/5 text-gray-600 tabular-nums dark:text-gray-400" aria-hidden="true" data-testid="wf-description-count">
-                  {{ draft().description.length }} / {{ maxDescription }}
+                <span id="wf-description-count" class="text-xs/5 text-gray-600 tabular-nums dark:text-gray-400" data-testid="wf-description-count">
+                  {{ draft().description.length }} / {{ maxDescription }}<span class="sr-only"> characters</span>
                 </span>
               }
             </div>
@@ -96,14 +96,16 @@ const FILE_CHOICES: { value: WorkflowFiles; label: string; hint: string }[] = [
               [readOnly]="!editable()"
               (input)="store.setDescription(textOf($event))"
               (keydown.enter)="$event.preventDefault()"
-              placeholder="What it does, what it is for, and where it stops. A disclaimer fits here too."
-              aria-describedby="wf-description-help"
+              [placeholder]="editable() ? 'What it does, what it is for, and where it stops. A disclaimer fits here too.' : 'No description'"
+              [attr.aria-describedby]="editable() ? 'wf-description-help wf-description-count' : null"
               class="mt-1 block w-full rounded-2xl border border-gray-300 bg-white px-3 py-2 text-sm/6 text-gray-900 placeholder:text-gray-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:focus:ring-primary-accessible-dark dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:placeholder:text-gray-500"
             ></textarea>
-            <p id="wf-description-help" class="mt-1 text-xs/5 text-gray-600 dark:text-gray-400">
-              Shown under the name on the Workflows page, on the sheet before Start, and in the Share dialog. Plain text, one
-              paragraph, up to {{ maxDescription }} characters. No step reads it.
-            </p>
+            @if (editable()) {
+              <p id="wf-description-help" class="mt-1 text-xs/5 text-gray-600 dark:text-gray-400">
+                Shown under the name on the Workflows page, on the sheet before Start, and in the Share dialog. Plain text, one
+                paragraph, up to {{ maxDescription }} characters. No step reads it.
+              </p>
+            }
           </div>
 
           <fieldset>

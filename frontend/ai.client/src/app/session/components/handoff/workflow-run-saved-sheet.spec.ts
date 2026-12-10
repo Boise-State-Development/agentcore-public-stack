@@ -176,6 +176,8 @@ describe('WorkflowRunSheetComponent, for a saved workflow', () => {
 
     expect(shown.textContent!.trim()).toBe(text);
     expect(shown.querySelector('b')).toBeNull();
+    // A long link wraps instead of scrolling the sheet sideways.
+    expect(shown.classList.contains('break-words')).toBe(true);
     expect(body.contains(shown)).toBe(true);
     const before = (other: Element) => !!(shown.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING);
     expect(before(el().querySelector('[data-testid="run-file-drop"]')!)).toBe(true);

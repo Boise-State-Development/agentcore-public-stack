@@ -415,7 +415,8 @@ def check_envelope(workflow: Workflow) -> None:
             f"workflow '{name}': the title is longer than {_MAX_TITLE_CHARS} characters"
         )
     description = (workflow.description or "").strip()
-    if "\n" in description or "\r" in description:
+    # Every separator ``splitlines`` reads (U+2028 from a pasted PDF too), not only CR and LF.
+    if len(description.splitlines()) > 1:
         raise WorkflowError(f"workflow '{name}': the description is one line, so it cannot contain a line break")
     if len(description) > MAX_DESCRIPTION_CHARS:
         raise WorkflowError(

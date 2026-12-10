@@ -7,9 +7,9 @@ about access and storage.
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from apis.shared.workflows.format import (
     FILES_ANY,
@@ -92,9 +92,9 @@ class WorkflowDefinitionModel(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     title: str = Field(..., min_length=1, max_length=200)
-    description: Optional[str] = Field(
+    # Trimmed before the limit is checked, so 600 characters with spaces around them is 600 characters.
+    description: Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_DESCRIPTION_CHARS)]] = Field(
         None,
-        max_length=MAX_DESCRIPTION_CHARS,
         description="What a starter reads about the workflow: plain text, one line; null or empty for none",
     )
     files: str = FILES_ANY

@@ -87,7 +87,7 @@ interface PreviewRow {
             {{ rows().length }} {{ rows().length === 1 ? 'step' : 'steps' }} · {{ filesLine() }}
           </p>
           @if (doc.workflow.description) {
-            <p class="mt-3 rounded-2xl bg-gray-50 px-3 py-2 text-sm/6 text-gray-700 dark:bg-white/5 dark:text-gray-300" data-testid="wf-preview-description">
+            <p class="mt-3 rounded-2xl bg-gray-50 px-3 py-2 text-sm/6 break-words text-gray-700 dark:bg-white/5 dark:text-gray-300" data-testid="wf-preview-description">
               {{ doc.workflow.description }}
             </p>
           }

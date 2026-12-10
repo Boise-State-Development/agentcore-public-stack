@@ -164,7 +164,7 @@ interface StepRow {
         @if (description(); as text) {
           <div class="mt-3 rounded-2xl bg-gray-50 px-3 py-2 dark:bg-white/5">
             <h3 class="sr-only">About this workflow</h3>
-            <p class="text-sm/6 text-gray-700 dark:text-gray-300" data-testid="run-description">{{ text }}</p>
+            <p class="text-sm/6 break-words text-gray-700 dark:text-gray-300" data-testid="run-description">{{ text }}</p>
           </div>
         }
 
