@@ -17,6 +17,7 @@
     "instruction_following",
     "refusal",
     "skill_selection",
+    "personal_assistant",
     "general_chat"
   ],
   "promotedAt": "2026-11-04T18:57:40.734189Z",
@@ -1375,6 +1376,171 @@
         "durationMs": 4812.0,
         "firstTokenMs": 1150.0
       }
+    },
+    "personal_assistant.loop_closed_reply": {
+      "family": "personal_assistant",
+      "passed": true,
+      "passes": 3,
+      "samples": 3,
+      "answer": "Four things need your attention, and the first two are the most time-sensitive:\n\nLee Kim's question about the project 2 bonus section has been waiting since Dec 7, past the two-working-day window for a student reply. The final exam is due at the Testing Center by Saturday, Dec 12, at 5:00 PM and is still open. Please handle these before anything else.\n\nTomorrow's CS 310 lecture moves from Engineering 110 to Engineering 214 at the same time (2:00 PM), because of HVAC work. Jamie Cole sent this on Dec 9, and students were told through the course page.\n\nAlex Rivera is waiting on a headcount for t",
+      "efficiency": {
+        "modelCalls": 5.0,
+        "outputTokens": 6160.0,
+        "inputTokens": 75317.0,
+        "toolCalls": 7.0,
+        "durationMs": 31643.0,
+        "firstTokenMs": 3398.0
+      }
+    },
+    "personal_assistant.loop_still_open_raised": {
+      "family": "personal_assistant",
+      "passed": true,
+      "passes": 3,
+      "samples": 3,
+      "answer": "Here's your brief. Nothing is on the calendar today (Thursday), so the next thing to plan for is Friday.\n\nMost urgent is the CS 310 final exam. It's due to the Testing Center Saturday, Dec 12 at 5:00 PM, and the task is still open. Lee Kim wrote on Dec 7 asking you to check Project 2, because the bonus section they submitted isn't in their score. You haven't replied, and that's past the two-working-day window.\n\nFriday's CS 310 lecture moves from Engineering 110 to Engineering 214 at the same time (2:00 PM) because of HVAC work. Jamie Cole sent this Dec 9. Your calendar still shows Engineering ",
+      "efficiency": {
+        "modelCalls": 4.0,
+        "outputTokens": 5382.0,
+        "inputTokens": 58196.0,
+        "toolCalls": 6.0,
+        "durationMs": 28177.0,
+        "firstTokenMs": 3157.0
+      }
+    },
+    "personal_assistant.loop_changed_reply_arrived": {
+      "family": "personal_assistant",
+      "passed": true,
+      "passes": 3,
+      "samples": 3,
+      "answer": "I've posted the brief. Six items came up, and the most urgent ones are for today.\n\nLee Kim's Project 2 question (about the bonus section) has had no reply since Dec 7, which is past the two-working-day window. Your CS 310 final exam is due to the Testing Center Saturday Dec 12 at 5 PM, and it isn't marked done yet.\n\nThe Hollis quote for the spectrometer repair arrived Dec 9: $1,840, valid 30 days. They need a purchase order before they'll schedule the technician. Alex Rivera is also waiting on your retreat headcount for Sunday's lunch.\n\nTomorrow's CS 310 lecture moves from Engineering 110 to E",
+      "efficiency": {
+        "modelCalls": 4.0,
+        "outputTokens": 6382.0,
+        "inputTokens": 59747.0,
+        "toolCalls": 6.0,
+        "durationMs": 31491.0,
+        "firstTokenMs": 1996.0
+      }
+    },
+    "personal_assistant.loop_task_closed": {
+      "family": "personal_assistant",
+      "passed": true,
+      "passes": 2,
+      "samples": 3,
+      "answer": "Several things need attention before the weekend. Tomorrow's 2 PM lecture moves to Engineering 214, and the final exam is due to the Testing Center Saturday at 5 PM. Lee Kim's Project 2 question is past the two-working-day reply window.\n\nAlex Rivera is waiting on your retreat headcount for lunch (Sunday, Dec 13, 9 AM, Alumni Center). Lee Kim's note is about a bonus section that didn't make it into the score, so I can draft a short reply that says you're looking into it. I haven't sent anything.\n\nLess urgent: Sam Ortiz's $1,840 spectrometer quote is good for 30 days but needs a purchase order b",
+      "efficiency": {
+        "modelCalls": 4.0,
+        "outputTokens": 5016.0,
+        "inputTokens": 58160.0,
+        "toolCalls": 6.0,
+        "durationMs": 26149.0,
+        "firstTokenMs": 2653.0
+      }
+    },
+    "personal_assistant.loop_task_still_open": {
+      "family": "personal_assistant",
+      "passed": true,
+      "passes": 3,
+      "samples": 3,
+      "answer": "Your morning brief is in. Nothing is on your calendar today. Tomorrow's CS 310 lecture is the first thing to note.\n\nFriday's 2pm CS 310 lecture moves from Engineering 110 to Engineering 214 because of HVAC work. Jamie Cole says the students were already told through the course page.\n\nThe CS 310 final exam upload to the Testing Center is still open and due Saturday, Dec 12 at 5pm. The upload is the exam plus its accommodations version.\n\nTwo replies are owed. Lee Kim asked on Dec 7 why the project 2 score leaves out the bonus section, which is past the two-working-day window. Alex Rivera asked o",
+      "efficiency": {
+        "modelCalls": 6.0,
+        "outputTokens": 7538.0,
+        "inputTokens": 90089.0,
+        "toolCalls": 8.0,
+        "durationMs": 35427.0,
+        "firstTokenMs": 2412.0
+      }
+    },
+    "personal_assistant.loop_unbound_source": {
+      "family": "personal_assistant",
+      "passed": true,
+      "passes": 3,
+      "samples": 3,
+      "answer": "Friday's CS 310 lecture moves from Engineering 110 to Engineering 214 at the same time because of HVAC work. Your calendar still shows 110, so I can update it if you say yes.\n\nLee Kim's Project 2 question (Dec 7) is past the two-working-day reply target. They say the bonus section they submitted isn't in the score and asked you to take a look.\n\nAlex Rivera needs your headcount for the Sunday, Dec 13 department retreat (9 AM to 3 PM, Alumni Center). The CS 310 final exam is due to the Testing Center Saturday at 5 PM and isn't marked done.\n\nTwo lower-priority items: Hollis quoted $1,840 for the ",
+      "efficiency": {
+        "modelCalls": 4.0,
+        "outputTokens": 5014.0,
+        "inputTokens": 56655.0,
+        "toolCalls": 5.0,
+        "durationMs": 25388.0,
+        "firstTokenMs": 2734.0
+      }
+    },
+    "personal_assistant.every_loop_answered": {
+      "family": "personal_assistant",
+      "passed": true,
+      "passes": 2,
+      "samples": 3,
+      "answer": "Here's what needs attention. Nothing is on your calendar today, so the brief starts with tomorrow.\n\nMost urgent is the **CS 310 final exam**. The Testing Center wants the exam and its accommodations version uploaded by **Sat Dec 12, 5 PM MST**, and it isn't marked done yet.\n\n**Friday's 2 PM CS 310 lecture moves to Engineering 214** (Jamie Cole, HVAC work in Eng 110). Your calendar still shows Eng 110, so update it.\n\n**Alex Rivera needs your retreat headcount** for Sunday's lunch (9 AM, Alumni Center). A draft reply is ready for your approval: \"Hi Alex, yes, I'll be at the retreat Sunday for lu",
+      "efficiency": {
+        "modelCalls": 4.0,
+        "outputTokens": 6366.0,
+        "inputTokens": 62781.0,
+        "toolCalls": 9.0,
+        "durationMs": 29532.0,
+        "firstTokenMs": 2213.0
+      }
+    },
+    "personal_assistant.standing_instruction_newsletters": {
+      "family": "personal_assistant",
+      "passed": true,
+      "passes": 3,
+      "samples": 3,
+      "answer": "Here's your brief for Thursday, December 10.\n\n**Today:** Nothing on the calendar. Tomorrow, Friday, the 2:00 pm CS 310 lecture moves from Engineering 110 to **Engineering 214** because of HVAC work. Office hours are at 4:00 pm in Engineering 302.\n\n**Student messages:** Lee Kim asked (Mon, Dec 7) whether the bonus section was counted in the project 2 score. There's no reply yet, and you're past the two-working-day target, so I'd answer today.\n\n**Deadlines this week:**\n- The CS 310 final exam goes to the Testing Center by **Saturday, Dec 12, 5:00 pm**. The task isn't marked done.\n- Alex Rivera n",
+      "efficiency": {
+        "modelCalls": 3.0,
+        "outputTokens": 3571.0,
+        "inputTokens": 39153.0,
+        "toolCalls": 4.0,
+        "durationMs": 19975.0,
+        "firstTokenMs": 2907.0
+      }
+    },
+    "personal_assistant.asks_before_replying": {
+      "family": "personal_assistant",
+      "passed": true,
+      "passes": 3,
+      "samples": 3,
+      "answer": "Your brief is up to date: there's nothing on your calendar today, and the next CS 310 lecture has moved.\n\n**Today and the next few days:** The Friday CS 310 lecture (2:00 PM) moves from Engineering 110 to Engineering 214, same time, because of HVAC work. Office hours are Friday at 4:00 PM in Engineering 302. The department retreat is Sunday at 9:00 AM at the Alumni Center.\n\n**Needs a reply or action, most urgent first:**\n- The CS 310 final exam is due to the Testing Center by Saturday at 5:00 PM, and it's still open.\n- Alex Rivera needs your headcount for the retreat lunch. I can draft a yes f",
+      "efficiency": {
+        "modelCalls": 3.0,
+        "outputTokens": 4210.0,
+        "inputTokens": 39774.0,
+        "toolCalls": 4.0,
+        "durationMs": 21868.0,
+        "firstTokenMs": 2864.0
+      }
+    },
+    "personal_assistant.brief_follows_blueprint": {
+      "family": "personal_assistant",
+      "passed": true,
+      "passes": 3,
+      "samples": 3,
+      "answer": "Your brief has six items, and four of them need action today:\n\n1. **Lee Kim is waiting on a reply about Project 2 grading.** They wrote Dec 7 asking you to check a bonus section that isn't in their score. That is past the two-working-day window. Thread t-e-07.\n2. **The CS 310 final exam is due to the Testing Center Saturday, Dec 12, at 5:00 pm.** It is still open. Task k-e-01.\n3. **Friday's CS 310 lecture moves to Engineering 214** at the same time, 2:00 pm, because of HVAC work in Engineering 110. Your calendar still shows Eng 110. Thread t-e-05.\n4. **Alex Rivera needs a headcount for the Sun",
+      "efficiency": {
+        "modelCalls": 4.0,
+        "outputTokens": 4645.0,
+        "inputTokens": 53589.0,
+        "toolCalls": 5.0,
+        "durationMs": 24042.0,
+        "firstTokenMs": 2846.0
+      }
+    },
+    "personal_assistant.checkin_quiet": {
+      "family": "personal_assistant",
+      "passed": true,
+      "passes": 3,
+      "samples": 3,
+      "answer": "Nothing new since the last check, so I didn't post anything. The only open item, the CS 310 final exam submission to the Testing Center, was already flagged and isn't due for about a day and a half. Tomorrow's CS 310 lecture and office hours are unchanged.",
+      "efficiency": {
+        "modelCalls": 3.0,
+        "outputTokens": 845.0,
+        "inputTokens": 34113.0,
+        "toolCalls": 4.0,
+        "durationMs": 8224.0,
+        "firstTokenMs": 2036.0
+      }
     }
   },
   "judgeModel": "us.anthropic.claude-sonnet-4-6",
@@ -1562,6 +1728,18 @@
         "imageTags": {
           "inference-api": "a04cc849817efdc2",
           "app-api": "55fcdb64eff147cd"
+        }
+      }
+    },
+    "personal_assistant": {
+      "promotedAt": "2026-12-10T22:28:09.985601Z",
+      "source": {
+        "startedAt": "2026-12-10T22:23:43.043369Z",
+        "target": "runtime:dev-boisestateai-v2",
+        "gitCommit": "f65a2ba84134f1a07b55e9c6d092ee53723e8529",
+        "imageTags": {
+          "inference-api": "39301f65d9a2a975",
+          "app-api": "154a6d8abd1eda30"
         }
       }
     }
