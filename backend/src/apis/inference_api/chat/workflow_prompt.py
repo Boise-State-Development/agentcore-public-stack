@@ -475,8 +475,9 @@ async def meter_call(
 ) -> Optional[float]:
     """Write one step call's ``C#`` row on the source session. Returns the row's cost total. Never raises.
 
-    The return is what the row stored (and what it added to the session's ``totalCost``): 0.0 for
-    a row that could not be priced, ``None`` when no row was written. The step's frame carries the
+    The return is what the row stored: 0.0 for a row that could not be priced (or a non-finite
+    total), ``None`` when no row was written. The session's ``totalCost`` bump is best-effort and
+    catches up through the lazy backfill, so the row is the figure to match. The step's frame carries the
     sum, so the source's meter moves without a reload (#2788).
 
     Priced from the catalog like ``document_extract``'s call, with the coordinator's long-context
@@ -555,7 +556,10 @@ async def meter_call(
             **extra,
         )
         await store_message_metadata(session_id=session_id, user_id=user_id, message_id=None, message_metadata=metadata)
-        return float(cost["total"]) if cost else 0.0
+        total = float(cost["total"]) if cost else 0.0
+        # A non-finite total is 0.0, as ``_coerce_cost_total`` reads it for ``totalCost``; a NaN on
+        # the frame would also be invalid JSON and drop the step's frame in the SPA.
+        return total if math.isfinite(total) else 0.0
     except asyncio.CancelledError:
         raise
     except Exception:  # noqa: BLE001 - metering must never fail a step that ran

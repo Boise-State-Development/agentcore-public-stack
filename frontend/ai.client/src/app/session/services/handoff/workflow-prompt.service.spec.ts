@@ -122,8 +122,16 @@ describe('WorkflowPromptService', () => {
       options.onmessage?.(message('workflow_prompt_step', { runId: 'run1', stepId: 's4', status: 'done' }));
       options.onmessage?.(message('done', { runId: 'run1' }));
     };
-    await service.run('src', 'run1', ['s1', 's2', 's3', 's4'], { onStep: () => undefined, onRefused: () => undefined });
+    const frames: PromptStepFrame[] = [];
+    await service.run('src', 'run1', ['s1', 's2', 's3', 's4'], { onStep: (f) => frames.push(f), onRefused: () => undefined });
 
+    // The frame type carries the cost; a skip never does.
+    expect(frames).toEqual([
+      { stepId: 's1', status: 'done', kind: 'prompt', cost: 0.0125 },
+      { stepId: 's2', status: 'stopped', stoppedReason: 'timeout', cost: 0.0075 },
+      { stepId: 's3', status: 'skipped', reason: 'not_open' },
+      { stepId: 's4', status: 'done' },
+    ]);
     expect(seen[0]).toBeCloseTo(0.0125);
     expect(seen[1]).toBeCloseTo(0.02);
     // The sum of the steps' rows, which is what the server added to the session's totalCost.

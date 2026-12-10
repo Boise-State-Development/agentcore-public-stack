@@ -20,10 +20,12 @@ export type PromptRefusedReason = 'flag_off' | 'not_found' | 'not_approved' | 'u
  * One `workflow_prompt_step` frame: a step settled, or was skipped (not started by this call).
  * `kind` says which kind of model step it is (`prompt` or `checklist`, §22.3); the Runtime sends
  * it on every frame but a `not_in_run` skip, and a frame from before it reads as absent.
+ * `cost` (USD, #2788) is the sum of the `C#` rows the step wrote, on a `done` or `stopped` frame
+ * whose step wrote a priced row; never on a skip.
  */
 export type PromptStepFrame = (
-  | { stepId: string; status: 'done' }
-  | { stepId: string; status: 'stopped'; stoppedReason: PromptStopReason }
+  | { stepId: string; status: 'done'; cost?: number }
+  | { stepId: string; status: 'stopped'; stoppedReason: PromptStopReason; cost?: number }
   | { stepId: string; status: 'skipped'; reason: PromptSkipReason }
 ) & { kind?: 'prompt' | 'checklist' };
 
@@ -121,8 +123,7 @@ export class WorkflowPromptService {
           const frame = asFrame(data);
           if (!frame || seen.has(frame.stepId)) return;
           seen.add(frame.stepId);
-          const cost = data['cost'];
-          if (frame.status !== 'skipped' && typeof cost === 'number') this.chatState.addTurnCost(sourceSessionId, cost);
+          if (frame.status !== 'skipped' && frame.cost !== undefined) this.chatState.addTurnCost(sourceSessionId, frame.cost);
           handlers.onStep(frame);
         },
         onerror: (err) => {
@@ -145,15 +146,19 @@ function asFrame(data: Record<string, unknown>): PromptStepFrame | null {
   if (typeof stepId !== 'string' || !stepId) return null;
   const raw = data['kind'];
   const kind: { kind?: 'prompt' | 'checklist' } = raw === 'prompt' || raw === 'checklist' ? { kind: raw } : {};
+  const rawCost = data['cost'];
+  // A settled step's cost; a skip never carries one, whatever the frame says.
+  const cost: { cost?: number } = typeof rawCost === 'number' && Number.isFinite(rawCost) ? { cost: rawCost } : {};
   switch (data['status']) {
     case 'done':
-      return { stepId, status: 'done', ...kind };
+      return { stepId, status: 'done', ...cost, ...kind };
     case 'stopped': {
       const reason = data['stoppedReason'];
       return {
         stepId,
         status: 'stopped',
         stoppedReason: typeof reason === 'string' && STOP_REASONS.has(reason) ? (reason as PromptStopReason) : 'error',
+        ...cost,
         ...kind,
       };
     }

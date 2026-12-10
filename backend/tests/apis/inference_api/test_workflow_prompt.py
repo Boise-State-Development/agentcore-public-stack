@@ -169,15 +169,19 @@ def _plan(**overrides: Any) -> ModelPlan:
 
 
 class Meter:
-    """Records each call; returns ``cost`` as the stored row's total (``None``: no row written)."""
+    """Records each call; returns ``cost`` as the stored row's total (``None``: no row written).
 
-    def __init__(self, cost: Optional[float] = None) -> None:
+    ``costs`` gives each call its own figure, in call order, so a test can tell whose cost a frame carries.
+    """
+
+    def __init__(self, cost: Optional[float] = None, *, costs: Optional[List[float]] = None) -> None:
         self.calls: List[Dict[str, Any]] = []
         self.cost = cost
+        self.costs = list(costs or [])
 
     async def __call__(self, **kwargs: Any) -> Optional[float]:
         self.calls.append(kwargs)
-        return self.cost
+        return self.costs.pop(0) if self.costs else self.cost
 
 
 def _work(
@@ -777,24 +781,61 @@ async def test_meter_call_returns_none_when_no_row_was_written():
 
 
 @pytest.mark.asyncio
+async def test_meter_call_returns_zero_for_a_non_finite_total():
+    """A NaN on the frame would be invalid JSON; ``totalCost`` reads it as 0.0, so the frame must too."""
+    from types import SimpleNamespace
+
+    breakdown = SimpleNamespace(input_cost=0.0, output_cost=0.0, cache_read_cost=0.0, cache_write_cost=0.0)
+    snapshot = {"snapshotAt": "2026-11-21T00:00:00Z", "inputPricePerMtok": 1.0, "outputPricePerMtok": 5.0}
+    with patch("apis.shared.sessions.metadata.store_message_metadata", AsyncMock(return_value={})), patch(
+        "apis.shared.costs.pricing_config.create_pricing_snapshot", AsyncMock(return_value=snapshot)
+    ), patch(
+        "apis.shared.costs.calculator.CostCalculator.calculate_message_cost",
+        return_value=(float("nan"), breakdown),
+    ):
+        cost = await wp.meter_call(
+            user_id="alice",
+            session_id="src",
+            model_id=MODEL,
+            usage={"inputTokens": 40, "outputTokens": 300, "totalTokens": 340},
+            metrics={},
+            started=time.time(),
+            ended=time.time(),
+            fingerprint=None,
+            attributes={"runId": "r1", "stepId": "s1"},
+        )
+
+    assert cost == 0.0
+
+
+@pytest.mark.asyncio
 async def test_each_settled_steps_frame_carries_the_cost_its_rows_stored():
     """#2788: the source's meter adds a step's cost from its frame, so it must be the stored figure."""
-    meter = Meter(cost=0.0125)
+    # s1 is the warm call, so the calls run s1 then s2; each gets its own figure.
+    meter = Meter(costs=[0.0125, 0.0031])
     frames = await _drain(
         _work(_run([_step(1), _step(2)]), StepStore({"h1": "open", "h2": "open"}), Model(), meter=meter)
     )
 
+    assert [c["attributes"]["stepId"] for c in meter.calls] == ["s1", "s2"]
     step_frames = [f for f in frames if f["event"] == "workflow_prompt_step"]
-    assert [(f["stepId"], f["status"], f["cost"]) for f in step_frames] == [("s1", "done", 0.0125), ("s2", "done", 0.0125)]
-    assert sum(f["cost"] for f in step_frames) == pytest.approx(0.0125 * len(meter.calls))
+    assert {f["stepId"]: (f["status"], f["cost"]) for f in step_frames} == {
+        "s1": ("done", 0.0125),
+        "s2": ("done", 0.0031),
+    }
+    assert sum(f["cost"] for f in step_frames) == pytest.approx(0.0125 + 0.0031)
     assert "cost" not in frames[-1]
 
 
 @pytest.mark.asyncio
-async def test_a_frame_carries_no_cost_when_no_row_was_written():
-    frames = await _drain(_work(_run([_step(1)]), StepStore({"h1": "open"}), Model(), meter=Meter(cost=None)))
+@pytest.mark.parametrize("stored", [None, 0.0], ids=["no_row", "unpriced_row"])
+async def test_a_frame_carries_no_cost_when_no_priced_row_was_written(stored: Optional[float]):
+    """``None``: the store failed. ``0.0``: a row was written but could not be priced."""
+    frames = await _drain(_work(_run([_step(1)]), StepStore({"h1": "open"}), Model(), meter=Meter(cost=stored)))
 
-    assert [f for f in frames if f["event"] == "workflow_prompt_step" and "cost" in f] == []
+    step_frames = [f for f in frames if f["event"] == "workflow_prompt_step"]
+    assert [f["status"] for f in step_frames] == ["done"]
+    assert "cost" not in step_frames[0]
 
 
 @pytest.mark.asyncio
