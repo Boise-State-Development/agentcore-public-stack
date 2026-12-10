@@ -79,7 +79,14 @@ def watch_message(watch: WatchConfig, prompt_text: str, *, now: datetime, timezo
     from apis.shared.scheduled_prompts.watch_state import WatchState
     from apis.shared.threads.run_block import render_loop_check, render_thread_block
 
-    state = WatchState(lastRunAt=_iso(now - timedelta(minutes=watch.last_run_minutes_ago))) if watch.last_run_minutes_ago else None
+    state = None
+    if watch.last_run_minutes_ago:
+        last_run = _iso(now - timedelta(minutes=watch.last_run_minutes_ago))
+        state = WatchState(
+            lastRunAt=last_run,
+            cursors={name: last_run for name in watch.cursors},
+            seen=list(watch.seen),
+        )
     thread = _thread(watch, now, timezone_name)
     return build_watch_prompt(
         prompt_text,
