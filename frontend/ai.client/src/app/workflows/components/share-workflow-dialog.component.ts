@@ -2,13 +2,21 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signa
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { NgIcon, provideIcons } from '@ng-icons/core';
-import { heroChevronDown, heroInformationCircle, heroMagnifyingGlass, heroPlus, heroTrash } from '@ng-icons/heroicons/outline';
+import {
+  heroChevronDown,
+  heroInformationCircle,
+  heroLink,
+  heroMagnifyingGlass,
+  heroPlus,
+  heroTrash,
+} from '@ng-icons/heroicons/outline';
 import { Subject, catchError, debounceTime, distinctUntilChanged, of, switchMap } from 'rxjs';
 
 import { DialogShellComponent } from '../../components/dialog/dialog-shell.component';
 import { UserApiService } from '../../users/services/user-api.service';
 import { UserSearchResult } from '../../assistants/models/assistant.model';
 import { WorkflowsApiService } from '../../services/workflows/workflows-api.service';
+import { workflowLinkFor } from '../../services/workflows/workflow-link';
 import {
   WorkflowAgentShare,
   WorkflowPermission,
@@ -58,7 +66,7 @@ export type ShareWorkflowDialogResult = void;
   selector: 'app-share-workflow-dialog',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [DialogShellComponent, NgIcon],
-  providers: [provideIcons({ heroChevronDown, heroInformationCircle, heroMagnifyingGlass, heroPlus, heroTrash })],
+  providers: [provideIcons({ heroChevronDown, heroInformationCircle, heroLink, heroMagnifyingGlass, heroPlus, heroTrash })],
   host: { class: 'block' },
   template: `
     <app-dialog-shell
@@ -80,7 +88,7 @@ export type ShareWorkflowDialogResult = void;
       }
       @if (!canManage()) {
         <p class="rounded-2xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm/6 text-gray-600 dark:border-gray-700 dark:bg-white/5 dark:text-gray-400">
-          Only the owner can change who this workflow is shared with.
+          Only the owner can change who this workflow is shared with. You can still copy the link below.
         </p>
       } @else {
         <section>
@@ -308,6 +316,32 @@ export type ShareWorkflowDialogResult = void;
         </section>
       }
 
+      <!-- The link (#2789): like an Agent's, it opens a new conversation, here with the run sheet up. -->
+      <section class="mt-6" data-testid="wf-share-link">
+        <h3 class="text-sm/6 font-semibold text-gray-900 dark:text-white">Link</h3>
+        <p class="mt-1 text-xs/5 text-gray-600 dark:text-gray-400">
+          Opens a new conversation with this workflow ready to start. Only people who can use the workflow can open it.
+        </p>
+        <div class="mt-2 flex gap-2">
+          <label for="wf-share-link" class="sr-only">Link to this workflow</label>
+          <input
+            id="wf-share-link"
+            type="text"
+            readonly
+            [value]="link"
+            class="min-w-0 flex-1 rounded-2xl border border-gray-300 bg-gray-50 px-3 py-2 text-sm/6 text-gray-600 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-300"
+          />
+          <button
+            type="button"
+            (click)="copyLink()"
+            class="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-2xl border border-gray-300 bg-white px-3 py-2 text-sm/6 font-medium text-gray-700 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+          >
+            <ng-icon name="heroLink" class="size-4" aria-hidden="true" />
+            {{ copied() ? 'Copied' : 'Copy' }}
+          </button>
+        </div>
+      </section>
+
       @if (error(); as message) {
         <p role="alert" class="mt-4 rounded-2xl border border-state-danger-200 bg-state-danger-50 px-4 py-2 text-sm/6 text-state-danger-800 dark:border-state-danger-800/60 dark:bg-state-danger-900/20 dark:text-state-danger-300">
           {{ message }}
@@ -347,6 +381,10 @@ export class ShareWorkflowDialogComponent {
   protected readonly busy = signal(false);
   protected readonly error = signal<string | null>(null);
   protected readonly announcement = signal('');
+
+  /** The share link (#2789), the same for everyone who can open this dialog. */
+  protected readonly link = workflowLinkFor(this.data.ref, typeof window !== 'undefined' ? window.location.origin : '');
+  protected readonly copied = signal(false);
 
   protected readonly agentList = computed(() => this.data.agentNames.join(', '));
 
@@ -478,6 +516,18 @@ export class ShareWorkflowDialogComponent {
 
   protected close(): void {
     this.dialogRef.close();
+  }
+
+  protected copyLink(): void {
+    if (typeof navigator === 'undefined' || !navigator.clipboard) return;
+    navigator.clipboard
+      .writeText(this.link)
+      .then(() => {
+        this.copied.set(true);
+        this.announcement.set('Link copied.');
+        setTimeout(() => this.copied.set(false), 2000);
+      })
+      .catch(() => this.error.set('The link couldn’t be copied. Select it and copy it instead.'));
   }
 
   private async load(): Promise<void> {

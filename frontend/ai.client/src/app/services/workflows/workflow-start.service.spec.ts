@@ -13,6 +13,8 @@ import { SessionPrewarmService } from '../../session/services/session/session-pr
 import { SessionService } from '../../session/services/session/session.service';
 import { ConfigService } from '../config.service';
 import { ToastService } from '../toast/toast.service';
+import { SUPPRESS_ERROR_TOAST } from '../../auth/error.interceptor';
+import { WORKFLOW_LINK_DENIED } from './workflow-link';
 import { WorkflowStartService } from './workflow-start.service';
 import { WorkflowDocument, WorkflowSummary } from './workflow.models';
 import { definitionOf, sortOwnedFirst } from './workflows-api.service';
@@ -259,6 +261,42 @@ describe('WorkflowStartService', () => {
     expect(sessionId).toBeNull();
     expect(calls).toEqual([]);
     expect(toastError).toHaveBeenCalledWith('This workflow couldn’t be opened', expect.stringContaining('deleted'));
+  });
+
+  it('reads the workflow quietly, so the only notice is the one it gives', async () => {
+    const result = service.start(REF);
+    const req = http.expectOne(`${API}/workflows/skill-1/review`);
+    expect(req.request.context.get(SUPPRESS_ERROR_TOAST)).toBe(true);
+    req.flush(DOC);
+    await result;
+  });
+
+  describe('from a share link (#2789)', () => {
+    for (const status of [403, 404]) {
+      it(`a workflow the opener can't read (${status}) asks them to get it shared, as a notice, with no conversation`, async () => {
+        const sessionId = await readDoc(service.start(REF, { fromLink: true }), DOC, status);
+
+        expect(sessionId).toBeNull();
+        expect(calls).toEqual([]);
+        expect(toastInfo).toHaveBeenCalledWith(WORKFLOW_LINK_DENIED.title, WORKFLOW_LINK_DENIED.message);
+        expect(toastError).not.toHaveBeenCalled();
+      });
+    }
+
+    it('any other failure still says to try again', async () => {
+      const sessionId = await readDoc(service.start(REF, { fromLink: true }), DOC, 500);
+
+      expect(sessionId).toBeNull();
+      expect(toastError).toHaveBeenCalledWith('This workflow couldn’t be opened', 'Try again.');
+      expect(toastInfo).not.toHaveBeenCalled();
+    });
+
+    it('a workflow they can use opens its sheet in a new conversation, as Start does', async () => {
+      const sessionId = await readDoc(service.start(REF, { fromLink: true }));
+
+      expect(sessionId).toBe('new-conv');
+      expect(calls).toEqual(['put:new-conv:Proposal review', 'cache:new-conv:Proposal review', 'navigate:s/new-conv', 'open:new-conv']);
+    });
   });
 
   it('a row that can’t be created opens no sheet', async () => {

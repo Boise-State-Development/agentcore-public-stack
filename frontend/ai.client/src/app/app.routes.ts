@@ -5,6 +5,7 @@ import { adminGuard } from './auth/admin.guard';
 import { firstBootGuard } from './auth/first-boot.guard';
 import { legacyMigrationHostGuard } from './shared/utils/legacy-migration-host';
 import { FEATURES } from './services/features';
+import { workflowLinkGuard } from './services/workflows/workflow-link';
 
 /** Matches only in a build with Shared Projects on (compile-time; see environments/feature-flags.ts). */
 const projectsEnabled = () => inject(FEATURES).projects;
@@ -19,7 +20,8 @@ export const routes: Routes = [
     {
         path: '',
         loadComponent: () => import('./session/session.page').then(m => m.ConversationPage),
-        canActivate: [authGuard],
+        // A workflow's share link (`/?workflow=<skillId>/<name>`, #2789) starts it and drops the param.
+        canActivate: [authGuard, workflowLinkGuard],
         // The conversation page positions the scroll container itself (remembered
         // offset per conversation, latest turn, stick-to-bottom while streaming),
         // so navigation scroll handling (RouteScrollService) leaves it alone.
