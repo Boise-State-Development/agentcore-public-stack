@@ -1879,18 +1879,20 @@ describe('RAG Ingestion Configuration', () => {
   });
 
   // ============================================================
-  // Managed_KB flags — default OFF, opt-in (the inverse posture of
-  // every kill-switch flag above, which is the whole point of these
+  // Managed_KB flags — newDefault is default ON with a `false` kill
+  // switch; the other three are default OFF, opt-in (the inverse posture
+  // of every kill-switch flag above, which is the whole point of these
   // tests). Validates Requirements 19.1-19.5, 19.8, 12.2, 14.7, 15.11.
   // ============================================================
 
   describe('Managed_KB feature flags', () => {
-    // --- Requirement 19.5: all three default to off ---
+    // --- newDefault defaults ON (promoted after running in production);
+    // the other three default off (Requirement 19.5) ---
 
-    test('newDefault defaults to false when CDK_MANAGED_KB_NEW_DEFAULT is unset', () => {
+    test('newDefault defaults to true when CDK_MANAGED_KB_NEW_DEFAULT is unset', () => {
       delete process.env.CDK_MANAGED_KB_NEW_DEFAULT;
 
-      expect(loadConfig(app).managedKb.newDefault).toBe(false);
+      expect(loadConfig(app).managedKb.newDefault).toBe(true);
     });
 
     test('migrationEnabled defaults to false when CDK_MANAGED_KB_MIGRATION_ENABLED is unset', () => {
@@ -1914,10 +1916,10 @@ describe('RAG Ingestion Configuration', () => {
     // read "" as the default — harmless when the default is on, and a silent
     // fleet migration when the default is off.
 
-    test('treats empty-string newDefault (unset GitHub Actions variable) as OFF', () => {
+    test('treats empty-string newDefault (unset GitHub Actions variable) as its default, ON', () => {
       process.env.CDK_MANAGED_KB_NEW_DEFAULT = '';
 
-      expect(loadConfig(app).managedKb.newDefault).toBe(false);
+      expect(loadConfig(app).managedKb.newDefault).toBe(true);
     });
 
     test('treats empty-string migrationEnabled (unset GitHub Actions variable) as OFF', () => {
@@ -1932,16 +1934,17 @@ describe('RAG Ingestion Configuration', () => {
       expect(loadConfig(app).managedKb.reconcilerArmed).toBe(false);
     });
 
-    test('an empty string leaves all three flags off simultaneously', () => {
+    test('empty strings leave the opt-in flags off and newDefault on', () => {
       // The realistic deploy: a fork sets none of them, so the workflow
-      // forwards three empty strings at once.
+      // forwards empty strings at once. New KBs are born managed; nothing
+      // existing migrates and nothing deletes.
       process.env.CDK_MANAGED_KB_NEW_DEFAULT = '';
       process.env.CDK_MANAGED_KB_MIGRATION_ENABLED = '';
       process.env.CDK_MANAGED_KB_RECONCILER_ARMED = '';
 
       const { managedKb } = loadConfig(app);
 
-      expect(managedKb.newDefault).toBe(false);
+      expect(managedKb.newDefault).toBe(true);
       expect(managedKb.migrationEnabled).toBe(false);
       expect(managedKb.reconcilerArmed).toBe(false);
     });
@@ -1996,8 +1999,9 @@ describe('RAG Ingestion Configuration', () => {
 
     // --- Requirement 19.4: the three flags are independently settable ---
 
-    test('arming migrationEnabled alone leaves the other two off', () => {
+    test('arming migrationEnabled alone leaves the other two at their defaults', () => {
       process.env.CDK_MANAGED_KB_MIGRATION_ENABLED = 'true';
+      process.env.CDK_MANAGED_KB_NEW_DEFAULT = 'false';
 
       const { managedKb } = loadConfig(app);
 
@@ -2006,7 +2010,7 @@ describe('RAG Ingestion Configuration', () => {
       expect(managedKb.reconcilerArmed).toBe(false);
     });
 
-    test('arming newDefault alone leaves the other two off', () => {
+    test('newDefault on leaves the other two off', () => {
       process.env.CDK_MANAGED_KB_NEW_DEFAULT = 'true';
 
       const { managedKb } = loadConfig(app);
@@ -2021,6 +2025,7 @@ describe('RAG Ingestion Configuration', () => {
       // reconciler is the one flag an operator flips WITHOUT any migration
       // running. It must not drag the others on with it.
       process.env.CDK_MANAGED_KB_RECONCILER_ARMED = 'true';
+      process.env.CDK_MANAGED_KB_NEW_DEFAULT = 'false';
 
       const { managedKb } = loadConfig(app);
 
@@ -2037,10 +2042,12 @@ describe('RAG Ingestion Configuration', () => {
     // accept the CLI flag and silently ignore it.
 
     test('the flat dotted context key from --context is honoured', () => {
+      // 'false', not 'true': newDefault defaults on, so only an opt-out
+      // proves the key was read.
       delete process.env.CDK_MANAGED_KB_NEW_DEFAULT;
-      app.node.setContext('managedKb.newDefault', 'true');
+      app.node.setContext('managedKb.newDefault', 'false');
 
-      expect(loadConfig(app).managedKb.newDefault).toBe(true);
+      expect(loadConfig(app).managedKb.newDefault).toBe(false);
     });
 
     test('a nested cdk.context.json managedKb object is honoured', () => {
@@ -2055,6 +2062,11 @@ describe('RAG Ingestion Configuration', () => {
       app.node.setContext('managedKb.newDefault', 'true');
 
       expect(loadConfig(app).managedKb.newDefault).toBe(false);
+
+      process.env.CDK_MANAGED_KB_NEW_DEFAULT = 'true';
+      app.node.setContext('managedKb.newDefault', 'false');
+
+      expect(loadConfig(app).managedKb.newDefault).toBe(true);
     });
 
     // --- Requirement 12.2: Byte_Cap defaults by role tier ---

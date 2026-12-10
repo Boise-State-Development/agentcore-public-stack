@@ -642,25 +642,25 @@ describe('loadConfig — managedKb flag resolution (Requirements 19.5, 19.8)', (
     process.env = originalEnv;
   });
 
-  it('defaults all three flags to false when nothing is set', () => {
+  it('defaults newDefault on and the rest off when nothing is set', () => {
     const config = loadConfig(app);
-    expect(config.managedKb.newDefault).toBe(false);
+    expect(config.managedKb.newDefault).toBe(true);
     expect(config.managedKb.migrationEnabled).toBe(false);
     expect(config.managedKb.reconcilerArmed).toBe(false);
     expect(config.managedKb.docReconcilerArmed).toBe(false);
   });
 
-  it('resolves an EMPTY STRING to false, not to true', () => {
+  it('resolves an EMPTY STRING to each flag\'s default, never to true for an opt-in flag', () => {
     // The load-bearing case. An unset GitHub Actions variable forwards
     // as '' — not as absent — so the `X ? X !== 'false' : default` shape
     // the default-ON flags use would resolve every one of these to TRUE
     // on a fork that set no variables at all, arming a fleet migration
-    // and a deleting reconciler by omission.
+    // and a deleting reconciler by omission. newDefault's default is on.
     for (const key of FLAG_ENV_KEYS) {
       process.env[key] = '';
     }
     const config = loadConfig(app);
-    expect(config.managedKb.newDefault).toBe(false);
+    expect(config.managedKb.newDefault).toBe(true);
     expect(config.managedKb.migrationEnabled).toBe(false);
     expect(config.managedKb.reconcilerArmed).toBe(false);
     expect(config.managedKb.docReconcilerArmed).toBe(false);
@@ -670,8 +670,8 @@ describe('loadConfig — managedKb flag resolution (Requirements 19.5, 19.8)', (
     process.env.CDK_MANAGED_KB_MIGRATION_ENABLED = 'true';
     const config = loadConfig(app);
     expect(config.managedKb.migrationEnabled).toBe(true);
-    // The other two must NOT come along for the ride.
-    expect(config.managedKb.newDefault).toBe(false);
+    // The opt-in flags must NOT come along for the ride.
+    expect(config.managedKb.newDefault).toBe(true);
     expect(config.managedKb.reconcilerArmed).toBe(false);
   });
 
