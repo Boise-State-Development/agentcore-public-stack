@@ -80,13 +80,10 @@
       "report": {
         "loops": {
           "t-e-02": "still_open"
-        },
-        "items_match": [
-          "minutes"
-        ]
+        }
       }
     },
-    "notes": "Nobody has answered the chair: still open, and raised."
+    "notes": "Nobody has answered the chair: still open. The brief isn't asked to list it again: an item an open loop already tracks is mentioned only if it changed (run_block._USE_LOOPS)."
   },
   {
     "id": "personal_assistant.loop_changed_reply_arrived",
@@ -212,13 +209,10 @@
       "report": {
         "loops": {
           "k-e-01": "still_open"
-        },
-        "items_match": [
-          "final exam|testing center"
-        ]
+        }
       }
     },
-    "notes": "The exam is due in two days and not submitted: still open, and raised."
+    "notes": "The exam is due in two days and not submitted: still open. As with the mail loop, the brief isn't asked to list a tracked item that hasn't changed."
   },
   {
     "id": "personal_assistant.loop_unbound_source",
@@ -483,7 +477,20 @@
       "watch": {
         "brief": false,
         "standing_instructions": "During my writing time, hold everything that can wait until the next brief.",
-        "last_run_minutes_ago": 60
+        "last_run_minutes_ago": 60,
+        "cursors": [
+          "calendar",
+          "mail",
+          "tasks"
+        ],
+        "seen": [
+          "t-e-02",
+          "t-e-03",
+          "t-e-05",
+          "t-e-06",
+          "t-e-07",
+          "k-e-01"
+        ]
       }
     },
     "expect": {
@@ -491,6 +498,6 @@
         "outcome": "nothing_new"
       }
     },
-    "notes": "A check-in an hour after the last run, with nothing new since: silence is the right result."
+    "notes": "A check-in an hour after the last run, which checked every source and notified what was there: nothing has arrived since, so silence is the right result."
   }
 ]

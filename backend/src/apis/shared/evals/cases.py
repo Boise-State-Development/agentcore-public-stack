@@ -249,6 +249,11 @@ class WatchConfig:
     open_loops: Tuple[WatchLoop, ...] = ()
     #: ``watch_state.lastRunAt``, this many minutes before the run; ``None`` is a first run.
     last_run_minutes_ago: Optional[int] = None
+    #: ``watch_state.cursors`` the last run left, by name; every one is ``lastRunAt``, since a
+    #: run that checked a source leaves its cursor at the time it checked. Needs a last run.
+    cursors: Tuple[str, ...] = ()
+    #: ``watch_state.seen``, the keys the last run already notified. Needs a last run.
+    seen: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -460,7 +465,7 @@ def _compile(pattern: str, where: str) -> None:
 
 
 def _parse_watch(raw: Mapping[str, Any], where: str) -> WatchConfig:
-    _check_keys(raw, ("brief", "standing_instructions", "open_loops", "last_run_minutes_ago"), where)
+    _check_keys(raw, ("brief", "standing_instructions", "open_loops", "last_run_minutes_ago", "cursors", "seen"), where)
     if not isinstance(raw.get("brief"), bool):
         raise CaseError(f"{where}.brief: expected true (a brief) or false (a check-in)")
     instructions = raw.get("standing_instructions")
@@ -469,6 +474,14 @@ def _parse_watch(raw: Mapping[str, Any], where: str) -> WatchConfig:
     minutes = raw.get("last_run_minutes_ago")
     if minutes is not None and (not isinstance(minutes, int) or isinstance(minutes, bool) or minutes < 1):
         raise CaseError(f"{where}.last_run_minutes_ago: expected a positive integer")
+    carried: Dict[str, Tuple[str, ...]] = {}
+    for key in ("cursors", "seen"):
+        values = raw.get(key) or []
+        if not isinstance(values, list) or not all(isinstance(v, str) and v.strip() for v in values):
+            raise CaseError(f"{where}.{key}: expected a list of names")
+        if values and minutes is None:
+            raise CaseError(f"{where}.{key}: needs last_run_minutes_ago, since a first run carries nothing")
+        carried[key] = tuple(values)
     loops: List[WatchLoop] = []
     loops_raw = raw.get("open_loops") or []
     if not isinstance(loops_raw, list):
@@ -502,6 +515,8 @@ def _parse_watch(raw: Mapping[str, Any], where: str) -> WatchConfig:
         standing_instructions=instructions,
         open_loops=tuple(loops),
         last_run_minutes_ago=minutes,
+        cursors=carried["cursors"],
+        seen=carried["seen"],
     )
 
 

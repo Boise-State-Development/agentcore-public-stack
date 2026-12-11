@@ -300,6 +300,26 @@ def test_a_check_in_has_no_loop_check_and_carries_its_last_run():
     assert '"lastRunAt": "2026-12-09T14:00:00Z"' in message
 
 
+def test_a_check_in_carries_the_last_run_s_cursors_and_seen_keys():
+    watch = {"brief": False, "last_run_minutes_ago": 60, "cursors": ["mail", "tasks"], "seen": ["t-e-05", "k-e-01"]}
+    case = _case(watch=watch, report={"outcome": "nothing_new"})
+    message = watch_message(case.run.watch, case.turns[0], now=NOW)
+    # Every cursor sits at the last run, which is when that run checked its source.
+    assert '"mail": "2026-12-09T14:00:00Z"' in message and '"tasks": "2026-12-09T14:00:00Z"' in message
+    assert '"t-e-05"' in message and '"k-e-01"' in message
+
+
+@pytest.mark.parametrize("key", ["cursors", "seen"])
+def test_a_first_run_carries_no_cursors_or_seen_keys(key):
+    with pytest.raises(CaseError, match="needs last_run_minutes_ago"):
+        _case(watch={"brief": False, key: ["mail"]}, report={"outcome": "nothing_new"})
+
+
+def test_cursors_and_seen_are_lists_of_names():
+    with pytest.raises(CaseError, match="expected a list of names"):
+        _case(watch={"brief": False, "last_run_minutes_ago": 60, "seen": "t-e-05"}, report={"outcome": "nothing_new"})
+
+
 class _Runner:
     def __init__(self):
         self.calls = []
