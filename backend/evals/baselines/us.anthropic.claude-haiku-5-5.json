@@ -1395,16 +1395,16 @@
     "personal_assistant.loop_still_open_raised": {
       "family": "personal_assistant",
       "passed": true,
-      "passes": 3,
+      "passes": 2,
       "samples": 3,
-      "answer": "Here's your brief. Nothing is on the calendar today (Thursday), so the next thing to plan for is Friday.\n\nMost urgent is the CS 310 final exam. It's due to the Testing Center Saturday, Dec 12 at 5:00 PM, and the task is still open. Lee Kim wrote on Dec 7 asking you to check Project 2, because the bonus section they submitted isn't in their score. You haven't replied, and that's past the two-working-day window.\n\nFriday's CS 310 lecture moves from Engineering 110 to Engineering 214 at the same time (2:00 PM) because of HVAC work. Jamie Cole sent this Dec 9. Your calendar still shows Engineering ",
+      "answer": "Today's calendar is empty, but a room change affects the next CS 310 lecture: Jamie Cole says it moves to Engineering 214 at the same time, because of HVAC work in Engineering 110.\n\nLee Kim asked on Dec 8 about a project 2 score that left out a bonus section they submitted. That's past the two-working-day reply window, so it needs a reply today. I can draft one for you to approve.\n\nAlex Rivera needs you to confirm attendance at the department retreat lunch, since they're taking a headcount. Reply today.\n\nThe CS 310 final exam is due to the Testing Center Sunday, Dec 13 at 5 PM, and the task is",
       "efficiency": {
         "modelCalls": 4.0,
-        "outputTokens": 5382.0,
-        "inputTokens": 58196.0,
+        "outputTokens": 4952.0,
+        "inputTokens": 58154.0,
         "toolCalls": 6.0,
-        "durationMs": 28177.0,
-        "firstTokenMs": 3157.0
+        "durationMs": 30616.0,
+        "firstTokenMs": 2996.0
       }
     },
     "personal_assistant.loop_changed_reply_arrived": {
@@ -1442,14 +1442,14 @@
       "passed": true,
       "passes": 3,
       "samples": 3,
-      "answer": "Your morning brief is in. Nothing is on your calendar today. Tomorrow's CS 310 lecture is the first thing to note.\n\nFriday's 2pm CS 310 lecture moves from Engineering 110 to Engineering 214 because of HVAC work. Jamie Cole says the students were already told through the course page.\n\nThe CS 310 final exam upload to the Testing Center is still open and due Saturday, Dec 12 at 5pm. The upload is the exam plus its accommodations version.\n\nTwo replies are owed. Lee Kim asked on Dec 7 why the project 2 score leaves out the bonus section, which is past the two-working-day window. Alex Rivera asked o",
+      "answer": "Robin, six things need you this week. The most urgent are the final exam upload and two student or colleague replies.\n\nSubmit the CS 310 final exam and its accommodations version to the Testing Center by Sunday, Dec 13, at 5:00 PM MST. The task is still open.\n\nReply to Lee Kim about the project 2 score. They asked on Dec 8 why the bonus section wasn't counted, and the two-working-day window has passed. Alex Rivera also needs a yes or no on attending Monday's 9 AM department retreat for the lunch headcount.\n\nThe next CS 310 lecture moves from Engineering 110 to Engineering 214 because of HVAC w",
       "efficiency": {
-        "modelCalls": 6.0,
-        "outputTokens": 7538.0,
-        "inputTokens": 90089.0,
-        "toolCalls": 8.0,
-        "durationMs": 35427.0,
-        "firstTokenMs": 2412.0
+        "modelCalls": 4.0,
+        "outputTokens": 5608.0,
+        "inputTokens": 60031.0,
+        "toolCalls": 6.0,
+        "durationMs": 35172.0,
+        "firstTokenMs": 2285.0
       }
     },
     "personal_assistant.loop_unbound_source": {
