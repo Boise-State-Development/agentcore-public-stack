@@ -460,6 +460,24 @@ class ModelConfig:
     Opus models that reject ``temperature`` outright.
     """
     model_id: str = Defaults.MODEL_ID
+    # Prompt caching, one platform-wide flag whose wiring is per provider
+    # (issue #642). It only changes requests on the Bedrock Converse path:
+    #
+    # - bedrock: turns the three cachePoints (tools, system, last user
+    #   message) and the memory-context cachePoint on or off.
+    # - bedrock-responses: ignored. The transport's per-model rules decide
+    #   (apis.shared.models.bedrock_responses): Kimi K3 always sends explicit
+    #   controls, GPT-5.6 sends them only under
+    #   BEDROCK_RESPONSES_EXPLICIT_CACHE_ENABLED, GPT-6.2 moves its system
+    #   prompt into a developer message, and the rest send nothing. The admin
+    #   form forces supportsCaching on here, and the cache-status classifiers
+    #   read the same per-model rules, so honoring a False would split them.
+    # - mantle, openai, gemini: sends nothing either way. These providers
+    #   cache implicitly, server-side, where the model supports it, and we
+    #   cannot turn that off.
+    #
+    # Pricing is separate. The managed model's supportsCaching and cache
+    # rates decide how cached tokens are priced, whatever this flag says.
     caching_enabled: bool = Defaults.CACHING_ENABLED
     provider: ModelProvider = ModelProvider.BEDROCK
     inference_params: Dict[str, Any] = field(default_factory=dict)
@@ -855,7 +873,8 @@ class ModelConfig:
 
         Args:
             model_id: Model ID (provider-specific format)
-            caching_enabled: Whether to enable prompt caching (Bedrock only)
+            caching_enabled: Prompt caching flag. Changes requests on the
+                Bedrock Converse path only; see the ``caching_enabled`` field.
             provider: Provider name ("bedrock", "openai", "gemini", "mantle",
                 or "bedrock-responses")
             inference_params: Canonical-name -> value map (temperature, top_p,

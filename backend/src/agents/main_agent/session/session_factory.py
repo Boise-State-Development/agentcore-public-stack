@@ -227,7 +227,9 @@ class SessionFactory:
         Args:
             session_id: Session identifier for message persistence
             user_id: User identifier for cross-session preferences
-            caching_enabled: Whether to enable prompt caching
+            caching_enabled: Passed to AgentCore Memory as
+                ``enable_prompt_caching``. Takes effect on the Bedrock Converse
+                path only; see ``ModelConfig.caching_enabled``.
             compaction_enabled: Override AGENTCORE_MEMORY_COMPACTION_ENABLED env var
             compaction_threshold: Override AGENTCORE_MEMORY_COMPACTION_TOKEN_THRESHOLD env var
             memory_retrieval: False keeps the user's long-term memory out of the
@@ -305,7 +307,8 @@ class SessionFactory:
             session_id: Session identifier
             user_id: User identifier
             aws_region: AWS region
-            caching_enabled: Whether to enable caching
+            caching_enabled: AgentCore Memory ``enable_prompt_caching``.
+                Bedrock Converse only; see ``ModelConfig.caching_enabled``.
             compaction_enabled: Override AGENTCORE_MEMORY_COMPACTION_ENABLED env var
             compaction_threshold: Override AGENTCORE_MEMORY_COMPACTION_TOKEN_THRESHOLD env var
 
