@@ -104,6 +104,7 @@ interface ListRow {
   template: `
     <div class="min-h-dvh">
       <div class="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+        <!-- flex-wrap, unlike Agents: the template button is long enough to overflow at 320px. -->
         <div class="mb-10 flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 class="text-2xl font-bold tracking-tight text-gray-900 sm:text-3xl dark:text-white">Workflows</h1>
@@ -262,6 +263,7 @@ interface ListRow {
         class="flex flex-col overflow-hidden rounded-2xl border border-gray-200/80 bg-white p-5 shadow-xs transition-all duration-200 hover:border-gray-300 hover:shadow-sm dark:border-gray-700/60 dark:bg-gray-800/80 dark:hover:border-gray-600"
         data-testid="wf-card"
       >
+        <!-- A focus ring here, which Agents' head button lacks. -->
         <a
           [routerLink]="row.link"
           class="flex items-start gap-3 rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:focus-visible:outline-primary-accessible-dark"
@@ -283,13 +285,14 @@ interface ListRow {
         <!-- Pushes the footer to the bottom of a stretched grid row. -->
         <div class="flex-1"></div>
 
-        <div class="mt-4 flex min-h-11 items-center justify-between gap-2 border-t border-gray-100 pt-3 dark:border-gray-700/60">
+        <div class="mt-4 flex min-h-11 flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-3 dark:border-gray-700/60">
           @if (row.summary.problem) {
             <p class="flex min-w-0 items-center gap-1 text-xs/5 font-medium text-state-warning-700 dark:text-state-warning-300">
               <ng-icon name="heroExclamationTriangle" class="size-3.5 shrink-0" aria-hidden="true" />
               <span class="truncate">Can’t be read: {{ row.summary.problem }}</span>
             </p>
           } @else {
+            <!-- gray-600, not Agents' lowercase gray-400: gray-400 is under 4.5:1 on white. -->
             <span class="text-xs/5 text-gray-600 dark:text-gray-400" data-testid="wf-card-access">{{ row.accessLabel }}</span>
             <div class="flex items-center gap-0.5">
               <button
@@ -301,7 +304,7 @@ interface ListRow {
                 data-testid="wf-row-start"
                 [class]="iconButton"
               >
-                <ng-icon name="heroPlay" class="size-5" aria-hidden="true" />
+                <ng-icon name="heroPlay" class="size-4" aria-hidden="true" />
                 <span class="sr-only">{{ starting() === row.key ? 'Opening…' : 'Start' }} {{ row.title }}</span>
               </button>
               <a
@@ -312,24 +315,27 @@ interface ListRow {
                 [class]="iconButton"
               >
                 @if (row.permission === 'viewer') {
-                  <ng-icon name="heroEye" class="size-5" aria-hidden="true" />
+                  <ng-icon name="heroEye" class="size-4" aria-hidden="true" />
                 } @else {
-                  <ng-icon name="heroPencilSquare" class="size-5" aria-hidden="true" />
+                  <ng-icon name="heroPencilSquare" class="size-4" aria-hidden="true" />
                 }
                 <span class="sr-only">{{ row.openLabel }} {{ row.title }}</span>
               </a>
               @if (row.canShare) {
+                <!-- Never [disabled] while busy: disabling a focused button can drop focus, and the
+                     dialog hands focus back to this button on close. share() ignores a second click. -->
                 <button
+                  #shareButton
                   type="button"
-                  (click)="share(row)"
-                  [disabled]="sharing() !== null"
-                  appTooltip="Share"
+                  (click)="share(row, shareButton)"
+                  [attr.aria-disabled]="sharing() !== null ? 'true' : null"
+                  [appTooltip]="sharing() === row.key ? 'Opening…' : 'Share'"
                   appTooltipPosition="top"
                   data-testid="wf-row-share"
                   [class]="iconButton"
                 >
-                  <ng-icon name="heroShare" class="size-5" aria-hidden="true" />
-                  <span class="sr-only">Share {{ row.title }}</span>
+                  <ng-icon name="heroShare" class="size-4" aria-hidden="true" />
+                  <span class="sr-only">{{ sharing() === row.key ? 'Opening…' : 'Share' }} {{ row.title }}</span>
                 </button>
               }
             </div>
@@ -413,9 +419,12 @@ export class WorkflowsPage {
   /** Grid or list, remembered per device, as Agents does. */
   protected readonly viewMode = this.localSettings.workflowsViewMode;
 
-  /** A card's icon action: a 44px target, as the rows' Start is. */
+  /**
+   * A card's icon action: a 44px target, as the rows' Start is. gray-500, not Agents' gray-400,
+   * for 3:1 on a graphic.
+   */
   protected readonly iconButton =
-    'grid size-11 place-items-center rounded-xl text-gray-500 transition hover:bg-gray-100 hover:text-primary-accessible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-primary-accessible-dark dark:focus-visible:outline-primary-accessible-dark';
+    'grid size-11 place-items-center rounded-xl text-gray-500 transition hover:bg-gray-100 hover:text-primary-accessible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-wait aria-disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-primary-accessible-dark dark:focus-visible:outline-primary-accessible-dark';
 
   protected readonly list = this.workflows.workflows;
 
@@ -476,20 +485,23 @@ export class WorkflowsPage {
   }
 
   /**
-   * Share (§11.1), the designer's dialog. The workflow is read first for its Agents' names, which
-   * the dialog's note for Can edit lists; a failed read opens it without them.
+   * Share (§11.1), the designer's dialog, handing focus back to its button on close. An owner's
+   * dialog lists the Agents from the server, so it opens at once. Can edit's note names them from
+   * the workflow, so that path reads it first; a failed read opens the dialog without the note.
    */
-  protected async share(row: ListRow): Promise<void> {
+  protected async share(row: ListRow, trigger: HTMLElement): Promise<void> {
     if (this.sharing()) return;
-    this.sharing.set(row.key);
     const ref = { skillId: row.summary.skillId, name: row.summary.name };
     let agentNames: string[] = [];
-    try {
-      agentNames = agentNamesOf((await this.workflows.get(ref)).workflow.steps);
-    } catch {
-      // Shares are still managed from the dialog; only the note about the Agents is left out.
-    } finally {
-      this.sharing.set(null);
+    if (row.permission !== 'owner') {
+      this.sharing.set(row.key);
+      try {
+        agentNames = agentNamesOf((await this.workflows.get(ref)).workflow.steps);
+      } catch {
+        // Shares are still listed in the dialog; only the note about the Agents is left out.
+      } finally {
+        this.sharing.set(null);
+      }
     }
     this.dialog.open<ShareWorkflowDialogResult>(ShareWorkflowDialogComponent, {
       data: {
@@ -499,6 +511,7 @@ export class WorkflowsPage {
         permission: row.permission,
         agentNames,
       } satisfies ShareWorkflowDialogData,
+      restoreFocus: trigger,
     });
   }
 }

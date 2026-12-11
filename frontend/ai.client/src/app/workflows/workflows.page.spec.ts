@@ -253,40 +253,115 @@ describe('WorkflowsPage', () => {
       expect(starts().map((b) => b.disabled)).toEqual([false, false]);
     });
 
-    it('opens the designer’s Share dialog with the workflow’s Agents', async () => {
+    const document = {
+      workflow: {
+        steps: [
+          { kind: 'agent', agent: { name: 'Skeptic' } },
+          { kind: 'prompt', agent: { name: 'Haiku' } },
+          { kind: 'agent', agent: { name: 'Skeptic' } },
+        ],
+      },
+    } as unknown as WorkflowDocument;
+
+    it('opens an owner’s Share dialog at once, reading nothing: the dialog lists the Agents itself', async () => {
       const open = vi.spyOn(TestBed.inject(Dialog), 'open').mockReturnValue({ closed: of(undefined) } as never);
-      const get = vi.spyOn(TestBed.inject(WorkflowsApiService), 'get').mockResolvedValue({
-        workflow: {
-          steps: [
-            { kind: 'agent', agent: { name: 'Skeptic' } },
-            { kind: 'prompt', agent: { name: 'Haiku' } },
-            { kind: 'agent', agent: { name: 'Skeptic' } },
-          ],
-        },
-      } as unknown as WorkflowDocument);
-      list.mockResolvedValue([summary({ skillId: 'S2', name: 'edit-me', title: 'Edit me', description: 'Reads it.', isOwned: false, permission: 'editor' })]);
+      const get = vi.spyOn(TestBed.inject(WorkflowsApiService), 'get');
+      list.mockResolvedValue([summary({ skillId: 'S1', name: 'mine', title: 'Mine', description: 'Reads it.' })]);
       const { fixture, el } = await mount();
 
-      el.querySelector<HTMLButtonElement>('[data-testid="wf-row-share"]')!.click();
+      const button = el.querySelector<HTMLButtonElement>('[data-testid="wf-row-share"]')!;
+      button.click();
       await settle(fixture);
 
-      expect(get).toHaveBeenCalledWith({ skillId: 'S2', name: 'edit-me' });
+      expect(get).not.toHaveBeenCalled();
       expect(open).toHaveBeenCalledWith(ShareWorkflowDialogComponent, {
-        data: { ref: { skillId: 'S2', name: 'edit-me' }, title: 'Edit me', description: 'Reads it.', permission: 'editor', agentNames: ['Skeptic'] },
+        data: { ref: { skillId: 'S1', name: 'mine' }, title: 'Mine', description: 'Reads it.', permission: 'owner', agentNames: [] },
+        restoreFocus: button,
       });
     });
 
-    it('still opens Share when the workflow can’t be read, without the Agents', async () => {
+    it('reads the workflow first for Can edit, saying it is opening, and keeps the button focusable', async () => {
+      const open = vi.spyOn(TestBed.inject(Dialog), 'open').mockReturnValue({ closed: of(undefined) } as never);
+      let read!: (doc: WorkflowDocument) => void;
+      const get = vi
+        .spyOn(TestBed.inject(WorkflowsApiService), 'get')
+        .mockReturnValue(new Promise<WorkflowDocument>((resolve) => (read = resolve)));
+      list.mockResolvedValue([summary({ skillId: 'S2', name: 'edit-me', title: 'Edit me', description: 'Reads it.', isOwned: false, permission: 'editor' })]);
+      const { fixture, el } = await mount();
+
+      const button = el.querySelector<HTMLButtonElement>('[data-testid="wf-row-share"]')!;
+      button.focus();
+      button.click();
+      fixture.detectChanges();
+      expect(get).toHaveBeenCalledWith({ skillId: 'S2', name: 'edit-me' });
+      expect(button.querySelector('.sr-only')!.textContent!.trim()).toBe('Opening… Edit me');
+      expect(button.getAttribute('aria-disabled')).toBe('true');
+      // Never disabled, so it keeps focus for the dialog to hand back.
+      expect(button.disabled).toBe(false);
+      expect(window.document.activeElement).toBe(button);
+
+      // A second click while the first is reading is ignored.
+      button.click();
+      expect(get).toHaveBeenCalledTimes(1);
+
+      read(document);
+      await settle(fixture);
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(open).toHaveBeenCalledWith(ShareWorkflowDialogComponent, {
+        data: { ref: { skillId: 'S2', name: 'edit-me' }, title: 'Edit me', description: 'Reads it.', permission: 'editor', agentNames: ['Skeptic'] },
+        restoreFocus: button,
+      });
+      expect(button.hasAttribute('aria-disabled')).toBe(false);
+      expect(button.querySelector('.sr-only')!.textContent!.trim()).toBe('Share Edit me');
+    });
+
+    it('still opens Can edit’s Share when the workflow can’t be read, without the Agents', async () => {
       const open = vi.spyOn(TestBed.inject(Dialog), 'open').mockReturnValue({ closed: of(undefined) } as never);
       vi.spyOn(TestBed.inject(WorkflowsApiService), 'get').mockRejectedValue(new Error('offline'));
-      list.mockResolvedValue([summary({ skillId: 'S1', title: 'Mine' })]);
+      list.mockResolvedValue([summary({ skillId: 'S2', title: 'Edit me', isOwned: false, permission: 'editor' })]);
       const { fixture, el } = await mount();
 
       el.querySelector<HTMLButtonElement>('[data-testid="wf-row-share"]')!.click();
       await settle(fixture);
 
       expect(open).toHaveBeenCalledTimes(1);
-      expect((open.mock.calls[0][1] as { data: { agentNames: string[]; permission: string } }).data).toMatchObject({ agentNames: [], permission: 'owner' });
+      expect((open.mock.calls[0][1] as { data: { agentNames: string[]; permission: string } }).data).toMatchObject({ agentNames: [], permission: 'editor' });
+    });
+
+    it('hands focus back to the Share button when the dialog closes', async () => {
+      // The real dialog, with its share list never answering: only the focus round trip matters here.
+      vi.spyOn(TestBed.inject(WorkflowsApiService), 'listShares').mockReturnValue(new Promise(() => undefined));
+      const open = vi.spyOn(TestBed.inject(Dialog), 'open');
+      list.mockResolvedValue([summary({ skillId: 'S1', title: 'Mine' })]);
+      const { fixture, el } = await mount();
+
+      const button = el.querySelector<HTMLButtonElement>('[data-testid="wf-row-share"]')!;
+      button.focus();
+      button.click();
+      await settle(fixture);
+      const ref = open.mock.results[0].value as { close(): void };
+      expect(window.document.activeElement).not.toBe(button);
+
+      ref.close();
+      await settle(fixture);
+      expect(window.document.activeElement).toBe(button);
+    });
+
+    it('treats a shared workflow from an older server (no permission) as Can use: View, no Share', async () => {
+      list.mockResolvedValue([summary({ skillId: 'S4', title: 'Old server', isOwned: false })]);
+      const el = await render();
+
+      const card = el.querySelector('[data-testid="wf-card"]')!;
+      expect(text(card.querySelector('[data-testid="wf-row-open"]')!)).toBe('View Old server');
+      expect(card.querySelector('[data-testid="wf-row-share"]')).toBeNull();
+      expect(text(card.querySelector('[data-testid="wf-card-access"]')!)).toBe('Can use');
+    });
+
+    it('points a Can use card’s head link at the same route the designer opens read-only', async () => {
+      list.mockResolvedValue([summary({ skillId: 'S3', name: 'use-me', title: 'Use me', isOwned: false, permission: 'viewer' })]);
+      const el = await render();
+      const card = el.querySelector('[data-testid="wf-card"]')!;
+      expect(card.querySelector('a')!.getAttribute('href')).toBe('/workflows/S3/use-me');
     });
   });
 
@@ -314,6 +389,33 @@ describe('WorkflowsPage', () => {
       fixture.detectChanges();
       expect(titles()).toEqual(['Granted']);
       expect(el.textContent).toContain('Shared by a person or granted to a role you have.');
+    });
+
+    it('filters the list view too, and keeps the filter across a layout switch', async () => {
+      list.mockResolvedValue([
+        summary({ skillId: 'S1', title: 'Mine' }),
+        summary({ skillId: 'S2', title: 'Granted', isOwned: false }),
+      ]);
+      const { fixture, el } = await mount('list');
+      const rowTitles = () => [...el.querySelectorAll('[data-testid="wf-list"] h3')].map(text);
+      const cardTitles = () => [...el.querySelectorAll('[data-testid="wf-card"] h3')].map(text);
+      const pills = () => [...el.querySelectorAll<HTMLButtonElement>('[data-testid="wf-filters"] [role="radio"]')];
+      const layouts = () => [...el.querySelectorAll<HTMLButtonElement>('[data-testid="wf-layout"] [role="radio"]')];
+
+      expect(rowTitles()).toEqual(['Mine', 'Granted']);
+      pills()[2].click();
+      fixture.detectChanges();
+      expect(rowTitles()).toEqual(['Granted']);
+
+      layouts()[0].click();
+      fixture.detectChanges();
+      expect(cardTitles()).toEqual(['Granted']);
+      expect(pills()[2].getAttribute('aria-checked')).toBe('true');
+
+      pills()[1].click();
+      layouts()[1].click();
+      fixture.detectChanges();
+      expect(rowTitles()).toEqual(['Mine']);
     });
 
     it('says so when a filter shows nothing', async () => {
