@@ -190,7 +190,11 @@ class AgentFactory:
         client_args = {"api_key": api_key}
 
         logger.info(f"Creating Gemini model with model_id={model_config.model_id}")
-        return GeminiModel(client_args=client_args, **gemini_config)
+        # Wrapped for Bedrock-Converse token-bucket semantics — Gemini's
+        # `prompt_token_count` includes the cached tokens, which Strands also
+        # reports as `cacheReadInputTokens`. Unwrapped, every cached token is
+        # priced twice. See apis/shared/models/usage_normalization.py.
+        return usage_normalized(GeminiModel)(client_args=client_args, **gemini_config)
 
     @staticmethod
     def create_agent(
