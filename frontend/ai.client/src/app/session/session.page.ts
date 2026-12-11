@@ -353,14 +353,28 @@ export class ConversationPage implements OnDestroy {
   });
 
   // Computed signal to determine if assistant can be closed
+  /**
+   * This conversation's stored row names an Agent: what the self-heal effect below reads to put
+   * a dismissed `?assistantId=` straight back. A workflow-started conversation has one before its
+   * first turn (#2824); a plain `/?assistantId=` chat has no row until then.
+   */
+  readonly storedAgentBinding = computed(() => {
+    const session = this.sessionConversation();
+    const sessionId = this.sessionId();
+    return !!sessionId && session?.sessionId === sessionId && !!session.preferences?.assistantId;
+  });
+
   // Only allow closing if: no messages exist AND the binding is on the URL (not session preferences)
-  // AND no workflow run sheet is open here: its Runs-in Agent is part of the run (#2824).
+  // AND no workflow run sheet is open here AND the stored row names no Agent: a workflow's
+  // Runs-in Agent is part of the run, and the self-heal would put it straight back (#2824).
+  // Chat-container's `canCloseAssistant` applies the same rule to draw the X.
   readonly canCloseAssistant = computed(() => {
     return (
       !this.hasMessages() &&
       this.binding.hasUrlBinding() &&
       !!this.assistant() &&
-      !this.workflowRunState.reviewFor(this.effectiveSessionId())
+      !this.workflowRunState.reviewFor(this.effectiveSessionId()) &&
+      !this.storedAgentBinding()
     );
   });
 

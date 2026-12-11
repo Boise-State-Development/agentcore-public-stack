@@ -283,6 +283,11 @@ export class ChatContainerComponent {
   boundAgentId = input<string | null>(null);
   /** The URL names a binding at all (`?assistantId=` or `?project=`), resolved or not. */
   hasUrlBinding = input<boolean>(false);
+  /**
+   * This conversation's stored row names an Agent, as a workflow-started one does (#2824). The
+   * page's self-heal puts such an Agent straight back on the URL, so the card offers no X.
+   */
+  storedAgentBinding = input<boolean>(false);
 
   /**
    * The Agent whose voice setting decides the voice button: the loaded record, but
@@ -483,16 +488,19 @@ export class ChatContainerComponent {
       !this.isEmptyState()
   );
   /**
-   * #2824: no X while a workflow run sheet is open here. A workflow's Runs-in Agent is part of the
-   * run (its merged result is written in that Agent), and the page's self-heal puts a dismissed
-   * Agent straight back, so the X only reloaded the page.
+   * The same rule as the session page's `canCloseAssistant` guard. #2824: no X while a workflow
+   * run sheet is open here, nor once the stored row names the Agent (after Cancel, or a run that
+   * ended without a turn). A workflow's Runs-in Agent is part of the run, and the page's self-heal
+   * puts a dismissed stored Agent straight back, so the X only reloaded the page.
    */
   protected readonly canCloseAssistant = computed(
     () =>
       this.resolvedConfig().allowCloseAssistant &&
+      this.hasUrlBinding() &&
       !this.hasMessages() &&
       !!this.assistant() &&
-      !this.runSheetOpen()
+      !this.runSheetOpen() &&
+      !this.storedAgentBinding()
   );
   protected readonly isSidenavCollapsed = computed(() =>
     this.sidenavService.isCollapsed()
