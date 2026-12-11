@@ -266,7 +266,7 @@ export function imageSourcesHash(
   for (const path of [paths.faviconSource, branding.logo.light, branding.logo.dark]) {
     // Relative, so the hash is the same in every checkout.
     hash.update(`${relative(paths.frontendRoot, path).split(sep).join('/')}\n`);
-    hash.update(existsSync(path) ? readFileSync(path) : Buffer.from('missing'));
+    hash.update(readIfPresent(path) ?? Buffer.from('missing'));
   }
   return hash.digest('hex');
 }
@@ -293,9 +293,19 @@ export function recordedSourcesHash(xcconfig: string): string | undefined {
   return line?.slice(HASH_LINE_PREFIX.length).trim();
 }
 
+/** A file's bytes, or undefined when it doesn't exist. One read, no separate existence check. */
+function readIfPresent(path: string): Buffer | undefined {
+  try {
+    return readFileSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
 /** Write `contents` only when it differs, so an unchanged brand leaves git clean. */
 function writeIfChanged(path: string, contents: string | Buffer): void {
-  if (existsSync(path) && readFileSync(path).equals(Buffer.from(contents))) {
+  if (readIfPresent(path)?.equals(Buffer.from(contents))) {
     return;
   }
   mkdirSync(dirname(path), { recursive: true });
@@ -391,9 +401,8 @@ async function run(): Promise<void> {
   writeIfChanged(resolve(paths.appIconDir, 'Contents.json'), appIconsetJson());
 
   const sourcesHash = imageSourcesHash(branding, paths);
-  const previous = existsSync(paths.brandingXcconfig)
-    ? recordedSourcesHash(readFileSync(paths.brandingXcconfig, 'utf8'))
-    : undefined;
+  const recorded = readIfPresent(paths.brandingXcconfig);
+  const previous = recorded ? recordedSourcesHash(recorded.toString('utf8')) : undefined;
 
   if (previous !== sourcesHash) {
     const missing = [paths.faviconSource, branding.logo.light, branding.logo.dark].filter((p) => !existsSync(p));
