@@ -5,6 +5,124 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 ## Open
 <!-- Newest at top. -->
 
+### [2026-12-11] Land #2643's nightly on `main` so the scheduled run stops calling the deleted deploy track (supersedes [2026-12-04] "Merge #2643")
+- **Source**: research/2026-12-11.md ▸ Top 5 #1; nightly run of 12-11 (`scripts/nightly/clear-failed-stack.sh: No such file or directory`, exit 127); default branch is `main`; `origin/main:.github/workflows/nightly.yml:506,526` still call `nightly-deploy-pipeline.yml`
+- **Surface**: CI (`.github/workflows/nightly.yml`, `weekly.yml`, `nightly-deploy-pipeline.yml` on `main`)
+- **Effort × Impact**: L × M
+- **Subtracts**: yes: the ephemeral deploy and teardown jobs still running nightly from `main`, and the 19-night red streak
+- **Notes**: #2643 merged into `develop` 12-05 but scheduled workflows run the default branch's file. Either a small PR into `main` (a process exception, Phil's call) or the next release. Eval Harness (dev) and the test jobs already pass inside the red run. Check the `Analyze Coverage Changes` digest mismatch clears too.
+- **Status**: open
+
+### [2026-12-11] Strands bump to 1.69.0: review and merge #2749 (supersedes [2026-12-04] "Strands bump to 1.69.0")
+- **Source**: research/2026-12-11.md ▸ Top 5 #2; scoping/strands-1-69-0-readout.md; https://github.com/Boise-State-Development/agentcore-public-stack/pull/2749
+- **Surface**: backend (`backend/pyproject.toml`, `uv.lock`, GPT Responses/Mantle models, Ergo `model_info` override)
+- **Effort × Impact**: L × M (the PR exists; mergeable, checks green, TTFT +48 µs accepted 12-08)
+- **Subtracts**: yes: #6218 blank turns, a Stop that waits out a backoff (#6577), one model call after a Stop between rounds; later `text_only_input.py`
+- **Unlocks**:
+  - `searchResult` blocks with native citations (#6652)
+  - GPT reasoning across tool rounds without server-side storage (#6604)
+- **Notes**: no Python release since 1.69.0, so the readout stands. Hold only the prod release on Gate 1's dev probe. 1.70.0 (unreleased) will need a check on #6959 (media-limit errors as context overflow → `reduce_context`, `agent_factory.py:474`), #6999 and #6962.
+- **Status**: open
+
+### [2026-12-11] Rebase and merge #2754 (one line per feature flag in `CLAUDE.md`)
+- **Source**: research/2026-12-11.md ▸ Top 5 #3; https://github.com/Boise-State-Development/agentcore-public-stack/pull/2754 (`CONFLICTING` since 12-08); `CLAUDE.MD` 147,612 bytes, 20 commits this week; carries [2026-12-04] "Move per-flag design prose out of `CLAUDE.md`"
+- **Surface**: docs (`CLAUDE.MD`, the specs, the docs-site flag page)
+- **Effort × Impact**: L × M
+- **Subtracts**: yes: ~60 KB (~15k tokens) of always-loaded context and the conflicts on the repo's hottest line
+- **Notes**: re-fold the flag prose added since 12-08 (personal assistants and others) during the rebase; the conflict grows with every flag PR.
+- **Status**: open
+
+### [2026-12-11] Resume a stopped workflow run: re-run only its open or stopped steps
+- **Source**: research/2026-12-11.md ▸ Top 5 #4; https://github.com/anthropics/claude-code/releases/tag/v2.1.345; https://github.com/assistant-ui/assistant-ui/releases/tag/%40assistant-ui/react%400.15.40
+- **Surface**: backend + frontend (`apis/shared/handoff/runs.py`, `/sessions/{id}/workflow-runs`, the run card; `docs/specs/workflow-runs.md` §8)
+- **Effort × Impact**: M × M
+- **Subtracts**: no — addition, justified because a stopped run today means a new run that re-pays every finished step's model calls, document cache writes and sheet review
+- **Unlocks**:
+  - recovery from a quota stop, timeout or mistaken Stop partway through a multi-Agent run
+  - a base for workflow-runs step 3 (runs on the server), where a restart must resume, not replay
+- **Notes**: keep `done` steps and outputs; re-check approval, pins and access as run create does; prompt/checklist steps already claim `open → running` conditionally. Spec as a §8 addition first.
+- **Status**: open
+
+### [2026-12-11] Pin that an MCP App only ever receives the model's own tool arguments
+- **Source**: research/2026-12-11.md ▸ Top 5 #5; https://github.com/pydantic/pydantic-ai/releases/tag/v2.80.0 (GHSA-h696-j8vf-685g); https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.8; https://github.com/anomalyco/opencode/releases/tag/v2.5.1
+- **Surface**: backend tests (MCP Apps host; `ui_tool_input_partial` and the final tool-input relay)
+- **Effort × Impact**: L × M
+- **Subtracts**: no — addition, justified because the leak class shipped elsewhere this week and nothing here pins it; a future hook that rewrites a UI tool's `event.tool_use` would leak silently
+- **Notes**: (a) a hook replacing a UI tool's `tool_use` must not change what the App receives; (b) no `ui://` resource in any model-facing listing.
+- **Status**: open
+
+### [2026-12-11] Spec sync: multi-agent-patterns.md header Related
+- **Source**: research/2026-12-11.md ▸ Spec sync row 1; `994d1443d`; `inference_api/chat/routes.py:5966`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no — keeps the spec true
+- **Notes**: stale claim `:17` "the one place a harness degrades instead of blocking"; proposed "where a harness degrades instead of blocking (a personal assistant's copy degrades the same way, personal-assistants.md §5.3)".
+- **Status**: open
+
+### [2026-12-11] Spec sync: multi-agent-patterns.md §6
+- **Source**: research/2026-12-11.md ▸ Spec sync row 2; as above
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no — keeps the spec true
+- **Notes**: stale claim `:244` "Shared Projects' degrade rule (§9.6) is the one exception"; proposed "Shared Projects' degrade rule (§9.6) and a personal assistant's copy (personal-assistants.md §5.3) are the exceptions".
+- **Status**: open
+
+### [2026-12-11] Spec sync: multi-agent-patterns.md §9 Q2
+- **Source**: research/2026-12-11.md ▸ Spec sync row 3; as above
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no — keeps the spec true
+- **Notes**: stale claim `:294` "or block like every other agent (Designer D5)?"; proposed "or block like every other shared agent (Designer D5)? (A personal assistant's copy degrades, but only its owner runs it.)".
+- **Status**: open
+
+### [2026-12-11] Spec sync: multi-agent-patterns.md §11.4
+- **Source**: research/2026-12-11.md ▸ Spec sync row 4; `24d92deb5`; `apis/shared/tools/read_only.py:38`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no — keeps the spec true
+- **Notes**: stale claim `:413` "(`agents/main_agent/core/tool_concurrency.py`)"; proposed "(`apis/shared/tools/read_only.py`, the one read-only judgement `is_read_only` that `runs_in_parallel` asks)".
+- **Status**: open
+
+### [2026-12-11] Spec sync: agent-handoffs-and-consults.md §4.9
+- **Source**: research/2026-12-11.md ▸ Spec sync row 5; `backend/pyproject.toml:77` (1.65.0); `swarm.py:130` at 1.65.0
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no — keeps the spec true
+- **Notes**: stale claim `:1053–1054` "`strands-agents==1.63.0`:"; proposed "Checked against `strands-agents==1.63.0` and still true at the pinned 1.65.0 (`SharedContext`, `swarm.py:130`):".
+- **Status**: open
+
+### [2026-12-11] Spec sync: chief-of-staff-thread.md §9.4
+- **Source**: research/2026-12-11.md ▸ Spec sync row 6; `inference_api/chat/routes.py:1392` (`_attach_watch_write_gate`)
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no — keeps the spec true
+- **Notes**: stale claim `:435` "`inference_api/chat/routes.py:1355`"; proposed "`inference_api/chat/routes.py`, `_attach_watch_write_gate`" (name, not line).
+- **Status**: open
+
+### [2026-12-11] Spec sync: workflow-designer.md header Status (supersedes [2026-12-04] row 8)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 7; `3eea41e98`, `211b41654`, `3b558c3b0`, `19c6fc225`, `acf564f14` (#2785–#2789)
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no — keeps the spec true
+- **Notes**: stale claim `:3` "version pinning (D.8) built and dev-validated 2026-11-24 …"; proposed append sharing (12-01), and 12-10's Start/View, file-first sheet, description, step cost on frames, share link; the proposed `script` step (full text in research/2026-12-11.md).
+- **Status**: open
+
+### [2026-12-11] Spec sync: personal-assistants.md Status
+- **Source**: research/2026-12-11.md ▸ Spec sync row 8; `11c4a1e91`, `136e20db5`, `447a5d7c6`, `7f208ddc1`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no — keeps the spec true
+- **Notes**: stale claim `:3` "PA.7 (clients) and PA.7b (onboarding) built; OL.1, OL.2 and OL.3 built under standing threads."; proposed add PA.6b built and PA.8a–8c built, PA.8d in progress (full text in research/2026-12-11.md).
+- **Status**: open
+
+### [2026-12-11] Spec sync: CLAUDE.md SSE table `agent_notice`
+- **Source**: research/2026-12-11.md ▸ Spec sync row 9; `routes.py:5966,5977`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no — keeps the spec true
+- **Notes**: stale claim `:122` "Only a project harness degrades (shared-projects §9.6)"; proposed "A project harness and a personal assistant's copy degrade (shared-projects §9.6, personal-assistants §5.3)" (fold into #2754's rebase).
+- **Status**: open
+
 ### [2026-12-04] Merge #2643: drop the nightly's ephemeral deploy track instead of sweeping its VPCs (supersedes [2026-11-27] "Get the nightly green")
 - **Source**: research/2026-12-04.md ▸ Top 5 #1; nightly runs 11-23 → 12-04 (12 consecutive `CREATE_FAILED AWS::EC2::VPC`); https://github.com/Boise-State-Development/agentcore-public-stack/pull/2643
 - **Surface**: CI + backend tests (`.github/workflows/nightly.yml`, new `weekly.yml`, deleted `nightly-deploy-pipeline.yml` and `scripts/nightly/*`, `test_held_bytes.py` and two coverage-only tests)
