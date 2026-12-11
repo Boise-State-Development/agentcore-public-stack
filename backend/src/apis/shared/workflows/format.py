@@ -18,6 +18,7 @@ THE GRAMMAR
     files: one                      (none | one | any; any when absent)
     result: card                    (card | merge; card when absent)
     agent: AST-789                  (optional: the Agent the run's conversation uses)
+    request_locked: true            (optional: starters can't change the request; absent means they can)
     ---
 
     Prose here is kept, and nothing reads it.
@@ -81,6 +82,12 @@ THE GRAMMAR
   where it stops (a disclaimer belongs here too). Plain text on one line, at most
   :data:`MAX_DESCRIPTION_CHARS` characters. No step and no prompt reads it: it is
   shown on the Workflows page, the run sheet and the Share dialog.
+- **``request_locked: true``** (#2822) means a starter runs the workflow as written:
+  the sheet shows no request box and no step's Edit, and run create and approve
+  send the file's own requests whatever a client sends. It takes effect only
+  while the file has a ``## Request`` (:attr:`Workflow.locks_request`); without
+  one a run still needs a request, so the line is kept and has no effect.
+  ``false`` is the default and is never written.
 - **A checklist step's ``## Step:`` section** is required and opens with a
   ``Field sets:`` line: one or more field-set names, comma-separated, in the
   order the step runs them. The rest of the section is guidance, appended to
@@ -275,6 +282,13 @@ class Workflow:
     agent_id: Optional[str] = None
     #: What a starter reads about the workflow (``description:``); ``None`` for none.
     description: Optional[str] = None
+    #: Starters can't change the request (``request_locked: true``, #2822); see :attr:`locks_request`.
+    request_locked: bool = False
+
+    @property
+    def locks_request(self) -> bool:
+        """Whether a run is held to the file's requests: the lock is on and there is a request to hold to."""
+        return self.request_locked and bool((self.request or "").strip())
 
     def step(self, name: str) -> Optional[WorkflowStep]:
         return next((s for s in self.steps if s.name == name), None)
@@ -686,7 +700,7 @@ def _check_acyclic(workflow: Workflow) -> None:
 # Parsing
 # ---------------------------------------------------------------------------
 
-_WORKFLOW_KEYS = frozenset({"title", "description", "version", "files", "result", "agent"})
+_WORKFLOW_KEYS = frozenset({"title", "description", "version", "files", "result", "agent", "request_locked"})
 
 #: Column headers, mapped to what they set. Matched case-insensitively.
 _COLUMN_ALIASES: Dict[str, str] = {
@@ -787,6 +801,16 @@ def _parse_version(raw: Optional[str], *, what: str, name: str) -> Optional[int]
     if not re.fullmatch(r"[0-9]+", raw) or int(raw) < 1:
         raise WorkflowError(f"workflow '{name}': {what} must be a positive whole number, got {raw!r}")
     return int(raw)
+
+
+def _parse_flag(raw: Optional[str], *, what: str, name: str) -> bool:
+    """A ``true`` / ``false`` frontmatter line; absent or blank is ``false``."""
+    value = (raw or "").strip().lower()
+    if value in ("", "false"):
+        return False
+    if value == "true":
+        return True
+    raise WorkflowError(f"workflow '{name}': {what} is true or false, not {raw!r}")
 
 
 def _parse_reads(raw: str) -> Tuple[str, ...]:
@@ -972,6 +996,7 @@ def read_workflow_file(text: str, *, name: str) -> Tuple[Workflow, WorkflowLayou
         ),
         agent_id=(meta.get("agent") or "").strip().strip("`") or None,
         description=(meta.get("description") or "").strip() or None,
+        request_locked=_parse_flag(meta.get("request_locked"), what="request_locked", name=name),
     )
     check_envelope(workflow)
     layout = WorkflowLayout(
@@ -1024,7 +1049,7 @@ def serialize_workflow(workflow: Workflow, *, layout: Optional[WorkflowLayout] =
 
     One fixed shape, so two saves of one definition are byte-identical: the
     frontmatter (``title``, ``description`` when there is one, ``version``, then ``files`` and ``result`` when they
-    are not the default, ``agent`` when there is one, then the layout's other lines), the preamble, the table
+    are not the default, ``agent`` when there is one, ``request_locked`` when on, then the layout's other lines), the preamble, the table
     with canonical columns then any unread ones, the postscript, then
     ``## Request``, each ``## Step:`` in table order, and ``## Result``.
 
@@ -1074,6 +1099,8 @@ def serialize_workflow(workflow: Workflow, *, layout: Optional[WorkflowLayout] =
         lines.append(f"result: {workflow.result.mode}")
     if workflow.agent_id:
         lines.append(f"agent: {workflow.agent_id}")
+    if workflow.request_locked:
+        lines.append("request_locked: true")
     lines.extend([*frontmatter, "---", ""])
     if preamble:
         lines.extend([preamble, ""])
@@ -1189,6 +1216,7 @@ def normalized(workflow: Workflow) -> Workflow:
         ),
         agent_id=text(workflow.agent_id),
         description=text(workflow.description),
+        request_locked=workflow.request_locked,
     )
 
 
@@ -1240,6 +1268,9 @@ def workflow_fingerprint(workflow: Workflow) -> str:
     if w.description:
         # The same rule: only when set, so every file written before descriptions keeps its digest.
         payload["description"] = w.description
+    if w.request_locked:
+        # And again: only when on, so a file written before the setting keeps its digest (#2822).
+        payload["request_locked"] = True
     encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
 
