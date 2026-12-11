@@ -81,6 +81,22 @@ _LOOP_KIND_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
+#: The key a brief's near-due reminder is reported under (``run_block._CHECK_LOOPS``): the
+#: loop's own item id plus the day, so the worker's ``seen`` passes it once a day.
+_DUE_KEY_RE = re.compile(r"^due:(?P<id>.+):\d{4}-\d{2}-\d{2}$")
+
+
+def item_ref_id(key: str) -> str:
+    """The item a report key names: ``due:{id}:{YYYY-MM-DD}`` names ``{id}``; any other key itself.
+
+    A reminder is about a loop's item, not an item of its own, so anything that opens or matches
+    a loop from a post item reads its key through this and never opens a second loop on the
+    reminder's dated key, which no read tool could open.
+    """
+    match = _DUE_KEY_RE.match(key or "")
+    return match.group("id") if match else key
+
+
 def open_loop_id(source: str, ref_id: str) -> str:
     """A loop's id: derived from what it references, so it is stable across sweeps and edits.
 

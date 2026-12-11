@@ -63,6 +63,7 @@ from .models import (
     OpenLoop,
     StandingThread,
     ThreadNotes,
+    item_ref_id,
     open_loop_id,
 )
 
@@ -502,7 +503,8 @@ def sweep_items(posts: Sequence[Mapping[str, Any]], timezone_name: Optional[str]
             # (``loop_updates.item_source``), so a later run's check of the loop is held to the
             # same source; else the item's own label, which no run's call can match.
             source = str(item.get("tool") or item.get("source") or "")
-            key = str(item.get("key") or "")
+            # A near-due reminder's key names the loop's own item, so it can't open a second loop.
+            key = item_ref_id(str(item.get("key") or ""))
             if not key or not _LOOP_SOURCE.match(source) or len(source) > OPEN_LOOP_SOURCE_MAX_CHARS:
                 continue
             if len(key) > OPEN_LOOP_REF_ID_MAX_CHARS or (source, key) in seen:
