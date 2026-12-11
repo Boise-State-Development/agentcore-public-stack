@@ -62,4 +62,16 @@ describe('LocalSettingsService', () => {
       expect(TestBed.inject(LocalSettingsService).agentsViewMode()).toBe('grid');
     });
   });
+
+  describe('workflowsViewMode', () => {
+    it('defaults to grid, apart from Agents, and survives a reload', () => {
+      expect(TestBed.inject(LocalSettingsService).workflowsViewMode()).toBe('grid');
+      TestBed.inject(LocalSettingsService).setWorkflowsViewMode('list');
+      expect(TestBed.inject(LocalSettingsService).agentsViewMode()).toBe('grid');
+
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({});
+      expect(TestBed.inject(LocalSettingsService).workflowsViewMode()).toBe('list');
+    });
+  });
 });
