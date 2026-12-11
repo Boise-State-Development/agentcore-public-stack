@@ -68,9 +68,12 @@ describe('supportsCaching policy', () => {
       }
     });
 
-    it('excludes providers with no Bedrock cache accounting', () => {
-      expect(CACHING_CAPABLE_PROVIDERS).not.toContain('openai');
-      expect(CACHING_CAPABLE_PROVIDERS).not.toContain('gemini');
+    it.each(['openai', 'gemini'] as const)('includes %s, which caches implicitly', provider => {
+      // Direct OpenAI and Gemini 2.5+ cache a long prefix without any request
+      // controls. Hiding the caching block left no way to enter a cache-read
+      // rate, so those tokens were priced at $0.00 (issue #642).
+      expect(CACHING_CAPABLE_PROVIDERS).toContain(provider);
+      expect(CACHING_DEFAULT_PROVIDERS).not.toContain(provider);
     });
   });
 
