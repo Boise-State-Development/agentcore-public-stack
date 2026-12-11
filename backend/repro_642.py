@@ -4,7 +4,8 @@
 Offline: builds the model and formats one request. No AWS call is made."""
 import json, os
 os.environ.setdefault("AWS_REGION", "us-west-2")
-os.environ.pop("BEDROCK_RESPONSES_EXPLICIT_CACHE_ENABLED", None)
+# Default the flag to off for a clean baseline; a value set in the shell wins.
+os.environ.setdefault("BEDROCK_RESPONSES_EXPLICIT_CACHE_ENABLED", "false")
 
 from agents.main_agent.core.model_config import ModelConfig, ModelProvider
 from agents.main_agent.core.agent_factory import AgentFactory
@@ -12,7 +13,7 @@ from agents.main_agent.core.agent_factory import AgentFactory
 MESSAGES = [{"role": "user", "content": [{"text": "hello"}]}]
 TOOLS = [{"name": "echo", "description": "Echo", "inputSchema": {"json": {"type": "object", "properties": {}}}}]
 
-for model_id in ("us.moonshotai.kimi-k3", "us.openai.gpt-6.2-sol", "us.moonshotai.kimi-k3.1"):
+for model_id in ("us.openai.gpt-5.6-sol",):
     for caching in (True, False):
         cfg = ModelConfig(model_id=model_id, provider=ModelProvider.BEDROCK_RESPONSES, caching_enabled=caching)
         model = AgentFactory._create_bedrock_responses_model(cfg)
