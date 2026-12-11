@@ -68,11 +68,19 @@ export const CACHING_FORCED_PROVIDERS: readonly ModelProvider[] = ['bedrock-resp
  * were priced at $0.00 while the provider billed them. Measured live on
  * `openai.gpt-5.4`: a warm turn read 3,642 tokens from cache and contributed
  * nothing to the recorded cost.
+ *
+ * `openai` and `gemini` are here for the same reason. Direct OpenAI caches a
+ * long prompt prefix automatically, and Gemini 2.5+ caches implicitly, so both
+ * bill cache reads at a discount with no write fee. Their usage is normalized
+ * to disjoint buckets at the model seam (`usage_normalization.py`), so a
+ * cache-read rate entered here prices those tokens correctly (issue #642).
  */
 export const CACHING_CAPABLE_PROVIDERS: readonly ModelProvider[] = [
   'bedrock',
   'bedrock-responses',
   'mantle',
+  'openai',
+  'gemini',
 ];
 
 /**
