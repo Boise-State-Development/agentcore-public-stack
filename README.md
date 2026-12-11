@@ -12,7 +12,7 @@
 
 Chat, agents, skills, tools and connectors on Amazon Bedrock AgentCore. Every model, tool and connector is a role grant your admins control, every model call is metered to the token, and every release publishes its quality, speed and cost, failures included. Source-available, and free for universities, public research and government. Built by Boise State University.
 
-[![Release](https://img.shields.io/badge/Release-v1.41.0-6366f1?style=flat&logo=github&logoColor=white)](RELEASE_NOTES.md)
+[![Release](https://img.shields.io/badge/Release-v1.42.0-6366f1?style=flat&logo=github&logoColor=white)](RELEASE_NOTES.md)
 [![Nightly](https://github.com/Boise-State-Development/agentcore-public-stack/actions/workflows/nightly.yml/badge.svg)](https://github.com/Boise-State-Development/agentcore-public-stack/actions/workflows/nightly.yml)
 [![Docs](https://img.shields.io/badge/Docs-boise--state--development.github.io-0ea5e9?style=flat&logo=readthedocs&logoColor=white)](https://boise-state-development.github.io/agentcore-public-stack/)
 [![Benchmarks](https://img.shields.io/badge/Benchmarks-published_every_release-22c55e?style=flat)](https://boise-state-development.github.io/agentcore-public-stack/benchmarks/)
@@ -85,9 +85,9 @@ Every rule below is code you can read and test, not a vendor's promise. The [gov
 
 | Model | Cases passing | Cost per task | Median task time | Median first token | Measured |
 |---|---:|---:|---:|---:|---|
-| `us.anthropic.claude-haiku-5-5` | 143 of 146 (k=3) | $0.0009 | 5.7 s | 2.3 s | 2026-11-28, v1.40.0 |
-| `us.anthropic.claude-sonnet-5-5` | 144 of 146 (k=3) | $0.0144 | 4.0 s | 0.7 s | 2026-11-28, v1.40.0 |
-| `us.anthropic.claude-opus-5-5` | 144 of 146 (k=3) | $0.0334 | 6.8 s | 1.8 s | 2026-11-28, v1.40.0 |
+| `us.anthropic.claude-haiku-5-5` | 143 of 146 (k=3) | $0.0009 | 5.4 s | 1.8 s | 2026-12-11, v1.41.0 |
+| `us.anthropic.claude-sonnet-5-5` | 144 of 146 (k=3) | $0.0131 | 4.4 s | 0.8 s | 2026-12-11, v1.41.0 |
+| `us.anthropic.claude-opus-5-5` | 144 of 146 (k=3) | $0.0316 | 6.6 s | 1.8 s | 2026-12-11, v1.41.0 |
 
 Cost per task is what the platform metered for every model call of a task, at Regional rates on the development deployment. Full tables by workflow, the methodology and the command that reruns the benchmark on your own deployment are on the [Benchmarks](https://boise-state-development.github.io/agentcore-public-stack/benchmarks/) page.
 
@@ -356,7 +356,7 @@ agentcore-public-stack/
 
 See [RELEASE_NOTES.md](RELEASE_NOTES.md) for every release: new features, fixes, platform upgrades, breaking changes and the manual steps a deployment needs.
 
-**Current release:** v1.41.0
+**Current release:** v1.42.0
 
 ---
 

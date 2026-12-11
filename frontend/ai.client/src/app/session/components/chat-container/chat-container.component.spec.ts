@@ -278,7 +278,8 @@ describe('ChatContainerComponent — a run in a conversation with no turns', () 
  * user saw nothing until they sent a message.
  */
 describe('ChatContainerComponent — a run sheet in an Agent’s conversation with no turns', () => {
-  function render(assistant: Assistant | null) {
+  /** `storedAgentBinding`: the stored row names the Agent, as a workflow-started one does. */
+  function render(assistant: Assistant | null, sheetOpen = true, storedAgentBinding = false) {
     TestBed.resetTestingModule();
     vi.stubGlobal(
       'ResizeObserver',
@@ -290,20 +291,24 @@ describe('ChatContainerComponent — a run sheet in an Agent’s conversation wi
     TestBed.configureTestingModule({
       providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting(), provideMarkdown()],
     });
-    TestBed.inject(WorkflowRunStateService).setReview('src', {
-      draft: { agents: [], request: 'Review the attached draft.' },
-      phase: 'error',
-      error: 'This workflow can’t start here.',
-      request: 'Review the attached draft.',
-      steps: [],
-      card: '',
-      cardRemoved: false,
-      fileIds: [],
-    });
+    if (sheetOpen) {
+      TestBed.inject(WorkflowRunStateService).setReview('src', {
+        draft: { agents: [], request: 'Review the attached draft.' },
+        phase: 'error',
+        error: 'This workflow can’t start here.',
+        request: 'Review the attached draft.',
+        steps: [],
+        card: '',
+        cardRemoved: false,
+        fileIds: [],
+      });
+    }
     const fixture = TestBed.createComponent(ChatContainerComponent);
     fixture.componentRef.setInput('messages', []);
     fixture.componentRef.setInput('sessionId', 'src');
     fixture.componentRef.setInput('assistant', assistant);
+    fixture.componentRef.setInput('hasUrlBinding', !!assistant);
+    fixture.componentRef.setInput('storedAgentBinding', storedAgentBinding);
     fixture.detectChanges();
     return fixture;
   }
@@ -318,6 +323,37 @@ describe('ChatContainerComponent — a run sheet in an Agent’s conversation wi
     expect(sheet).not.toBeNull();
     expect(sheet?.textContent).toContain('This workflow can’t start here.');
     expect(sheet?.nextElementSibling?.tagName).toBe('APP-CHAT-INPUT');
+    fixture.destroy();
+  });
+
+  // #2824: the Runs-in Agent is part of the workflow, and the page's self-heal puts a dismissed
+  // Agent straight back, so a workflow-started conversation offers no X on the card.
+  it('offers no close on the Runs-in Agent’s card while the sheet is open', () => {
+    const fixture = render({ assistantId: 'ast-1', name: 'Quick Review' } as Assistant);
+    const card: HTMLElement | null = fixture.nativeElement.querySelector('app-agent-launch-card');
+    expect(card).not.toBeNull();
+    expect(card?.querySelector('button[aria-label="Leave Quick Review"]')).toBeNull();
+    fixture.destroy();
+  });
+
+  // After Cancel (or a run that ends without a turn) the sheet is gone but the row the start wrote
+  // still names the Agent, so the self-heal would still put a dismissed Agent back.
+  it('still offers no close once the sheet is cancelled, while the row names the Agent', () => {
+    const fixture = render({ assistantId: 'ast-1', name: 'Quick Review' } as Assistant, true, true);
+    TestBed.inject(WorkflowRunStateService).clearReview('src');
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('app-workflow-run-sheet')?.textContent ?? '').not.toContain('This workflow can’t start here.');
+    const card: HTMLElement | null = el.querySelector('app-agent-launch-card');
+    expect(card).not.toBeNull();
+    expect(card?.querySelector('button[aria-label="Leave Quick Review"]')).toBeNull();
+    fixture.destroy();
+  });
+
+  it('still offers close on a plain new Agent conversation with no sheet', () => {
+    const fixture = render({ assistantId: 'ast-1', name: 'Quick Review' } as Assistant, false);
+    const card: HTMLElement | null = fixture.nativeElement.querySelector('app-agent-launch-card');
+    expect(card?.querySelector('button[aria-label="Leave Quick Review"]')).not.toBeNull();
     fixture.destroy();
   });
 

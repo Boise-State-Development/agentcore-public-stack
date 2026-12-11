@@ -877,7 +877,11 @@
                     </span>
                   </label>
                   <p class="ml-7 mt-1 text-xs/5 text-gray-500 dark:text-gray-400">
-                    Disable this if the model doesn't support prompt caching (e.g., some Amazon models). When disabled, the agent will skip cache-related API calls.
+                    @if (selectedProvider() === 'bedrock') {
+                      Disable this if the model doesn't support prompt caching (e.g., some Amazon models). When disabled, the agent stops adding cache points to its requests.
+                    } @else {
+                      This provider caches implicitly, on its side, when the model supports it. Nothing we send turns that off, so this setting only decides whether cache rates are kept. Leave it on with the cache-read rate filled in for any model that caches, or its cached tokens are reported at <strong>$0.00</strong>.
+                    }
                   </p>
                 </div>
               }

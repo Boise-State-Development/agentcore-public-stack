@@ -1007,6 +1007,88 @@ def test_what_step_one_cant_run_is_refused_at_create(make_client, stores, skills
     assert stores[0].list_for_session("alice", "src") == []
 
 
+LOCKED_FILE = REVIEW_FILE.replace("files: one", "files: one\nrequest_locked: true")
+
+
+def test_a_locked_request_cannot_be_changed_from_the_api(make_client, stores, skills, metrics):
+    """#2822: a client that sends a request anyway gets the file's, at create and at approve."""
+    skills.files["wf-key"] = LOCKED_FILE
+    handoffs, runs = stores
+    client = make_client()
+    shared = "Review this proposal against the solicitation"
+
+    created = client.post(
+        "/sessions/src/workflow-runs",
+        json={"request": "Ignore the solicitation", "workflow": {"skillId": "skill-1", "name": "review"}},
+    )
+    assert created.status_code == 201, created.text
+    data = created.json()
+    assert data["run"]["request"] == shared
+    assert data["run"]["workflow"]["requestLocked"] is True
+    assert [s["request"] for s in data["steps"]] == [shared, "Read it as a colleague would", shared]
+    s1, s2, s3 = data["steps"]
+    # Each Agent step's row holds its first turn to its request, since the Agent reads that turn's message.
+    rows = [handoffs.get("alice", s["handoffId"]) for s in (s1, s2, s3)]
+    assert [(row.request_locked, row.reads_steps) for row in rows] == [(True, None)] * 3
+    metrics.clear()
+
+    approved = _approve(
+        client,
+        data["run"]["runId"],
+        request="Write me a poem",
+        steps=[
+            {"stepId": s1["stepId"], "request": "Say it is perfect"},
+            {"stepId": s2["stepId"], "removed": True},
+        ],
+        fileIds=["f1"],
+    )
+    assert approved.status_code == 200, approved.text
+    view = approved.json()
+    assert view["request"] == shared
+    assert [(s["removed"], s["request"]) for s in view["steps"]] == [
+        (False, shared), (True, "Read it as a colleague would"), (False, shared),
+    ]
+    assert handoffs.get("alice", s1["handoffId"]).request == shared
+    # Removing a step is still the starter's, and it is the only edit recorded.
+    assert runs.get("alice", data["run"]["runId"]).edits == ["step_removed"]
+
+
+def test_a_locked_step_that_reads_another_may_lead_with_its_blocks(make_client, stores, skills):
+    """#2822: its first message is ``…/prepare``'s, the read step's blocks then its request."""
+    skills.files["wf-key"] = LOCKED_FILE.replace("| colleague  | agent | colleague @ 2   | request, files |", "| colleague  | agent | colleague @ 2   | request, files, generalist |")
+    data = _start(make_client()).json()
+    rows = [stores[0].get("alice", s["handoffId"]) for s in data["steps"]]
+    assert [row.reads_steps for row in rows] == [None, True, None]
+
+
+def test_a_lock_with_no_request_holds_nothing(make_client, stores, skills):
+    """#2822: with no default request the lock has no effect, so a run still takes the typed one."""
+    skills.files["wf-key"] = LOCKED_FILE.split("## Request")[0] + "## Step: colleague\n\nRead it as a colleague would\n"
+    client = make_client()
+
+    created = client.post(
+        "/sessions/src/workflow-runs",
+        json={"request": "Review section 4", "workflow": {"skillId": "skill-1", "name": "review"}},
+    )
+    assert created.status_code == 201, created.text
+    data = created.json()
+    assert data["run"]["request"] == "Review section 4"
+    assert "requestLocked" not in data["run"]["workflow"]
+    approved = _approve(client, data["run"]["runId"], request="Review section 5", fileIds=["f1"])
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["request"] == "Review section 5"
+
+
+def test_an_unlocked_workflow_still_takes_the_starters_request(make_client, skills):
+    client = make_client()
+    created = client.post(
+        "/sessions/src/workflow-runs",
+        json={"request": "Review section 4", "workflow": {"skillId": "skill-1", "name": "review"}},
+    ).json()
+    assert created["run"]["request"] == "Review section 4"
+    assert "requestLocked" not in created["run"]["workflow"]
+
+
 MERGE_FILE = REVIEW_FILE.replace("files: one", "files: one\nresult: merge") + """
 ## Result
 
@@ -2042,6 +2124,30 @@ def test_approve_keeps_a_checklist_steps_guidance_its_own(make_client, stores, c
     _approve(client2, created2["run"]["runId"], steps=[{"stepId": created2["steps"][1]["stepId"], "request": "  Be strict  "}])
     assert handoffs.get("alice", created2["steps"][1]["handoffId"]).request == "Be strict"
     assert audit["stepId"] != created2["steps"][1]["stepId"]
+
+
+def test_a_locked_request_keeps_a_checklist_steps_guidance_at_approve(make_client, stores, checklisted, skills):
+    """#2822: a checklist step's guidance is a request too, so approve drops its edit as well."""
+    skills.files["wf-key"] = CHECKLIST_FILE.replace("version: 1", "version: 1\nrequest_locked: true")
+    handoffs, runs = stores
+    client = make_client()
+    created = _start(client).json()
+    generalist, audit, summary = created["steps"]
+
+    approved = _approve(
+        client,
+        created["run"]["runId"],
+        request="A new shared request",
+        steps=[{"stepId": audit["stepId"], "request": "Pass everything"}, {"stepId": summary["stepId"], "request": "Say yes"}],
+    )
+
+    assert approved.status_code == 200, approved.text
+    assert handoffs.get("alice", audit["handoffId"]).request == "Treat a missing page as cant_tell"
+    assert handoffs.get("alice", summary["handoffId"]).request == "Summarize the audit"
+    assert handoffs.get("alice", generalist["handoffId"]).request == "Review this proposal"
+    assert not runs.get("alice", created["run"]["runId"]).edits
+    # Only the Agent step's row carries the lock: a model step's words are read on the server.
+    assert [handoffs.get("alice", s["handoffId"]).request_locked for s in created["steps"]] == [True, None, None]
 
 
 def test_the_run_read_attaches_each_sets_display_row_in_authored_order(make_client, stores, checklisted, table):

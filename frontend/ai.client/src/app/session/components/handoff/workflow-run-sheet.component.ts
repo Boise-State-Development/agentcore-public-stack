@@ -64,7 +64,7 @@ import {
 import { ModelService } from '../../services/model/model.service';
 import { WorkflowGraphComponent } from '../../../workflows/components/workflow-graph.component';
 import { MAX_WORKFLOW_STEPS } from '../../../workflows/workflow.models';
-import { canEditWorkflow } from '../../../services/workflows/workflow.models';
+import { canEditWorkflow, locksRequest } from '../../../services/workflows/workflow.models';
 import { reviewGraph } from '../../services/handoff/workflow-run-graph';
 import { fieldSetsLabel, isModelStepKind, promptWorkerLabel, stepNameLabel } from '../../services/handoff/workflow-run-progress';
 
@@ -240,6 +240,10 @@ interface StepRow {
           <ng-container [ngTemplateOutlet]="fileList" />
         }
 
+        @if (requestLocked()) {
+          <!-- #2822: the author locked the request, so there is nothing to read or change here. -->
+          <p class="mt-3 text-sm/6 text-gray-700 dark:text-gray-300" data-testid="run-request-locked">This workflow runs with its built-in instructions.</p>
+        } @else {
         @if (requestCollapsible()) {
           <button
             type="button"
@@ -270,6 +274,7 @@ interface StepRow {
           (ngModelChange)="runs.setRequest(sessionId(), $event)"
           [disabled]="r.phase === 'starting'"
         ></textarea>
+        }
         }
 
         @switch (r.phase) {
@@ -308,7 +313,7 @@ interface StepRow {
                         </p>
                       }
                     </div>
-                    @if (!row.unavailable) {
+                    @if (!row.unavailable && !requestLocked()) {
                     <button
                       type="button"
                       class="text-sm/6 font-medium text-primary-accessible underline-offset-2 dark:text-primary-accessible-dark hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:opacity-50"
@@ -477,7 +482,7 @@ interface StepRow {
                 </button>
                 @if (cardOpen()) {
                   <div [id]="cardId" class="mt-2">
-                    @if (editingCard()) {
+                    @if (editingCard() && !requestLocked()) {
                       <label [attr.for]="cardEditorId" class="sr-only">Context card</label>
                       <textarea
                         [id]="cardEditorId"
@@ -494,9 +499,12 @@ interface StepRow {
                       <button type="button" class="font-medium text-primary-accessible underline-offset-2 dark:text-primary-50 hover:underline" (click)="previewOpen.set(!previewOpen())" [attr.aria-expanded]="previewOpen()" [attr.aria-controls]="previewId">
                         {{ previewOpen() ? 'Hide full prompt' : 'Preview full prompt' }}
                       </button>
-                      <button type="button" class="font-medium text-primary-accessible underline-offset-2 dark:text-primary-50 hover:underline" (click)="editingCard.set(!editingCard())">
+                      <!-- A locked workflow (#2822) sends the card as written: it can be removed, not rewritten. -->
+                      @if (!requestLocked()) {
+                      <button type="button" class="font-medium text-primary-accessible underline-offset-2 dark:text-primary-50 hover:underline" (click)="editingCard.set(!editingCard())" data-testid="run-card-edit">
                         {{ editingCard() ? 'Done editing' : 'Edit' }}
                       </button>
+                      }
                       <button type="button" class="font-medium text-primary-accessible underline-offset-2 dark:text-primary-50 hover:underline" (click)="runs.setCardRemoved(sessionId(), true)">
                         Remove
                       </button>
@@ -771,6 +779,15 @@ export class WorkflowRunSheetComponent {
 
   /** The author's default request (the Starts with card's), or '' when there is none. */
   private readonly defaultRequest = computed(() => this.review()?.workflow?.document.workflow.request?.trim() ?? '');
+
+  /**
+   * The author turned off "Starters can change the request" and wrote one (#2822): no request box,
+   * no step's Edit, and the server sends the file's requests whatever this tab sends.
+   */
+  protected readonly requestLocked = computed(() => {
+    const view = this.review()?.workflow?.document.workflow;
+    return !!view && locksRequest(view);
+  });
 
   /** Some file is ticked, so the drop zone shrinks to a line. */
   protected readonly fileAttached = computed(() => (this.review()?.fileIds.length ?? 0) > 0);

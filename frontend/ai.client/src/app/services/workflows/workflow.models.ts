@@ -88,6 +88,11 @@ export function canEditWorkflow(view: { isOwned: boolean; permission?: WorkflowP
   return permissionOf(view) !== 'viewer';
 }
 
+/** Whether a run is held to the request: the lock is on and there is a request to hold to (#2822). */
+export function locksRequest(workflow: { request?: string | null; requestLocked?: boolean | null }): boolean {
+  return workflow.requestLocked === true && !!workflow.request?.trim();
+}
+
 /** How a permission reads in the UI. */
 export function permissionLabel(permission: WorkflowPermission): string {
   return permission === 'owner' ? 'Owner' : permission === 'editor' ? 'Can edit' : 'Can use';
@@ -212,6 +217,8 @@ export interface WorkflowView extends WorkflowRef {
   version: number;
   files: WorkflowFilesRule;
   request?: string;
+  /** Starters can't change the request (#2822); absent when they can. Holds a run only while `request` is set. */
+  requestLocked?: boolean;
   steps: WorkflowStepView[];
   result: WorkflowResultView;
   /** The Agent the run's conversation uses (§11.2); absent for whatever conversation starts it. */
@@ -279,6 +286,8 @@ export interface WorkflowDefinition {
   description?: string | null;
   files: WorkflowFilesRule;
   request?: string | null;
+  /** Starters can't change the request (#2822); false or absent when they can. */
+  requestLocked?: boolean;
   steps: {
     name: string;
     kind: string;
@@ -304,6 +313,8 @@ export interface WorkflowRunSource extends WorkflowRef {
   fingerprint: string;
   version?: number;
   files?: WorkflowFilesRule;
+  /** The run is held to the file's requests (#2822): approve ignores any request edit. */
+  requestLocked?: boolean;
   /** Steps the starter took out before the run opened, with every step that read them. */
   removedSteps?: string[];
 }

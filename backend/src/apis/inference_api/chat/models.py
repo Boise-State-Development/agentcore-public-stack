@@ -140,6 +140,8 @@ class InvocationRequest(BaseModel):
     model_id: Optional[str] = None
     temperature: Optional[float] = None
     system_prompt: Optional[str] = None
+    # None -> the managed model's supportsCaching. Changes requests on the
+    # Bedrock Converse path only; see ModelConfig.caching_enabled.
     caching_enabled: Optional[bool] = None
     enabled_tools: Optional[List[str]] = None  # User-specific tool preferences
     files: Optional[List[FileContent]] = None  # Direct file content (base64-encoded)
