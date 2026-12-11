@@ -14,6 +14,7 @@ export class LocalSettingsService {
   private readonly SHOW_DEBUG_OUTPUT_KEY = 'show-debug-output';
   private readonly AGENTS_VIEW_MODE_KEY = 'agents-view-mode';
   private readonly ARTIFACTS_VIEW_MODE_KEY = 'artifacts-view-mode';
+  private readonly WORKFLOWS_VIEW_MODE_KEY = 'workflows-view-mode';
   private readonly CONFIRM_CACHE_RESET_KEY = 'confirm-cache-reset';
   private readonly COLLAPSED_SIDEBAR_GROUPS_KEY = 'sidebar-collapsed-groups';
 
@@ -55,6 +56,11 @@ export class LocalSettingsService {
    */
   readonly artifactsViewMode = signal<ViewMode>(
     this.loadViewMode(this.ARTIFACTS_VIEW_MODE_KEY, 'list'),
+  );
+
+  /** Grid by default, as Agents: the Workflows page is laid out to match it. */
+  readonly workflowsViewMode = signal<ViewMode>(
+    this.loadViewMode(this.WORKFLOWS_VIEW_MODE_KEY, 'grid'),
   );
 
   /**
@@ -100,6 +106,11 @@ export class LocalSettingsService {
   setArtifactsViewMode(value: ViewMode): void {
     this.artifactsViewMode.set(value);
     localStorage.setItem(this.ARTIFACTS_VIEW_MODE_KEY, value);
+  }
+
+  setWorkflowsViewMode(value: ViewMode): void {
+    this.workflowsViewMode.set(value);
+    localStorage.setItem(this.WORKFLOWS_VIEW_MODE_KEY, value);
   }
 
   private loadBoolean(key: string, defaultValue: boolean): boolean {
