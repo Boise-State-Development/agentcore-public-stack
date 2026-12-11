@@ -83,7 +83,8 @@ _USE_LOOPS = (
     " openLoops are things still owed, by the user (waitingOn user) or to them (waitingOn "
     "other), each tied to the item it is about: ref.source is where the item came from and "
     "ref.id is its key. An item whose source and key match an open loop's ref is already "
-    "tracked: don't report it as new, and mention it only if something about it changed."
+    "tracked: don't report it as new, and mention it only if something about it changed or the "
+    "loop check below says to raise it again."
 )
 #: A brief shown loops checks every one of them, raised or not (personal-assistants.md §6.4
 #: step 2). It goes after the schedule's own prompt, never inside the ``<thread>`` block: a
@@ -104,7 +105,11 @@ _CHECK_LOOPS = (
     "they are now), each with the toolUseId of the call that checked it, copied exactly; "
     "still_open when nothing changed; unchecked, with reason tool_missing, auth or error, when its "
     "tool is missing, it needs a sign-in or the call failed, and say in your message that you "
-    "couldn't check it. Don't raise a closed loop, and raise a changed one with what changed."
+    "couldn't check it. Don't raise a closed loop, and raise a changed one with what changed. "
+    "Raise a still_open loop again, even one under talkedThrough, when it is overdue or due "
+    "today, tomorrow or the day after, by the loop's due or the deadline in its item, and say "
+    "when it is due. Report it under the key due:{ref.id}:{today's date as YYYY-MM-DD}, so the "
+    "reminder reaches the user once a day and never twice."
 )
 
 

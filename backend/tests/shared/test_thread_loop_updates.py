@@ -597,7 +597,13 @@ def test_a_brief_shown_loops_is_told_to_check_every_one():
     assert "state.loopUpdates with one entry per loop" in text and "toolUseId of the call that checked it" in text
     assert "unchecked, with reason tool_missing, auth or error" in text
     assert "say in your message that you couldn't check it" in text
-    assert text.endswith("raise a changed one with what changed.")
+    assert "raise a changed one with what changed." in text
+    # Unless it is done, a loop coming due is raised again, once a day: seen keys pass the
+    # worker's dedupe exactly once, so the day is in the key.
+    assert "Raise a still_open loop again, even one under talkedThrough" in text
+    assert "overdue or due today, tomorrow or the day after" in text
+    assert text.endswith("Report it under the key due:{ref.id}:{today's date as YYYY-MM-DD}, "
+                         "so the reminder reaches the user once a day and never twice.")
     assert "<" not in text
 
 
@@ -621,7 +627,7 @@ def test_the_check_comes_last_in_the_runs_message():
         loop_check=render_loop_check(_thread(_loop()), brief=True),
     )
     assert message.index("</thread>") < message.index("Write my brief") < message.index("<loop_check>\nBefore you")
-    assert message.endswith("raise a changed one with what changed.\n</loop_check>")
+    assert message.endswith("once a day and never twice.\n</loop_check>")
 
 
 def test_no_check_leaves_the_message_as_before():

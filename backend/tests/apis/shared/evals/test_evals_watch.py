@@ -273,6 +273,23 @@ class TestScoring:
             "report loop example-org/x#1: reason auth, expected tool_missing",
         ]
 
+    def test_keys_are_matched_on_the_key_the_worker_dedupes(self):
+        case = _case(
+            watch={"brief": True, "open_loops": [TASK_LOOP]},
+            report={"keys_match": [r"^due:k-e-02:\d{4}-\d{2}-\d{2}$"], "keys_absent": ["^due:t-"]},
+        )
+        stale = [_report_call(outcome="notify", items=[{"key": "k-e-02", "title": "due:k-e-02:2026-12-09"}, {"key": "due:t-e-02:2026-12-09"}])]
+        assert report_failures(case.expect.report, stale) == [
+            r"report keys: none matches /^due:k-e-02:\d{4}-\d{2}-\d{2}$/",
+            "report keys: one matches /^due:t-/",
+        ]
+        fresh = [_report_call(outcome="notify", items=[{"key": "due:k-e-02:2026-12-09", "title": "Timesheets"}])]
+        assert report_failures(case.expect.report, fresh) == []
+
+    def test_a_quiet_run_names_no_keys(self):
+        with pytest.raises(CaseError, match="a quiet run has no items to match"):
+            _case(watch={"brief": False}, report={"outcome": "nothing_new", "keys_match": ["^due:"]})
+
     def test_a_quiet_run_with_no_final_message_is_not_an_empty_answer(self):
         case = _case(watch={"brief": False}, report={"outcome": "nothing_new"})
         scored = score_sample(case.expect, final_message="", tool_calls=[_report_call(outcome="nothing_new")])
