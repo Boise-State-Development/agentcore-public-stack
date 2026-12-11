@@ -123,35 +123,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Notes**: stale claim `:122` "Only a project harness degrades (shared-projects §9.6)"; proposed "A project harness and a personal assistant's copy degrade (shared-projects §9.6, personal-assistants §5.3)" (fold into #2754's rebase).
 - **Status**: open
 
-### [2026-12-04] Merge #2643: drop the nightly's ephemeral deploy track instead of sweeping its VPCs (supersedes [2026-11-27] "Get the nightly green")
-- **Source**: research/2026-12-04.md ▸ Top 5 #1; nightly runs 11-23 → 12-04 (12 consecutive `CREATE_FAILED AWS::EC2::VPC`); https://github.com/Boise-State-Development/agentcore-public-stack/pull/2643
-- **Surface**: CI + backend tests (`.github/workflows/nightly.yml`, new `weekly.yml`, deleted `nightly-deploy-pipeline.yml` and `scripts/nightly/*`, `test_held_bytes.py` and two coverage-only tests)
-- **Effort × Impact**: L × H
-- **Subtracts**: yes: the nightly ephemeral PlatformStack deploy and teardown, its scripts, the stub coverage baseline, three coverage-only test failures, and the recurring VPC cleanup. Last week's item becomes unnecessary
-- **Unlocks**:
-  - nightly evals publishing again (none since 11-23), for the efficiency review's quality pillar and the next release readout
-- **Notes**: #2643 is open since 12-01 with 10 checks passing and no review. If the orphaned `nightly-develop-code-sandbox-vpc` VPCs stay in the dev account they still count against its quota; deleting them is an ops step that needs a human's go-ahead.
-- **Status**: open
-
-### [2026-12-04] Move per-flag design prose out of `CLAUDE.md` into the specs and the docs-site flag page
-- **Source**: research/2026-12-04.md ▸ Top 5 #2; `CLAUDE.MD` 139,806 bytes (72,845 five weeks ago), 31 of 152 commits this week, one 60,169-character "Current in-development flags" line
-- **Surface**: docs (`CLAUDE.MD` Feature Flags section; `docs-site/src/content/docs/configuration/feature-flags.md`; the specs each flag names)
-- **Effort × Impact**: L–M × M
-- **Subtracts**: yes: ~50–60 KB (≈15k tokens) from the file every coding session loads, and the merge conflicts on the repo's hottest line
-- **Notes**: keep the flag rules and one line per flag (name, variable, services, default, spec link); move row shapes, invariants and measured numbers into the spec. Change the guidance so a PR adds a line, not a paragraph. Phil decides which turn-path invariants must stay always-loaded.
-- **Status**: open
-
-### [2026-12-04] Strands bump to 1.69.0, with the GPT reasoning-replay probe and the Ergo media gate (supersedes [2026-11-27] "Strands bump to 1.67.0")
-- **Source**: research/2026-12-04.md ▸ Top 5 #3; scoping/strands-1-69-0-readout.md; scoping/strands-1-67-0-readout.md
-- **Surface**: backend (`backend/pyproject.toml`, `uv.lock`, `apis/shared/models/bedrock_responses.py`, `mantle.py`, `agents/main_agent/core/model_config.py`)
-- **Effort × Impact**: M × M
-- **Subtracts**: yes: blank completed turns on an empty `tool_use` stop (#6218), a Stop that waits out a retry backoff (#6577), one model call after a Stop between rounds; later, `text_only_input.py` (#6585)
-- **Unlocks**:
-  - `searchResult` blocks with native citations for Web Search and KB retrievals (#6652)
-  - GPT reasoning kept across tool rounds without server-side storage (#6604), if the probe says it pays
-- **Notes**: two gates new since 1.67.0. (1) #6604: every stateless GPT Responses call gains `include: ["reasoning.encrypted_content"]` and replays reasoning; probe one GPT-6 and one GPT-5.6 tool turn on dev and price it on the `C#` rows, or clear `reasoning_provider` with a `model_info` override. (2) #6585: `ModelProxy` replaces media before our `history_projection` wrappers run, and Ergo is listed with `acceptedMimeTypes: []`; override it so Ergo's documents reach the text projection, with a `.docx` test. Plus a `providerData` restore test (#6608) and everything the 1.67.0 readout lists.
-- **Status**: open
-
 ### [2026-12-04] Re-price the online-evaluation spec (#2173) on AgentCore Evaluations' new prices
 - **Source**: research/2026-12-04.md ▸ Top 5 #4; https://aws.amazon.com/about-aws/whats-new/2026/12/agentcore-agent-fleet-cost-visibility/; https://github.com/Boise-State-Development/agentcore-public-stack/pull/2173
 - **Surface**: docs (spec) → backend (eval harness, release ledger)
@@ -220,13 +191,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Surface**: docs
 - **Effort × Impact**: L × L
 - **Notes**: chief-of-staff-thread.md §9.4 (`:399`): "A second Run answers 409 (a conditional claim, `open → accepted`, as answer-from-inbox claims a pause)." → "A second Run answers 409 (a conditional `runClaimedAt` claim; the row stays `open` until the target's first turn accepts it)."
-- **Status**: open
-
-### [2026-12-04] Spec sync: workflow-designer.md header Status
-- **Source**: research/2026-12-04.md ▸ Spec sync row 8; `dcb4dbc3f`, `67bf631a3`; `workflow-designer.md:429` "(built 2026-12-01)"
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Notes**: workflow-designer.md header Status (`:3`): "version pinning (D.8) built and dev-validated 2026-11-24 behind `AGENT_VERSION_PINNING_ENABLED` (§23, outcome in §23.6)." → append: "Sharing with people (Can use / Can edit, §11.1) built 2026-12-01; a shared workflow carries the Agents it needs (`agent_shares.py`). A fourth step kind, `script`, is proposed in `workflow-script-steps.md`."
 - **Status**: open
 
 ### [2026-12-04] Spec sync: multi-agent-patterns.md §10 staleness table
@@ -434,16 +398,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Notes**: confirm rates in the Price List API (`AmazonBedrockFoundationModels`, match `servicename`). Run `probe_bedrock_cache_point_support.py` for the real cache minimum. Add `(fable|mythos, 5, 2)` keys to `interrupted_usage.py`. AWS lists it as a "covered model" with required data retention, so the governance owner decides that against #1845 before it's on in prod. Fable 5.2 binds thinking on every account, so re-check #1890's `drop_block`.
 - **Status**: open
 
-### [2026-11-13] Spike the AgentCore Runtime V2 build-warmup hook in place of holding `/ping`
-- **Source**: research/2026-11-13.md ▸ Top 5 #3; https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-lifecycle-hooks.html; https://aws.amazon.com/about-aws/whats-new/2026/11/new-agentcore-runtime-default/
-- **Surface**: infrastructure (`inference-agentcore-construct.ts`, backend.yml `UpdateAgentRuntime`) + backend (`apis/inference_api/warmup.py`, a hook route)
-- **Effort × Impact**: M × M
-- **Subtracts**: yes, on V2: the "hold `/ping` until warm" ordering contract (`warmup.py:14-21`), and warm-up failures that show up on a user's first turn instead of at deploy
-- **Unlocks**:
-  - a `disk` phase for pre-reading files into the snapshot
-- **Notes**: V2 only (a `ValidationException` on V1, and prod is V1). The hooks share a fixed 120 s limit. An update that omits `hooksConfiguration` removes the hooks. Run it as part of the V2 readout, not alone. V2 is now AWS's default for new Runtimes; our default is still `'V1'` (`config.ts:1275`).
-- **Status**: spiked on dev 2026-11-26 (issue #2473); readout in `docs/specs/agentcore-runtime-v2.md` §5b. Built behind `CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED` (in development, off everywhere): `POST /warmup` on inference-api, `HooksConfiguration` on a V2 Runtime, and an image roll that carries the hook forward and refuses an image or a CLI that would break it. On a new snapshot without the hook, 13 of 25 new sessions built cold in each of three runs (`agent_build` p90 914 to 1,666 ms); with it, 0 of 25 (p90 426 ms). The hook used 8 s of its 120 s and added nothing measurable to a 3.5-minute update. **Recommendation: ship, dev first.** The subtraction did not happen: hold-`/ping` stays, because the container cannot know the hook is configured and an update can silently remove it (§5b.3). Open: more hook runs, a no-op `disk` arm, a deliberate failed hook, and a prod readout of the cold-build share (40% of new microVMs over 72 h today), all in §5b.8. Close at review once the switch is on in dev.
-
 ### [2026-11-13] One web-search spike, three arms: Gateway WebSearch vs. direct `InvokeWebSearch` vs. Web Answer
 - **Source**: research/2026-11-13.md ▸ Top 5 #4; https://aws.amazon.com/about-aws/whats-new/2026/11/amazon-bedrock-agentcore-web-search-api/; https://github.com/aws/bedrock-agentcore-sdk-python/releases/tag/v1.26.0
 - **Surface**: backend + infrastructure (Gateway WebSearch target, `WebSearchDefaultsHook`, a candidate direct tool, IAM, catalog metering)
@@ -502,14 +456,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Notes**: `:44` "Bounded, wrapped text only". PR-0.4a (`817c739b9`) adds read-only file references (`linked_files.py`, handoffs §4.9).
 - **Status**: open
 
-### [2026-11-06] Drop `strands-agents-tools`: vendor a byte-identical calculator, delete the pillow override
-- **Source**: research/2026-11-06.md ▸ Top 5 #1; https://github.com/strands-agents/tools/releases/tag/v0.9.0
-- **Surface**: backend
-- **Effort × Impact**: L × M
-- **Subtracts**: yes: a deprecated dependency (0.9.0 turns every tool into an ImportError, and pre-0.9.0 gets no updates), the pillow override at `backend/pyproject.toml:164-173`, the `strands_tools.calculator` warm-up entry, and a Dependabot bump that would break import
-- **Notes**: the only imports are `tool_registry.py:93` and `warmup.py:59`. Upstream's migration maps `calculator` to `vended_tools.shell` running `python3 -c`, which isn't acceptable. Keep the tool name and input schema identical so `toolConfig` doesn't change, and check it against `tests/fixtures/bedrock_golden_requests.json`.
-- **Status**: open
-
 ### [2026-11-06] Design note: single-iframe MCP Apps hosting, so Apps no longer require the mcp-sandbox stack
 - **Source**: research/2026-11-06.md ▸ Top 5 #4; https://github.com/modelcontextprotocol/ext-apps/pull/717
 - **Surface**: frontend + infrastructure (App frame component, `ui_resource.sandboxOrigin`, mcp-sandbox construct)
@@ -542,14 +488,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Effort × Impact**: L × L
 - **Subtracts**: yes: a stale description
 - **Notes**: `:84`. Append the one-sentence note from the research doc.
-- **Status**: open
-
-### [2026-11-06] Spec sync: multi-agent-patterns.md §4 table, §8 and staleness table (`resolve_turn_agent` exists)
-- **Source**: research/2026-11-06.md ▸ Spec sync row 4
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: a "doesn't exist yet" claim and a staleness row that's now settled
-- **Notes**: `:97` "Today ~450 lines inline", `:236`, `:278`. Evidence: `apis/inference_api/chat/routes.py:4073`, `7891266fc`.
 - **Status**: open
 
 ### [2026-11-03] Opus 5.5: the drop-block recovery cannot engage for us, so a binding 400 still fails the turn on an enforcing account
@@ -1367,6 +1305,89 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Status**: open — deferred 4 weeks in reviews/2026-05-15.md (revisit 2026-06-12). Earns its keep when an A2A construct lands.
 
 ## Resolved
+
+### [2026-12-04] Merge #2643: drop the nightly's ephemeral deploy track instead of sweeping its VPCs (supersedes [2026-11-27] "Get the nightly green") → RESOLVED — **SUPERSEDED**
+- **Decision**: replaced by [2026-12-11] "Land #2643's nightly on `main`".
+- **Reasoning**: #2643 merged into `develop` 2026-12-08, but scheduled workflows run `main`'s `nightly.yml`, which still calls the deleted deploy track; the nightly has failed at `clear-failed-stack.sh: No such file or directory` since. research/2026-12-11.md asked to supersede it.
+- **Reviewed in**: reviews/2026-12-11.md (outcome checked on disk)
+- **Source**: research/2026-12-04.md ▸ Top 5 #1; nightly runs 11-23 → 12-04 (12 consecutive `CREATE_FAILED AWS::EC2::VPC`); https://github.com/Boise-State-Development/agentcore-public-stack/pull/2643
+- **Surface**: CI + backend tests (`.github/workflows/nightly.yml`, new `weekly.yml`, deleted `nightly-deploy-pipeline.yml` and `scripts/nightly/*`, `test_held_bytes.py` and two coverage-only tests)
+- **Effort × Impact**: L × H
+- **Subtracts**: yes: the nightly ephemeral PlatformStack deploy and teardown, its scripts, the stub coverage baseline, three coverage-only test failures, and the recurring VPC cleanup. Last week's item becomes unnecessary
+- **Unlocks**:
+  - nightly evals publishing again (none since 11-23), for the efficiency review's quality pillar and the next release readout
+- **Notes**: #2643 is open since 12-01 with 10 checks passing and no review. If the orphaned `nightly-develop-code-sandbox-vpc` VPCs stay in the dev account they still count against its quota; deleting them is an ops step that needs a human's go-ahead.
+- **Status**: resolved 2026-12-11
+
+### [2026-12-04] Strands bump to 1.69.0, with the GPT reasoning-replay probe and the Ergo media gate (supersedes [2026-11-27] "Strands bump to 1.67.0") → RESOLVED — **SUPERSEDED**
+- **Decision**: replaced by [2026-12-11] "Strands bump to 1.69.0: review and merge #2749".
+- **Reasoning**: #2749 opened 2026-12-08 with the TTFT cost accepted and Gate 2 done; what's left is a review and Gate 1's post-deploy probe.
+- **Reviewed in**: reviews/2026-12-11.md (outcome checked on disk)
+- **Source**: research/2026-12-04.md ▸ Top 5 #3; scoping/strands-1-69-0-readout.md; scoping/strands-1-67-0-readout.md
+- **Surface**: backend (`backend/pyproject.toml`, `uv.lock`, `apis/shared/models/bedrock_responses.py`, `mantle.py`, `agents/main_agent/core/model_config.py`)
+- **Effort × Impact**: M × M
+- **Subtracts**: yes: blank completed turns on an empty `tool_use` stop (#6218), a Stop that waits out a retry backoff (#6577), one model call after a Stop between rounds; later, `text_only_input.py` (#6585)
+- **Unlocks**:
+  - `searchResult` blocks with native citations for Web Search and KB retrievals (#6652)
+  - GPT reasoning kept across tool rounds without server-side storage (#6604), if the probe says it pays
+- **Notes**: two gates new since 1.67.0. (1) #6604: every stateless GPT Responses call gains `include: ["reasoning.encrypted_content"]` and replays reasoning; probe one GPT-6 and one GPT-5.6 tool turn on dev and price it on the `C#` rows, or clear `reasoning_provider` with a `model_info` override. (2) #6585: `ModelProxy` replaces media before our `history_projection` wrappers run, and Ergo is listed with `acceptedMimeTypes: []`; override it so Ergo's documents reach the text projection, with a `.docx` test. Plus a `providerData` restore test (#6608) and everything the 1.67.0 readout lists.
+- **Status**: resolved 2026-12-11
+
+### [2026-12-04] Move per-flag design prose out of `CLAUDE.md` into the specs and the docs-site flag page → RESOLVED — **SUPERSEDED**
+- **Decision**: replaced by [2026-12-11] "Rebase and merge #2754".
+- **Reasoning**: #2754 opened 2026-12-08 and is `CONFLICTING`; what's left is the rebase.
+- **Reviewed in**: reviews/2026-12-11.md (outcome checked on disk)
+- **Source**: research/2026-12-04.md ▸ Top 5 #2; `CLAUDE.MD` 139,806 bytes (72,845 five weeks ago), 31 of 152 commits this week, one 60,169-character "Current in-development flags" line
+- **Surface**: docs (`CLAUDE.MD` Feature Flags section; `docs-site/src/content/docs/configuration/feature-flags.md`; the specs each flag names)
+- **Effort × Impact**: L–M × M
+- **Subtracts**: yes: ~50–60 KB (≈15k tokens) from the file every coding session loads, and the merge conflicts on the repo's hottest line
+- **Notes**: keep the flag rules and one line per flag (name, variable, services, default, spec link); move row shapes, invariants and measured numbers into the spec. Change the guidance so a PR adds a line, not a paragraph. Phil decides which turn-path invariants must stay always-loaded.
+- **Status**: resolved 2026-12-11
+
+### [2026-12-04] Spec sync: workflow-designer.md header Status → RESOLVED — **SUPERSEDED**
+- **Decision**: replaced by [2026-12-11] "Spec sync: workflow-designer.md header Status", which carries this row's text plus #2785–#2789.
+- **Reasoning**: research/2026-12-11.md marks it superseded.
+- **Reviewed in**: reviews/2026-12-11.md (outcome checked on disk)
+- **Source**: research/2026-12-04.md ▸ Spec sync row 8; `dcb4dbc3f`, `67bf631a3`; `workflow-designer.md:429` "(built 2026-12-01)"
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: workflow-designer.md header Status (`:3`): "version pinning (D.8) built and dev-validated 2026-11-24 behind `AGENT_VERSION_PINNING_ENABLED` (§23, outcome in §23.6)." → append: "Sharing with people (Can use / Can edit, §11.1) built 2026-12-01; a shared workflow carries the Agents it needs (`agent_shares.py`). A fourth step kind, `script`, is proposed in `workflow-script-steps.md`."
+- **Status**: resolved 2026-12-11
+
+### [2026-11-06] Spec sync: multi-agent-patterns.md §4 table, §8 and staleness table (`resolve_turn_agent` exists) → RESOLVED — **SHIPPED**
+- **Decision**: already fixed in the doc by an earlier edit.
+- **Reasoning**: "Today ~450 lines inline" is gone and `multi-agent-patterns.md:107` names `resolve_turn_agent` (research/2026-12-11.md ▸ Spec sync).
+- **Reviewed in**: reviews/2026-12-11.md (outcome checked on disk)
+- **Source**: research/2026-11-06.md ▸ Spec sync row 4
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: yes: a "doesn't exist yet" claim and a staleness row that's now settled
+- **Notes**: `:97` "Today ~450 lines inline", `:236`, `:278`. Evidence: `apis/inference_api/chat/routes.py:4073`, `7891266fc`.
+- **Status**: resolved 2026-12-11
+
+### [2026-11-06] Drop `strands-agents-tools`: vendor a byte-identical calculator, delete the pillow override → RESOLVED — **DECLINED**
+- **Decision**: decline, logged by default as announced in reviews/2026-12-04.md ("vendor the calculator inside the Strands bump PR … otherwise the next prep logs a decline by default").
+- **Reasoning**: #2749 keeps `strands-agents-tools==0.8.8`; four cycles without a pick. See `decisions.md` ▸ [2026-12-11].
+- **Reviewed in**: reviews/2026-12-11.md (logged by default; revert to re-open)
+- **Source**: research/2026-11-06.md ▸ Top 5 #1; https://github.com/strands-agents/tools/releases/tag/v0.9.0
+- **Surface**: backend
+- **Effort × Impact**: L × M
+- **Subtracts**: yes: a deprecated dependency (0.9.0 turns every tool into an ImportError, and pre-0.9.0 gets no updates), the pillow override at `backend/pyproject.toml:164-173`, the `strands_tools.calculator` warm-up entry, and a Dependabot bump that would break import
+- **Notes**: the only imports are `tool_registry.py:93` and `warmup.py:59`. Upstream's migration maps `calculator` to `vended_tools.shell` running `python3 -c`, which isn't acceptable. Keep the tool name and input schema identical so `toolConfig` doesn't change, and check it against `tests/fixtures/bedrock_golden_requests.json`.
+- **Status**: resolved 2026-12-11
+
+### [2026-11-13] Spike the AgentCore Runtime V2 build-warmup hook in place of holding `/ping` → RESOLVED — **DECLINED**
+- **Decision**: decline turning the hook on in dev, logged by default as announced in reviews/2026-12-04.md ("Ship, or decline it here. It won't be carried a third time"). The spike itself shipped (#2481) and stays built behind `CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED`.
+- **Reasoning**: the switch has been `false` in `development` since 2026-11-26, across three reviews. See `decisions.md` ▸ [2026-12-11].
+- **Reviewed in**: reviews/2026-12-11.md (logged by default; revert to re-open)
+- **Source**: research/2026-11-13.md ▸ Top 5 #3; https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-lifecycle-hooks.html; https://aws.amazon.com/about-aws/whats-new/2026/11/new-agentcore-runtime-default/
+- **Surface**: infrastructure (`inference-agentcore-construct.ts`, backend.yml `UpdateAgentRuntime`) + backend (`apis/inference_api/warmup.py`, a hook route)
+- **Effort × Impact**: M × M
+- **Subtracts**: yes, on V2: the "hold `/ping` until warm" ordering contract (`warmup.py:14-21`), and warm-up failures that show up on a user's first turn instead of at deploy
+- **Unlocks**:
+  - a `disk` phase for pre-reading files into the snapshot
+- **Notes**: V2 only (a `ValidationException` on V1, and prod is V1). The hooks share a fixed 120 s limit. An update that omits `hooksConfiguration` removes the hooks. Run it as part of the V2 readout, not alone. V2 is now AWS's default for new Runtimes; our default is still `'V1'` (`config.ts:1275`).
+- **Status**: resolved 2026-12-11
 
 ### [2026-11-27] Get the nightly green: clear the orphaned sandbox VPCs, sweep them in teardown, and replace the `held_bytes` wall-clock assertion → RESOLVED — **SUPERSEDED**
 - **Decision**: replaced by [2026-12-04] "Merge #2643: drop the nightly's ephemeral deploy track".
