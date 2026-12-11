@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Optional, Sequence, Tuple, TYPE_CHECKING
 
 from agents.main_agent.core.model_config import (
@@ -62,6 +62,10 @@ MESSAGE_OVERHEAD_TOKENS = 4
 # re-billed as 32,000 tokens (a thinking-only turn that hit the output cap),
 # 86,168 as ~30.2k; a 4,060-character Sonnet 4.6 block billed 1,338.
 REASONING_SIGNATURE_CHARS_PER_TOKEN = 3.1
+# A cut must leave at least this many floors' worth of history between the
+# fixed prefix and the trigger, so that it removes at least as much as it keeps
+# (see ``CompactionPolicy.over_fixed_prefix``).
+PREFIX_HEADROOM_FLOORS = 2
 
 
 @dataclass(frozen=True)
@@ -75,19 +79,71 @@ class CompactionPolicy:
     # "model_relative" (window known), "fixed" (window unknown, using the
     # configured threshold), or "legacy" (kill switch off — turn-count cut).
     source: str
+    # Set only when ``over_fixed_prefix`` raised the thresholds: the
+    # system + tools tokens they were raised over, and the ceiling and hard
+    # ceiling the model's window alone gives.
+    prefix_tokens: Optional[int] = None
+    base_ceiling: Optional[int] = None
+    base_hard_ceiling: Optional[int] = None
 
     @property
     def hysteresis_enabled(self) -> bool:
         return self.floor is not None
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        out: Dict[str, Any] = {
             "ceiling": self.ceiling,
             "floor": self.floor,
             "hardCeiling": self.hard_ceiling,
             "contextWindow": self.context_window,
             "source": self.source,
         }
+        if self.prefix_tokens is not None:
+            out["prefixTokens"] = self.prefix_tokens
+            out["baseCeiling"] = self.base_ceiling
+            out["baseHardCeiling"] = self.base_hard_ceiling
+        return out
+
+    def over_fixed_prefix(self, prefix_tokens: Optional[int]) -> "CompactionPolicy":
+        """The policy with its thresholds raised so a cut can always pay off.
+
+        The ceiling bounds the whole prompt, but a cut only removes history:
+        the system prompt and the tool schemas stay. When that fixed prefix
+        leaves less than ``PREFIX_HEADROOM_FLOORS`` floors of room under the
+        ceiling, a cut that lands history at the floor cannot bring the prompt
+        back under it, so the trigger fires again on the next turn (and, once
+        disarmed, at the hard ceiling every turn), each time re-writing the
+        history segment and keeping only the newest turns. Measured on dev
+        2026-12-11: a Haiku 5.5 session with 21 tool families carried a ~196k
+        prefix against a 50k ceiling and cut on every turn, keeping one turn.
+
+        So the ceiling becomes at least ``prefix + 2 × floor`` and the hard
+        ceiling keeps its distance above it. A prefix under
+        ``ceiling - 2 × floor`` (half the ceiling at the default ratios)
+        changes nothing. The floor is a history target and is unchanged.
+        ``None``, a non-positive prefix, or a policy without a floor (legacy)
+        returns the policy as it is.
+        """
+        if self.floor is None or prefix_tokens is None:
+            return self
+        try:
+            prefix = int(prefix_tokens)
+        except (TypeError, ValueError):
+            return self
+        if prefix <= 0:
+            return self
+        ceiling = max(self.ceiling, prefix + PREFIX_HEADROOM_FLOORS * self.floor)
+        if ceiling == self.ceiling:
+            return self
+        gap = (self.hard_ceiling - self.ceiling) if self.hard_ceiling is not None else 0
+        return replace(
+            self,
+            ceiling=ceiling,
+            hard_ceiling=ceiling + max(0, gap),
+            prefix_tokens=prefix,
+            base_ceiling=self.ceiling,
+            base_hard_ceiling=self.hard_ceiling,
+        )
 
     @classmethod
     def resolve(
@@ -283,6 +339,24 @@ def estimate_message_tokens(
     if not isinstance(content, list):
         return MESSAGE_OVERHEAD_TOKENS
     return sum(_block_tokens(block, index, reasoning) for block in content) + MESSAGE_OVERHEAD_TOKENS
+
+
+def estimate_prefix_tokens(system_prompt: Any, tool_specs: Any) -> int:
+    """Characters / 4 of the system prompt and the tool specs as JSON.
+
+    For a model with no native token count (the context breakdown has no
+    measured split). JSON tokenizes denser than chars/4, so this reads low,
+    which is the safe side: an under-counted prefix raises the thresholds
+    less, never more.
+    """
+    total = 0
+    if isinstance(system_prompt, str):
+        total += _text_tokens(system_prompt)
+    elif system_prompt is not None:
+        total += _json_tokens(system_prompt)
+    if tool_specs:
+        total += _json_tokens(tool_specs)
+    return total
 
 
 # ---------------------------------------------------------------------------

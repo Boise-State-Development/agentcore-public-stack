@@ -174,6 +174,57 @@ cache economics, no, not upward. Why:
   `AGENTCORE_MEMORY_COMPACTION_MODEL_RELATIVE_ENABLED=false` reverts to the
   fixed 100k threshold and the legacy turn-count cut exactly.
 
+### 3.1a The thresholds rise over a large fixed prefix (2026-12-11)
+
+The ceiling bounds the whole prompt, but a cut only removes history: the
+system prompt and the tool schemas stay. When those alone leave less than two
+floors of room under the ceiling, a cut that lands history at the floor cannot
+bring the prompt back under it. The trigger then fires on the next turn, the
+hysteresis never re-arms (the input never drops under the ceiling), and every
+later cut is `forced` at the hard ceiling. Each one keeps only the newest
+turns, re-writes the history segment and, on a model with no native token
+count, calibrates its estimates against the whole input, so the history
+looked as large as the tools and the tail bound shrank it to one turn.
+
+Seen on dev 2026-12-11: a Haiku 5.5 session (ceiling 50k, floor 12.5k, hard
+70k) with 21 tool families wrote a 201k first-call prefix on a two-line
+conversation and cut on every later turn, `forced` from the second cut on,
+with `floor_unreachable` reporting 185k "retained" against a history of a
+few thousand tokens. On prod (Oct 1 – Dec 11, 3,055 cuts in 1,096
+sessions), 1,317 cuts (43%) were in sessions whose *smallest* call was
+already over half the ceiling, and they hold 775 of the 1,237 forced cuts.
+For 1.41.0 that is 409 of 774 cuts and 260 of 335 forced ones. 245 of those
+1.41.0 cuts (154 forced) ran with under two floors of history growth since
+the session's smallest call, which is what this rule stops.
+
+`CompactionPolicy.over_fixed_prefix(prefix)` raises the ceiling to at least
+`prefix + 2 × floor` and keeps the hard ceiling the same distance above it.
+The floor, a history target, does not change. A prefix under
+`ceiling − 2 × floor` (half the ceiling at the default ratios) changes
+nothing, so the usual 30–35k prefix under Sonnet 5.5's 100k ceiling is
+untouched; under Haiku 5.5's 50k it gets 25k of history before a cut, where
+it had 15–19k and each cut removed only a few thousand tokens.
+
+The prefix is `input − history` when the turn has a measured split (the
+context breakdown's `messages` partition). Without one, the stream
+coordinator passes a chars/4 estimate of the system prompt and tool specs
+(memoized per agent, after the turn's last call), and the policy caps it at
+the input less a chars/4 estimate of the live history, so neither estimate
+can over-count the prefix and hold back a cut the history needs. In that case
+the cut also calibrates its per-message estimates against `input − prefix`
+rather than the whole input. Nothing runs before the first token, nothing
+reaches the prompt, and the checkpoint still only moves forward: the rule
+only declines cuts.
+
+The raised thresholds are persisted on the policy snapshot with
+`prefixTokens`, `baseCeiling` and `baseHardCeiling`, so the next turn's
+ceiling offload judges the same ceilings, and each such turn logs
+`compaction_prefix_bound`. Rollout switch
+`AGENTCORE_MEMORY_COMPACTION_PREFIX_AWARE_ENABLED=false` judges the whole
+prompt against the window-only ceiling; it retires after one production
+release plus two weeks unflipped, with the `compaction_prefix_bound` count
+and the release ledger's `forcedCompactionRate` recorded.
+
 ### 3.2 A floor-seeking, token-aware checkpoint
 
 When the trigger fires, the cut is chosen to land the retained history **at

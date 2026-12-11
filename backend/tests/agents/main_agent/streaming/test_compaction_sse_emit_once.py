@@ -99,10 +99,11 @@ class _RecordingSessionManager:
         history_tokens: Optional[int] = None,
         model_id: Optional[str] = None,
         available_skill_names: Optional[Tuple[str, ...]] = None,
+        prefix_tokens: Optional[int] = None,
     ) -> Optional[CompactionResult]:
         # Same seam as TurnBasedSessionManager.update_after_turn — the policy
-        # inputs (context_window / history_tokens / model_id) and the turn's
-        # skill names are accepted and ignored.
+        # inputs (context_window / history_tokens / model_id / prefix_tokens)
+        # and the turn's skill names are accepted and ignored.
         self.calls.append(input_tokens)
         return self._result
 
