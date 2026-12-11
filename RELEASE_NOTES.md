@@ -1,3 +1,263 @@
+# Release Notes — v1.42.0
+
+**Release Date:** December 11, 2026
+**Previous Release:** v1.41.0 (November 28, 2026)
+
+---
+
+## Highlights
+
+**For everyone:**
+- **A turn whose model keeps calling tools now stops with a clear message**, at 200 tool rounds or 10 identical rounds in a row. It no longer bills until Strands crashes at ~316 calls.
+- **A Bedrock stream that fails before any text reaches the user is retried**, instead of ending in "isn't responding".
+- **Connecting a connector turns on its tools**, so a user no longer connects one with every tool off and gets nothing.
+- **Role and grant changes reach every app-api server within about 5 seconds.** Before, the other servers kept the old role for up to ~15 minutes, and users hit random 403s.
+- **Fewer avoidable prompt-cache re-writes:** a document offload waits for the hard ceiling while the cache is live, and OpenAI models' compaction and restore use their own cache TTL. GPT-6.2 models read PDFs as text and cache their system prompt.
+- Smaller fixes: dropping files on a knowledge base uploads them, pinned Agents show the version users will open, a stopped turn keeps its partial answer again, and an interval schedule can run only between set hours.
+
+**Landing in development, all off by default and in our prod:** standing threads, personal assistants, push notifications and notification preferences, the coding-tool gateway (`/v1/messages`, `/v1/chat/completions`, `/v1/responses`), more saved-workflow features, and much of the iOS companion app.
+
+**Action required:** none for our prod. No new tables, GSIs, backfills or always-on resources, and the AgentCore Runtime's environment does not change, so live Runtime sessions do not roll. See Feature flags for the five new flags, and Deployment notes.
+
+---
+
+## A runaway tool loop ends the turn
+
+A model that keeps calling tools without converging used to run, and bill, until Strands' recursive event loop failed with "maximum recursion depth exceeded" at about 316 model calls. Kimi K3.1 on dev ran such a turn to $2.19. `ToolLoopGuardHook` (`agents/main_agent/session/hooks/tool_loop_guard.py`) now ends the turn (#2664):
+- at **200 tool rounds**; or
+- at **10 rounds in a row that repeat the previous round exactly** (same tools, same inputs). The count resets as soon as an input changes, so a browser crawl that changes its URL each round never trips it.
+
+**How the defaults were chosen.** 97,312 prod turns since 2026-10-01 have p99.9 of 24 model calls and a longest legitimate turn of 166 (a 24-minute `browse_web` crawl). 200 clears every legitimate turn in dev and prod and stays well under the crash. A test fails if a Strands bump moves the crash point below 275.
+
+**How it stops.** The hook sets Strands' own `AfterToolsEvent.end_turn`, so history ends on an answered assistant message and "continue" next turn is an ordinary turn. The user sees a `stream_error` with `code: "tool_loop_limit"` (recoverable), whose `metadata` carries `reason`, `toolRounds`, `limit` and `toolName`. The last `C#` row carries `outcome: "error"` and `toolLoopStop`. No flag: nothing reaches the prompt.
+
+**Retrying a stream that failed early** (#2668). `TransientModelRetryStrategy` refused every `EventStreamError` by type, and matched only PascalCase error codes. It now retries a transient mid-stream fault (codes matched without case, so `serviceUnavailableException` counts) **when no text or reasoning chunk has reached the client**, read from the partial-output tag every model's stream already carries. A fault after visible output is still never retried.
+
+## Connecting a connector turns on its tools
+
+A user could connect a connector while every one of its tools was off. The agent never got the tools, and nothing prompted, because the consent prompt fires only for a tool that is on (#2684, spec `docs/specs/connector-tool-enablement.md`).
+
+**Backend.** When `POST /connectors/complete-consent` succeeds, `ToolCatalogService.enable_connector_tools` turns on the user's tools whose `requires_oauth_provider` is that connector, **if none of them are on**. A reconnect therefore never undoes a subset the user chose. It skips always-on and retiring tools, saves through `save_user_preferences` so access checks still apply, and never fails the consent. The response adds `enabled_tool_ids`.
+
+**Frontend.** The completion page says "Turned on N tools that use it", and every open tab reloads its tools so the next turn sends them. Customize › Connectors lists each connector's tools ("2 of 3 tools on"), and a connected connector with no tools on offers **Turn on**: that is how users who connected before this release get out of the silent state.
+
+**Flag.** `CONNECTOR_TOOL_AUTOENABLE_ENABLED`, **default on**, app-api only, a rollout switch to retire after a release without trouble (#1422). Turning on tools changes that user's `toolConfig` on their next turn, the same as turning them on by hand.
+
+## Role changes reach every server within seconds
+
+After an admin saved a role or a user's direct grant, only the app-api task that took the save dropped its cached permissions. The others kept the old role for up to ~15 minutes, so users saw the new pages but some requests failed 403 at random, and signing out didn't help (#2640).
+
+Each authorization write now also bumps one counter item (`RBAC_CHANGES` / `VERSION`) in the existing app-roles table (`apis/shared/rbac/role_changes.py`). Each app-api process runs `run_role_change_watcher` from its lifespan, reads the counter every 5 s, and clears its role, JWT-mapping and user-permission caches when it moves. The cost is one strongly consistent `GetItem` per process per poll and one `UpdateItem` per admin write. Nothing new runs per request. If the counter can't be written the save still succeeds; if it can't be read, the cache TTLs bound staleness as before.
+
+## Prompt cache and models
+
+- **Document offload waits for the hard ceiling while the cache is live** (#2558). A conversation between the plain and hard ceilings (100k–150k on a 1M model) no longer re-writes its prefix for the offload and again when the parked cut lands. Both land on one re-write. The reason string is now `hard_ceiling`; no dashboard or alarm reads it.
+- **Head-of-turn compaction, offload and the restore-time anchor slide use the turn model's own cache TTL** (#2561, #2566). Claude stays at the configured 300 s. OpenAI Responses models wait 600 s (implicit cache) or 1,800 s (explicit). On prod, 2026-11-20 to 11-28, seven offloads and about one anchor slide a week re-wrote a still-live `gpt-6.1-sol` cache.
+- **GPT-6.2 models (Sol, Astra) read PDFs as text and cache their system prompt** (#2627). A PDF on a GPT-6.2 turn used to end in "Agent force-stopped". It now goes as its text layer within the document budget, on demand over it, and a PDF carried in a warm session's history is projected to text per call. `document_read` returns PDF pages as text for these models, with an unchanged spec. The system prompt moves into a leading developer message, so warm-turn uncached input drops from 2,754 tokens a call to 2. Every other model's requests and attachment plans are unchanged (pinned digests).
+- **Ergo 1.0 in the curated catalog** (#2675). `us.amazon.ergo-1.0` on the Converse provider, 1M context, $1.10 / $3.30 with a 0.03× cache read. It caches implicitly, since we send `cachePoint`s only to Claude. Nothing changes until an admin adds the row.
+- **Release readout:** `unexplainedWasteShare` now subtracts compaction and document re-writes as well as agent and model switches. The `C#` row gains `compactionRewrite` / `documentRewrite` (#2545). Readouts against a baseline from before this deploy read an improvement that isn't real.
+
+## Smaller changes for everyone
+
+- **Dropping files on a knowledge base uploads them** (#2747). The card had no drop handlers, so a dropped PDF navigated the tab away and took the unsaved Agent form with it. Drops take the "Add files" path, one file after another.
+- **Pinned Agents show the version users will open** (#2808). Pinners saw a published Agent's unapproved draft name and icon on the shelf. `GET /agents/pins` now follows `resolve_display_agent`: owners and editors see the draft, everyone else the published snapshot, in one batch read per shelf.
+- **A run window for interval schedules** (#2718). `activeHours: {start, end}` in the schedule's own time zone, overnight allowed. A run that would land outside moves to the next opening, so a 30-minute schedule set to 07:00–22:00 makes 30 runs a day instead of 48. Web and iOS both offer "Only run between". An optional field, so no flag.
+- **Memory loads on the turn path reuse the cached DynamoDB connection** (#2752), about 209 ms → 95 ms for a Shared Project harness's memory read. Same two reads, so the turn-path I/O inventory is unchanged.
+- **The Schedules page's Actions and Run history rows wrap on a phone** instead of squeezing to one letter per line (#2576).
+
+## Standing threads (in development)
+
+One ongoing conversation per user and scope that a watch schedule with `postToThread` posts into, instead of one conversation per notifying run (`docs/specs/chief-of-staff-thread.md`, `STANDING_THREADS_ENABLED`, needs proactive runs). Off by default and in our prod; on in dev.
+- **Data and posting** (ST.1, ST.2: #2613, #2615). A `THREAD#{scope}` pointer, `TPOST#` posts on a day session that rotates at local midnight, no model call to post.
+- **Thread turns** (ST.3: #2617). The model reads the day's posts and talks like a text, all from the `META` row the turn already reads, so no I/O before the first token.
+- **Watch runs read the thread, and a nightly sweep keeps its notes** (ST.4, ST.5: #2619, #2624, #2735). Notes carry real dates and age out by section.
+- **Clients** (ST.6a, ST.6b: #2625, #2622). A messages layout on the web, a Today tab on iOS.
+- **Task cards** (ST.8, ST.9: #2631, #2637, #2635, #2654, #2660, #2662, #2732). A watch run may propose a task with a written-out solution; **Start** runs it headlessly, and a waiting task is answered from the bell or the iOS Today tab. Needs handoffs on too.
+- **Open loops** (OL.1–OL.3: #2693, #2702, #2706, #2709, #2710, #2712, #2714, #2705). The notes keep up to 15 loops, each tied to the item it came from. A brief checks every loop before raising it, and a closure is accepted only on a real call to the loop's source. Loops can be marked done on web and iOS.
+- `backend/scripts/thread_readout.py` reads a thread's behaviour on dev (ST.7: #2629).
+
+## Personal assistants (in development)
+
+An admin-written **blueprint** that each user's own assistant starts from (`docs/specs/personal-assistants.md`, `PERSONAL_ASSISTANTS_ENABLED`, needs standing threads). Off by default and in our prod; on in dev.
+- **Admin blueprints** (PA.1: #2720, #2722, #2774, #2776). `/admin/personal-assistants` under the delegable scope `admin.personal_assistants`, versioned publishes, role assignments, and model and tool pickers from the catalog. Starting blueprints for staff, faculty and students: `backend/scripts/seed_personal_assistant_blueprints.py` (#2772).
+- **The copy** (PA.2: #2739). Each user's assistant is an Agent record with `kind: "personal"`, hidden from every Agent surface, whose instructions and bindings are materialized so the Runtime reads it like any Agent. It adopts new blueprint versions on `GET`/`PATCH /assistant` and before a scheduled run.
+- **Memory, sources, schedules** (PA.3–PA.6: #2746, #2743, #2744, #2756, #2765, #2766). Each copy gets its own Memory Space and four scope-less `memory_*` tools. Blueprint sources are enforced on every write. Blueprint schedules are created with the copy. Thread notes and memory are split, and loop sources are declared.
+- **Clients and onboarding** (PA.7, PA.7b: #2758, #2762, #2778). **Create a personal assistant** in the sidebar, an onboarding at `/assistant/setup`, settings on `/assistant`, and the same onboarding on iOS.
+- **Evals** (PA.8: #2768, #2780, #2782, #2784, #2797, #2805, #2810). A synthetic mail, task and calendar MCP server (`CDK_EVAL_WORLD_ENABLED`, test infrastructure), simulated users that act in the app three times a day, a `personal_assistant` eval family with a Haiku 5.5 baseline, and `backend/scripts/pa_readout.py`.
+
+## Push notifications and notification preferences (in development)
+
+Inbox rows reach the user's phone through APNs (`docs/specs/push-notifications.md`, `PUSH_NOTIFICATIONS_ENABLED`). Off by default and in our prod; on in dev.
+- **Device registry and sender** (P.1: #2538, #2568). A phone's token lives on its device pointer, so a sign-out drops it. A sender Lambda reads inserted `INBOX#` rows off the projects table's stream, which, with the Lambda and the `{prefix}-apns-signing-key` secret, exists only while on. It never logs the device token.
+- **iOS** (P.2, P.4, P.6: #2543, #2550, #2552, #2565, #2605). Turn notifications on and off, approve or decline a waiting run from the lock screen, and a service extension that shows a finding's title.
+- **Notification preferences** (#2555). Quiet hours and channels per urgency for the bell and push, on while proactive runs or push is on.
+- **A daily push limit** (H.3: #2598). And a morning brief that lists the findings the user hasn't opened (H.2: #2601).
+
+## Coding-tool gateway (in development)
+
+Platform API keys can drive coding tools against the deployment's models (`docs/specs/api-key-coding-tool-gateway.md`, `API_KEY_GATEWAY_ENABLED`, app-api only; also 404 while quota enforcement is off). Off by default and in our prod; on in dev.
+- **Routes:** `/v1/messages`, `/v1/messages/count_tokens`, `/v1/models`, `/v1/chat/completions` and `/v1/responses` (#2590, #2591, #2592, #2593, #2597, #2600, #2602, #2638, #2669, #2672, #2678, #2694).
+  - Claude passes through bedrock-runtime's `/anthropic/v1/messages`, and is translated on `/v1/chat/completions`.
+  - Open-weight and GPT models go to `bedrock-mantle` or `/openai/v1`.
+  - `/v1/responses` serves Codex CLI on GPT and Kimi K3.
+  - Cost rows are marked `apiSurface`.
+  - Limits: 120 a minute and 8 open calls per key.
+  - Every stream sends a keepalive after 15 s of upstream silence.
+- **API-key guard** (#2591). `/chat/api-converse` and the gateway share one guard, which now refuses a user with no quota tier.
+- **The SPA's "Use with coding tools" tab** (#2594, #2595, #2603, #2681). Per-tool setup guides whose snippets read the key from `~/.ai-gateway-key` and never carry a key or a host.
+
+## Saved workflows (in development)
+
+All behind the workflow flags, off by default and in our prod.
+- **Sharing:** **Can use** and **Can edit** (#2648, #2656), and sharing a workflow shares the Agents it needs (#2666).
+- **Run sheet:** shown in an Agent's new conversation (#2651), keeps its Agent on a new conversation (#2658), leads with the file and ticks a one-file workflow's file by itself (#2671, #2800), and prices its estimate as steps are billed (#2647).
+- **Workflows page:** Start from the page, a read-only view for Can use (#2799), an optional `description:` shown to starters (#2787, #2803), and a share link that opens a new conversation with the run sheet (#2789, #2811).
+- **Cost meter:** the conversation's meter counts prompt and checklist step costs live, from `workflow_prompt_step`'s new `cost` (#2788, #2806).
+- Spec for a script step that runs a skill script with no model (#2649).
+
+## Proactive agents and the iOS app (in development)
+
+- **Proactive trust in the web app** (#2574). Budgets, standing instructions, feedback and a schedule's action list. Standing instructions and Not useful feedback (#2560).
+- **Watch runs:** told when they started and what now / today / fyi mean (#2588, #2589). A short-interval watcher caches its static prefix for 1h (#2609). Watch runs stay out of the sidebar (#2737). Triage tier 2 is held after the T.2 shadow readout (#2727).
+- **iOS companion app** (outside the deploy pipeline):
+  - chat with streaming and GitHub-flavoured markdown (#2572, #2577);
+  - schedules and watchers (#2676);
+  - connectors from the Today tab, with each connector's tools (#2683, #2685, #2699);
+  - branding from `brand.config.ts` (#2680);
+  - an icon-only, collapsing tab bar (#2642, #2716, #2730);
+  - run results without tool calls (#2612, #2679);
+  - other sign-in options (#2548).
+- **Connector consent from a phone** finishes through an https forward, since AgentCore Identity refuses an app-scheme return URL (#2691).
+
+## 🐛 Bug fixes
+
+- **A stopped turn stored no assistant message** (#2579). Since 1.39.0, Strands' own "Cancelled by user" stand-in was refused by the session manager, so `GET /messages` ended on the question and the next turn stored user → user. The partial (or the "interrupted" placeholder) is stored again, and a cached agent's live list matches what Memory holds.
+- **Copying a long conversation throttled AgentCore Memory** (#2690). Share export and fork wrote one `CreateEvent` per message as fast as they could, against a fixed 5-a-second limit per session. Both now pace at 4 a second through `configure_copy_writes`, and a share export with a failed write now fails instead of creating a conversation with messages missing. A copy takes about 0.25 s a message, so one over about 230 messages would now hit the 60 s request limit. The `agentcore-memory-throttles` alarm text now says how to tell this cause from account-level pressure.
+- **The KB reconciler charged for growth the byte cap refused** (#2725, #2740, #1372). It sized a cap-refused document from S3 instead of the ledger, so the owner was charged for content never indexed. It now anchors on the ledger, clamps at zero, and names the assistant in its log.
+- **A Bedrock `Retrieve` outage read as "found nothing"** in the KB ingestion consumer's retrievability probe (#2728). While every probe errors it keeps retrying with backoff, bounded by the Lambda's remaining time. A document is still marked `complete` only once a probe returns its chunk.
+- **Inbox payload counts came back as strings** (`"6"`) (#2557).
+
+## 🔒 Security
+
+Dependabot alerts patched (#2750):
+- `dompurify` override floor raised to 3.5.0, locking 3.5.1 (GHSA-hrxw-jjj6-2g2j, high).
+- `lxml-html-clean` 0.4.5 → 0.4.7, transitive.
+- `aws-cdk-lib` 2.274.0 → 2.278.0 for its bundled `minimatch` 11.0.9, plus `glob` 14.0.6 and `minimatch` 11.0.11 overrides (high).
+- `i18next` on the docs site.
+- An `image-size` 2.0.3 override in the code sandbox's Office Node packages (two highs).
+
+## 🏗️ Infrastructure
+
+- **No new tables, GSIs or always-on resources.** `gsi-inventory.json` is unchanged.
+- **Only while the flag is on:**
+  - push notifications add the projects table's stream (`NEW_IMAGE`), the push-sender Lambda and the `{prefix}-apns-signing-key` secret (#2538);
+  - the eval world adds a table, a Lambda, a function URL and its simulator (#2768, #2784);
+  - personal assistants add a `GetItem`/`UpdateItem` grant on the assistants and agent-templates tables to the scheduled-runs worker (#2739).
+- **New environment variables:**
+  - app-api: `STANDING_THREADS_ENABLED`, `API_KEY_GATEWAY_ENABLED`, `PERSONAL_ASSISTANTS_ENABLED`, `PUSH_NOTIFICATIONS_ENABLED`, the three `APNS_*` ids and `CONNECTOR_TOOL_AUTOENABLE_ENABLED`;
+  - the scheduled-runs worker: `STANDING_THREADS_ENABLED`, `HANDOFFS_ENABLED` and `PERSONAL_ASSISTANTS_ENABLED`.
+  - The AgentCore Runtime's environment is unchanged.
+- The `agentcore-memory-throttles` alarm description was rewritten (#2690).
+- `aws-cdk-lib` 2.278.0 and the `aws-cdk` CLI 2.1149.0 (#2750).
+
+## 🔧 CI/CD
+
+- **The nightly is simpler** (#2643). Backend and frontend tests with coverage and the eval track on dev. The ephemeral-deploy track and `nightly-deploy-pipeline.yml` are gone. A new `weekly.yml` runs Playwright against the development deployment (gated on `vars.WEEKLY_E2E_ENABLED`) and scans all ten backend images, failing on a fixable CRITICAL.
+- **`aps-tui` detects newer releases and adds `/update`** (#2633). It checks the repo it was installed from, once a day. `update_check = false` or `AGENTCORE_UPDATE_CHECK=0` turns the check off.
+- Kiro worker pipeline files: `.kiro/agents/pipeline-*.json`, `AGENTS.md`, `schemas/finding.schema.json` and `scripts/gate.py` (#2723, #2724, merged into `main` directly and carried into this release).
+
+## 📦 Dependencies
+
+| Component | Package | From | To |
+|---|---|---|---|
+| Backend | `h2` | — | 4.4.1 (HTTP/2 for APNs) |
+| Backend (tests only) | `anthropic` | — | 2.15.0 |
+| Backend (transitive) | `lxml-html-clean` | 0.4.5 | 0.4.7 |
+| Frontend | `dompurify` (override) | ≥3.4.16 | ≥3.5.0 (3.5.1) |
+| Infrastructure | `aws-cdk-lib` | 2.274.0 | 2.278.0 |
+| Infrastructure | `aws-cdk` | 2.1146.1 | 2.1149.0 |
+| Infrastructure | `glob` (override) | 14.0.4 | 14.0.6 |
+| Code sandbox Office | `image-size` (override) | — | 2.0.3 |
+
+## 🧪 Test coverage
+
+About 24,500 lines of new backend tests, 8,800 of SPA specs and 1,000 of CDK tests. Among them: the tool-loop guard's recursion headroom pin, retry cases over a fake failing Bedrock stream, two app-api caches cleared by one announced role change, Stop's stored partial, and digest pins for every new tool spec. The iOS app adds about 20,000 lines, tests included.
+
+## 🚩 Feature flags
+
+**New flags.** All are **OFF** unless the row says otherwise. For a boolean in development, only `"true"` enables it, and an unset GitHub variable arrives as `""`, which is off.
+
+| Flag | Default | Set on | Kind | What on does |
+|---|---|---|---|---|
+| `CONNECTOR_TOOL_AUTOENABLE_ENABLED` / `CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED` | **ON** (`=false` opts out; unset or `""` is on) | app-api only. No SPA or Runtime copy | Rollout switch; retires after one release without trouble (#1422) | Connecting a connector turns on its tools when none of them are on |
+| `STANDING_THREADS_ENABLED` / `CDK_STANDING_THREADS_ENABLED` / `features.standingThreads` | **OFF** (in development; needs `PROACTIVE_RUNS_ENABLED`) | app-api and the scheduled-runs worker; the SPA build. No Runtime copy | Feature switch once finished | Watch schedules with `postToThread` post into one ongoing thread per user and scope, with task cards (needs handoffs too) and open loops |
+| `PERSONAL_ASSISTANTS_ENABLED` / `CDK_PERSONAL_ASSISTANTS_ENABLED` / `features.personalAssistants` | **OFF** (in development; needs standing threads) | app-api and the scheduled-runs worker; the SPA build. No Runtime copy | Feature switch once finished | Admin blueprints, and each user's own assistant set up from one |
+| `PUSH_NOTIFICATIONS_ENABLED` / `CDK_PUSH_NOTIFICATIONS_ENABLED` / `features.pushNotifications` | **OFF** (in development) | app-api and the push sender; the SPA build. No Runtime copy. `CDK_APNS_TEAM_ID` / `_KEY_ID` / `_BUNDLE_ID` beside it, empty meaning no iOS push | Feature switch once finished | Inbox rows reach the user's phone through APNs. Adds the projects table's stream, a sender Lambda and a secret |
+| `API_KEY_GATEWAY_ENABLED` / `CDK_API_KEY_GATEWAY_ENABLED` / `features.apiKeyGateway` | **OFF** (in development; the routes also 404 while quota enforcement is off) | app-api; the SPA build. No Runtime copy | Feature switch once finished | `/v1/messages`, `/v1/messages/count_tokens`, `/v1/models`, `/v1/chat/completions` and `/v1/responses` for platform API keys, and the "Use with coding tools" tab |
+| `CDK_EVAL_WORLD_ENABLED` | **OFF** (only the literal `"true"`) | CDK only. No backend reader, SPA flag or Runtime variable | Test infrastructure | Deploys the synthetic mail, task and calendar MCP server and its simulator for the personal assistant evals |
+
+Notification preferences have no flag of their own: they are on while proactive runs or push is on.
+
+**Default changes:** none.
+
+**Retired:** none.
+
+**On in our `development` environment:** standing threads, personal assistants, push notifications and the coding-tool gateway, plus every flag listed as on there in 1.41.0. The eval world is on in dev only.
+
+**Still opt-in, on in our prod** (#1798). This release promotes none. Each promotion is its own PR into `develop`.
+- **Past two weeks in prod; eligible for their own promotion PR:**
+  - `releaseLedger` with `RELEASE_LEDGER_ENABLED`, `projectFileReadiness` with `PROJECT_FILE_READINESS_ENABLED`, and `CONCURRENT_TOOL_EXECUTION_ENABLED` (on since 1.39.0, 2026-11-23);
+  - `skillBundleImport` with `SKILL_BUNDLE_IMPORT_ENABLED`, and `CODE_SANDBOX_ENABLED` (on since 1.40.0, 2026-11-24).
+- **Short of two weeks:** `organizeLists` with `ORGANIZE_LISTS_ENABLED`, and `skillVersionHistory` with `SKILL_VERSION_HISTORY_ENABLED` (on since 1.41.0, 2026-11-28).
+- `knowledgeBaseMode` with `AGENT_KNOWLEDGE_FILES_ENABLED`, and `CONVERSE_DOCUMENTS_AS_TEXT_ENABLED`: past two weeks since 1.39.0's fix; promotion waits on its own PR.
+- `WEB_SEARCH_DEFAULT_MAX_RESULTS_ENABLED`: past two weeks in prod. Promotion waits on its readout.
+- `WORD_SKILL_SCRIPTS_ENABLED`: the Word tools still run the script trust verdict in shadow, so promotion waits for enforcement.
+- `attachmentCards`: UI only, still landing (images and folders join next).
+- `attachmentPlan` with `ATTACHMENT_PLAN_ENABLED`: a rollout switch that retires in its spec's phase 6.
+- `sessionPrewarm`: waits on the Runtime V2 readout of what turnless warms cost.
+- `attachmentKb`, `CONVERSATION_INDEX_ENABLED` and `CODE_SANDBOX_OFFICE_ENABLED`: a cost or retention decision each deployment makes.
+
+## 🛠️ Manual steps
+
+**None for our prod.** No backfill scripts are added, and `seed_bootstrap_data.py` is unchanged.
+
+For a deployment turning on the in-development features:
+- **Push notifications:** set `CDK_PUSH_NOTIFICATIONS_ENABLED=true` and the three `CDK_APNS_*` ids, run `platform.yml`, then put the `.p8` key in `{prefix}-apns-signing-key` with `aws secretsmanager put-secret-value`.
+- **Personal assistants:** optionally seed the starting blueprints once, after the deploy:
+
+  ```bash
+  AWS_PROFILE=<env-profile> backend/.venv/bin/python backend/scripts/seed_personal_assistant_blueprints.py --help
+  ```
+
+**After the deploy (production), read-only checks:**
+- Stop a streaming answer, reload, and check the partial is still listed (#2579).
+- Share-export or fork a long conversation, and check the memory `Throttles` metric for `Operation=CreateEvent` stays at 0 in that minute (#2690).
+- Pin a published Agent as a second user, rename it as the owner without submitting, and check the pinner's shelf keeps the approved name (#2808).
+- Save a role change and check another app-api task honours it within seconds (#2640).
+
+## 🚀 Deployment notes
+
+**Order: `platform.yml`, then `backend.yml`, then `frontend-deploy.yml`.**
+
+- **Platform:**
+  - In our prod it adds app-api and scheduled-runs worker environment variables (all the new flags off, `CONNECTOR_TOOL_AUTOENABLE_ENABLED=true`), so app-api tasks roll.
+  - It adds no resources.
+  - It does **not** change the AgentCore Runtime's environment, so live Runtime sessions do not roll.
+  - The `aws-cdk-lib` bump may re-synthesize CDK-managed custom resources.
+- **Backend before frontend.** The Connectors page's tool lists and Turn on, the pin shelf, the run window, and the knowledge-base drop read app-api routes that ship in `backend.yml`.
+- **Connecting a connector now turns on its tools.** To opt out, set `CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED=false` and run a platform deploy.
+- **Prompt-cache impact:**
+  - No tool spec, system prompt or history change reaches our prod's users at deploy. The changed digests (`report`, the thread and personal-assistant tools) are behind in-development flags.
+  - A user whose connector turns on its tools gets one `toolConfig` change on their next turn.
+  - A runaway tool loop now stops at 200 rounds. A turn that hits it ends with a recoverable `tool_loop_limit` notice.
+- **Watch after deploy:**
+  - `tool_loop_limit` stops on the `C#` rows (`toolLoopStop`), which should be rare;
+  - `model_retry` frames on streams that failed early;
+  - 403s on app-api after role edits;
+  - the `agentcore-memory-throttles` alarm.
+
+---
+
 # Release Notes — v1.41.0
 
 **Release Date:** November 28, 2026
