@@ -1501,7 +1501,10 @@ def cmd_baseline(args: argparse.Namespace) -> int:
     path = _baseline_path(args, meta["model_id"])
     if args.family and path.is_file():
         try:
-            baseline = merge_family_baseline(json.loads(path.read_text(encoding="utf-8")), baseline)
+            # With --match the run covered part of the family: replace only those
+            # cases and keep the family's other entries.
+            baseline = merge_family_baseline(json.loads(path.read_text(encoding="utf-8")), baseline,
+                                             partial=bool(getattr(args, "match", None)))
         except ReportError as exc:
             print(f"not promoting: {exc}", file=sys.stderr)
             return 2
@@ -1626,7 +1629,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     s.add_argument("--baseline", help="write here instead of baselines/<model>.json")
     s.add_argument("--family", type=families,
                    help="promote only these families' cases, keeping every other family's entries in the file")
-    s.add_argument("--match", help="promote only the cases whose id matches this regex (the subset the run covered)")
+    s.add_argument("--match", help="promote only the cases whose id matches this regex (the subset the run covered); "
+                                    "with --family, the family's other cases keep their entries")
 
     s = sub.add_parser("readout", help="per-case quality, cost and speed of a run (unified-attachment-delivery §8.5)")
     s.add_argument("--out", required=True)

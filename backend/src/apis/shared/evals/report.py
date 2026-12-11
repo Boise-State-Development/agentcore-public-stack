@@ -196,7 +196,9 @@ def build_baseline(
     return baseline
 
 
-def merge_family_baseline(existing: Mapping[str, Any], promoted: Mapping[str, Any]) -> Dict[str, Any]:
+def merge_family_baseline(
+    existing: Mapping[str, Any], promoted: Mapping[str, Any], *, partial: bool = False
+) -> Dict[str, Any]:
     """``existing`` with ``promoted``'s families replaced by ``promoted``'s cases.
 
     ``baseline --family`` promotes one family's run without re-running the
@@ -204,6 +206,12 @@ def merge_family_baseline(existing: Mapping[str, Any], promoted: Mapping[str, An
     old cases go (a case removed from the family leaves the baseline too).
     Each promotion is recorded under ``familyPromotions`` with its own time
     and source, since the file's ``promotedAt`` no longer describes every case.
+
+    ``partial`` is ``baseline --family --match``: the run covered only some of
+    the family's cases, so only those are replaced and the family's other
+    entries stay. The family's own promotion record stays too, since it still
+    describes the cases left alone; each replaced case is recorded under
+    ``casePromotions`` instead, until a whole-family promotion clears it.
     """
     if existing.get("modelId") != promoted.get("modelId"):
         raise ReportError(f"the baseline is for {existing.get('modelId')}, the run is on {promoted.get('modelId')}")
@@ -212,23 +220,35 @@ def merge_family_baseline(existing: Mapping[str, Any], promoted: Mapping[str, An
     if existing.get("k") != promoted.get("k"):
         raise ReportError(f"the baseline has k={existing.get('k')}, the run k={promoted.get('k')}")
     families = set(promoted.get("families") or ())
+    promoted_cases = dict(promoted.get("cases") or {})
+    existing_cases = dict(existing.get("cases") or {})
+
+    def replaced(cid: str) -> bool:
+        if partial:
+            return cid in promoted_cases
+        return existing_cases.get(cid, {}).get("family") in families
+
     merged = json.loads(json.dumps(existing))
-    merged["cases"] = {
-        cid: entry for cid, entry in (existing.get("cases") or {}).items() if entry.get("family") not in families
-    }
-    merged["cases"].update(promoted.get("cases") or {})
+    merged["cases"] = {cid: entry for cid, entry in existing_cases.items() if not replaced(cid)}
+    merged["cases"].update(promoted_cases)
     merged["families"] = sorted(set(existing.get("families") or ()) | families, key=FAMILIES.index)
-    scores = {
-        cid: v for cid, v in (existing.get("judgeScores") or {}).items()
-        if (existing.get("cases") or {}).get(cid, {}).get("family") not in families
-    }
+    scores = {cid: v for cid, v in (existing.get("judgeScores") or {}).items() if not replaced(cid)}
     scores.update(promoted.get("judgeScores") or {})
+    merged.pop("judgeScores", None)
     if scores:
         merged["judgeScores"] = scores
-    promotions = dict(merged.get("familyPromotions") or {})
-    for family in sorted(families, key=FAMILIES.index):
-        promotions[family] = {"promotedAt": promoted.get("promotedAt"), "source": promoted.get("source")}
-    merged["familyPromotions"] = promotions
+    record = {"promotedAt": promoted.get("promotedAt"), "source": promoted.get("source")}
+    case_promotions = {cid: v for cid, v in (merged.get("casePromotions") or {}).items() if not replaced(cid)}
+    if partial:
+        case_promotions.update({cid: record for cid in sorted(promoted_cases)})
+    else:
+        promotions = dict(merged.get("familyPromotions") or {})
+        for family in sorted(families, key=FAMILIES.index):
+            promotions[family] = record
+        merged["familyPromotions"] = promotions
+    merged.pop("casePromotions", None)
+    if case_promotions:
+        merged["casePromotions"] = case_promotions
     return merged
 
 
