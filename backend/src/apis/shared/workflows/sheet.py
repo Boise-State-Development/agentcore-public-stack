@@ -260,6 +260,14 @@ class WorkflowView(BaseModel):
     version: int
     files: str
     request: Optional[str] = None
+    request_locked: Optional[bool] = Field(
+        None,
+        alias="requestLocked",
+        description=(
+            "Starters can't change the request (#2822); absent when they can. It holds a run only while "
+            "request is set: the sheet then shows no request box and no step's Edit"
+        ),
+    )
     steps: List[StepView]
     result: ResultView
     agent_id: Optional[str] = Field(
@@ -915,6 +923,7 @@ def document_from(
         version=workflow.version,
         files=workflow.files,
         request=workflow.request,
+        request_locked=True if workflow.request_locked else None,
         steps=steps,
         result=ResultView(
             mode=workflow.result.mode,
