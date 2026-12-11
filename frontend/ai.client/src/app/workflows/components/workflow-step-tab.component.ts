@@ -144,8 +144,36 @@ const FILE_CHOICES: { value: WorkflowFiles; label: string; hint: string }[] = [
               class="mt-1 block w-full rounded-2xl border border-gray-300 bg-white px-3 py-2 text-sm/6 text-gray-900 placeholder:text-gray-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:focus:ring-primary-accessible-dark dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:placeholder:text-gray-500"
             ></textarea>
             <p id="wf-request-help" class="mt-1 text-xs/5 text-gray-600 dark:text-gray-400">
-              The sheet opens with this filled in, and the starter can change it. Every step gets it unless it has its own.
+              @if (draft().requestLocked && draft().request.trim()) {
+                Every run is sent this, word for word. Every step gets it unless it has its own.
+              } @else {
+                The sheet opens with this filled in, and the starter can change it. Every step gets it unless it has its own.
+              }
             </p>
+            <!-- #2822: off, the sheet shows no request box and no step's Edit, and the server sends the file's requests. -->
+            <label class="mt-3 flex items-start gap-3 text-sm/6 text-gray-900 dark:text-white">
+              <input
+                type="checkbox"
+                [checked]="!draft().requestLocked"
+                [disabled]="!editable()"
+                (change)="store.setRequestLocked(!checkedOf($event))"
+                aria-describedby="wf-request-locked-help"
+                data-testid="wf-request-editable"
+                [class]="checkboxClass + ' mt-1'"
+              />
+              <span>
+                Starters can change the request
+                <span id="wf-request-locked-help" class="block text-xs/5 text-gray-600 dark:text-gray-400">
+                  Turn off to run every time exactly as written: the sheet shows no request box, and no step’s request can be edited.
+                </span>
+              </span>
+            </label>
+            @if (draft().requestLocked && !draft().request.trim()) {
+              <p class="mt-1 flex items-center gap-1.5 text-xs/5 font-medium text-state-warning-700 dark:text-state-warning-300" data-testid="wf-request-locked-warning">
+                <ng-icon name="heroExclamationTriangle" class="size-4 shrink-0" aria-hidden="true" />
+                Write a default request to lock it. Until then starters still write their own.
+              </p>
+            }
           </div>
         </section>
       }
@@ -1061,6 +1089,10 @@ export class WorkflowStepTabComponent {
 
   protected textOf(event: Event): string {
     return (event.target as HTMLInputElement | HTMLTextAreaElement).value;
+  }
+
+  protected checkedOf(event: Event): boolean {
+    return (event.target as HTMLInputElement).checked;
   }
 
   protected choose(agent: MentionableAgent): void {

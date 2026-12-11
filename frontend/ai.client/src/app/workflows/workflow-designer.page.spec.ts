@@ -519,6 +519,49 @@ describe('WorkflowDesignerPage', () => {
       expect(el.querySelector<HTMLTextAreaElement>('#wf-description')!.placeholder).toBe('No description');
     });
 
+    it('turns off “Starters can change the request” on Starts with, and saves the lock (#2822)', async () => {
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+      const box = el.querySelector<HTMLInputElement>('[data-testid="wf-request-editable"]')!;
+      expect(box.checked).toBe(true);
+      expect(box.closest('label')!.textContent).toContain('Starters can change the request');
+      expect(el.querySelector('#wf-request-help')!.textContent).toContain('the starter can change it');
+
+      box.click();
+      await settle();
+      expect(el.textContent).toContain('Unsaved changes');
+      expect(el.querySelector('#wf-request-help')!.textContent).toContain('word for word');
+      expect(el.querySelector('[data-testid="wf-request-locked-warning"]')).toBeNull();
+      service.write.mockResolvedValue({ ok: true, document: doc({ version: 4, requestLocked: true }, true) });
+      button('Save workflow').click();
+      await settle();
+      expect((service.write.mock.calls[0][1] as WorkflowWrite).requestLocked).toBe(true);
+    });
+
+    it('warns on the card when the request is locked with no default request to send', async () => {
+      service.read.mockResolvedValue({ ok: true, document: doc({ request: undefined, requestLocked: true }) });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+      expect(el.querySelector<HTMLInputElement>('[data-testid="wf-request-editable"]')!.checked).toBe(false);
+      expect(el.querySelector('[data-testid="wf-request-locked-warning"]')!.textContent).toContain('Write a default request to lock it');
+
+      const request = el.querySelector<HTMLTextAreaElement>('#wf-request')!;
+      request.value = 'Review this proposal';
+      request.dispatchEvent(new Event('input'));
+      await settle();
+      expect(el.querySelector('[data-testid="wf-request-locked-warning"]')).toBeNull();
+    });
+
+    it('shows the lock read-only to Can use, and on the Preview tab', async () => {
+      service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: false, permission: 'viewer', requestLocked: true }) });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+      expect(el.querySelector('[data-testid="wf-preview-locked"]')!.textContent).toContain('starters can’t change it');
+      expect(el.textContent).toContain('but can’t change any request');
+      button('Starts with').click();
+      await settle();
+      const box = el.querySelector<HTMLInputElement>('[data-testid="wf-request-editable"]')!;
+      expect(box.checked).toBe(false);
+      expect(box.disabled).toBe(true);
+    });
+
     it('shows the server’s message when it refuses a save', async () => {
       await open({ skillId: 'SKL-1', name: 'proposal-review' });
       const title = el.querySelector<HTMLInputElement>('#wf-title')!;

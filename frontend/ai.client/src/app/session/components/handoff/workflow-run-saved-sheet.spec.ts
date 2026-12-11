@@ -16,7 +16,7 @@ import { WorkflowRunSheetComponent, changedLine } from './workflow-run-sheet.com
  * has moved on says so, with Mark as reviewed for the workflow's owner only.
  */
 
-type DocOptions = { isOwned?: boolean; files?: WorkflowFilesRule; description?: string };
+type DocOptions = { isOwned?: boolean; files?: WorkflowFilesRule; description?: string; requestLocked?: boolean };
 
 function document(options: DocOptions = {}): WorkflowDocument {
   return {
@@ -28,6 +28,7 @@ function document(options: DocOptions = {}): WorkflowDocument {
       version: 3,
       files: options.files ?? 'any',
       request: 'Review this proposal',
+      ...(options.requestLocked ? { requestLocked: true } : {}),
       steps: [
         {
           name: 'generalist',
@@ -688,6 +689,43 @@ describe('WorkflowRunSheetComponent, for a saved workflow', () => {
     await render(review({ files }, { files: 'none' }));
     expect(el().textContent).not.toContain('notes.txt');
     expect(start().disabled).toBe(false);
+  });
+
+  describe('a locked request (#2822)', () => {
+    const locked = (): HTMLElement | null => el().querySelector('[data-testid="run-request-locked"]');
+    const editButtons = (): HTMLButtonElement[] => buttons().filter((b) => b.getAttribute('aria-label')?.startsWith('Edit the request for'));
+
+    it('shows no request box and no step Edit, only the line, the drop zone and Start', async () => {
+      await render(review({ files: [] }, { files: 'one', requestLocked: true }));
+      expect(locked()?.textContent?.trim()).toBe('This workflow runs with its built-in instructions.');
+      expect(el().querySelector('[data-testid="run-request-toggle"]')).toBeNull();
+      expect(el().querySelector('[data-testid="run-sheet-body"] textarea')).toBeNull();
+      expect(editButtons()).toEqual([]);
+      expect(el().querySelector('[data-testid="run-file-drop"]')).not.toBeNull();
+      expect(start()).toBeDefined();
+    });
+
+    it('a workflow that takes no files shows the line where the request would be', async () => {
+      await render(review({}, { files: 'none', requestLocked: true }));
+      expect(locked()).not.toBeNull();
+      expect(el().querySelector('[data-testid="run-sheet-body"] textarea')).toBeNull();
+      expect(start().disabled).toBe(false);
+    });
+
+    it('with no default request, the lock has no effect: the request box and Edit stay', async () => {
+      const r = review({ request: '' }, { files: 'none', requestLocked: true });
+      const doc = { ...r.workflow!.document, workflow: { ...r.workflow!.document.workflow, request: undefined } };
+      await render({ ...r, workflow: { ...r.workflow!, document: doc } });
+      expect(locked()).toBeNull();
+      expect(el().querySelector('[data-testid="run-sheet-body"] textarea')).not.toBeNull();
+      expect(editButtons().length).toBe(2);
+    });
+
+    it('an unlocked workflow keeps both', async () => {
+      await render(review({}, { files: 'none' }));
+      expect(locked()).toBeNull();
+      expect(editButtons().length).toBe(2);
+    });
   });
 
   describe('removing a step that others read (PR-D.5a)', () => {

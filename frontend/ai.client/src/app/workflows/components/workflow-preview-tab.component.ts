@@ -12,6 +12,7 @@ import { WorkflowStartService } from '../../services/workflows/workflow-start.se
 import { WorkflowTestRunService } from '../workflow-test-run.service';
 import { checklistEstimate, estimateRunInputUsd, formatEstimateUsd } from '../../session/services/handoff/workflow-run-estimate';
 import { WorkflowDesignerStore } from '../workflow-designer.store';
+import { locksRequest } from '../../services/workflows/workflow.models';
 import { FEATURES } from '../../services/features';
 import { pinnedVersionLine } from '../../services/workflows/workflow-pins';
 import { WorkflowFiles, WorkflowStepView } from '../workflow.models';
@@ -96,6 +97,9 @@ interface PreviewRow {
             <h3 class="text-xs/5 font-medium text-gray-700 dark:text-gray-300">Request</h3>
             @if (doc.workflow.request) {
               <p class="mt-0.5 whitespace-pre-line text-sm/6 text-gray-900 dark:text-white">{{ doc.workflow.request }}</p>
+              @if (locked()) {
+                <p class="mt-0.5 text-xs/5 text-gray-600 dark:text-gray-400" data-testid="wf-preview-locked">Sent as written: starters can’t change it.</p>
+              }
             } @else {
               <p class="mt-0.5 text-sm/6 text-gray-600 dark:text-gray-400">None by default: the starter writes one.</p>
             }
@@ -135,7 +139,7 @@ interface PreviewRow {
             }
           </ul>
           <p class="mt-2 text-xs/5 text-gray-600 dark:text-gray-400">
-            A starter can change the request and remove a step on the sheet before they start.
+            {{ locked() ? 'A starter can remove a step on the sheet before they start, but can’t change any request.' : 'A starter can change the request and remove a step on the sheet before they start.' }}
           </p>
 
           @if (doc.sheet.blockers.length) {
@@ -272,6 +276,11 @@ export class WorkflowPreviewTabComponent {
 
   protected readonly document = this.store.document;
 
+  /** The saved workflow holds its starters to its requests (#2822). */
+  protected readonly locked = computed(() => {
+    const view = this.document()?.workflow;
+    return !!view && locksRequest(view);
+  });
   protected readonly filesLine = computed(() => FILES_LINE[this.document()?.workflow.files ?? 'any']);
 
   protected readonly rows = computed<PreviewRow[]>(() => {
