@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "finding.schema.json",
+  "title": "Review findings emitted by the reviewer, security, and ux-qa agents",
+  "type": "object",
+  "required": ["stage", "round", "findings"],
+  "properties": {
+    "stage": { "enum": ["review", "security", "ux-qa"] },
+    "round": { "type": "integer", "minimum": 1 },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["category", "severity", "file", "rule", "title", "evidence", "on_changed_lines"],
+        "properties": {
+          "category": {
+            "enum": ["architecture", "functionality", "security", "semantic", "maintainability", "ux", "accessibility", "qa"]
+          },
+          "severity": {
+            "description": "P0 blocker, P1 must fix before prod, P2 should fix (follow-up), P3 nit (follow-up)",
+            "enum": ["P0", "P1", "P2", "P3"]
+          },
+          "file": { "type": "string" },
+          "line": { "type": "integer" },
+          "rule": {
+            "description": "Stable short slug for the problem, e.g. sql-injection, missing-null-check. Used to detect the same finding recurring across rounds.",
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "title": { "type": "string" },
+          "evidence": {
+            "description": "Something checkable: a failing test, scanner output, a reproduction, a quoted line. P0/P1 without evidence are downgraded to P2 by the gate.",
+            "type": "string"
+          },
+          "suggested_fix": { "type": "string" },
+          "on_changed_lines": {
+            "description": "True if the finding is on lines this PR added or modified in the current round.",
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}
