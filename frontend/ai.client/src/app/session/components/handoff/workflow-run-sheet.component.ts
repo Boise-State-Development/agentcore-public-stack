@@ -482,7 +482,7 @@ interface StepRow {
                 </button>
                 @if (cardOpen()) {
                   <div [id]="cardId" class="mt-2">
-                    @if (editingCard()) {
+                    @if (editingCard() && !requestLocked()) {
                       <label [attr.for]="cardEditorId" class="sr-only">Context card</label>
                       <textarea
                         [id]="cardEditorId"
@@ -499,9 +499,12 @@ interface StepRow {
                       <button type="button" class="font-medium text-primary-accessible underline-offset-2 dark:text-primary-50 hover:underline" (click)="previewOpen.set(!previewOpen())" [attr.aria-expanded]="previewOpen()" [attr.aria-controls]="previewId">
                         {{ previewOpen() ? 'Hide full prompt' : 'Preview full prompt' }}
                       </button>
-                      <button type="button" class="font-medium text-primary-accessible underline-offset-2 dark:text-primary-50 hover:underline" (click)="editingCard.set(!editingCard())">
+                      <!-- A locked workflow (#2822) sends the card as written: it can be removed, not rewritten. -->
+                      @if (!requestLocked()) {
+                      <button type="button" class="font-medium text-primary-accessible underline-offset-2 dark:text-primary-50 hover:underline" (click)="editingCard.set(!editingCard())" data-testid="run-card-edit">
                         {{ editingCard() ? 'Done editing' : 'Edit' }}
                       </button>
+                      }
                       <button type="button" class="font-medium text-primary-accessible underline-offset-2 dark:text-primary-50 hover:underline" (click)="runs.setCardRemoved(sessionId(), true)">
                         Remove
                       </button>

@@ -726,6 +726,26 @@ describe('WorkflowRunSheetComponent, for a saved workflow', () => {
       expect(locked()).toBeNull();
       expect(editButtons().length).toBe(2);
     });
+
+    const openCard = (): void => {
+      buttons().find((b) => b.textContent?.includes('Context from this conversation'))!.click();
+      fixture.detectChanges();
+    };
+    const cardEdit = (): HTMLButtonElement | null => el().querySelector('[data-testid="run-card-edit"]');
+
+    it('sends the context card as written: no Edit, but it can still be removed', async () => {
+      await render(review({ card: '<conversation_excerpt>ctx</conversation_excerpt>' }, { files: 'none', requestLocked: true }));
+      openCard();
+      expect(el().querySelector('[aria-label="Context card"]')?.textContent).toContain('ctx');
+      expect(cardEdit()).toBeNull();
+      expect(buttons().some((b) => b.textContent?.trim() === 'Remove')).toBe(true);
+    });
+
+    it('an unlocked workflow’s card keeps its Edit', async () => {
+      await render(review({ card: '<conversation_excerpt>ctx</conversation_excerpt>' }, { files: 'none' }));
+      openCard();
+      expect(cardEdit()?.textContent?.trim()).toBe('Edit');
+    });
   });
 
   describe('removing a step that others read (PR-D.5a)', () => {

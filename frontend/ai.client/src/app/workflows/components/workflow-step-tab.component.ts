@@ -151,26 +151,33 @@ const FILE_CHOICES: { value: WorkflowFiles; label: string; hint: string }[] = [
               }
             </p>
             <!-- #2822: off, the sheet shows no request box and no step's Edit, and the server sends the file's requests. -->
+            @let lockWarning = editable() && draft().requestLocked && !draft().request.trim();
+            <!-- The hint is part of the label, so it is the name already; only the warning describes it. -->
             <label class="mt-3 flex items-start gap-3 text-sm/6 text-gray-900 dark:text-white">
               <input
                 type="checkbox"
                 [checked]="!draft().requestLocked"
                 [disabled]="!editable()"
                 (change)="store.setRequestLocked(!checkedOf($event))"
-                aria-describedby="wf-request-locked-help"
+                [attr.aria-describedby]="lockWarning ? 'wf-request-locked-warning' : null"
                 data-testid="wf-request-editable"
                 [class]="checkboxClass + ' mt-1'"
               />
               <span>
                 Starters can change the request
-                <span id="wf-request-locked-help" class="block text-xs/5 text-gray-600 dark:text-gray-400">
+                <span class="block text-xs/5 text-gray-600 dark:text-gray-400">
                   Turn off to run every time exactly as written: the sheet shows no request box, and no step’s request can be edited.
                 </span>
               </span>
             </label>
-            @if (draft().requestLocked && !draft().request.trim()) {
-              <p class="mt-1 flex items-center gap-1.5 text-xs/5 font-medium text-state-warning-700 dark:text-state-warning-300" data-testid="wf-request-locked-warning">
-                <ng-icon name="heroExclamationTriangle" class="size-4 shrink-0" aria-hidden="true" />
+            @if (lockWarning) {
+              <p
+                id="wf-request-locked-warning"
+                role="status"
+                class="mt-1 flex items-start gap-1.5 text-xs/5 font-medium text-state-warning-700 dark:text-state-warning-300"
+                data-testid="wf-request-locked-warning"
+              >
+                <ng-icon name="heroExclamationTriangle" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                 Write a default request to lock it. Until then starters still write their own.
               </p>
             }
