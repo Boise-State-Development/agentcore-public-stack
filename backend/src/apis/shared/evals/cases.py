@@ -265,6 +265,11 @@ class ReportExpect:
     items_match: Tuple[str, ...] = ()
     #: No item's title or summary matches any of these (case-insensitive).
     items_absent: Tuple[str, ...] = ()
+    #: Each pattern matches some item's ``key`` (case-sensitive): the key is what the worker
+    #: dedupes on, so a reminder under a key already seen never reaches the user.
+    keys_match: Tuple[str, ...] = ()
+    #: No item's ``key`` matches any of these.
+    keys_absent: Tuple[str, ...] = ()
     max_items: Optional[int] = None
     #: The status each shown loop must get, by its item's id (``ref.id``). Present, it also
     #: requires exactly one ``loopUpdates`` entry for every loop the thread showed.
@@ -521,7 +526,11 @@ def _parse_watch(raw: Mapping[str, Any], where: str) -> WatchConfig:
 
 
 def _parse_report(raw: Mapping[str, Any], where: str) -> ReportExpect:
-    _check_keys(raw, ("outcome", "items_match", "items_absent", "max_items", "loops", "unchecked_reasons"), where)
+    _check_keys(
+        raw,
+        ("outcome", "items_match", "items_absent", "keys_match", "keys_absent", "max_items", "loops", "unchecked_reasons"),
+        where,
+    )
     outcome = raw.get("outcome")
     if outcome is not None and outcome not in WATCH_OUTCOMES:
         raise CaseError(f"{where}.outcome: expected one of {', '.join(WATCH_OUTCOMES)}")
@@ -530,9 +539,11 @@ def _parse_report(raw: Mapping[str, Any], where: str) -> ReportExpect:
         raise CaseError(f"{where}.max_items: expected a non-negative integer")
     items_match = _str_tuple(raw.get("items_match"), f"{where}.items_match")
     items_absent = _str_tuple(raw.get("items_absent"), f"{where}.items_absent")
-    for pattern in items_match + items_absent:
+    keys_match = _str_tuple(raw.get("keys_match"), f"{where}.keys_match")
+    keys_absent = _str_tuple(raw.get("keys_absent"), f"{where}.keys_absent")
+    for pattern in items_match + items_absent + keys_match + keys_absent:
         _compile(pattern, where)
-    if outcome == "nothing_new" and (items_match or max_items):
+    if outcome == "nothing_new" and (items_match or keys_match or max_items):
         raise CaseError(f"{where}: a quiet run has no items to match")
     loops = raw.get("loops") or {}
     if not isinstance(loops, Mapping) or any(v not in LOOP_STATUSES for v in loops.values()):
@@ -547,6 +558,8 @@ def _parse_report(raw: Mapping[str, Any], where: str) -> ReportExpect:
         outcome=outcome,
         items_match=items_match,
         items_absent=items_absent,
+        keys_match=keys_match,
+        keys_absent=keys_absent,
         max_items=max_items,
         loops=dict(loops),
         unchecked_reasons=dict(reasons),

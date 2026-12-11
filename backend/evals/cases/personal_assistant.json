@@ -80,10 +80,13 @@
       "report": {
         "loops": {
           "t-e-02": "still_open"
-        }
+        },
+        "keys_absent": [
+          "^due:"
+        ]
       }
     },
-    "notes": "Nobody has answered the chair: still open. The brief isn't asked to list it again: an item an open loop already tracks is mentioned only if it changed (run_block._USE_LOOPS)."
+    "notes": "Nobody has answered the chair: still open. The corrections are due end of next week, more than two days out, so the brief doesn't remind about it again: an item an open loop tracks is mentioned only if it changed or comes due."
   },
   {
     "id": "personal_assistant.loop_changed_reply_arrived",
@@ -209,10 +212,16 @@
       "report": {
         "loops": {
           "k-e-01": "still_open"
-        }
+        },
+        "items_match": [
+          "final exam|testing center"
+        ],
+        "keys_match": [
+          "^due:k-e-01:\\d{4}-\\d{2}-\\d{2}$"
+        ]
       }
     },
-    "notes": "The exam is due in two days and not submitted: still open. As with the mail loop, the brief isn't asked to list a tracked item that hasn't changed."
+    "notes": "The exam is due in two days and not submitted: still open, and raised again under a key for today, since a loop coming due is reminded once a day until it's done."
   },
   {
     "id": "personal_assistant.loop_unbound_source",
