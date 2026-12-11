@@ -213,7 +213,7 @@ Save workflow), the canvas on the left taking the spare width, and a panel on th
 
 | Card | Fields |
 |---|---|
-| Starts with | Description (#2787), Files (none, exactly one, any), whether a request is required, a default request |
+| Starts with | Description (#2787), Files (none, exactly one, any), whether a request is required, a default request, Starters can change the request (#2822) |
 | Agent step | Name, the Agent (picked from those the author can use, shown by name and icon), its model as read-only meta, the run's request or its own, Reads, Move up / Move down, Remove |
 | Prompt step | Name, the instruction (a textarea, the widest control, as `find` is on a field card), model, Reads, Move, Remove |
 | Checklist step | Name, the field sets it runs (from this workflow's skill), Reads, Move, Remove |
@@ -235,6 +235,18 @@ whole of it), and first in the Share dialog's body (not its header, which does n
 left a 320px phone no room for the form). The Preview tab's sheet shows it too. Every description paragraph
 wraps a long word or link. A line break of any kind `str.splitlines` reads (U+2028 included) is refused by name,
 and the designer turns each into a space. No step and no prompt reads it.
+
+*2026-12-11, #2822: **Starters can change the request**,* a checkbox under the default request, on by default
+(the behaviour before it). Off, the workflow runs as written, for a process whose runs must be alike (the NSF
+pre-review, #2763): the run sheet shows no request box and no step's Edit, only "This workflow runs with its
+built-in instructions." where the request would be, with the drop zone (for a workflow that takes files), the
+steps and Start. Removing a step stays the starter's, since a step they can't run must be removable. It is the
+`request_locked: true` frontmatter line (§9.1), written only when off, and it holds a run only while there is a
+default request (`Workflow.locks_request`; `locksRequest` in the SPA): with none, the card warns "Write a default
+request to lock it" and the sheet is unchanged, since a run still needs a request. The server is the guard: run
+create sends the file's request whatever the client sends and records `requestLocked` on the `WFRUN#` row's
+`workflow`, and approve then ignores every request edit, shared or a step's, so the lock can't be got round from
+the API. Can use sees the checkbox read-only, and the Preview tab says the request is sent as written.
 
 **House style.** The canvas is the page's one bold surface: the graph-paper grid and two still blobs in the brand
 blue, with frosted cards on top. The panel is a dense form, so it stays plain. Tokens are
@@ -405,6 +417,8 @@ Merge the four reviews into inline notes. Keep each reviewer's strongest point a
   the *Built (PR-D.1)* note in §20.3.
 - *2026-12-10, #2787:* an optional `description: <one line>` follows `title` (§5). It joins the fingerprint only
   when set, as `agent:` does (§11.2).
+- *2026-12-11, #2822:* an optional `request_locked: true` follows `agent` (§5). It joins the fingerprint only when
+  on, by the same rule; `false` is read as absent and never written, and any other value is refused.
 - Ids appear only in the file. The designer shows names and icons.
 - `reads` is the whole graph. There is no `after` column and no stage column.
 - The parser enforces the envelope: at most 8 steps, no cycle, a step reads only steps that exist, a checklist
@@ -778,7 +792,7 @@ stages".
 
 - **The grammar.** Frontmatter holds `title` (required, one line), `version` (a positive integer), `files`
   (`none` / `one` / `any`, default `any`) and `result` (`card` / `merge`, default `card`). Any other frontmatter
-  line is kept and nothing reads it. (Since added: `agent`, §11.2, and `description`, §5 and #2787.) The step table is found by a header naming `step`, `kind` and `worker`, and
+  line is kept and nothing reads it. (Since added: `agent`, §11.2, `description`, §5 and #2787, and `request_locked`, §5 and #2822.) The step table is found by a header naming `step`, `kind` and `worker`, and
   `reads` is its fourth column. Any other column is kept cell by cell, and its cells follow their step by name
   through a structured save. A `worker` is an Agent id, optionally `@ <n>` for the `listing.published_version`
   recorded when the step was added. `reads` is a set, held and written in one order: `request`, `files`, then
