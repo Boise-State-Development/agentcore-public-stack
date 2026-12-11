@@ -245,8 +245,16 @@ steps and Start. Removing a step stays the starter's, since a step they can't ru
 default request (`Workflow.locks_request`; `locksRequest` in the SPA): with none, the card warns "Write a default
 request to lock it" and the sheet is unchanged, since a run still needs a request. The server is the guard: run
 create sends the file's request whatever the client sends and records `requestLocked` on the `WFRUN#` row's
-`workflow`, and approve then ignores every request edit, shared or a step's, so the lock can't be got round from
-the API. Can use sees the checkbox read-only, and the Preview tab says the request is sent as written.
+`workflow`, and approve then ignores every request edit, shared or a step's. An Agent step's Agent reads its first
+turn's own message, so create also stamps `requestLocked` on each Agent step's `HANDOFF#` row (`readsSteps` too
+when it reads other steps), and `HandoffTurn` acceptance refuses that turn before any model call
+(`HANDOFF_REQUEST_LOCKED_MESSAGE`, as a version mismatch is refused) unless its message is the row's request, or
+for a step that reads others the read steps' blocks, a blank line, then the request (`…/prepare`'s message; the
+blocks themselves are not re-rendered on the turn). Prompt and checklist steps read their words on the server. So
+the lock can't be got round from the API. When locked, the context card is sent as written and cannot be edited:
+the sheet hides its Edit, and acceptance refuses a card that is neither the excerpt nor the brief the run offered.
+Removing the card and choosing the files stay the starter's. Can use sees the checkbox read-only, and the Preview
+tab says the request is sent as written.
 
 **House style.** The canvas is the page's one bold surface: the graph-paper grid and two still blobs in the brand
 blue, with frosted cards on top. The panel is a dense form, so it stays plain. Tokens are

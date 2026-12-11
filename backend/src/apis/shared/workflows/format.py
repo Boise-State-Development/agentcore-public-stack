@@ -83,8 +83,9 @@ THE GRAMMAR
   :data:`MAX_DESCRIPTION_CHARS` characters. No step and no prompt reads it: it is
   shown on the Workflows page, the run sheet and the Share dialog.
 - **``request_locked: true``** (#2822) means a starter runs the workflow as written:
-  the sheet shows no request box and no step's Edit, and run create and approve
-  send the file's own requests whatever a client sends. It takes effect only
+  the sheet shows no request box and no step's Edit, run create and approve
+  send the file's own requests whatever a client sends, and an Agent step's first
+  turn is refused unless it sends its request (``HandoffTurn``). It takes effect only
   while the file has a ``## Request`` (:attr:`Workflow.locks_request`); without
   one a run still needs a request, so the line is kept and has no effect.
   ``false`` is the default and is never written.

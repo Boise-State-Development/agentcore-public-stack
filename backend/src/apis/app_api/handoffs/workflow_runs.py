@@ -380,6 +380,9 @@ async def create_workflow_run(
                     run_id=run_id,
                     step_id=step_id,
                     agent_version=step.agent_version if plan.pinned else None,
+                    # The Agent reads the turn's own message, so its row holds the turn to the lock (#2822).
+                    request_locked=plan.workflow is not None and bool(plan.workflow.request_locked),
+                    reads_steps=bool(step.reads),
                 )
                 for step, step_id in zip(plan.steps, step_ids)
             )
@@ -631,8 +634,9 @@ async def _plan_from_workflow(ref: CreateRunWorkflow, request: str, user: User) 
                 "blockers": [b.model_dump(by_alias=True, exclude_none=True) for b in sheet.blockers],
             },
         )
-    # A workflow that holds its starters to its request (#2822) runs the file's, whatever was sent,
-    # so the lock the sheet shows can't be got round from the API.
+    # A workflow that holds its starters to its request (#2822) runs the file's, whatever was sent.
+    # With approve ignoring request edits and each Agent step's row binding its first turn's
+    # message (``HandoffTurn.request_refused``), the lock the sheet shows can't be got round from the API.
     locked = workflow.locks_request
     stored = (workflow.request or "").strip()
     if locked and request.strip() and request.strip() != stored:

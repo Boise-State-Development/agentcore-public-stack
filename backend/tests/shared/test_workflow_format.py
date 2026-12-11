@@ -656,6 +656,8 @@ class TestTheLockedRequest:
         off = parse_workflow(FULL.replace("version: 3\n", f"version: 3\nrequest_locked: {value}\n"), name="proposal-review")
         assert off.request_locked is False
         assert "request_locked" not in serialize_workflow(off)
+        # An explicit false keeps the digest develop pinned for this file.
+        assert workflow_fingerprint(off) == "2eba911c9973a3c9"
 
     def test_anything_else_is_refused(self):
         _refused(_file("| a | agent | AST-1 | request |\n", front="title: T\nrequest_locked: yes\n"), "request_locked is true or false")
