@@ -52,6 +52,7 @@ import {
 } from './services/chat/mention-routing';
 import { AgentHandoffService } from './services/handoff/agent-handoff.service';
 import { WorkflowRunService } from './services/handoff/workflow-run.service';
+import { WorkflowRunStateService } from './services/handoff/workflow-run-state.service';
 import { WorkflowRunMergeService } from './services/handoff/workflow-run-merge.service';
 import { ToastService } from '../services/toast/toast.service';
 import { Agent, AgentRunnability } from '../agents/models/agent.model';
@@ -111,6 +112,7 @@ export class ConversationPage implements OnDestroy {
   private readonly threads = inject(ThreadsService);
   private agentHandoff = inject(AgentHandoffService);
   private workflowRuns = inject(WorkflowRunService);
+  private readonly workflowRunState = inject(WorkflowRunStateService);
   private readonly workflowMerge = inject(WorkflowRunMergeService);
   private projectApi = inject(ProjectApiService);
   /** Protected: the template hands the URL binding to the composer's voice control (#625). */
@@ -352,8 +354,14 @@ export class ConversationPage implements OnDestroy {
 
   // Computed signal to determine if assistant can be closed
   // Only allow closing if: no messages exist AND the binding is on the URL (not session preferences)
+  // AND no workflow run sheet is open here: its Runs-in Agent is part of the run (#2824).
   readonly canCloseAssistant = computed(() => {
-    return !this.hasMessages() && this.binding.hasUrlBinding() && !!this.assistant();
+    return (
+      !this.hasMessages() &&
+      this.binding.hasUrlBinding() &&
+      !!this.assistant() &&
+      !this.workflowRunState.reviewFor(this.effectiveSessionId())
+    );
   });
 
   // Show skeleton when loading a session that matches current route and has no messages yet

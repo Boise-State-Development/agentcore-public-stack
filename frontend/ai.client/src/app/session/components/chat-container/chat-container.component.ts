@@ -482,11 +482,17 @@ export class ChatContainerComponent {
       this.resolvedConfig().showTopnav &&
       !this.isEmptyState()
   );
+  /**
+   * #2824: no X while a workflow run sheet is open here. A workflow's Runs-in Agent is part of the
+   * run (its merged result is written in that Agent), and the page's self-heal puts a dismissed
+   * Agent straight back, so the X only reloaded the page.
+   */
   protected readonly canCloseAssistant = computed(
     () =>
       this.resolvedConfig().allowCloseAssistant &&
       !this.hasMessages() &&
-      !!this.assistant()
+      !!this.assistant() &&
+      !this.runSheetOpen()
   );
   protected readonly isSidenavCollapsed = computed(() =>
     this.sidenavService.isCollapsed()
