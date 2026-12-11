@@ -20,13 +20,21 @@ input rate and once at the cache-read rate. With cache writes it is worse —
 a written token would be billed at the input rate *plus* the 1.25x write
 premium.
 
+Gemini uses the same inclusive convention. Google's ``prompt_token_count``
+"also includes the number of tokens in the cached content"
+(``google.genai.types.GenerateContentResponseUsageMetadata``), and Strands
+passes it through as ``inputTokens`` beside ``cacheReadInputTokens``
+(``strands/models/gemini.py``). Gemini reports no cache-write bucket, so only
+the read is subtracted. :attr:`UsageProvider.OPENAI` covers it: the
+convention, not the vendor, decides the normalization.
+
 This module fixes both halves, once, at the earliest seam we control:
 
-1. :func:`normalize_usage` restores disjointness for the OpenAI family and
-   leaves Bedrock usage untouched.
-2. :func:`usage_normalized` wraps a Strands OpenAI-family model class so the
-   normalization is applied while the model formats its ``metadata`` chunk —
-   ahead of the cost calculator, the metadata writers, the prompt-cache
+1. :func:`normalize_usage` restores disjointness for the OpenAI family (and
+   Gemini) and leaves Bedrock usage untouched.
+2. :func:`usage_normalized` wraps a Strands OpenAI-family or Gemini model
+   class so the normalization is applied while the model formats its
+   ``metadata`` chunk — ahead of the cost calculator, the metadata writers, the prompt-cache
    observability layer and the SSE stream. Downstream consumers keep reading
    plain Converse-shaped usage dicts and need no provider awareness.
 
@@ -60,8 +68,9 @@ class UsageProvider(str, Enum):
     disjoint. Also the correct value for any provider that follows the same
     convention; normalization is a no-op.
 
-    ``OPENAI`` — Chat Completions *and* the Responses API: ``inputTokens`` is
-    inclusive of the cache buckets and must have them subtracted out.
+    ``OPENAI`` — Chat Completions *and* the Responses API, and Gemini, which
+    follows the same convention: ``inputTokens`` is inclusive of the cache
+    buckets and must have them subtracted out.
     """
 
     BEDROCK = "bedrock"
@@ -141,10 +150,11 @@ def _normalize_metadata_chunk(chunk: Any) -> Any:
 
 
 def usage_normalized(base_cls: Any) -> Any:
-    """Return a subclass of a Strands OpenAI-family model that reports disjoint usage.
+    """Return a subclass of a Strands model with inclusive usage that reports disjoint usage.
 
     Args:
-        base_cls: ``OpenAIModel`` or ``OpenAIResponsesModel`` (or a subclass).
+        base_cls: ``OpenAIModel``, ``OpenAIResponsesModel`` or ``GeminiModel``
+            (or a subclass).
 
     Returns:
         A memoized subclass whose chunk formatter normalizes usage. Anything
@@ -155,7 +165,7 @@ def usage_normalized(base_cls: Any) -> Any:
     Raises:
         TypeError: If the class exposes neither chunk-formatter name. Failing
             loudly is deliberate: a silent fallthrough would double-bill every
-            OpenAI-family token with no symptom other than the bill.
+            cached OpenAI or Gemini token with no symptom other than the bill.
     """
     if not isinstance(base_cls, type):
         return base_cls
@@ -172,7 +182,7 @@ def usage_normalized(base_cls: Any) -> Any:
         raise TypeError(
             f"{base_cls.__name__} exposes neither "
             f"{' nor '.join(_CHUNK_FORMATTER_NAMES)}; the Strands chunk-"
-            "formatting seam moved. OpenAI token usage cannot be normalized — "
+            "formatting seam moved. Its token usage cannot be normalized — "
             "update apis/shared/models/usage_normalization.py."
         )
 
@@ -193,9 +203,9 @@ def usage_normalized(base_cls: Any) -> Any:
             formatter_name: _formatter,
             "__doc__": (
                 f"{base_cls.__name__} that reports disjoint token buckets.\n\n"
-                "See apis/shared/models/usage_normalization.py — OpenAI's "
-                "inclusive `input_tokens` is double-billed by our cost paths "
-                "otherwise."
+                "See apis/shared/models/usage_normalization.py — an inclusive "
+                "`inputTokens` (OpenAI, Gemini) is double-billed by our cost "
+                "paths otherwise."
             ),
         },
     )

@@ -48,6 +48,23 @@ OPENAI_CHAT_WIRE_USAGE = {
 }
 
 
+# Gemini 2.5 implicit caching: a 5k prompt, 4k of it served from cache. Gemini
+# reports no cache-write bucket.
+GEMINI_WIRE_USAGE = {
+    "prompt_token_count": 5_000,
+    "cached_content_token_count": 4_000,
+    "candidates_token_count": 10,
+    "total_token_count": 5_010,
+}
+
+
+def _gemini_usage_chunk(model):
+    from google.genai import types
+
+    usage_obj = types.GenerateContentResponseUsageMetadata(**GEMINI_WIRE_USAGE)
+    return model._format_chunk({"chunk_type": "metadata", "data": usage_obj})["metadata"]["usage"]
+
+
 def _assert_disjoint(usage: dict) -> None:
     """Assert the three input buckets partition the call's total input."""
     total_input = (
@@ -236,6 +253,26 @@ class TestStrandsSdkContract:
         assert normalized["cacheWriteInputTokens"] == 3_000
         _assert_disjoint(normalized)
 
+    def test_gemini_sdk_reports_inclusive_input_beside_cache_reads(self):
+        """Gemini's ``prompt_token_count`` includes the cached tokens (issue #642).
+
+        Strands passes it straight through as ``inputTokens`` and also reports
+        ``cacheReadInputTokens``, so the buckets overlap until normalized. If a
+        Strands bump starts subtracting upstream, this fails and the wrapper
+        in ``AgentFactory._create_gemini_model`` must come off with it, or the
+        cache reads get subtracted twice.
+        """
+        from strands.models.gemini import GeminiModel
+
+        assert hasattr(GeminiModel, "_format_chunk")
+        usage = _gemini_usage_chunk(GeminiModel(client_args={"api_key": "test-key"}, model_id="gemini-2.5-flash"))
+
+        assert usage["inputTokens"] == 5_000
+        assert usage["cacheReadInputTokens"] == 4_000
+        assert "cacheWriteInputTokens" not in usage
+        with pytest.raises(AssertionError):
+            _assert_disjoint(usage)
+
     def test_bedrock_usage_is_still_disjoint_upstream(self):
         """Tripwire for strands-agents/harness-sdk#4618.
 
@@ -300,6 +337,17 @@ class TestUsageNormalizedModelClass:
         assert "cacheWriteInputTokens" not in usage
         _assert_disjoint(usage)
 
+    def test_gemini_model_emits_disjoint_usage(self):
+        from strands.models.gemini import GeminiModel
+
+        model = usage_normalized(GeminiModel)(client_args={"api_key": "test-key"}, model_id="gemini-2.5-flash")
+        usage = _gemini_usage_chunk(model)
+
+        assert usage["inputTokens"] == 1_000
+        assert usage["cacheReadInputTokens"] == 4_000
+        assert "cacheWriteInputTokens" not in usage
+        _assert_disjoint(usage)
+
     def test_non_metadata_chunks_pass_through_untouched(self):
         from strands.models import OpenAIResponsesModel
 
@@ -361,3 +409,22 @@ class TestBuildMantleModelInstallsNormalization:
 
         assert isinstance(model, OpenAIModel)
         assert type(model) is usage_normalized(OpenAIModel)
+
+
+class TestAgentFactoryGeminiInstallsNormalization:
+    """The factory is the only place a GeminiModel is built."""
+
+    def test_gemini_model_is_normalized(self, monkeypatch):
+        from strands.models.gemini import GeminiModel
+
+        from agents.main_agent.core.agent_factory import AgentFactory
+        from agents.main_agent.core.model_config import ModelConfig, ModelProvider
+
+        monkeypatch.setenv("GOOGLE_GEMINI_API_KEY", "test-key")
+        model = AgentFactory._create_gemini_model(
+            ModelConfig(model_id="gemini-2.5-flash", provider=ModelProvider.GEMINI)
+        )
+
+        assert isinstance(model, GeminiModel)
+        assert type(model) is usage_normalized(GeminiModel)
+        assert _gemini_usage_chunk(model)["inputTokens"] == 1_000

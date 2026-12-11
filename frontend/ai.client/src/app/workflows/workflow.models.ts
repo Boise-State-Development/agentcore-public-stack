@@ -4,7 +4,7 @@
  * the SPA never parses or writes the file (`references/workflow.<name>.md`, D1).
  */
 
-import { WorkflowFilesRule, WorkflowRef } from '../services/workflows/workflow.models';
+import { WorkflowFilesRule, WorkflowRef, WorkflowStepView } from '../services/workflows/workflow.models';
 
 export type {
   WorkflowAgentView,
@@ -47,6 +47,18 @@ export type WorkflowResultMode = 'card' | 'merge';
 /** The designer's route for a workflow. */
 export function designerLink(ref: WorkflowRef): string[] {
   return ['/workflows', ref.skillId, ref.name];
+}
+
+/** The names of a workflow's Agents, once each, for the Share dialog's note (§11.2). */
+export function agentNamesOf(steps: readonly WorkflowStepView[]): string[] {
+  return [
+    ...new Set(
+      steps
+        .filter((step) => step.kind !== 'prompt' && step.kind !== 'checklist')
+        .map((step) => step.agent.name)
+        .filter((name): name is string => !!name),
+    ),
+  ];
 }
 
 /**
