@@ -15,6 +15,8 @@ file is the source, not the picture)
 - `docs/specs/agent-designer.md` and `agents/agent-form/`: the page layout this borrows (a design surface beside
   a live preview)
 - `docs/specs/multi-agent-patterns.md` §6.2 and §11: the long-term canvas, and the worked example used throughout
+- `docs/specs/workflow-script-steps.md`: a proposed fourth step kind, `script`, that runs one of the skill's own
+  scripts in the code sandbox with no model call (2026-12-01, not built)
 
 ---
 
@@ -81,6 +83,10 @@ a graph component, and a run that starts from a page other than a conversation w
 | **Result** | What comes back to the conversation that started it: which steps' results, as a card or as a merge with an instruction | A fixed card in the last column |
 
 The two fixed cards mean an empty workflow already has a shape: a start, an end, and one Add step between them.
+
+*2026-12-01: a fourth kind, `script`, is proposed in `docs/specs/workflow-script-steps.md`: a step that runs one
+`scripts/` file of the workflow's own skill in the code sandbox, reads other steps' whole results as files, and
+makes no model call. Nothing in this spec changes until that one is approved and built.*
 
 ### 3.2 Decision D1: a structured model on the wire, a skill reference file at rest
 
@@ -207,13 +213,28 @@ Save workflow), the canvas on the left taking the spare width, and a panel on th
 
 | Card | Fields |
 |---|---|
-| Starts with | Files (none, exactly one, any), whether a request is required, a default request |
+| Starts with | Description (#2787), Files (none, exactly one, any), whether a request is required, a default request |
 | Agent step | Name, the Agent (picked from those the author can use, shown by name and icon), its model as read-only meta, the run's request or its own, Reads, Move up / Move down, Remove |
 | Prompt step | Name, the instruction (a textarea, the widest control, as `find` is on a field card), model, Reads, Move, Remove |
 | Checklist step | Name, the field sets it runs (from this workflow's skill), Reads, Move, Remove |
 | Result | A card on the composer or a merge that starts by itself, the merge instruction, which results it includes |
 
 **The Preview tab** is §6.
+
+*2026-12-10, #2787: a workflow has an optional **description**,* what a starter reads about it: what it does,
+what it is for, its limits and methods, and any disclaimer (a disclaimer is part of the description; there is no
+separate field). It is the `description:` frontmatter line (§9.1), plain text on one line, at most 600
+characters (`MAX_DESCRIPTION_CHARS`), refused past that or with a line break, and absent when blank. It is
+edited on the **Starts with** card, as its first field, rather than in the header: the header holds the name
+and the save state in one row, and 600 characters needs a textarea, while Starts with is already "what a
+person starting this workflow reads and is asked for". Enter adds no line there and a pasted line break is
+saved as a space, so the one-line rule never refuses a save. It is shown, as text and never as markup, in
+three places: under the title on the Workflows page row (two lines, from `GET /workflows`'s `description`,
+so the page makes no second read), first in the run sheet's body, before the file, the steps and Start (the
+whole of it), and first in the Share dialog's body (not its header, which does not scroll: 600 characters there
+left a 320px phone no room for the form). The Preview tab's sheet shows it too. Every description paragraph
+wraps a long word or link. A line break of any kind `str.splitlines` reads (U+2028 included) is refused by name,
+and the designer turns each into a space. No step and no prompt reads it.
 
 **House style.** The canvas is the page's one bold surface: the graph-paper grid and two still blobs in the brand
 blue, with frosted cards on top. The panel is a dense form, so it stays plain. Tokens are
@@ -315,9 +336,34 @@ run started by mentions.
 ### 8.3 Starting a saved workflow
 
 - From the Workflows page: **Start** opens a new conversation with the sheet up.
+  *2026-12-10, #2785: built. Every row has Start, at every permission, through `WorkflowStartService` (the
+  `+` menu's path, so a workflow with its own Agent opens in that Agent's conversation). A row whose file
+  can't be read has none.*
 - From a conversation: the composer's `+` menu lists the user's workflows.
+- From a link. *2026-12-10, #2789: built.* The Share dialog shows `/?workflow=<skillId>/<name>` with Copy, to
+  the owner and Can edit alike, like an Agent's `?assistantId=` link. `workflowLinkGuard`
+  (`services/workflows/workflow-link.ts`, on the `''` route beside `authGuard`) starts it through
+  `WorkflowStartService` with `fromLink`, so Can use lands on the sheet in a new conversation, never the designer,
+  and it redirects to the same URL without the param, so a reload or Back starts nothing. Signed out, the link
+  passes through whole and `authGuard`'s `returnUrl` brings it back. A link that also carries `?assistantId=`
+  starts as that Agent's composer would: the workflow's own Agent still wins, else the new conversation is that
+  Agent's. `?project=` is ignored, since workflows don't run in a Shared Project (#2791). Both are cleared from
+  the redirect, so that Agent's or project's page never shows first. Both link parts must pass the server's rules
+  (skill id `^[a-z][a-z0-9_]{2,49}$`, name `^[a-z0-9]+(?:-[a-z0-9]+)*$` up to 100 characters), else the link
+  names no workflow and makes no request. Access is unchanged: a 403 or 404 (not shared,
+  or gone), or a link that names no workflow, is a notice, "Ask the owner to share this workflow with you.", never
+  an error. No public workflows (#2790).
 - Either way the same sheet opens, titled with the workflow's name, and it shows again on every start
   (`workflow-runs.md` §4).
+- *2026-12-10, #2786: a workflow whose Starts with takes files (`one` or `any`) leads with them.* The sheet's
+  body opens on a drop zone with Attach (headed with the default request when the author wrote one, else
+  "Drop the file this workflow needs here"), then the files list, then the request. A default request is
+  pre-filled and folded behind a "Request" disclosure; an emptied request opens again. For `one`, Start stays
+  off with "Attach the file to start." beside it. A file dropped or picked there is uploaded into the
+  conversation and ticked (`WorkflowRunService.attachFiles`; for `one` it replaces the ticked file), and it
+  comes off the app-wide upload list at once, so it is the sheet's and never a composer card. That also gives
+  the designer's test run, which has no composer, a way to take its file. `any` keeps its meaning (none, one
+  or several), so it gets the drop zone but never holds Start. `none` and a run of mentions are unchanged.
 
 ## 9. The file and the API (sketch)
 
@@ -357,6 +403,8 @@ Merge the four reviews into inline notes. Keep each reviewer's strongest point a
 
 - *2026-11-20, PR-D.1:* the request is a `## Request` section, not a frontmatter line; the exact grammar is
   the *Built (PR-D.1)* note in §20.3.
+- *2026-12-10, #2787:* an optional `description: <one line>` follows `title` (§5). It joins the fingerprint only
+  when set, as `agent:` does (§11.2).
 - Ids appear only in the file. The designer shows names and icons.
 - `reads` is the whole graph. There is no `after` column and no stage column.
 - The parser enforces the envelope: at most 8 steps, no cycle, a step reads only steps that exist, a checklist
@@ -408,16 +456,105 @@ published version. The designer says so on that step.
 ## 11. Access, sharing and what happens when a step is unavailable
 
 - **Who can start a workflow:** anyone who can use the skill that carries it. Nothing new is checked.
-- **Each Agent step is checked as the starter**, as a mention is. Sharing a workflow does not share its Agents.
+- **Each Agent step is checked as the starter**, as a mention is. A workflow share alone does not share its
+  Agents; the owner's Share dialog offers to (§11.2).
 - **A step the starter cannot run** is shown on the sheet with the reason, and Start is off until they remove it
   or get access. This is the Agent Designer's block-on-missing rule (D5 there), with the sheet's existing Remove
   as the way forward. Whether a removed step's readers should still run is open question 4.
-- **The Share dialog** is the skill's. It should also say when the people being added cannot use one of the
-  steps' Agents. That needs a per-recipient check and is open question 3.
+- **The Share dialog** is the skill's. It lists every Agent the workflow uses, says who on the list can't use
+  each one yet, and shares the owner's own with them (§11.2).
 - **Shared Projects:** a run cannot start in a project in step 1 (`workflow-runs.md` §19). The designer does not
   change that.
 - **Export and import** travel with the skill. Agent ids do not survive a move to another deployment, so an
   imported workflow opens with those steps marked "Choose an Agent".
+
+### 11.1 Sharing with people: Can use and Can edit (built 2026-12-01)
+
+A workflow is shared person to person the way an Agent is, by email, at one of two permissions. Nothing new is
+flagged: it extends saved workflows and is gated by `WORKFLOWS_ENABLED`, which is still in development.
+
+| Permission | Wire | Can |
+|---|---|---|
+| Owner | `owner` | Everything below, plus add a workflow to the skill, delete it, and share it |
+| **Can edit** | `editor` | Open, preview and start it; save changes to its definition (the version check still applies); Mark as reviewed and Use version on the run sheet; see who it is shared with |
+| **Can use** | `viewer` | Open, preview (`?validate=true` writes nothing) and start it. A role grant on the skill is Can use too |
+
+*2026-12-10, #2785: Can use opens a view, not the designer. It is the same route, read-only from the
+permission the server returns: the panel opens on Preview (the sheet), the header has Start and no Save, Share
+or Delete, and a step opened from the canvas shows its fields read-only. The Workflows page labels the row
+View instead of Open.*
+
+- **The share is on the carrying skill**, a row beside it in the AppRoles table: `PK=SKILL#{skillId}`,
+  `SK=WFSHARE#{email}`, with `GSI4PK=WFSHARE#{email}` on the existing `SkillOwnerIndex` (its other partitions are
+  `OWNER#…`), so there is no new table, index or IAM. A designer-made carrier holds one workflow; a hand-built
+  skill with several shares them all. `apis/shared/workflows/sharing.py` owns the rows and the one rule,
+  `workflow_skill_permission`: owner, then (ACTIVE skills only) a person share, then a role grant. The sheet
+  (`readable_workflow_skill_with_permission`), run create, the list and the Runtime's checklist field-set reader
+  all call it.
+- **It never widens `resolve_accessible_skill_ids`.** A shared carrier reaches no skill picker,
+  `<available_skills>`, Agent palette or turn, so nothing here touches the turn path, TTFT or a cached prefix.
+- **A share counts only while its maker still owns the skill** (`ownerId` on the row), and `delete_my_skill`
+  deletes the skill's share rows. Skill ids are allocated from display names and can be reused, so a stale row
+  must never open someone else's new skill. A failed share read is no share.
+- **Can edit writes as the owner's write path** (`UserSkillService.add_resource_as_editor`): the same checks,
+  manifest, version history (with the editor as actor) and audit. It may only replace a `workflow.<name>.md`
+  that exists. Field-set files stay the owner's: an editor can reorder or remove a checklist step's sets, not
+  add one or open its editor.
+- **Routes**: `GET|POST|PATCH|DELETE /workflows/{skillId}/{name}/shares` (owner manages; Can edit may `GET`,
+  read-only; anyone else 404). A Can use save is 403, not 404, since they can see it. `GET /workflows` lists
+  shared workflows with `permission` and `sharedBy`; every document carries `workflow.permission`.
+- **The SPA**: Share in the designer's header (owner and Can edit) opens `ShareWorkflowDialogComponent`, which
+  saves each add, change and removal at once; Can use and Can edit badges in the header; the Workflows page's
+  second section is "Shared with you", each row marked Can use or Can edit and "shared by" its owner.
+- **Open question 3, partly answered.** The dialog names the workflow's Agents and says sharing doesn't share
+  them. A per-recipient check ("Pat can't use Fiscal reader") is not built. *Superseded by §11.2.*
+
+### 11.2 A shared workflow carries what it needs (built 2026-12-02)
+
+Phil's direction (2026-12-02): "If a workflow is shared we need to make sure all of the related items are also
+shared with the user so they can run it." Two gaps stood in the way. A merged result runs on whatever Agent the
+starter's conversation has, and the file did not say which, so a share could not know the Agent existed (COEN
+NSF Quick Review is seven prompt and checklist steps whose merge needs its Agent's skill and `run_code`). And a
+workflow share deliberately shares no Agent, because an Agent has its own owner and sharing it also exposes the
+owner-authored skills bound to it.
+
+- **The workflow names its Agent.** An optional `agent: <id>` frontmatter line (`Workflow.agent_id`, `agentId` on
+  the wire) is the Agent the run's conversation uses. It records no version: the conversation runs the Agent as
+  any conversation with it does, so the pin rules of §23 do not apply to it. Absent, nothing changes. It joins the
+  fingerprint only when set, so every existing file keeps its digest. `description:` (§5, #2787) follows the same
+  rule: a file with none hashes as it always did, and setting one moves the digest and the version, as any
+  saved change does. The designer picks it on the Result tab
+  (**Runs in**), from the Agents the user can `@`-mention, keeping a saved one they haven't pinned.
+  `Workflow.agent_ids` lists every Agent a workflow uses: its own, then each Agent step's, once each.
+- **Starting it opens in that Agent's conversation**, wherever it starts (`WorkflowStartService`): a new
+  conversation is that Agent's; a staged one with no turns is given to it, row and URL, so attached files stay;
+  a conversation with turns that belongs to another Agent, or none, is left alone and a new one opens in the
+  workflow's Agent, with a toast saying why. Run create does not check the source conversation's Agent: the SPA is
+  the only client that starts a workflow.
+- **A starter who can't use it is blocked** (`workflow_agent_unavailable`, before any step's blocker), by the same
+  `agent_views` lookup as the steps, so run create refuses what the sheet does. No step removal clears it.
+- **The Share dialog lists every Agent the workflow uses** (`GET …/shares` → `agents`, owner only,
+  `app_api/workflows/agent_shares.py`): its part (runs in it, or which steps), whether the owner can share it,
+  who on the list can't use it yet (`missing`), and the owner-authored skills sharing it exposes
+  (`skills_exposed_by_sharing`, the Agent dialog's own disclosure). The owner's own Agents are ticked; adding
+  people sends `agentIds`, and those Agents are shared at Can use with everyone the workflow is then shared
+  with, before the workflow share is written, so a refused id writes nothing. **Share with them**
+  (`POST …/shares/agents`) does the same for people already on the list.
+- **What sharing an Agent writes.** Only the workflow owner's own Agents, read with `get_assistant(id, owner)`,
+  the ownership check every Agent share write uses; a project's harness never. Only people with no share row get
+  one, at `viewer`, so a Can edit share stays. A PUBLIC Agent needs nothing. A PRIVATE one is widened to SHARED
+  first, as the Agent's own dialog does when someone is added, because a viewer row on a PRIVATE Agent grants
+  nothing (`get_assistant_with_access_check`). Widening also lets in anyone with an old viewer row, exactly as
+  that dialog does.
+- **Someone else's Agent** is listed as `not_yours`, "Ask its owner to share it with these people". The workflow
+  owner never learns who else that Agent is shared with.
+- **Unsharing the workflow unshares no Agent.** The Agent may be shared for its own sake, and its dialog is where
+  that is decided.
+- **Models and tools are role grants** and cannot be shared person to person. The sheet already blocks a prompt
+  or checklist step whose model the starter can't run; an Agent's own model and tools are judged on its turn,
+  as for any conversation with it.
+- **Cost:** none on a turn. The dialog's read is one Agent read and one share query per Agent, issued together, for
+  at most nine Agents.
 
 ## 12. Cost, the prompt cache and TTFT
 
@@ -515,6 +652,10 @@ Counts only, on rows and in EMF:
    step that records a version (§23.2).*
 3. **Sharing.** Should Share warn when a recipient cannot use a step's Agent? Does an Agent's owner see that it
    is used in someone's workflow (`workflow-runs.md` §17, question 4)?
+   *2026-12-01: Share is built (§11.1). The dialog names the Agents and says they aren't shared; the
+   per-recipient warning and the Agent owner's view are still open.*
+   *2026-12-02: the warning is built per Agent, from the workflow's side (§11.2): who on the list can't use each
+   of the owner's Agents, and Share with them. The Agent owner's view is still open.*
 4. **A step the starter cannot run.** Block until it is removed (recommended), or drop it and run the rest as a
    Shared Project harness does? Once stages exist: does a step that read a removed step still run?
    *Answered 2026-11-20: block until it is removed. Once stages exist, a step that reads a removed step is
@@ -522,6 +663,8 @@ Counts only, on rows and in EMF:
 5. **The flag when finished.** Fold into `WORKFLOW_RUNS_ENABLED` (recommended), or keep as a feature switch.
 6. **Who writes the merge.** Always the source conversation's model, or may the Result card name an Agent
    (`workflow-runs.md` §17, question 6)? The Result card is where that choice would sit.
+   *Answered 2026-12-02: the workflow names the Agent it runs in (`agent:`, §11.2), picked on the Result tab, and
+   the run opens in that Agent's conversation, so the merge is that Agent's turn.*
 7. **Templates beyond the one sample.** Where they are kept, and whether workflows get a marketplace listing of
    their own or ride the skill's.
 8. **Test conversations.** Nested under their source like any run, or grouped and cleared separately?
@@ -635,7 +778,7 @@ stages".
 
 - **The grammar.** Frontmatter holds `title` (required, one line), `version` (a positive integer), `files`
   (`none` / `one` / `any`, default `any`) and `result` (`card` / `merge`, default `card`). Any other frontmatter
-  line is kept and nothing reads it. The step table is found by a header naming `step`, `kind` and `worker`, and
+  line is kept and nothing reads it. (Since added: `agent`, §11.2, and `description`, §5 and #2787.) The step table is found by a header naming `step`, `kind` and `worker`, and
   `reads` is its fourth column. Any other column is kept cell by cell, and its cells follow their step by name
   through a structured save. A `worker` is an Agent id, optionally `@ <n>` for the `listing.published_version`
   recorded when the step was added. `reads` is a set, held and written in one order: `request`, `files`, then
@@ -789,6 +932,7 @@ stages".
   `workflow.<name>.md` filename, never its content.
 - **No Share.** `resolve_accessible_skill_ids` never returns another user's skill, so a workflow can't be shared
   person to person today; "You can use" on the list is role grants only. Sharing is a later decision.
+  *2026-12-01: built as §11.1, Can use and Can edit, without widening `resolve_accessible_skill_ids`.*
 - **Measured before merge** (both themes, transitions off, against the canvas and against the strongest blob):
   card text 7.1–17.6:1, the warning line 4.73:1 at worst, the selected border 3.45:1 at worst. The app's focus
   ring, `primary-500` in both themes, is 1.67:1 on the dark canvas, so every workflows control adds
@@ -985,7 +1129,7 @@ half (Reads, stage columns, the Result card) is D.5b-1. Where it differs from th
   merge's rule that the run's own files are no draft stays, for drafts written before this. Every place Start is
   offered goes through `WorkflowRunService.start`. The designer's test run has nothing to release: its "Test:"
   conversation has no composer, so nothing can be attached there, and a `files: one` workflow's test run cannot
-  start (its sheet asks for a file it has no way to take).
+  start (its sheet asks for a file it has no way to take). *Since #2786 the sheet's own drop zone takes it (§8.3).*
 - **The sheet fits its column on small screens.** A fixed 14rem reserve clipped the sheet's title at 375 px under
   a composer with a file card. The chat page now passes `fitAbove`: the sheet measures everything else in its
   column (the composer, with its cards or a long draft) and caps itself to the room above it, below a 72 px top
@@ -1203,10 +1347,16 @@ reads work as they do for Agent steps. The envelope is unchanged: 8 steps.
   attributes `{runId, stepId}`.
 - `ledger_rollups.CALL_KINDS` gains the kind, because an unlisted kind counts as `other`. The admin cost view
   maps it too.
-- It is never a turn and never moves the context meter.
+- It is never a turn and never moves the context meter's token count. It does add to the session's
+  `totalCost`, so the meter's cost moves (#2788): the step's frame carries `cost`, the sum of the rows this
+  invocation wrote for it, and the SPA (`WorkflowPromptService`) adds it to the source's live figure the way a turn's
+  `metadata` cost is added. A reload re-seeds from `totalCost`, which already holds the same rows.
+  Agent steps bill their own step conversations, so their spend is not in the source's meter.
 
 **The stream.** It exists on its own stream only, never on a turn's:
-- `workflow_prompt_step {runId, stepId, status, stoppedReason?}` is sent as each step settles, then `done`.
+- `workflow_prompt_step {runId, stepId, status, stoppedReason?, cost?}` is sent as each step settles, then
+  `done`. `cost` (USD, additive) is present when a priced row was written for the step, on `done` or
+  `stopped`; never on `skipped`.
 - No text is streamed. The run row shows the step's status, and the answer is read from the step's row.
 - It is added to the SSE table. The terminal client never sees it, since it never sends `workflow_prompt`.
 
@@ -1229,7 +1379,8 @@ reads work as they do for Agent steps. The envelope is unchanged: 8 steps.
 - **Progress:** `stepState` reads a prompt row's own status.
 - **The run row** shows a prompt step without a link, with its answer in a block that opens.
 - **The sheet** labels it "Prompt · *model*" and estimates it at the catalog rate. The estimate stays an upper
-  bound: it does not count the cache read.
+  bound: it does not count the cache read. *Changed 2026-12-01 (workflow-runs §11):* it now prices one cache
+  write of the documents per model, then reads, as the Runtime sends them.
 - **The designer:** Add step offers Prompt. The Step tab gives a model picker (only models the user can use) and
   the instruction. The graph card names the model.
 
@@ -1625,7 +1776,9 @@ three verdict sets and ten budget values) on Haiku 5.5, the same step on Sonnet 
   - **The estimate** is one call per set. Each call pays the constant tool and frame (~850 tokens, D.7b's
     measurement) and its field list. The documents are counted in full on a model's first checklist call and at the
     cache-read rate (0.1×) on the rest, as D.7b measured: one write per (kind, model), then reads. Prompt steps keep
-    D.6c's upper bound.
+    D.6c's upper bound. *Changed 2026-12-01 (workflow-runs §11):* the first call pays the cache-write rate, not
+    the input rate, the rates are the catalog row's (a read is 0.05× on Sonnet 5.5 and Opus 5.5), and prompt
+    steps are priced the same way in their own group.
 - **The queue.** Checklist steps ride the prompt branch on the same `workflow_prompt` invocation, take no Agent slots,
   and keep D.6c's rules (one invocation in flight per run, the bounded `reads_pending` retries). Each settles from its
   frame, which carries `kind`. Its row is then read, and so is the run (`GET …/workflow-runs/{runId}`), from which

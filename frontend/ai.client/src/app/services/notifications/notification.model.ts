@@ -36,7 +36,13 @@ export type NotificationKind =
   | 'agent_needs_approval'
   | 'agent_needs_input'
   // The user's headless grant lapses soon (proactive-trust §5.1): payload {scope, expiresAt, scheduleCount}.
-  | 'connection_expiring';
+  | 'connection_expiring'
+  // A watcher suggests new standing instructions (proactive-trust §3.3): payload {scheduleId, suggestionId, runId, label}.
+  // The text is never on the row; the review dialog reads it from the schedule.
+  | 'agent_suggestion';
+
+/** How the user marked a watcher's finding (proactive-trust §3.2). */
+export type ItemFeedback = 'useful' | 'not_useful';
 
 /** The inbox kinds that wait on the user until answered or expired. */
 export const NEEDS_USER_NOTIFICATION_KINDS: ReadonlySet<NotificationKind> = new Set([
@@ -85,6 +91,14 @@ export interface AppNotification {
   /** Their display name; null when the directory has none. */
   actorName?: string | null;
   /**
+   * Whether this row, while unread, is part of `unreadCount`: the user's bell channel for its
+   * urgency (proactive-trust §6.2). Absent from older servers, where every row counts.
+   */
+  countsTowardBadge?: boolean;
+  /** An `agent_item` row's mark, Not useful or Useful; absent while unmarked. */
+  feedback?: ItemFeedback | null;
+  feedbackAt?: string | null;
+  /**
    * `role` for invitations, role changes and a member leaving (the role they had);
    * `shareId`, `title` and an optional `note` for a shared task;
    * `proposalId`, `slug`, and for a decision `decision` and an optional `note`, for a memory proposal;
@@ -132,6 +146,7 @@ export interface AppNotification {
     prompts?: NeedsUserPrompt[];
     scope?: string;
     scheduleCount?: number;
+    suggestionId?: string;
   } & Record<string, unknown>;
   createdAt: string;
   readAt?: string | null;

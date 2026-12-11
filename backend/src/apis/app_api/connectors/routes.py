@@ -29,10 +29,13 @@ from functools import lru_cache
 from typing import List, Optional
 
 import boto3
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
+from apis.app_api.tools.service import get_tool_catalog_service
 from apis.shared.auth import User, get_current_user_from_session
+from apis.shared.feature_flags import connector_tool_autoenable_enabled
 from apis.shared.oauth.agentcore_identity import (
     CallbackUrlUnavailableError,
     WorkloadTokenUnavailableError,
@@ -48,6 +51,10 @@ from apis.shared.oauth.connector_access import (
     connector_visible_to_user,
 )
 from apis.shared.oauth.models import OAuthProvider, OAuthProviderType
+from apis.shared.oauth.native_consent import (
+    allowed_native_callback_schemes,
+    app_callback_url,
+)
 from apis.shared.oauth.provider_repository import (
     OAuthProviderRepository,
     get_provider_repository,
@@ -124,6 +131,36 @@ async def list_connectors(
 
 
 # ---------------------------------------------------------------------------
+# Native app consent forward
+# ---------------------------------------------------------------------------
+
+
+@router.get("/native-callback/{scheme}", include_in_schema=False)
+async def native_consent_callback(scheme: str, request: Request) -> RedirectResponse:
+    """Forward AgentCore's consent redirect to the native app.
+
+    AgentCore refuses an app's own scheme as a return URL, so the app sends
+    this route's public URL instead and the redirect lands here with
+    `session_id` (or `error`). It goes on, query unchanged, to
+    `<scheme>://oauth-complete`, which the app's web authentication sheet
+    catches (docs/specs/native-app-auth.md D9).
+
+    No session dependency: the sheet arrives with whatever cookies Safari
+    holds, often none, and nothing here reads or writes the user's state.
+    The `session_id` is redeemed only by `complete-consent`, for the user who
+    started the flow. A scheme outside `NATIVE_AUTH_REDIRECT_URIS` is 404, so
+    the forward can't be aimed at another app.
+    """
+    if scheme not in allowed_native_callback_schemes():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
+    return RedirectResponse(
+        app_callback_url(scheme, request.url.query),
+        status_code=status.HTTP_302_FOUND,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+# ---------------------------------------------------------------------------
 # Per-provider consent / status / disconnect
 # ---------------------------------------------------------------------------
 
@@ -162,6 +199,10 @@ class CompleteConsentRequest(BaseModel):
 
 class CompleteConsentResponse(BaseModel):
     ok: bool = True
+    # The tools this consent turned on (`ToolCatalogService.enable_connector_tools`),
+    # so a client can reload its tool list and say what changed. Empty when
+    # nothing changed.
+    enabled_tool_ids: List[str] = Field(default_factory=list)
 
 
 async def _resolve_visible_provider(
@@ -416,12 +457,30 @@ async def complete_consent(
                 resume_err,
             )
 
+    enabled_tool_ids: List[str] = []
+    if body.provider_id and connector_tool_autoenable_enabled():
+        # Connecting is the moment the user says they want this connector, so
+        # its tools come on with it when none are. Best-effort, like the
+        # resumes above: the grant is already vaulted, and failing here would
+        # tell the user their connection failed when it didn't.
+        try:
+            enabled_tool_ids = await get_tool_catalog_service().enable_connector_tools(
+                current_user, body.provider_id
+            )
+        except Exception as enable_err:
+            logger.warning(
+                "Failed to turn on connector tools for user=%s provider=%s: %s",
+                current_user.user_id,
+                scrub_log(body.provider_id),
+                scrub_log(enable_err),
+            )
+
     logger.info(
         "Completed OAuth consent for user=%s provider=%s",
         current_user.user_id,
         scrub_log(body.provider_id),
     )
-    return CompleteConsentResponse(ok=True)
+    return CompleteConsentResponse(ok=True, enabled_tool_ids=enabled_tool_ids)
 
 
 @router.delete(

@@ -14,7 +14,7 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as path from 'path';
 import { Construct } from 'constructs';
 
-import { AppConfig, watchTriageOn } from '../../config';
+import { AppConfig, personalAssistantsOn, standingThreadsOn, watchTriageOn } from '../../config';
 import { AlarmFactory } from '../observability/alarm-factory';
 import { logRetentionFor } from '../observability/log-retention';
 
@@ -59,6 +59,11 @@ export interface ScheduledRunsConstructProps {
   inferenceApiRuntimeEndpointUrl: string;
   cognitoRegion: string;
   alarmTopic?: sns.ITopic;
+  /** Personal assistants (docs/specs/personal-assistants.md §4.3): while on, the worker
+   * reads a run's Agent record and, for a user's copy, adopts its blueprint's latest
+   * version first. Read and written only while `personalAssistantsOn`. */
+  assistantsTable?: dynamodb.ITable;
+  agentTemplatesTable?: dynamodb.ITable;
 }
 
 /**
@@ -119,7 +124,10 @@ export class ScheduledRunsConstruct extends Construct {
       workloadIdentityName,
       inferenceApiRuntimeEndpointUrl,
       cognitoRegion,
+      assistantsTable,
+      agentTemplatesTable,
     } = props;
+    const personalAssistants = personalAssistantsOn(config) && !!assistantsTable && !!agentTemplatesTable;
 
     // Same value app-api uses (app-api-environment.ts) — the vault requires
     // a registered return URL even for non-interactive token reads.
@@ -155,6 +163,10 @@ export class ScheduledRunsConstruct extends Construct {
       // a completed watch run's probe, lastFullRunAt and wakeAt go on its
       // SCHEDSTATE# row. Only the worker reads it; the dispatcher doesn't.
       WATCH_TRIAGE_ENABLED: watchTriageOn(config) ? 'true' : 'false',
+      // Standing threads (docs/specs/chief-of-staff-thread.md): while on, a
+      // watch run whose schedule sets postToThread posts into the user's thread.
+      // Only the worker reads it; the dispatcher doesn't.
+      STANDING_THREADS_ENABLED: standingThreadsOn(config) ? 'true' : 'false',
     };
 
     const workerLogGroup = new logs.LogGroup(this, 'ScheduledRunsWorkerLogGroup', {
@@ -182,12 +194,25 @@ export class ScheduledRunsConstruct extends Construct {
       environment: {
         ...sharedEnvironment,
         SCHEDULED_RUNS_MAX_FAILURES: '3',
+        // Task cards in a standing thread (docs/specs/chief-of-staff-thread.md §9) are built
+        // from handoffs, so the worker writes and runs them only while both are on.
+        HANDOFFS_ENABLED: standingThreadsOn(config) && config.handoffs.enabled ? 'true' : 'false',
         // Delivery (3.2b): what a share of the run reads and writes.
         AGENTCORE_MEMORY_ID: agentCoreMemoryId,
         SHARED_CONVERSATIONS_TABLE_NAME: sharedConversationsTable.tableName,
         SHARED_CONVERSATIONS_BUCKET_NAME: sharedConversationsBucket.bucketName,
         DYNAMODB_ARTIFACTS_TABLE_NAME: artifactsTable.tableName,
         DYNAMODB_AUDIT_LOG_TABLE_NAME: auditLogTable.tableName,
+        // Personal assistants (docs/specs/personal-assistants.md §4.3): before a run of a
+        // user's copy, the worker adopts its blueprint's latest version. Only the worker
+        // reads it; the dispatcher doesn't. The table names ride along only while on.
+        PERSONAL_ASSISTANTS_ENABLED: personalAssistants ? 'true' : 'false',
+        ...(personalAssistants
+          ? {
+              DYNAMODB_ASSISTANTS_TABLE_NAME: assistantsTable!.tableName,
+              DYNAMODB_AGENT_TEMPLATES_TABLE_NAME: agentTemplatesTable!.tableName,
+            }
+          : {}),
       },
       description:
         'Scheduled-runs worker - executes one schedule\'s headless agent run via run_agent_headless',
@@ -228,6 +253,20 @@ export class ScheduledRunsConstruct extends Construct {
     // role check does), and a pause writes a run row and the inbox notices.
     projectsTable.grantReadWriteData(this.dispatcherLambda);
     this.workerLambda.grantInvoke(this.dispatcherLambda);
+
+    // Personal assistants' adoption (§4.3), only while on: the run's Agent record is read,
+    // and a copy behind its blueprint is moved in one transaction with the blueprint's
+    // per-version copy counts. Item reads and updates only; no scan, query or index.
+    if (personalAssistants) {
+      this.workerLambda.addToRolePolicy(
+        new iam.PolicyStatement({
+          sid: 'PersonalAssistantAdoption',
+          effect: iam.Effect.ALLOW,
+          actions: ['dynamodb:GetItem', 'dynamodb:UpdateItem'],
+          resources: [assistantsTable!.tableArn, agentTemplatesTable!.tableArn],
+        }),
+      );
+    }
 
     // Worker: schedule bookkeeping + run-audit trail + delivered session
     // rows, all on the same adjacency-list table (governance.py's

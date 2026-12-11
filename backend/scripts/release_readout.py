@@ -251,6 +251,30 @@ def _prelude_lines(prelude: Mapping[str, Any]) -> List[str]:
     return lines
 
 
+#: The readout's waste lines, in order: what ``unexplainedWasteShare`` subtracts.
+WASTE_LINES: Tuple[Tuple[str, str], ...] = (
+    ("wastedUsd", "Wasted (avoidable + partial misses)"),
+    ("agentSwitchUsd", "− agent switches"),
+    ("modelSwitchUsd", "− model switches"),
+    ("compactionRewriteUsd", "− compaction re-writes"),
+    ("documentRewriteUsd", "− document re-writes (offload, rehydrate, image restore)"),
+    ("unexplainedUsd", "= unexplained"),
+)
+
+
+def _waste_lines(waste: Mapping[str, Any]) -> List[str]:
+    """Where the waste went: the bundle's ``waste`` block, one line per subset. Computes nothing."""
+    if not waste:
+        return []
+    lines = ["**Waste** (explained subsets are split off `wastedUsd`, never deducted from spend; "
+             "`—` where a side predates the split)", "",
+             "| Line | $ | Share of cost |", "|---|---:|---:|"]
+    for key, label in WASTE_LINES:
+        entry = waste.get(key) or {}
+        lines.append(f"| {label} | {pair(entry.get('usd'), 'usd')} | {pair(entry.get('shareOfCost'), 'pct')} |")
+    return lines + [""]
+
+
 def render_markdown(
     bundle: Mapping[str, Any],
     *,
@@ -314,6 +338,9 @@ def render_markdown(
             out.append(f"| `{model_id}` | {fmt(kpi.get('baseline'), 'usd')} | {fmt(kpi.get('candidate'), 'usd')} "
                        f"| {fmt_delta(kpi.get('delta'))} | {fmt(n[0], 'int')} / {fmt(n[1], 'int')} |")
     out.append("")
+
+    # -- waste -------------------------------------------------------------------------
+    out += _waste_lines(bundle.get("waste") or {})
 
     # -- calls by kind -----------------------------------------------------------------
     kinds = list(bundle.get("callKinds") or [])

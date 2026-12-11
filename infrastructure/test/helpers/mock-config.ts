@@ -179,8 +179,12 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     proactiveRuns: {
       enabled: false,
       watchTriageEnabled: false,
+      standingThreadsEnabled: false,
     },
     platformCosts: {
+      enabled: false,
+    },
+    evalWorld: {
       enabled: false,
     },
     memorySpaces: {
@@ -200,8 +204,20 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     quotaRequests: {
       enabled: false,
     },
+    apiKeyGateway: {
+      enabled: false,
+    },
     awsLimits: {
       enabled: false,
+    },
+    personalAssistants: {
+      enabled: false,
+    },
+    pushNotifications: {
+      enabled: false,
+      apnsTeamId: '',
+      apnsKeyId: '',
+      apnsBundleId: '',
     },
     organizeLists: {
       enabled: false,
@@ -257,6 +273,9 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     },
     wordTrackedChanges: {
       enabled: false,
+    },
+    connectorToolAutoenable: {
+      enabled: true,
     },
     assistantKbFullContext: {
       enabled: false,

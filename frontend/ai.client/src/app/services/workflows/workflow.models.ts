@@ -11,14 +11,86 @@ export interface WorkflowRef {
 }
 
 /** One row of `GET /workflows`. `problem` is set, and the rest absent, when the file no longer parses. */
+/**
+ * What the caller may do with a workflow (§11.1): `owner` everything; `editor` (Can edit) also saves
+ * its definition; `viewer` (Can use, or a role grant) opens, previews and starts it. Sharing and
+ * deleting are the owner's.
+ */
+export type WorkflowPermission = 'owner' | 'editor' | 'viewer';
+
+/** A person share's permission: Can use (`viewer`) or Can edit (`editor`). */
+export type WorkflowSharePermission = 'viewer' | 'editor';
+
 export interface WorkflowSummary extends WorkflowRef {
   skillName: string;
   title?: string;
+  /** What a starter reads about it (#2787), plain text; absent for none. */
+  description?: string;
   version?: number;
   stepCount?: number;
   isOwned: boolean;
+  /** Absent from a server that predates sharing; read it with `permissionOf`. */
+  permission?: WorkflowPermission;
+  /** The owner's name, on a workflow a person shared with the caller. */
+  sharedBy?: string;
   designerMade: boolean;
   problem?: string;
+}
+
+export interface WorkflowShareEntry {
+  email: string;
+  permission: WorkflowSharePermission;
+}
+
+/** Why the share dialog can't share one of a workflow's Agents: someone else's, a project's, or unreadable. */
+export type WorkflowAgentShareBlock = 'not_yours' | 'project' | 'personal' | 'unavailable';
+
+/**
+ * One Agent a workflow uses, as its owner's share dialog shows it (workflow-designer §11.2): the
+ * workflow's own (`runsIn`) and each Agent step's. `missing` and `skills` are on the owner's own
+ * Agents only.
+ */
+export interface WorkflowAgentShare {
+  agentId: string;
+  /** Absent when the owner can't open the Agent either. */
+  name?: string;
+  emoji?: string;
+  /** The Agent whose conversation the run opens in. */
+  runsIn: boolean;
+  /** The Agent steps it is, in table order. */
+  steps: string[];
+  /** The workflow's owner owns it, so the dialog can share it. */
+  canShare: boolean;
+  reason?: WorkflowAgentShareBlock;
+  visibility?: 'PRIVATE' | 'SHARED' | 'PUBLIC';
+  /** The workflow's people who can't use it yet. */
+  missing: string[];
+  /** Owner-authored skills that sharing it also lets people use, by name. */
+  skills: string[];
+}
+
+/** `GET|POST|PATCH|DELETE /workflows/{skillId}/{name}/shares`. */
+export interface WorkflowShares extends WorkflowRef {
+  sharedWith: WorkflowShareEntry[];
+  /** The caller owns it, so may add, change and remove people. */
+  canManage: boolean;
+  /** Owner only: every Agent the workflow uses (§11.2). Absent from a server that predates it. */
+  agents?: WorkflowAgentShare[];
+}
+
+/** A workflow's permission for the caller, from the field or, on an older server, from `isOwned`. */
+export function permissionOf(view: { isOwned: boolean; permission?: WorkflowPermission }): WorkflowPermission {
+  return view.permission ?? (view.isOwned ? 'owner' : 'viewer');
+}
+
+/** Owner or Can edit: may save the workflow's definition. */
+export function canEditWorkflow(view: { isOwned: boolean; permission?: WorkflowPermission }): boolean {
+  return permissionOf(view) !== 'viewer';
+}
+
+/** How a permission reads in the UI. */
+export function permissionLabel(permission: WorkflowPermission): string {
+  return permission === 'owner' ? 'Owner' : permission === 'editor' ? 'Can edit' : 'Can use';
 }
 
 export interface WorkflowListResponse {
@@ -135,13 +207,20 @@ export interface WorkflowResultView {
 
 export interface WorkflowView extends WorkflowRef {
   title: string;
+  /** What a starter reads about the workflow (#2787), plain text; absent for none. */
+  description?: string;
   version: number;
   files: WorkflowFilesRule;
   request?: string;
   steps: WorkflowStepView[];
   result: WorkflowResultView;
+  /** The Agent the run's conversation uses (§11.2); absent for whatever conversation starts it. */
+  agentId?: string;
+  /** That Agent as the caller sees it. */
+  agent?: WorkflowAgentView;
   fingerprint: string;
   isOwned: boolean;
+  permission?: WorkflowPermission;
 }
 
 export type WorkflowSheetBlockerCode =
@@ -158,7 +237,9 @@ export type WorkflowSheetBlockerCode =
   /** A checklist step naming a set the skill no longer has, or one with a `list` field. */
   | 'field_set_unavailable'
   /** A pinned version the rule refuses (§23.2): its step's `pin` says why, and what Use version offers. */
-  | 'agent_version_unavailable';
+  | 'agent_version_unavailable'
+  /** The caller can't use the Agent the workflow runs in (§11.2). No step removal clears it. */
+  | 'workflow_agent_unavailable';
 
 /** The blockers a step carries that its removal clears: the run starts without it (§20.1). */
 export const STEP_BLOCKER_CODES: ReadonlySet<WorkflowSheetBlockerCode> = new Set([
@@ -194,6 +275,8 @@ export interface WorkflowDocument {
 /** The body of `PUT /workflows/{skillId}/{name}`. `version` is the server's and is never sent. */
 export interface WorkflowDefinition {
   title: string;
+  /** One line of plain text, at most `MAX_WORKFLOW_DESCRIPTION_CHARS`; null or empty for none. */
+  description?: string | null;
   files: WorkflowFilesRule;
   request?: string | null;
   steps: {
@@ -211,6 +294,8 @@ export interface WorkflowDefinition {
     fieldSets?: string[];
   }[];
   result: { mode: string; reads?: string[] | null; instruction?: string | null };
+  /** The Agent the run's conversation uses (§11.2); null or empty for none. */
+  agentId?: string | null;
 }
 
 /** The saved workflow a run was started from, on its `WFRUN#` row (PR-D.2). */

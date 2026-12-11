@@ -265,7 +265,7 @@ Each should be configuration once its slice lands:
 
 1. ~~**Job vs. schedule.**~~ **Decided (2026-11-25): a schedule with extra fields** for slice 1 (`docs/specs/quiet-watcher.md`); revisit at slice 5.
 2. ~~**Triage model.**~~ **Decided (2026-11-25): one run on the schedule's own model**, steered to a small model for short intervals; measure quiet-run cost on dev before adding a second stage.
-3. ~~**Session per notify.**~~ **Decided (2026-11-25): a new conversation per notify**, as scheduled runs do today. A per-watcher feed can come later.
+3. ~~**Session per notify.**~~ **Decided (2026-11-25): a new conversation per notify**, as scheduled runs do today. A per-watcher feed can come later. The feed is drafted in `docs/specs/chief-of-staff-thread.md` (2026-11-30): one standing thread per user and scope that watch runs post into.
 4. **Project-scoped inbox.** Does a project schedule's `notify` go to every member's inbox or only the owner's? Today `notify_members` exists for completed runs; the same rule probably applies.
 5. ~~**Web Push.** Is browser push worth it alongside the iOS app?~~ **Proposed yes (§3a):** the iOS app reaches iPhone users only, so Web Push is the floor for everyone else. The open part is the SPA's first service worker and how it coexists with the BFF cookie and SSE.
 6. **Data in push payloads.** Is "title and ids only" sufficient for a useful lock-screen notification, or does a deployment want an opt-in for a one-line summary?

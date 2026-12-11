@@ -200,3 +200,112 @@ async def test_the_turn_resolves_its_agent_through_the_shared_function():
     assert "stop here" in response.text
     assert resolve.await_count == 1
     assert resolve.await_args.kwargs == {"is_continuation": False, "record_use": True, "pinned_version": None}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fields,degrades",
+    [
+        ({}, False),
+        ({"kind": "personal", "owner_id": "u-1"}, True),
+    ],
+)
+async def test_a_personal_assistant_degrades_with_notice_like_a_harness(make_user, fields, degrades):
+    """A copy's required tools are the blueprint's; one an admin takes from a role must
+    not stop a brief, so the turn runs without it and says so (personal-assistants §5.3)."""
+    agent = _agent(**fields)
+    plan = SimpleNamespace(model_override=None, tools=["calendar"], skills=None, unavailable=None)
+    patches, _, _ = _patched(agent, plan=plan)
+
+    with _Applied(patches):
+        await resolve_turn_agent(_request(), make_user(user_id="u-1"), "u-1", is_continuation=False)
+        assert routes_module.resolve_agent_invocation.await_args.kwargs["degrade"] is degrades
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fields,flag,starts",
+    [
+        ({"kind": "personal", "owner_id": "u-1", "personal_space_id": "space-a"}, "true", True),
+        ({"kind": "personal", "owner_id": "u-1", "personal_space_id": "space-a"}, "false", False),
+        ({"kind": "personal", "owner_id": "u-1", "personal_space_id": None}, "true", False),
+        ({"personal_space_id": "space-a"}, "true", False),
+        # Someone other than its owner (only the owner resolves a copy, so this is defense in depth).
+        ({"kind": "personal", "owner_id": "u-2", "personal_space_id": "space-a"}, "true", False),
+    ],
+)
+async def test_a_personal_assistant_starts_its_memory_load(make_user, monkeypatch, fields, flag, starts):
+    """A copy's space is named on the record just read, so the load starts with no other read,
+    as a task the turn awaits at prompt assembly (personal-assistants §6.1). Only a copy has one."""
+    monkeypatch.setenv("MEMORY_SPACES_ENABLED", flag)
+    load = AsyncMock(return_value=SimpleNamespace(memory_context=""))
+    agent = _agent(**fields)
+    patches, _, _ = _patched(agent)
+    patches.append(patch("apis.inference_api.chat.personal_memory.load_personal_memory", load))
+
+    with _Applied(patches):
+        resolved = await resolve_turn_agent(_request(), make_user(user_id="u-1"), "u-1", is_continuation=False)
+        if resolved.personal_memory_task is not None:
+            await resolved.personal_memory_task
+
+    assert (resolved.personal_memory_task is not None) is starts
+    assert resolved.project_memory_task is None
+    if starts:
+        load.assert_awaited_once_with("ast-1", "space-a", "u-1")
+    else:
+        load.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_review_preview_of_a_copy_loads_no_memory(make_user, monkeypatch):
+    """A reviewer preview skips the ownership check, so it must never reach the copy's space:
+    no load, so no block and no memory tools (personal-assistants §6.1)."""
+    monkeypatch.setenv("MEMORY_SPACES_ENABLED", "true")
+    monkeypatch.setenv("DYNAMODB_ASSISTANTS_TABLE_NAME", "assistants")
+    agent = _agent(kind="personal", owner_id="u-1", personal_space_id="space-a")
+    load = AsyncMock()
+    patches, _, _ = _patched(agent)
+    patches += [
+        patch("apis.inference_api.chat.personal_memory.load_personal_memory", load),
+        patch("apis.shared.auth.has_admin_scope", AsyncMock(return_value=True)),
+        patch(
+            "apis.shared.assistants.service._get_assistant_cloud_without_ownership_check",
+            AsyncMock(return_value=agent),
+        ),
+        patch(
+            "apis.shared.assistants.version_resolution.resolve_review_agent",
+            AsyncMock(return_value=(agent, None)),
+        ),
+    ]
+    with _Applied(patches):
+        # Even the owner's own id: a preview is never the owner's turn.
+        resolved = await resolve_turn_agent(
+            _request(review_preview=True), make_user(user_id="u-1"), "u-1", is_continuation=False
+        )
+    assert not isinstance(resolved, Exception) and resolved.personal_memory_task is None
+    load.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fields,subject",
+    [
+        # Any non-personal Agent keeps the project wording a harness has always used.
+        ({}, "this project's"),
+        ({"kind": "personal", "owner_id": "u-1"}, "your assistant's"),
+    ],
+)
+async def test_the_notice_says_whose_setup_was_left_out(make_user, fields, subject):
+    """A copy's notice names the user's assistant, never "this project" (personal-assistants §5.3)."""
+    from apis.inference_api.chat.agent_binding_resolver import UnavailableCapabilities
+
+    agent = _agent(**fields)
+    plan = SimpleNamespace(
+        model_override=None, tools=[], skills=None, unavailable=UnavailableCapabilities(tools=["calendar"])
+    )
+    patches, _, _ = _patched(agent, plan=plan)
+
+    with _Applied(patches):
+        resolved = await resolve_turn_agent(_request(), make_user(user_id="u-1"), "u-1", is_continuation=False)
+    assert resolved.notice_event.message.startswith(f"Some of {subject} setup isn't available")
+    assert resolved.notice_event.unavailable_tools == ["calendar"]

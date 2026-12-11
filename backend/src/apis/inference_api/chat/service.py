@@ -75,6 +75,7 @@ def _create_cache_key(
     memory_mode: str = "on",
     client_surface: Optional[str] = None,
     client_tools_digest: str = "",
+    static_prefix_ttl: Optional[str] = None,
 ) -> Tuple:
     """
     Create a cache key for agent instances.
@@ -138,6 +139,15 @@ def _create_cache_key(
     or "web") keys byte-identically to a key built without the field.
     """
     tools_hash = _hash_tools(enabled_tools)
+    # A quiet watcher's 1h static-prefix TTL changes the cachePoints the model
+    # sends, so it is a different agent. Folded into the caching element, like
+    # the client tools below, so the tuple shape is unchanged and every agent
+    # without it keys exactly as before. A watch run's agent is never cached
+    # today (`report` is not key-described); this keeps that true by
+    # construction should it ever become cacheable.
+    caching_key: Union[bool, str] = caching_enabled or False
+    if static_prefix_ttl:
+        caching_key = f"{caching_key}+ttl:{static_prefix_ttl}"
     # Client-executed tools are part of toolConfig, so a different declared set
     # is a different agent. Folded into the tools element rather than given a
     # slot of its own so the tuple shape (which tests index) is unchanged, and
@@ -164,7 +174,7 @@ def _create_cache_key(
         model_id or "default",
         _hash_inference_params(inference_params),
         prompt_hash,
-        caching_enabled or False,
+        caching_key,
         provider or "bedrock",
         freshness_hash,
         agent_type or "chat",
@@ -212,7 +222,9 @@ def memory_binding_digest(binding: Optional[Dict[str, Any]]) -> str:
     - an Agent's binding, ``{"spaceId", "spaceName", "access"}``;
     - a project harness's scopes, ``{"projectId", "sharedSpaceId",
       "personalSpaceId"}`` (Shared Projects 2.4b). Its payload starts with a
-      ``"project"`` tag, so it can never collide with a binding's.
+      ``"project"`` tag, so it can never collide with a binding's;
+    - a personal assistant's space, ``{"assistantId", "personalSpaceId"}``
+      (personal-assistants §6.1), tagged ``"personal"`` for the same reason.
 
     Returns "" for None so keys without memory do not change. The binding
     digest is unchanged from 2.1, so ordinary Agents keep their keys.
@@ -227,6 +239,12 @@ def memory_binding_digest(binding: Optional[Dict[str, Any]]) -> str:
                 binding.get("sharedSpaceId"),
                 binding.get("personalSpaceId"),
             ],
+            default=str,
+        )
+        return hashlib.md5(payload.encode()).hexdigest()[:8]
+    if "assistantId" in binding:
+        payload = json.dumps(
+            ["personal", binding.get("assistantId"), binding.get("personalSpaceId")],
             default=str,
         )
         return hashlib.md5(payload.encode()).hexdigest()[:8]
@@ -553,6 +571,7 @@ async def get_agent(
     memory_mode: MemoryMode = "on",
     client_surface: Optional[str] = None,
     client_tools_digest: str = "",
+    static_prefix_ttl: Optional[str] = None,
 ) -> BaseAgent:
     """
     Get or create agent instance with current configuration for session
@@ -606,6 +625,10 @@ async def get_agent(
         client_surface: Which client the user is on ("web", "terminal").
             Selects the agent's interface guidance; part of the key only when
             not web, so web turns key exactly as before.
+        static_prefix_ttl: ``"1h"`` gives this agent's tools and system
+            cachePoints the 1h TTL. Set only for a quiet watcher whose next run
+            lands inside the hour (``_watch_static_prefix_ttl`` in routes.py,
+            quiet-watcher spec §6.2); a key element only when set.
         cache_write: Whether this caller may *populate* the cache. Read stays
             allowed either way. Set False by callers that build a partial
             toolset for a session whose real turns build more — otherwise they
@@ -666,6 +689,7 @@ async def get_agent(
         memory_mode=effective_memory_mode,
         client_surface=client_surface,
         client_tools_digest=client_tools_digest,
+        static_prefix_ttl=static_prefix_ttl,
     )
 
     # Whether this turn's injected tools (if any) let it use the cache at all.
@@ -743,6 +767,8 @@ async def get_agent(
     )
     if client_surface:
         create_kwargs["client_surface"] = client_surface
+    if static_prefix_ttl:
+        create_kwargs["static_prefix_ttl"] = static_prefix_ttl
     if memory_context:
         create_kwargs["memory_context"] = memory_context
     if knowledge_context:

@@ -234,6 +234,44 @@ class TestInboxWrites:
         run_turn(first_turn(store), frame("oauth_required", {"providerId": "canvas"}), frame("done"))
         assert [i["kind"] for i in inbox_items(tables)] == ["handoff_done"]
 
+    def test_a_task_runs_wait_is_left_to_the_workers_row(self, tables):
+        # chief-of-staff-thread.md §9.4: the worker writes the task's answerable agent_needs_*
+        # row, so a handoff_needs_input beside it would be a second bell entry and push.
+        now = datetime.now(timezone.utc).isoformat()
+        task = Handoff(
+            handoff_id="h-task",
+            user_id="alice",
+            session_id="thread-day",
+            kind="suggested",
+            agent_id="mail",
+            agent_name="Mail",
+            request=REQUEST,
+            source_title="Today",
+            source_message_index=1,
+            excerpt_hash=context_hash(CARD),
+            excerpt_tokens=40,
+            created_at=now,
+            updated_at=now,
+            run_claimed_at=now,
+        )
+        assert task.is_task_run
+        inbox = tables[2]
+        assert not notify_module.notify_handoff_state(
+            task, "needs_input", recipient_email=EMAIL, target_session_id="headless-t", service=inbox
+        )
+        assert inbox_items(tables) == []
+        assert notify_module.notify_handoff_state(
+            task, "done", recipient_email=EMAIL, target_session_id="headless-t", service=inbox
+        )
+        assert [i["kind"] for i in inbox_items(tables)] == ["handoff_done"]
+
+        # A suggestion started from its chip (no Run) is an ordinary handoff and still notifies.
+        chip = task.model_copy(update={"run_claimed_at": None})
+        assert not chip.is_task_run
+        assert notify_module.notify_handoff_state(
+            chip, "needs_input", recipient_email=EMAIL, target_session_id="tgt", service=inbox
+        )
+
     def test_without_an_email_the_row_still_moves_and_nothing_is_written(self, tables, store):
         run_turn(first_turn(store, email=None), frame("done"))
 

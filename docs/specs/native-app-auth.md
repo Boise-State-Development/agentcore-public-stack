@@ -55,7 +55,7 @@ So the phone already has a way to *present* a session. It has no good way to *ge
 |---|---|
 | D1 | The phone presents its session as `Authorization: BFF <sealed>`, the transport that already exists. Cognito tokens stay on the server. No new scheme, no middleware branch. |
 | D2 | Login runs the **existing BFF authorization-code + PKCE flow** inside `ASWebAuthenticationSession`, with the existing confidential app client. No new Cognito app client in this phase. |
-| D2b | The login passes `provider` through, so the user lands on the organisation's IdP (Entra ID) and never sees the hosted UI. The auth session is **non-ephemeral**, so an existing Safari sign-in, Microsoft's Enterprise SSO plug-in and tenant passkeys all work. No MSAL, no second trust root. |
+| D2b | The login passes `provider` through, so the user lands on the organisation's IdP (Entra ID) and never sees the hosted UI. The auth session is **non-ephemeral** for a provider, so an existing Safari sign-in, Microsoft's Enterprise SSO plug-in and tenant passkeys all work, and ephemeral without one, so the hosted UI always lets the user pick another account. No MSAL, no second trust root. |
 | D3 | The callback hands the session to the app through a **one-time handoff code** on a custom-scheme redirect, exchanged over HTTPS with an **app-side PKCE verifier**. The sealed value never appears in a URL. |
 | D4 | A native session has **no idle slide**. It lives until the 30 day absolute lifetime or until revoked. The row carries `client = "native"` so the middleware knows. |
 | D5 | CSRF: nothing to do. The seal carries **no transport tag**. |
@@ -93,6 +93,8 @@ The `ASWebAuthenticationSession` is opened with `prefersEphemeralWebBrowserSessi
 - **Passkeys.** Where the tenant enables them, the Entra page offers Face ID sign-in inside the same flow.
 
 The price is iOS's standard consent sheet ("AgentCore wants to use *your-host* to sign in"), and the fact that signing out of the app does not sign the user out of Entra in Safari. The latter is correct: the app revokes its own session, and the IdP session belongs to the user and the browser.
+
+**The sign-in with no provider is ephemeral.** The button that omits `provider` ("Other sign-in options", or "Continue" on a deployment with no federated IdP) opens the auth session with `prefersEphemeralWebBrowserSession = true` (`NativeSignIn.browserSession`). A shared jar also keeps Cognito's own hosted-UI session cookie, and app sign-out ends the BFF session without ending that one: the SPA follows `post_logout_url` from `POST /auth/logout` to Cognito's `/logout`, but the app has nowhere to land a `/logout` redirect (its `logout_uri` must be a registered sign-out URL, today only the SPA's). So after a federated sign-in, a provider-less `/oauth2/authorize` found the live Cognito session and signed the same user straight back in, and the user could never reach the hosted UI to sign in as someone else. `prompt=login` would force the page, but Cognito honours `prompt` only on managed login, not the classic hosted UI. The ephemeral jar starts empty, so the hosted UI always shows; the binding cookie still works, since the whole login → Cognito → callback chain runs inside that one jar. It costs nothing D2b is for: single sign-on and the SSO plug-in belong to the provider buttons, which stay shared. Picking a federated IdP from inside the hosted UI then asks for its credentials again, which is what a user choosing a different way in wants.
 
 ### D3 — Handoff code with app-side PKCE
 
@@ -143,6 +145,25 @@ The first draft sealed `extras.t = "device"` and had each transport reject the o
 
 A separate `NATIVE_AUTH_ENABLED` boolean would protect nothing. The header transport is already on for every deployment, and the login exit cannot work until a deployment supplies its own app's scheme, so "on with an empty list" is not a state worth having. One value answers both "do you want a mobile client?" and "which one?". It is deployment configuration, documented in the docs-site's `configuration/environment-variables.md`, and it does not retire.
 
+### D9 — Native connector consent
+
+The app connects a connector (an OAuth provider an admin enabled) from the access screen behind the Today tab's sparkle. On the web, consent ends on the SPA's `/oauth-complete`, which finishes it with `POST /connectors/complete-consent` using the browser's cookie. The phone has no cookie in the consent sheet, so it finishes the consent itself:
+
+1. `POST /connectors/{id}/initiate-consent` with `OAuth2CallbackUrl: <server>/connectors/native-callback/<app scheme>` and the `BFF` header. `<server>` is the base URL the user entered (`https://ai.example.edu/api`).
+2. The `authorization_url` opens in `ASWebAuthenticationSession` on Safari's cookies (so a provider the user is already signed in to doesn't ask again), with the app's scheme as the callback.
+3. AgentCore redirects to the forward with `session_id` (or `error` on a declined consent). app-api's `GET /connectors/native-callback/{scheme}` answers 302 to `<app scheme>://oauth-complete?<the same query>`, which the sheet hands back to the app.
+4. `POST /connectors/complete-consent` with that `session_id` and the connector's id, over the `BFF` header (exempt from CSRF).
+
+**Why a forward, not the app's scheme.** AgentCore Identity refuses an app's own scheme as `resourceOauth2ReturnUrl`. A reverse-DNS scheme such as `edu.example.agentcore://oauth-complete` fails its pattern `\w+:(\/?\/?)[^\s]+` (a dot is not `\w`), and a dot-free one passes the pattern but is answered "Invalid CallbackUrl". An `https` URL on the deployment's own origin is accepted (measured on dev, December 2026, with the workload identity's allowed return URLs empty). The first version of this section sent the scheme itself; every phone status read then failed with a 400, because a status read sends the same header.
+
+**Why app-api, not the SPA's `/oauth-complete`.** The consent sheet shares Safari's cookies, so the SPA's page would finish the consent with the web session and spend the one-time `session_id` before the app could. And only app-api knows which schemes are allowed, so a page that forwarded to whatever scheme it was given would be an open redirect.
+
+`AgentCoreContextMiddleware` accepts the forward only on an origin in `CORS_ORIGINS`, as exactly `<prefix>/connectors/native-callback/<scheme>` with no query or fragment, where `<prefix>` is the one the proxy stripped from that request (`X-Forwarded-Prefix`, `/api` behind CloudFront) and `<scheme>` is the scheme of a custom-scheme entry in `NATIVE_AUTH_REDIRECT_URIS`. The route forwards only to such a scheme and answers 404 otherwise. So the allowlist stays the one switch (D7): a deployment that lets its app sign in also lets it connect, and an `http(s)` entry names no app. The route takes no session: the sheet often arrives without one, and it reads and writes nothing. Nothing secret travels on the redirect. The provider sends its authorization code to AgentCore's own callback, and the `session_id` is redeemed only for the user who started the flow (AgentCore binds it to the `userIdentifier`), so anything that captured the forward holds nothing it can use. The app's base URL must be on an origin in `CORS_ORIGINS`, which it is whenever app-api is served under the SPA's own host.
+
+Status (`GET /connectors/{id}/status`, sending the same forward as its callback) and Disconnect (`DELETE /connectors/{id}/connection`) are the web's routes unchanged. The access screen groups connectors by what they reach (Files and docs, Mail, Calendar, Team chat, More connections), read from each connector's type and name in the app (`Connector.categories`), since the catalog has no category field. Connections are the user's, so the screen says they work with every agent the user runs.
+
+Pausing a turn on `oauth_required` and resuming it after consent from the phone is still to come; the access screen is where the user connects an account today.
+
 ### Alternatives considered
 
 | Option | Why not |
@@ -157,7 +178,7 @@ A separate `NATIVE_AUTH_ENABLED` boolean would protect nothing. The header trans
 ### iOS side (summary; detail lives with PR 2)
 
 - `AgentCoreKit`: a `NativeSession` actor (sign-in state machine, sealed value in Keychain with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, no iCloud sync), an `AuthenticatedClient` that attaches the header and maps `401` to a signed-out state, PKCE helpers, `HandoffExchange`.
-- App target: the server-URL entry screen (already backed by `ServerConfiguration`), the `ASWebAuthenticationSession` presenter (non-ephemeral, with the provider from `GET /auth/providers`), `CFBundleURLTypes` for the bundle-id scheme, and a "signed in as" screen that calls `GET /auth/session`.
+- App target: the server-URL entry screen (already backed by `ServerConfiguration`), the `ASWebAuthenticationSession` presenter (non-ephemeral with the provider from `GET /auth/providers`, ephemeral without one, D2b), `CFBundleURLTypes` for the bundle-id scheme, and a "signed in as" screen that calls `GET /auth/session`.
 - The server is discovered from the entered base URL: `{base}/auth/login` and `{base}/auth/native/exchange`. No host is compiled into the app.
 
 **`AuthenticatedClient` does not have to wait for PR 1.** A sealed value from the terminal's sign-in is the same kind of value, so the API client and the first screens can be developed against dev with one, within its 8 hour idle window. That is a development convenience only (D8).
@@ -209,7 +230,7 @@ This is smaller than the first draft's PR 1 by the middleware branch, the CSRF c
 
 **What the app builds next** is outside this spec: a read-only list of the user's conversations and their messages (plain JSON, no SSE), then sending a turn with streaming.
 
-**Follow-ups, not scheduled:** a dedicated confidential app client with longer refresh validity; the native lifetime policy for the terminal; universal-link redirect; MDM managed configuration for the server URL; native MCP OAuth consent.
+**Follow-ups, not scheduled:** a dedicated confidential app client with longer refresh validity; the native lifetime policy for the terminal; universal-link redirect; MDM managed configuration for the server URL; resuming a turn paused on `oauth_required` from the phone (connecting from the access screen shipped as D9).
 
 ## Testing
 

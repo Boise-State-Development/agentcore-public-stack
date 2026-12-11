@@ -31,13 +31,13 @@ from apis.shared.assistants.models import (
     UpdateSharePermissionRequest,
 )
 from apis.shared.assistants.service import (
-    PROJECT_HARNESS_EDIT_MESSAGE,
     assistant_exists,
     create_assistant,
     create_assistant_draft,
     AssistantListedError,
     get_assistant_with_access_check,
-    is_project_harness,
+    hidden_agent_edit_message,
+    is_hidden_agent,
     list_assistant_shares,
     list_shared_with_user,
     list_user_assistants,
@@ -373,9 +373,10 @@ async def update_assistant_endpoint(assistant_id: str, request: UpdateAssistantR
                 status_code=400,
                 detail="Only the owner can change assistant visibility",
             )
-        # A project's harness is edited only through the project, which versions every save.
-        if is_project_harness(assistant):
-            raise HTTPException(status_code=409, detail=PROJECT_HARNESS_EDIT_MESSAGE)
+        # A project's harness is edited only through the project, which versions every save;
+        # a personal assistant only through /assistant (personal-assistants §4.1).
+        if is_hidden_agent(assistant):
+            raise HTTPException(status_code=409, detail=hidden_agent_edit_message(assistant))
 
         # Design-time binding/model validation (D4/D5), after the auth gate above.
         try:

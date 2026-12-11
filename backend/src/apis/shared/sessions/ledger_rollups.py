@@ -20,7 +20,16 @@ or ``float``). The live writer hands it the item it just put; the backfill
 (``scripts/release_ledger_backfill.py``) hands it rows read back through
 :data:`~apis.shared.observability.content_policy.LEDGER_ROW_PROJECTION`. One
 function for both is what makes a backfilled range and a live range add up the
-same way. It is pure, stdlib-only, and reads nothing outside that projection.
+same way. It is pure (stdlib plus the prompt-cache classifier's own pure
+rule, ``deliberate_rewrite_cause``), and reads nothing outside that projection.
+
+**Explained waste is split, never deducted.** ``wastedUsd`` adds every
+avoidable and partial miss's dollars, because they were spent. Subsets of it
+name the re-writes that were deliberate: ``agentSwitchUsd`` /
+``modelSwitchUsd`` (an ``@``-mention, a model switch) and
+``compactionRewriteUsd`` / ``documentRewriteUsd`` (a compaction cut; a
+document offload, rehydrate or image restore), disjoint, so the unexplained
+remainder is ``wastedUsd`` less all four (``ledger_kpis``).
 
 **Content-free** (D7): a ledger row carries ids (version, build, model, tool,
 agent, project) and numbers. The cost row's ``sessionId`` and ``messageId`` are
@@ -65,6 +74,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
+
+from apis.shared.observability.prompt_cache import RewriteCause, deliberate_rewrite_cause
 
 logger = logging.getLogger(__name__)
 
@@ -112,11 +123,12 @@ CALL_KINDS = (
     "session_title",
     "tool_summary",
     "compaction_summary",
+    "thread_sweep",
     "other",
 )
 
 #: The task-model side calls ``apis.shared.costs.side_call_metering`` writes.
-SIDE_CALL_KINDS = frozenset({"session_title", "tool_summary", "compaction_summary"})
+SIDE_CALL_KINDS = frozenset({"session_title", "tool_summary", "compaction_summary", "thread_sweep"})
 
 #: Kinds whose calls share no cached prefix with the chat turn: their own request on
 #: their own model. The prompt-cache classifier neither classifies their rows nor takes
@@ -316,6 +328,25 @@ def ledger_updates(row: Mapping[str, Any]) -> List[LedgerUpdate]:
     elif status == "partial_miss":
         version_row.bump("partialMissCount", 1)
         version_row.bump("partialMissUsd", wasted)
+    # The session manager's own deliberate re-writes (a compaction cut; a
+    # document offload, rehydrate or image restore), from the call's own
+    # `compactionEvents` by the classifier's rule, so a backfilled row maps
+    # like a live one. Disjoint from the switch subsets above (a switch is
+    # named first) and counted on both miss statuses, because a cut or an
+    # offload usually reads tools + system and re-writes the history behind
+    # them, which is a `partial_miss`. `rewriteCauseCalls` is every call this
+    # mapping saw, so a reader can tell "none" from "predates the split".
+    version_row.bump("rewriteCauseCalls", 1)
+    if status in ("miss_avoidable", "partial_miss") and not (
+        status == "miss_avoidable" and (agent_switched or model_switched)
+    ):
+        cause = deliberate_rewrite_cause(row.get("compactionEvents"))
+        if cause is RewriteCause.COMPACTION:
+            version_row.bump("compactionRewriteMissCount", 1)
+            version_row.bump("compactionRewriteUsd", wasted)
+        elif cause is RewriteCause.DOCUMENT:
+            version_row.bump("documentRewriteMissCount", 1)
+            version_row.bump("documentRewriteUsd", wasted)
     elif status == "uncached":
         version_row.bump("uncachedCalls", 1)
     if status == "estimated" or row.get("usageEstimated"):

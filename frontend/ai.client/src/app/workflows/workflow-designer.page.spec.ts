@@ -1,8 +1,10 @@
 import { LiveAnnouncer } from '@angular/cdk/a11y';
+import { Dialog } from '@angular/cdk/dialog';
 import { Location } from '@angular/common';
 import { Component, input, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentMentionService, MentionableAgent } from '../agents/services/agent-mention.service';
@@ -11,6 +13,7 @@ import { WorkflowRunView } from '../session/services/handoff/workflow-run.models
 import { ModelService } from '../session/services/model/model.service';
 import { FEATURES } from '../services/features';
 import { environment } from '../../environments/environment';
+import { ShareWorkflowDialogData } from './components/share-workflow-dialog.component';
 import { fitScale } from './components/workflow-graph.component';
 import { WorkflowTestRunPanelComponent } from './components/workflow-test-run-panel.component';
 import { WorkflowDesignerPage, elapsedLabel } from './workflow-designer.page';
@@ -198,9 +201,113 @@ describe('WorkflowDesignerPage', () => {
       expect(el.textContent).toContain('8 of 8 steps');
     });
 
-    it('offers no Share', async () => {
+  });
+
+  describe('sharing (§11.1)', () => {
+    function hasButton(name: RegExp): boolean {
+      return [...el.querySelectorAll('button')].some((b) => name.test((b.textContent ?? '').trim()));
+    }
+
+    it('offers Share, Delete and Save to the owner', async () => {
       await open({ skillId: 'SKL-1', name: 'proposal-review' });
-      expect([...el.querySelectorAll('button')].some((b) => /share/i.test(b.textContent ?? ''))).toBe(false);
+      expect(hasButton(/^Share$/)).toBe(true);
+      expect(hasButton(/^Delete$/)).toBe(true);
+      expect(hasButton(/^Save workflow$/)).toBe(true);
+      expect(el.querySelector('[data-testid="wf-permission-badge"]')).toBeNull();
+    });
+
+    it('lets Can edit save and see who has it, but never delete it', async () => {
+      service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: false, permission: 'editor' }) });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+
+      expect(hasButton(/^Share$/)).toBe(true);
+      expect(hasButton(/^Delete$/)).toBe(false);
+      expect(hasButton(/^Save workflow$/)).toBe(true);
+      expect(el.querySelector('[data-testid="wf-permission-badge"]')!.textContent!.trim()).toBe('Can edit');
+      expect((el.querySelector('#wf-title') as HTMLInputElement).readOnly).toBe(false);
+    });
+
+    it('opens a Can use workflow read-only, and says why it can’t be saved', async () => {
+      service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: false, permission: 'viewer' }) });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+
+      expect(hasButton(/^Share$/)).toBe(false);
+      expect(hasButton(/^Save workflow$/)).toBe(false);
+      expect(el.querySelector('[data-testid="wf-permission-badge"]')!.textContent!.trim()).toBe('Can use');
+      // The title is text, not an input: no edit border on hover, no stop in the tab order.
+      expect(el.querySelector('#wf-title')).toBeNull();
+      const title = el.querySelector('[data-testid="wf-title-text"]')!;
+      expect(title.tagName).toBe('P');
+      expect(title.textContent!.trim()).toBe('Proposal review');
+      expect(title.hasAttribute('tabindex')).toBe(false);
+      expect(el.textContent).toContain('Ask its owner for Can edit');
+      // The canvas offers no way to change it either.
+      expect(el.querySelector('[aria-label="Add step to stage 1"]')).toBeNull();
+    });
+
+    it('gives Can use a view, not the designer: the sheet first, Start, and no save control anywhere (#2785)', async () => {
+      service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: false, permission: 'viewer' }) });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+
+      expect(el.querySelector('h1')!.textContent!.trim()).toBe('Workflow');
+      expect(el.querySelector('#wf-tab-preview')!.getAttribute('aria-selected')).toBe('true');
+      expect(el.querySelector('#wf-panel-preview')).not.toBeNull();
+      expect(el.textContent).toContain('Version 3');
+      expect(el.textContent).not.toMatch(/Saved ·|Unsaved changes|Save workflow|Saving/);
+      expect(hasButton(/^Delete$/)).toBe(false);
+      // The sheet is shown, but its author-only starts are not: the header's Start is the one way in.
+      expect(el.querySelector('#wf-sheet-title')).not.toBeNull();
+      expect(hasButton(/^Start test run$/)).toBe(false);
+      expect(hasButton(/^Try in a chat$/)).toBe(false);
+
+      let opened!: (id: string | null) => void;
+      start.mockReturnValue(new Promise<string | null>((resolve) => (opened = resolve)));
+      const startButton = () => el.querySelector<HTMLButtonElement>('[data-testid="wf-start"]')!;
+      expect(startButton().textContent!.trim()).toBe('Start');
+      startButton().click();
+      fixture.detectChanges();
+      expect(startButton().disabled).toBe(true);
+      expect(startButton().textContent!.trim()).toBe('Opening…');
+      startButton().click();
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(start).toHaveBeenCalledWith({ skillId: 'SKL-1', name: 'proposal-review' });
+      opened('new-session');
+      await settle();
+      expect(startButton().disabled).toBe(false);
+
+      // A step opened from the canvas reads, and nothing in it edits.
+      button('Generalist').click();
+      await settle();
+      const panel = el.querySelector('#wf-panel-step')!;
+      const fields = [...panel.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input, textarea, select')];
+      expect(fields.length).toBeGreaterThan(0);
+      expect(fields.every((f) => f.disabled || ('readOnly' in f && f.readOnly))).toBe(true);
+      expect(hasButton(/^Move up$/)).toBe(false);
+      expect(hasButton(/^Move down$/)).toBe(false);
+      expect(hasButton(/^Remove step$/)).toBe(false);
+    });
+
+    it('keeps the designer for owner and Can edit: no view-only Start in the header', async () => {
+      for (const permission of ['owner', 'editor'] as const) {
+        service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: permission === 'owner', permission }) });
+        await open({ skillId: 'SKL-1', name: 'proposal-review' });
+        expect(el.querySelector('h1')!.textContent!.trim()).toBe('Workflow designer');
+        expect(el.querySelector('#wf-tab-step')!.getAttribute('aria-selected')).toBe('true');
+        expect(el.querySelector('[data-testid="wf-start"]')).toBeNull();
+        expect(el.textContent).toContain('Saved · version 3');
+        fixture.destroy();
+      }
+    });
+
+    it('reads an older server’s document by ownership alone', async () => {
+      service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: false }) });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+      expect(hasButton(/^Save workflow$/)).toBe(false);
+    });
+
+    it('offers no Share before the workflow is saved', async () => {
+      await open({});
+      expect(hasButton(/^Share$/)).toBe(false);
     });
   });
 
@@ -317,6 +424,99 @@ describe('WorkflowDesignerPage', () => {
         reads: ['colleague'],
         instruction: 'Write one report.',
       });
+    });
+
+    it('picks the Agent the workflow runs in, saves it, and names a saved one this user hasn’t pinned', async () => {
+      service.read.mockResolvedValue({
+        ok: true,
+        document: doc({ agentId: 'AST-other', agent: { ...AGENT_VIEW, name: 'Someone’s reviewer' } }),
+      });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+      button('Result').click();
+      await settle();
+
+      const runsIn = el.querySelector<HTMLSelectElement>('#wf-runs-in')!;
+      expect(runsIn.value).toBe('AST-other');
+      expect([...runsIn.options].map((o) => o.textContent!.trim())).toEqual([
+        'Whatever conversation starts it',
+        'Someone’s reviewer',
+        '🧭 Generalist',
+        '💵 Fiscal reader',
+        '🤝 Colleague',
+      ]);
+
+      runsIn.value = 'AST-col';
+      runsIn.dispatchEvent(new Event('change'));
+      await settle();
+      service.write.mockResolvedValue({ ok: true, document: doc({ version: 4, agentId: 'AST-col' }, true) });
+      button('Save workflow').click();
+      await settle();
+      expect((service.write.mock.calls[0][1] as WorkflowWrite).agentId).toBe('AST-col');
+    });
+
+    it('edits the description on Starts with, as one line, saves it, and hands it to Share (#2787)', async () => {
+      service.read.mockResolvedValue({ ok: true, document: doc({ description: 'Reviews a draft.' }) });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+
+      const field = el.querySelector<HTMLTextAreaElement>('#wf-description')!;
+      expect(field.value).toBe('Reviews a draft.');
+      expect(field.getAttribute('maxlength')).toBe('600');
+      // The help and the live count both describe it, so the limit is heard as well as seen.
+      expect(field.getAttribute('aria-describedby')).toBe('wf-description-help wf-description-count');
+      expect(el.querySelector('#wf-description-count')!.textContent).toContain('characters');
+      expect(el.querySelector('label[for="wf-description"]')!.textContent!.trim()).toBe('Description');
+      expect(el.querySelector('[data-testid="wf-description-count"]')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('16 / 600 characters');
+      // Enter adds no line: the file holds one.
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true });
+      field.dispatchEvent(enter);
+      expect(enter.defaultPrevented).toBe(true);
+
+      // A pasted line break is saved as a space.
+      field.value = 'Reviews a draft.\nNot an official review.  ';
+      field.dispatchEvent(new Event('input'));
+      await settle();
+      expect(el.textContent).toContain('Unsaved changes');
+      service.write.mockResolvedValue({ ok: true, document: doc({ version: 4, description: 'Reviews a draft. Not an official review.' }, true) });
+      button('Save workflow').click();
+      await settle();
+      expect((service.write.mock.calls[0][1] as WorkflowWrite).description).toBe('Reviews a draft. Not an official review.');
+
+      const opened = vi.spyOn(TestBed.inject(Dialog), 'open').mockReturnValue({ closed: of(undefined) } as never);
+      button('Share').click();
+      await settle();
+      expect((opened.mock.calls[0][1]!.data as ShareWorkflowDialogData).description).toBe('Reviews a draft. Not an official review.');
+    });
+
+    it('saves no description when the field is empty, and shows it read-only to Can use', async () => {
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+      expect(el.querySelector<HTMLTextAreaElement>('#wf-description')!.value).toBe('');
+      el.querySelector<HTMLTextAreaElement>('#wf-request')!.value = 'Changed';
+      el.querySelector<HTMLTextAreaElement>('#wf-request')!.dispatchEvent(new Event('input'));
+      await settle();
+      service.write.mockResolvedValue({ ok: true, document: doc({ version: 4 }, true) });
+      button('Save workflow').click();
+      await settle();
+      expect((service.write.mock.calls[0][1] as WorkflowWrite).description).toBeNull();
+      fixture.destroy();
+
+      service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: false, permission: 'viewer', description: 'Reviews a draft.' }) });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+      expect(el.querySelector('[data-testid="wf-preview-description"]')!.textContent!.trim()).toBe('Reviews a draft.');
+      expect(el.querySelector('[data-testid="wf-preview-description"]')!.classList.contains('break-words')).toBe(true);
+      button('Starts with').click();
+      await settle();
+      expect(el.querySelector<HTMLTextAreaElement>('#wf-description')!.readOnly).toBe(true);
+      expect(el.querySelector('[data-testid="wf-description-count"]')).toBeNull();
+      // Nothing written for the author: no hint to write one, no limit, no help line.
+      expect(el.querySelector('#wf-description-help')).toBeNull();
+      expect(el.querySelector('#wf-description')!.hasAttribute('aria-describedby')).toBe(false);
+      fixture.destroy();
+
+      service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: false, permission: 'viewer' }) });
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+      button('Starts with').click();
+      await settle();
+      expect(el.querySelector<HTMLTextAreaElement>('#wf-description')!.placeholder).toBe('No description');
     });
 
     it('shows the server’s message when it refuses a save', async () => {
@@ -789,6 +989,15 @@ describe('WorkflowDesignerPage', () => {
       expect(el.querySelector('#wf-kind-prompt')).not.toBeNull();
       expect(el.querySelector('#wf-kind-checklist')).toBeNull();
       expect(getSkill).not.toHaveBeenCalled();
+    });
+
+    it('reads no field sets for a workflow shared with the caller, which only its owner may list', async () => {
+      on({ checklistSteps: true });
+      for (const permission of ['viewer', 'editor'] as const) {
+        service.read.mockResolvedValue({ ok: true, document: doc({ isOwned: false, permission }) });
+        await open({ skillId: 'SKL-1', name: 'proposal-review' });
+        expect(getSkill).not.toHaveBeenCalled();
+      }
     });
 
     it('Add step offers Checklist: a model, the skill’s sets in order, guidance, and the files it must read', async () => {

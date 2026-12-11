@@ -20,6 +20,7 @@ from apis.shared.models.stream_output import tag_partial_output
 from apis.shared.feature_flags import converse_document_cap_enabled
 from apis.shared.files.attachment_plan import documents_as_text
 from apis.shared.models.document_cap import CONVERSE_MAX_NON_PDF_DOCUMENTS, UNCAPPED, converse_document_cap
+from apis.shared.models.native_pdf import no_native_pdf_input, reads_native_pdf
 from apis.shared.models.text_only_input import text_only_input
 from apis.shared.models.usage_normalization import usage_normalized
 
@@ -247,6 +248,12 @@ class AgentFactory:
         # is shared with every other agent serving this session.
         if model_config.text_only:
             model = text_only_input(model)
+        elif not reads_native_pdf(model_config.model_id):
+            # A model that reads images but refuses PDFs (the GPT-6.2 family)
+            # rejects the whole request over one PDF block a warm session
+            # carried from another model. Same per-call projection: the PDF
+            # becomes a one-line note, images and other documents are kept.
+            model = no_native_pdf_input(model)
 
         # Converse rejects a request with more than five non-PDF documents in
         # it, history and tool results included. The composer caps a message

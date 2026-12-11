@@ -299,6 +299,7 @@ class UserSkillService:
 
         await self.repository.delete_skill(skill_id)
         await self.bundle_files.delete_versions(skill_id)
+        await self._delete_workflow_shares(skill_id)
         self._invalidate(skill_id)
         await record_skill_event(AuditAction.SKILL_DELETED, user, skill_id, before=skill)
 
@@ -310,6 +311,20 @@ class UserSkillService:
                 "owner_user_id": user.user_id,
             },
         )
+
+    @staticmethod
+    async def _delete_workflow_shares(skill_id: str) -> None:
+        """Remove the skill's workflow shares with it, so a reused skill id never inherits them.
+
+        A failure is logged and swallowed: the row is already gone, and a share counts only while
+        its ``ownerId`` still owns the skill, so a leftover row opens nothing.
+        """
+        try:
+            from apis.shared.workflows.sharing import get_workflow_share_store
+
+            await get_workflow_share_store().delete_all_for_skill(skill_id)
+        except Exception:  # noqa: BLE001 - see the docstring
+            logger.warning("Could not delete a deleted skill's workflow shares", exc_info=True)
 
     # =========================================================================
     # Bundle files — delegated to SkillBundleFiles post-ownership
@@ -334,6 +349,48 @@ class UserSkillService:
         trigger: history.VersionTrigger = "file",
     ) -> List[SkillResourceRef]:
         before = await self.require_owned(skill_id, user)
+        return await self._write_resource(
+            before, filename, content, content_type, user, kind=kind, path=path, trigger=trigger
+        )
+
+    async def add_resource_as_editor(
+        self,
+        skill: SkillDefinition,
+        filename: str,
+        content: bytes,
+        content_type: str,
+        user: User,
+        *,
+        trigger: history.VersionTrigger = "file",
+    ) -> List[SkillResourceRef]:
+        """Write one reference file into someone else's skill, for a person it is shared with to edit.
+
+        The **caller decides access** and must have, for exactly this file: the workflow routes
+        resolve ``editor`` from a workflow share (``apis.shared.workflows.sharing``) and pass only
+        a ``workflow.<name>.md`` that already exists. Everything after that is the owner's own
+        write: the checks, the manifest, version history (``actor`` is the editor) and the audit.
+        ``skill`` is re-read here so a write never lands on a stale manifest.
+        """
+        current = await self.repository.get_skill(skill.skill_id)
+        if current is None or current.owner_id != skill.owner_id:
+            raise UserSkillNotFoundError(f"Skill '{skill.skill_id}' not found")
+        return await self._write_resource(
+            current, filename, content, content_type, user, kind="reference", trigger=trigger
+        )
+
+    async def _write_resource(
+        self,
+        before: SkillDefinition,
+        filename: str,
+        content: bytes,
+        content_type: str,
+        user: User,
+        *,
+        kind: str = "reference",
+        path: Optional[str] = None,
+        trigger: history.VersionTrigger = "file",
+    ) -> List[SkillResourceRef]:
+        skill_id = before.skill_id
         # Before the write: re-uploading a filename overwrites its live key in place.
         await self._checkpoint(skill_id, user, live=before)
         refs = await self.bundle_files.add_resource(

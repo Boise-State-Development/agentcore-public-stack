@@ -76,7 +76,8 @@ uv tool install https://github.com/<org>/<repo>/releases/download/v<version>/aps
 aps-tui login --sso --base-url https://<your-deployment>/api
 ```
 
-To upgrade, run the same line for the new release with `--force`. To try it
+To upgrade, type `/update` in chat (see below), or run the install line for the
+new release with `--force`. To try it
 without installing anything permanently, replace `uv tool install` with
 `uvx --from <wheel-url> aps-tui`.
 
@@ -85,6 +86,21 @@ Prefer `pipx`? `pipx install <wheel-url>` works the same way.
 A wheel is plain data, not an executable, so no operating system prompts about
 unsigned software; the only installer that has to be trusted is uv's own,
 which Astral signs.
+
+### Staying up to date
+
+Once a day, at startup, `aps-tui` asks GitHub whether the repository you
+installed it from has a newer release, and says so in the transcript. Type
+`/update` to check right away; if there is a newer release it installs it with
+`uv tool install --force <new wheel URL>` and restarts in the same terminal.
+`aps-tui status` shows the same answer.
+
+The repository is read from the URL uv recorded when you installed, so a fork's
+users update from the fork. A copy installed some other way (pipx, a source
+checkout, a local wheel) is never changed: `/update` prints the command to run
+instead, and only knows where to look if `update_repo` is set in the config
+file. On Windows, start `aps-tui` again after it updates. Turn the startup check
+off with `update_check = false`, or `AGENTCORE_UPDATE_CHECK=0`.
 
 ### From a fork without releases
 
@@ -258,6 +274,7 @@ lists them; keep typing to filter, `Up`/`Down` to move, `Tab` to complete,
 | `/clear` | Clear the screen; the conversation continues |
 | `/theme [name]` | Switch the colour theme, or list them |
 | `/status` | Server, sign-in, model, tools, session id, log file |
+| `/update` | Check for a newer release; install it and restart if there is one |
 | `/screenshot` | Save an SVG snapshot of the screen |
 | `/help` | List the commands |
 | `/quit` | Leave |
@@ -374,6 +391,11 @@ banner = true
 # Where credentials live: "auto" (the OS keyring if there is one, otherwise an
 # encrypted file), "keyring" or "file".
 credential_store = "auto"
+
+# Look for a newer release at startup (at most once a day). `update_repo`
+# names where to look when this copy was not installed from a release URL.
+update_check = true
+# update_repo = "your-org/agentcore-public-stack"
 ```
 
 `system_prompt` applies in API-key mode only (`/chat/api-converse`). A signed-in
@@ -707,6 +729,7 @@ tui/
     ├── cli.py                   # argparse entrypoint: chat, -p, login, logout, status
     ├── config.py                # config file + env + credential-store resolution
     ├── credentials.py           # which credential is held, and what it can reach
+    ├── update.py                # newer-release check and the /update install command
     ├── keyring_store.py         # credential access (OS keyring or encrypted file) + app identity
     ├── credential_file.py       # the passphrase-encrypted store for hosts with no keyring
     ├── state.py                 # local bookkeeping the client writes (banner version)

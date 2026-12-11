@@ -22,6 +22,8 @@ earlier ones filled, as it would on a pinned microVM:
 * ``prepare``         — session prewarm's prepare mode on another new conversation (``warm`` +
   ``prepare``, no message): everything it does before it returns, with no model call.
 * ``send_after_prepare`` — that conversation's first send, same selection as ``fresh_send``.
+* ``personal_turn``   — a new conversation on a user's personal assistant, its memory in use
+  (run last, so it changes nothing the turns above meet).
 """
 
 from __future__ import annotations
@@ -138,6 +140,19 @@ async def _run() -> dict:
         ("prepare", dict(base, session_id=world_module.PREPARE_SESSION, warm=True, prepare=True), []),
         ("send_after_prepare", dict(fresh, session_id=world_module.PREPARE_SESSION), [text_response("Two risks remain.")]),
     ]
+    # Last, so the turns above meet the caches they always met.
+    turns.append(
+        (
+            "personal_turn",
+            dict(
+                base,
+                session_id=world_module.PERSONAL_SESSION,
+                message="Who runs the budget office?",
+                rag_assistant_id=world.personal_assistant_id,
+            ),
+            [text_response("Sam Rivera does.")],
+        )
+    )
 
     result: dict = {"scenarios": {}, "problems": []}
     for name, payload, script in turns:

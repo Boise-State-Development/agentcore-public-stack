@@ -12,6 +12,7 @@ What these pin, in order of what would hurt:
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from typing import Dict, List, Optional
 
@@ -20,9 +21,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from apis.app_api.skills import routes as my_skill_routes
+from apis.app_api.workflows import agent_shares as workflow_agent_shares
 from apis.app_api.workflows import routes as workflow_routes
 from apis.shared.auth import get_current_user_from_session
 from apis.shared.handoff.runs import WorkflowRun, WorkflowRunStep
+from apis.shared.auth.models import User
+from apis.shared.workflows import sharing as workflow_sharing
 from apis.shared.workflows import sheet as workflow_sheet
 
 BROKEN = b"---\ntitle: T\n---\n\n| step | kind | worker | reads |\n|---|---|---|---|\n| a | agent | AST-1 | a |\n"
@@ -57,6 +61,42 @@ class World:
         self.agents: Dict[str, Dict[str, SimpleNamespace]] = {}
         self.shared: Dict[str, List[str]] = {}
         self.runs: Dict[str, WorkflowRun] = {}
+        #: Agents by id as their owner reads them (``get_assistant``), their share rows, and the
+        #: skills sharing each exposes: what ``agent_shares`` reads and writes.
+        self.owned: Dict[str, SimpleNamespace] = {}
+        self.agent_rows: Dict[str, Dict[str, str]] = {}
+        self.exposed: Dict[str, List[str]] = {}
+        self.widened: List[str] = []
+
+    def own(self, agent_id: str, owner, *, visibility: str = "SHARED", name: str = "Mine", kind=None):
+        """An Agent ``owner`` owns, which they can also open (``agent_lookup``)."""
+        agent = SimpleNamespace(
+            assistant_id=agent_id, owner_id=owner.user_id, visibility=visibility, name=name, emoji="🧭", kind=kind
+        )
+        self.owned[agent_id] = agent
+        self.agents.setdefault(owner.user_id, {})[agent_id] = _agent(name, owner=owner.user_id)
+        return agent
+
+    async def get_assistant(self, assistant_id, owner_id):
+        agent = self.owned.get(assistant_id)
+        return agent if agent is not None and agent.owner_id == owner_id else None
+
+    async def list_assistant_shares(self, assistant_id, owner_id):
+        return [{"email": e, "permission": p} for e, p in self.agent_rows.get(assistant_id, {}).items()]
+
+    async def share_assistant(self, assistant_id, owner_id, emails, permission="viewer"):
+        rows = self.agent_rows.setdefault(assistant_id, {})
+        for email in emails:
+            rows[email] = permission
+        return True
+
+    async def update_assistant(self, assistant_id, owner_id, visibility=None, **_ignored):
+        self.owned[assistant_id].visibility = visibility
+        self.widened.append(assistant_id)
+        return self.owned[assistant_id]
+
+    async def skills_exposed(self, assistant):
+        return [SimpleNamespace(label=label) for label in self.exposed.get(assistant.assistant_id, [])]
 
     async def accessible(self, user) -> List[str]:
         owned = [s.skill_id for s in await self.repository.list_skills_by_owner(user.user_id)]
@@ -77,6 +117,14 @@ class World:
         return _Store()
 
 
+@pytest.fixture(autouse=True)
+def _fresh_share_store():
+    """The share store holds a boto3 Table; each moto context needs its own."""
+    workflow_sharing._reset_for_tests()
+    yield
+    workflow_sharing._reset_for_tests()
+
+
 @pytest.fixture()
 def world(user_skill_service, monkeypatch):
     w = World(user_skill_service.repository)
@@ -93,6 +141,12 @@ def world(user_skill_service, monkeypatch):
     monkeypatch.setattr(workflow_sheet, "step_model", step_model)
     monkeypatch.setattr(workflow_routes, "get_workflow_run_store", w.run_store)
     monkeypatch.setattr(my_skill_routes, "get_user_skill_service", lambda: user_skill_service)
+    monkeypatch.setattr(workflow_agent_shares, "get_assistant", w.get_assistant)
+    monkeypatch.setattr(workflow_agent_shares, "get_assistant_with_access_check", w.agent_lookup)
+    monkeypatch.setattr(workflow_agent_shares, "list_assistant_shares", w.list_assistant_shares)
+    monkeypatch.setattr(workflow_agent_shares, "share_assistant", w.share_assistant)
+    monkeypatch.setattr(workflow_agent_shares, "update_assistant", w.update_assistant)
+    monkeypatch.setattr(workflow_agent_shares, "skills_exposed_by_sharing", w.skills_exposed)
     return w
 
 
@@ -506,8 +560,11 @@ class TestAccess:
                 "message": "You can't use this step's Agent. Remove the step, or ask its owner to share it",
             }
         ]
+        assert doc["workflow"]["permission"] == "viewer"
         assert [w["name"] for w in listed] == ["proposal-review"]
-        assert put.status_code == 404  # use is shared; writing is the owner's
+        assert listed[0]["permission"] == "viewer"
+        # A role grant is Can use: the caller can see it, so a save is 403, never a 404.
+        assert put.status_code == 403
 
     def test_the_owner_runs_their_draft(self, client, world, author_user):
         world.agents[author_user.user_id]["AST-gen"] = _agent("Generalist", published=2, owner=author_user.user_id)
@@ -1007,3 +1064,436 @@ class TestChecklistSteps:
 
         assert resp.status_code == 409
         assert "didn't start from a saved workflow" in resp.json()["detail"]
+
+
+# --- Sharing: Can use and Can edit (§11.1) ----------------------------------------------------------
+
+
+@pytest.fixture()
+def third_user() -> User:
+    return User(user_id="user-third", email="third@example.com", name="Third", roles=["user"], raw_token="t")
+
+
+def _shared(client, world, recipient, *, permission: str) -> dict:
+    """A saved two-step workflow, shared with ``recipient``, who can use its first Agent only."""
+    wf = _create(client, title="Proposal review")
+    assert client.put(f"/workflows/{wf['skillId']}/{wf['name']}", json=DEFINITION).status_code == 200
+    resp = client.post(
+        f"/workflows/{wf['skillId']}/{wf['name']}/shares",
+        json={"emails": [recipient.email.upper()], "permission": permission},
+    )
+    assert resp.status_code == 200, resp.text
+    world.agents[recipient.user_id] = {"AST-gen": _agent("Generalist", published=2)}
+    return wf
+
+
+class TestSharing:
+    def test_auth_runs_before_the_flag_and_off_is_404(self, world, author_user, monkeypatch):
+        _flags(monkeypatch, on=False)
+        with TestClient(_app()) as anonymous:
+            assert anonymous.get("/workflows/s/review/shares").status_code == 401
+            assert anonymous.post("/workflows/s/review/shares", json={"emails": ["a@b.co"]}).status_code == 401
+        with TestClient(_app(author_user)) as off:
+            assert off.get("/workflows/s/review/shares").status_code == 404
+            assert off.post("/workflows/s/review/shares", json={"emails": ["a@b.co"]}).status_code == 404
+            assert off.patch("/workflows/s/review/shares", json={"email": "a@b.co", "permission": "editor"}).status_code == 404
+            assert off.request("DELETE", "/workflows/s/review/shares", json={"emails": ["a@b.co"]}).status_code == 404
+
+    def test_the_owner_shares_and_reads_the_list(self, client, world, other_user):
+        wf = _shared(client, world, other_user, permission="viewer")
+        shares = client.get(f"/workflows/{wf['skillId']}/{wf['name']}/shares").json()
+
+        assert shares == {
+            "skillId": wf["skillId"],
+            "name": wf["name"],
+            "sharedWith": [{"email": "other@example.com", "permission": "viewer"}],
+            "canManage": True,
+            # Neither step's Agent is the author's own, so the dialog can only name them.
+            "agents": [
+                {
+                    "agentId": "AST-gen",
+                    "name": "Generalist",
+                    "emoji": "🤖",
+                    "runsIn": False,
+                    "steps": ["generalist"],
+                    "canShare": False,
+                    "reason": "not_yours",
+                    "visibility": None,
+                    "missing": [],
+                    "skills": [],
+                },
+                {
+                    "agentId": "AST-fis",
+                    "name": "Fiscal reader",
+                    "emoji": "🤖",
+                    "runsIn": False,
+                    "steps": ["fiscal"],
+                    "canShare": False,
+                    "reason": "not_yours",
+                    "visibility": None,
+                    "missing": [],
+                    "skills": [],
+                },
+            ],
+        }
+        assert client.get(f"/workflows/{wf['skillId']}/{wf['name']}").json()["workflow"]["permission"] == "owner"
+
+    def test_can_use_lists_opens_and_previews_but_never_saves(self, client, world, other_user):
+        wf = _shared(client, world, other_user, permission="viewer")
+        path = f"/workflows/{wf['skillId']}/{wf['name']}"
+        with TestClient(_app(other_user)) as other:
+            listed = other.get("/workflows").json()["workflows"]
+            doc = other.get(path).json()
+            preview = other.put(path, json=DEFINITION, params={"validate": "true"})
+            save = other.put(path, json=dict(DEFINITION, title="Changed"))
+            shares = other.get(f"{path}/shares")
+            delete = other.delete(path)
+
+        assert [(w["name"], w["permission"], w["isOwned"], w["sharedBy"]) for w in listed] == [
+            ("proposal-review", "viewer", False, "Author")
+        ]
+        assert doc["workflow"]["permission"] == "viewer" and doc["workflow"]["isOwned"] is False
+        # Its Agents were not shared: the step whose Agent they can't use blocks, as theirs.
+        assert [b["step"] for b in doc["sheet"]["blockers"]] == ["fiscal"]
+        assert preview.status_code == 200 and preview.json()["written"] is False
+        assert save.status_code == 403
+        assert shares.status_code == 403
+        assert delete.status_code == 404
+        assert client.get(path).json()["workflow"]["title"] == "Proposal review"
+
+    def test_can_edit_saves_as_the_owners_file(self, client, world, other_user):
+        wf = _shared(client, world, other_user, permission="editor")
+        path = f"/workflows/{wf['skillId']}/{wf['name']}"
+        with TestClient(_app(other_user)) as other:
+            saved = other.put(path, json=dict(DEFINITION, title="Edited by a collaborator", expectedVersion=2))
+            shares = other.get(f"{path}/shares").json()
+            manage = other.post(f"{path}/shares", json={"emails": ["x@example.com"]})
+
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["written"] is True
+        assert saved.json()["workflow"]["permission"] == "editor"
+        owners = client.get(path).json()["workflow"]
+        assert owners["title"] == "Edited by a collaborator" and owners["version"] == 3
+        assert shares["canManage"] is False and shares["sharedWith"][0]["permission"] == "editor"
+        assert manage.status_code == 404  # sharing is the owner's
+
+    def test_can_edit_meets_the_same_version_check(self, client, world, other_user):
+        wf = _shared(client, world, other_user, permission="editor")
+        path = f"/workflows/{wf['skillId']}/{wf['name']}"
+        client.put(path, json=dict(DEFINITION, title="The owner moved on"))
+        with TestClient(_app(other_user)) as other:
+            stale = other.put(path, json=dict(DEFINITION, title="Mine", expectedVersion=2))
+        assert stale.status_code == 409
+        assert stale.json()["code"] == "version_conflict"
+        assert stale.json()["document"]["workflow"]["permission"] == "editor"
+
+    def test_can_edit_never_adds_a_workflow_to_the_skill(self, client, world, other_user):
+        wf = _shared(client, world, other_user, permission="editor")
+        with TestClient(_app(other_user)) as other:
+            assert other.put(f"/workflows/{wf['skillId']}/another", json=DEFINITION).status_code == 403
+        assert [r["filename"] for r in _resources(client, wf["skillId"])] == ["workflow.proposal-review.md"]
+
+    def test_the_owner_changes_and_removes_a_share(self, client, world, other_user):
+        wf = _shared(client, world, other_user, permission="viewer")
+        path = f"/workflows/{wf['skillId']}/{wf['name']}"
+
+        changed = client.patch(f"{path}/shares", json={"email": "Other@Example.com", "permission": "editor"})
+        assert changed.json()["sharedWith"] == [{"email": "other@example.com", "permission": "editor"}]
+        missing = client.patch(f"{path}/shares", json={"email": "nobody@example.com", "permission": "editor"})
+        assert missing.status_code == 404
+
+        removed = client.request("DELETE", f"{path}/shares", json={"emails": ["other@example.com"]})
+        assert removed.json()["sharedWith"] == []
+        with TestClient(_app(other_user)) as other:
+            assert other.get(path).status_code == 404
+            assert other.get("/workflows").json()["workflows"] == []
+
+    def test_addresses_are_checked_and_the_owner_is_skipped(self, client, world, author_user):
+        wf = _create(client, title="Proposal review")
+        path = f"/workflows/{wf['skillId']}/{wf['name']}/shares"
+        assert client.post(path, json={"emails": ["not an address"]}).status_code == 422
+        assert client.post(path, json={"emails": [author_user.email]}).status_code == 422
+        both = client.post(path, json={"emails": ["a@example.com", "A@example.com ", author_user.email]}).json()
+        assert both["sharedWith"] == [{"email": "a@example.com", "permission": "viewer"}]
+
+    def test_only_the_owner_manages_shares(self, client, world, other_user, third_user):
+        wf = _shared(client, world, other_user, permission="editor")
+        path = f"/workflows/{wf['skillId']}/{wf['name']}/shares"
+        with TestClient(_app(third_user)) as stranger:
+            assert stranger.get(path).status_code == 404
+            assert stranger.post(path, json={"emails": ["third@example.com"]}).status_code == 404
+            assert stranger.patch(path, json={"email": "other@example.com", "permission": "viewer"}).status_code == 404
+            assert stranger.request("DELETE", path, json={"emails": ["other@example.com"]}).status_code == 404
+        with TestClient(_app(other_user)) as editor:
+            assert editor.patch(path, json={"email": "other@example.com", "permission": "viewer"}).status_code == 404
+            assert editor.request("DELETE", path, json={"emails": ["other@example.com"]}).status_code == 404
+        assert client.get(path).json()["sharedWith"] == [{"email": "other@example.com", "permission": "editor"}]
+
+    def test_deleting_the_workflow_deletes_its_shares(self, client, world, other_user):
+        wf = _shared(client, world, other_user, permission="viewer")
+        assert client.delete(f"/workflows/{wf['skillId']}/{wf['name']}").status_code == 204
+        assert asyncio.run(workflow_sharing.get_workflow_share_store().list_for_email(other_user.email)) == []
+
+    def test_a_share_made_by_someone_who_no_longer_owns_the_skill_opens_nothing(
+        self, client, world, author_user, other_user, user_skill_service
+    ):
+        """A reused skill id, or any other owner change, never inherits an old share."""
+        wf = _shared(client, world, other_user, permission="editor")
+        asyncio.run(
+            user_skill_service.repository.update_skill(wf["skillId"], {"owner_id": "someone-new"}, admin_user_id="x")
+        )
+        with TestClient(_app(other_user)) as other:
+            assert other.get(f"/workflows/{wf['skillId']}/{wf['name']}").status_code == 404
+            assert other.get("/workflows").json()["workflows"] == []
+
+    def test_a_shared_carrier_never_reaches_the_recipients_skills(self, client, world, other_user):
+        """Shares are read by the workflow surfaces only, never by the skill picker or a turn."""
+        wf = _shared(client, world, other_user, permission="editor")
+        with TestClient(_app(other_user)) as other:
+            assert other.get("/skills/mine").json()["skills"] == []
+        assert wf["skillId"] not in asyncio.run(world.accessible(other_user))
+
+
+class TestSharePermissionRule:
+    """``workflow_skill_permission``: the one rule the sheet, run create and the Runtime share."""
+
+    @staticmethod
+    def _skill(owner: str = "owner-1", status: str = "active"):
+        return SimpleNamespace(skill_id="s-1", owner_id=owner, status=status)
+
+    @staticmethod
+    def _store(share=None, *, fails: bool = False):
+        class _Store:
+            async def get(self, skill_id, email):
+                if fails:
+                    raise RuntimeError("down")
+                return share
+
+        return _Store()
+
+    @staticmethod
+    def _share(permission="editor", owner="owner-1"):
+        return workflow_sharing.WorkflowShare(skill_id="s-1", email="u@example.com", permission=permission, owner_id=owner)
+
+    @staticmethod
+    def _user(user_id="u-1"):
+        return User(user_id=user_id, email="U@example.com", name="U", roles=[])
+
+    @staticmethod
+    async def _none(user):
+        return []
+
+    @staticmethod
+    async def _granted(user):
+        return ["s-1"]
+
+    def _rule(self, skill, *, store=None, accessible=None, user=None):
+        return asyncio.run(
+            workflow_sharing.workflow_skill_permission(
+                skill, user or self._user(), store=store or self._store(), accessible=accessible or self._none
+            )
+        )
+
+    def test_the_owner(self):
+        assert self._rule(self._skill(owner="u-1", status="disabled")) == "owner"
+
+    def test_a_share_gives_its_permission(self):
+        assert self._rule(self._skill(), store=self._store(self._share("editor"))) == "editor"
+        assert self._rule(self._skill(), store=self._store(self._share("viewer"))) == "viewer"
+
+    def test_a_role_grant_is_can_use(self):
+        assert self._rule(self._skill(), accessible=self._granted) == "viewer"
+
+    def test_a_share_outranks_a_role_grant(self):
+        assert self._rule(self._skill(), store=self._store(self._share("editor")), accessible=self._granted) == "editor"
+
+    def test_an_inactive_skill_is_nobody_elses(self):
+        skill = self._skill(status="disabled")
+        assert self._rule(skill, store=self._store(self._share("editor")), accessible=self._granted) is None
+
+    def test_a_share_from_a_former_owner_counts_for_nothing(self):
+        assert self._rule(self._skill(), store=self._store(self._share(owner="someone-else"))) is None
+
+    def test_a_failed_share_read_is_no_share(self):
+        assert self._rule(self._skill(), store=self._store(fails=True)) is None
+        assert self._rule(self._skill(), store=self._store(fails=True), accessible=self._granted) == "viewer"
+
+    def test_no_skill(self):
+        assert self._rule(None) is None
+
+
+# --- The Agents a shared workflow needs (§11.2) ---------------------------------------------------
+
+#: DEFINITION with its own Agent, which the author owns.
+WITH_AGENT = dict(DEFINITION, agentId="AST-home")
+
+
+def _saved(client, definition=WITH_AGENT) -> str:
+    wf = _create(client, title="Proposal review")
+    path = f"/workflows/{wf['skillId']}/{wf['name']}"
+    resp = client.put(path, json=definition)
+    assert resp.status_code == 200, resp.text
+    return path
+
+
+class TestTheWorkflowsAgent:
+    def test_it_is_saved_read_back_and_shown_as_the_caller_sees_it(self, client, world, author_user):
+        world.own("AST-home", author_user, name="Reviewer")
+        path = _saved(client)
+        doc = client.get(path).json()
+
+        assert doc["workflow"]["agentId"] == "AST-home"
+        assert doc["workflow"]["agent"]["name"] == "Reviewer" and doc["workflow"]["agent"]["canRun"] is True
+        assert doc["sheet"]["startable"] is True
+        # A save without it clears it.
+        cleared = client.put(path, json=dict(DEFINITION, agentId="")).json()
+        assert "agentId" not in cleared["workflow"] and "agent" not in cleared["workflow"]
+
+    def test_a_starter_who_cant_use_it_is_blocked(self, client, world, author_user, other_user):
+        world.own("AST-home", author_user)
+        path = _saved(client)
+        client.post(f"{path}/shares", json={"emails": [other_user.email]})
+        world.agents[other_user.user_id] = {"AST-gen": _agent("Generalist"), "AST-fis": _agent("Fiscal reader")}
+        with TestClient(_app(other_user)) as other:
+            sheet = other.get(path).json()["sheet"]
+
+        assert sheet["startable"] is False
+        assert [b["code"] for b in sheet["blockers"]] == ["workflow_agent_unavailable"]
+
+    def test_a_bad_id_is_refused(self, client):
+        wf = _create(client, title="Proposal review")
+        resp = client.put(f"/workflows/{wf['skillId']}/{wf['name']}", json=dict(DEFINITION, agentId="not an id"))
+        assert resp.status_code == 400 and "not an Agent id" in resp.json()["detail"]
+
+
+DESCRIPTION = "Reviews a draft against the solicitation. Not an official review."
+
+
+class TestTheDescription:
+    """``description`` (#2787): saved, read back, and on the list row without a second read."""
+
+    def test_it_is_saved_read_back_and_listed(self, client, world, author_user):
+        path = _saved(client, dict(DEFINITION, description=f"  {DESCRIPTION} "))
+        doc = client.get(path).json()
+
+        assert doc["workflow"]["description"] == DESCRIPTION
+        listed = client.get("/workflows").json()["workflows"]
+        assert [w.get("description") for w in listed] == [DESCRIPTION]
+
+    def test_a_save_without_it_clears_it(self, client):
+        path = _saved(client, DEFINITION)
+        bare = client.get(path).json()["workflow"]["fingerprint"]
+        client.put(path, json=dict(DEFINITION, description=DESCRIPTION))
+        cleared = client.put(path, json=dict(DEFINITION, description="")).json()
+
+        assert "description" not in cleared["workflow"]
+        # The digest goes back to the one it had before the description was added.
+        assert cleared["workflow"]["fingerprint"] == bare
+        assert "description" not in client.get("/workflows").json()["workflows"][0]
+
+    def test_only_a_description_change_moves_the_version(self, client):
+        path = _saved(client, DEFINITION)
+        before = client.get(path).json()["workflow"]
+        after = client.put(path, json=dict(DEFINITION, description=DESCRIPTION)).json()
+
+        assert after["written"] is True and after["workflow"]["version"] == before["version"] + 1
+        assert after["workflow"]["fingerprint"] != before["fingerprint"]
+
+    def test_too_long_or_two_lines_is_refused(self, client):
+        wf = _create(client, title="Proposal review")
+        path = f"/workflows/{wf['skillId']}/{wf['name']}"
+
+        assert client.put(path, json=dict(DEFINITION, description="x" * 601)).status_code == 422
+        # Trimmed before it is measured: 600 characters with spaces around them is saved.
+        padded = client.put(path, json=dict(DEFINITION, description=f"  {'x' * 600}  "))
+        assert padded.status_code == 200 and padded.json()["workflow"]["description"] == "x" * 600
+        resp = client.put(path, json=dict(DEFINITION, description="first\nsecond"))
+        assert resp.status_code == 400 and "line break" in resp.json()["detail"]
+
+
+class TestSharingTheAgents:
+    def _people(self, client, path, *emails, agent_ids=()):
+        return client.post(f"{path}/shares", json={"emails": list(emails), "agentIds": list(agent_ids)})
+
+    def test_the_dialog_lists_every_agent_and_who_cant_use_it(self, client, world, author_user):
+        world.own("AST-home", author_user, name="Reviewer", visibility="PRIVATE")
+        world.exposed["AST-home"] = ["coen_nsf_quick_review"]
+        path = _saved(client)
+        self._people(client, path, "a@example.com", "b@example.com")
+        world.agent_rows["AST-home"] = {"a@example.com": "editor"}
+
+        agents = client.get(f"{path}/shares").json()["agents"]
+
+        home = agents[0]
+        # The workflow's own Agent first, then the steps' in table order.
+        assert [a["agentId"] for a in agents] == ["AST-home", "AST-gen", "AST-fis"]
+        assert home["runsIn"] is True and home["canShare"] is True and home["visibility"] == "PRIVATE"
+        # An editor row reaches a PRIVATE Agent; nobody else does.
+        assert home["missing"] == ["b@example.com"]
+        assert home["skills"] == ["coen_nsf_quick_review"]
+        assert agents[2]["reason"] == "not_yours" and agents[2]["steps"] == ["fiscal"]
+
+    def test_sharing_people_with_agent_ids_shares_those_agents_with_everyone(self, client, world, author_user):
+        world.own("AST-home", author_user, visibility="PRIVATE")
+        path = _saved(client)
+        self._people(client, path, "a@example.com")
+        world.agent_rows["AST-home"] = {"a@example.com": "editor"}
+
+        resp = self._people(client, path, "b@example.com", agent_ids=["AST-home"])
+
+        assert resp.status_code == 200, resp.text
+        # Widened, since a viewer row grants nothing on a PRIVATE Agent, and the editor kept.
+        assert world.widened == ["AST-home"]
+        assert world.agent_rows["AST-home"] == {"a@example.com": "editor", "b@example.com": "viewer"}
+        assert resp.json()["agents"][0]["missing"] == []
+
+    def test_a_public_agent_needs_nothing(self, client, world, author_user):
+        world.own("AST-home", author_user, visibility="PUBLIC")
+        path = _saved(client)
+        resp = self._people(client, path, "a@example.com", agent_ids=["AST-home"])
+
+        assert resp.json()["agents"][0]["missing"] == []
+        assert world.agent_rows == {} and world.widened == []
+
+    def test_someone_elses_agent_is_refused_and_nothing_is_written(self, client, world, author_user):
+        path = _saved(client, DEFINITION)
+        resp = self._people(client, path, "a@example.com", agent_ids=["AST-gen"])
+
+        assert resp.status_code == 422 and resp.json()["detail"] == "You can share only Agents you own"
+        assert client.get(f"{path}/shares").json()["sharedWith"] == []
+
+    def test_an_agent_the_workflow_doesnt_use_is_refused(self, client, world, author_user):
+        world.own("AST-elsewhere", author_user)
+        path = _saved(client, DEFINITION)
+        resp = self._people(client, path, "a@example.com", agent_ids=["AST-elsewhere"])
+        assert resp.status_code == 422 and resp.json()["detail"] == "This workflow doesn't use that Agent"
+
+    def test_a_projects_harness_is_never_shared(self, client, world, author_user):
+        world.own("AST-home", author_user, kind="project")
+        path = _saved(client)
+        assert client.get(f"{path}/shares").json()["agents"][0]["reason"] == "project"
+        assert self._people(client, path, "a@example.com", agent_ids=["AST-home"]).status_code == 422
+
+    def test_share_with_them_backfills_a_workflow_shared_before(self, client, world, author_user):
+        world.own("AST-home", author_user)
+        path = _saved(client)
+        assert client.post(f"{path}/shares/agents", json={"agentIds": ["AST-home"]}).status_code == 422
+        self._people(client, path, "a@example.com", "b@example.com")
+
+        resp = client.post(f"{path}/shares/agents", json={"agentIds": ["AST-home"]})
+
+        assert resp.status_code == 200, resp.text
+        assert world.agent_rows["AST-home"] == {"a@example.com": "viewer", "b@example.com": "viewer"}
+        assert world.widened == []
+
+    def test_only_the_owner_sees_or_shares_the_agents(self, client, world, author_user, other_user):
+        world.own("AST-home", author_user)
+        path = _saved(client)
+        self._people(client, path, other_user.email)
+        client.patch(f"{path}/shares", json={"email": other_user.email, "permission": "editor"})
+        with TestClient(_app(other_user)) as other:
+            shares = other.get(f"{path}/shares").json()
+            backfill = other.post(f"{path}/shares/agents", json={"agentIds": ["AST-home"]})
+
+        assert shares["agents"] == [] and shares["canManage"] is False
+        assert backfill.status_code == 404

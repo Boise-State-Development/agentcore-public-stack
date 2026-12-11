@@ -281,6 +281,14 @@ export interface FeatureFlags {
    */
   awsLimits: boolean;
   /**
+   * Personal assistants (docs/specs/personal-assistants.md): in PA.1 the
+   * admin's Personal Assistants page, where blueprints are written, versioned
+   * and assigned to roles. Backend: PERSONAL_ASSISTANTS_ENABLED (app-api;
+   * `/admin/personal-assistants` 404s while off), true only while standing
+   * threads are on. In development, so `false` until an environment turns it on.
+   */
+  personalAssistants: boolean;
+  /**
    * Organizing the Agents and Projects pages: Hide, a Hidden filter and a
    * custom order (docs/specs/agent-project-organization.md). Backend:
    * ORGANIZE_LISTS_ENABLED (app-api; `/users/me/arrangements/*` 404s while
@@ -344,4 +352,37 @@ export interface FeatureFlags {
    * sets CDK_PROACTIVE_RUNS_ENABLED=true; `false` locally and in prod.
    */
   proactiveRuns: boolean;
+
+  /**
+   * Standing threads (docs/specs/chief-of-staff-thread.md): a watch schedule's
+   * "Post to my thread" choice, and the user's ongoing threads in the sidebar.
+   * Backend: STANDING_THREADS_ENABLED (app-api and the scheduled-runs worker;
+   * `/threads` 404s and `postToThread` is refused while off), true only while
+   * PROACTIVE_RUNS_ENABLED is. In development: `true` only in
+   * environment.development.ts, where the `development` GitHub environment sets
+   * CDK_STANDING_THREADS_ENABLED=true.
+   */
+  standingThreads: boolean;
+
+  /**
+   * Push notifications (docs/specs/push-notifications.md, P.3): the push half
+   * of Settings → Notifications — quiet hours, "urgent items break through",
+   * and push on or off for each urgency. The bell half of that page shows
+   * while `proactiveRuns` is on. Backend: PUSH_NOTIFICATIONS_ENABLED (app-api
+   * and the push sender; the preferences routes are on while it or
+   * PROACTIVE_RUNS_ENABLED is). In development: `true` only in
+   * `environment.development.ts`, where the `development` GitHub environment
+   * sets CDK_PUSH_NOTIFICATIONS_ENABLED=true; `false` locally and in prod.
+   */
+  pushNotifications: boolean;
+
+  /**
+   * Coding-tool gateway (docs/specs/api-key-coding-tool-gateway.md §5.10): the
+   * "Use with coding tools" tab on Settings → API Keys, with setup for Claude
+   * Code, the Anthropic and OpenAI SDKs, Cline and Continue. Copy only; it calls
+   * nothing. Backend: API_KEY_GATEWAY_ENABLED (app-api; every `/v1` route 404s
+   * while off), set from CDK_API_KEY_GATEWAY_ENABLED. In development, so `false`
+   * everywhere until a deployment turns the backend on.
+   */
+  apiKeyGateway: boolean;
 }

@@ -22,3 +22,7 @@ TOOL_SUMMARY_DEFAULT_MODEL_ID = "us.amazon.nova-micro-v1:0"
 
 #: Compaction's rolling summary. Measured: Nova Micro kept ~77% of planted facts, Nova 2 Lite ~99%.
 COMPACTION_SUMMARY_DEFAULT_MODEL_ID = "us.amazon.nova-2-lite-v1:0"
+
+#: A standing thread's nightly notes sweep (chief-of-staff-thread.md §7.2): the compaction default,
+#: because both turn a day of conversation into a short record whose omissions are forgotten.
+THREAD_SWEEP_DEFAULT_MODEL_ID = "us.amazon.nova-2-lite-v1:0"

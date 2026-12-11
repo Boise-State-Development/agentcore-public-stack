@@ -1,6 +1,7 @@
 import {
   Component,
   ChangeDetectionStrategy,
+  ElementRef,
   effect,
   inject,
   input,
@@ -12,6 +13,9 @@ import {
 import { NgTemplateOutlet } from '@angular/common';
 import { FolderAttachmentData, Message } from '../../services/models/message.model';
 import { MessageListComponent } from '../message-list/message-list.component';
+import { ThreadHeaderComponent } from '../../../threads/components/thread-header.component';
+import { TaskRunSheetComponent } from '../../../threads/components/task-run-sheet.component';
+import { ThreadView } from '../../../threads/thread.models';
 import { ChatInputComponent, ComposerProject } from '../chat-input/chat-input.component';
 import { AnimatedTextComponent } from '../../../components/animated-text';
 import { ParagraphSkeletonComponent } from '../../../components/paragraph-skeleton';
@@ -44,6 +48,7 @@ import { SendBackSheetComponent } from '../handoff/send-back-sheet.component';
 import { WorkflowRunSheetComponent } from '../handoff/workflow-run-sheet.component';
 import { WorkflowRunStateService } from '../../services/handoff/workflow-run-state.service';
 import { showsInThread } from '../../services/handoff/workflow-run-progress';
+import { measureThreadReserve } from './thread-footer-reserve';
 
 /**
  * Configuration options for ChatContainerComponent.
@@ -80,6 +85,8 @@ export interface ChatContainerConfig {
   imports: [
     NgTemplateOutlet,
     MessageListComponent,
+    ThreadHeaderComponent,
+    TaskRunSheetComponent,
     ChatInputComponent,
     AnimatedTextComponent,
     ParagraphSkeletonComponent,
@@ -114,6 +121,30 @@ export class ChatContainerComponent {
 
   /** The composer on screen. Every layout renders at most one. */
   private chatInput = viewChild(ChatInputComponent);
+
+  /** The thread's fixed footer in full-page mode: the composer and whatever waits above it. */
+  private readonly threadFooter = viewChild<ElementRef<HTMLElement>>('threadFooter');
+
+  /**
+   * Room the thread leaves under its last row, in px, while the footer needs more than the CSS
+   * default (result cards on the composer, or a tall draft); `null` leaves the default. Without
+   * it the footer covered the thread's tail, which is where a run's Merge now is.
+   */
+  protected readonly threadBottomReserve = signal<number | null>(null);
+
+  private readonly _reserveRoomForFooter = effect((onCleanup) => {
+    const footer = this.threadFooter()?.nativeElement;
+    if (!footer || typeof ResizeObserver === 'undefined') {
+      this.threadBottomReserve.set(null);
+      return;
+    }
+    const measure = () => this.threadBottomReserve.set(measureThreadReserve(footer));
+    // The footer's height changes whenever a card arrives or leaves and as the draft grows.
+    const observer = new ResizeObserver(measure);
+    observer.observe(footer);
+    measure();
+    onCleanup(() => observer.disconnect());
+  });
 
   private readonly chatState = inject(ChatStateService);
   private readonly modelService = inject(ModelService);
@@ -199,6 +230,12 @@ export class ChatContainerComponent {
    * `sessionId`.
    */
   draftKey = input<string | null>(null);
+  /**
+   * Set when this conversation is a standing thread's day session (chief-of-staff-thread.md
+   * §5.5): its messages layout, its name and Notes in the top bar, and a plain composer. Null
+   * keeps every other conversation as it was.
+   */
+  threadView = input<ThreadView | null>(null);
 
   assistant = input<Assistant | null>(null);
 
@@ -330,16 +367,17 @@ export class ChatContainerComponent {
    * The fallback is deliberately `listed: false`: an Assistant carries no listing, so
    * neither store affordance is offered rather than guessed at.
    *
-   * Pinning is offered only from the Agent shape, and never for a project's harness: the
-   * server refuses that pin (400), and the Agent shape does not say what it is. The
-   * Assistant shape does, so it is read here.
+   * Pinning is offered only from the Agent shape, and never for a hidden Agent (a project's
+   * harness or a personal assistant, personal-assistants §4.1): the server refuses that pin
+   * (400), and the Agent shape does not say what it is. The Assistant shape does, so it is
+   * read here.
    */
   protected readonly launchCardView = computed<AgentLaunchCardView | null>(() => {
     const agent = this.agent();
     const assistant = this.assistant();
     if (agent) {
       const view = agentLaunchCardView(agent);
-      return assistant?.kind === 'project' ? { ...view, pinnable: false } : view;
+      return assistant?.kind ? { ...view, pinnable: false } : view;
     }
 
     if (!assistant) return null;
@@ -382,7 +420,10 @@ export class ChatContainerComponent {
   protected readonly runSheetOpen = computed(() => !!this.workflowRunState.reviewFor(this.sessionId()));
 
   protected readonly showsThread = computed(
-    () => this.hasMessages() || this.workflowRunState.runsFor(this.sessionId()).some(showsInThread),
+    () =>
+      this.hasMessages() ||
+      this.threadView() !== null ||
+      this.workflowRunState.runsFor(this.sessionId()).some(showsInThread),
   );
   /**
    * #111: whether the active agent permits source-document download from citations.
@@ -401,6 +442,8 @@ export class ChatContainerComponent {
     () =>
       !this.showSkeleton() &&
       !this.hasMessages() &&
+      // A standing thread's day with only posts so far is a conversation, with its top bar.
+      this.threadView() === null &&
       this.resolvedConfig().showEmptyState
   );
   /**

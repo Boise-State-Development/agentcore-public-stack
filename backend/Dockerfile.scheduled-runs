@@ -90,6 +90,15 @@ COPY backend/src/apis/shared/files/attachment_handle.py ${LAMBDA_TASK_ROOT}/apis
 # Handoff rows and a target's link, which `messages.py` replays the same way
 # (handoffs spec §4.3). Inert while HANDOFFS_ENABLED is off, but reachable.
 COPY backend/src/apis/shared/handoff/ ${LAMBDA_TASK_ROOT}/apis/shared/handoff/
+# Standing threads (chief-of-staff-thread.md §4.3): the worker posts and rotates, and
+# `messages.py` replays the posts. Inert while STANDING_THREADS_ENABLED is off, but reachable.
+COPY backend/src/apis/shared/threads/ ${LAMBDA_TASK_ROOT}/apis/shared/threads/
+# Personal assistants (personal-assistants.md §4.3): the worker adopts a copy's latest
+# blueprint version before its run. Only the lean modules, which import no Agent model.
+COPY backend/src/apis/shared/personal_assistants/__init__.py ${LAMBDA_TASK_ROOT}/apis/shared/personal_assistants/__init__.py
+COPY backend/src/apis/shared/personal_assistants/adoption.py ${LAMBDA_TASK_ROOT}/apis/shared/personal_assistants/adoption.py
+COPY backend/src/apis/shared/personal_assistants/materialize.py ${LAMBDA_TASK_ROOT}/apis/shared/personal_assistants/materialize.py
+COPY backend/src/apis/shared/personal_assistants/schedules.py ${LAMBDA_TASK_ROOT}/apis/shared/personal_assistants/schedules.py
 # Structured extraction's stored rows, replayed by `messages.py` for the same
 # reason the provenance store above is: a scheduled run reads a session's
 # messages, and that module imports the store at module level.

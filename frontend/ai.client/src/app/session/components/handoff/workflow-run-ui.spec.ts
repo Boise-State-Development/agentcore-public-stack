@@ -116,7 +116,7 @@ describe('WorkflowRunSheetComponent', () => {
 
   it('shows the estimate, and says when it is unavailable', () => {
     // Two Sonnet 5.5 steps at $3/M and two Haiku 5.5 steps at $1/M, 100k tokens each at 1.40×.
-    expect(el().textContent).toContain('About $1.12 to start, before any follow-up (estimate)');
+    expect(el().textContent).toContain('About $1.12 for what the steps are sent (estimate). Their answers and any follow-up cost extra.');
     state.updateReview('src', { files: [{ ...review().files![0], estimatedTokens: null }] });
     fixture.detectChanges();
     expect(el().textContent).toContain('Cost estimate unavailable');

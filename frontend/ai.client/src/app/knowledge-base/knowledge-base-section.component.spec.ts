@@ -1249,6 +1249,222 @@ describe('KnowledgeBaseSectionComponent — document list', () => {
   });
 });
 
+/**
+ * Dropping files on the card uploads them. Before this, the browser took its
+ * default action and navigated the tab to the dropped file, which closed the
+ * form the user was filling in and lost the edits they had not saved.
+ *
+ * The events are hand-built: jsdom has no DataTransfer, so the one property the
+ * handlers read is stubbed on a plain cancelable Event, as the composer's paste
+ * spec stubs clipboardData. They are dispatched on the element so the template
+ * binding is part of what is under test — handlers on the wrong element fail
+ * here rather than pass silently.
+ */
+describe('KnowledgeBaseSectionComponent — dropping files', () => {
+  let fixture: ComponentFixture<KnowledgeBaseSectionComponent>;
+  let documents: Record<string, ReturnType<typeof vi.fn>>;
+
+  function doc(overrides: Partial<Document> = {}): Document {
+    return {
+      documentId: 'doc-1',
+      assistantId: 'ast-1',
+      filename: 'notes.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 1234,
+      status: 'complete',
+      createdAt: '2026-09-01T00:00:00Z',
+      updatedAt: '2026-09-01T00:00:00Z',
+      ...overrides,
+    } as Document;
+  }
+
+  beforeEach(async () => {
+    TestBed.resetTestingModule();
+    const collaborators = quietCollaborators();
+    documents = (collaborators[0] as unknown as { useValue: Record<string, ReturnType<typeof vi.fn>> })
+      .useValue;
+    await TestBed.configureTestingModule({
+      imports: [KnowledgeBaseSectionComponent],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        ...collaborators,
+        { provide: ConfigService, useValue: { appApiUrl: () => 'http://api.test' } },
+        {
+          provide: KbUpgradeService,
+          useValue: { getStatus: vi.fn().mockResolvedValue(status()), start: vi.fn(), retry: vi.fn(), dismissNotice: vi.fn() },
+        },
+        { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() } },
+        { provide: Dialog, useValue: { open: vi.fn() } },
+      ],
+    }).compileComponents();
+    fixture = TestBed.createComponent(KnowledgeBaseSectionComponent);
+    fixture.componentRef.setInput('createDraft', async () => 'ast-1');
+    fixture.componentRef.setInput('open', true);
+  });
+
+  afterEach(() => TestBed.resetTestingModule());
+
+  function el(): HTMLElement {
+    return fixture.nativeElement as HTMLElement;
+  }
+
+  async function render(docs: Document[]) {
+    documents['listDocuments'].mockResolvedValue({ documents: docs, nextToken: null });
+    fixture.componentRef.setInput('entityId', 'ast-1');
+    fixture.componentRef.setInput('userPermission', 'owner');
+    fixture.componentRef.setInput('permissionResolved', true);
+    fixture.detectChanges();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(fixture.componentInstance.isLoadingKnowledge()).toBe(false);
+    });
+  }
+
+  /** A drag event jsdom can carry: cancelable, so preventDefault() registers. */
+  function dragEvent(type: 'dragenter' | 'dragover' | 'drop', files: File[]): Event {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', { value: { files } });
+    return event;
+  }
+
+  function addContent(): HTMLElement {
+    return el().querySelector<HTMLElement>('[data-testid="kb-add-content"]')!;
+  }
+
+  function pdf(name: string): File {
+    return new File(['x'], name, { type: 'application/pdf' });
+  }
+
+  it('uploads a file dropped on the empty card', async () => {
+    await render([]);
+    const c = fixture.componentInstance;
+    const upload = vi.spyOn(c, 'uploadDocument').mockResolvedValue(undefined);
+
+    addContent().dispatchEvent(dragEvent('drop', [pdf('notes.pdf')]));
+
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+    expect((upload.mock.calls[0][0] as File).name).toBe('notes.pdf');
+    expect(upload.mock.calls[0][1]).toBe('ast-1');
+  });
+
+  it('uploads every file in one drop, one after another, on a card that already lists documents', async () => {
+    // The dashed drop zone is gone once there are documents, so this also proves
+    // the handlers sit on the wrapper rather than on the zone.
+    await render([doc()]);
+    const c = fixture.componentInstance;
+    const upload = vi.spyOn(c, 'uploadDocument').mockResolvedValue(undefined);
+
+    addContent().dispatchEvent(dragEvent('drop', [pdf('a.pdf'), pdf('b.pdf'), pdf('c.pdf')]));
+
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledTimes(3));
+    expect(upload.mock.calls.map((args) => (args[0] as File).name)).toEqual(['a.pdf', 'b.pdf', 'c.pdf']);
+  });
+
+  it('uploads a file dropped on the document list, below the "Add content" block', async () => {
+    // MUTATION GUARD: fails if the drop handlers move back onto the
+    // "Add content" wrapper, where a drop on the list navigates the tab.
+    await render([doc()]);
+    const c = fixture.componentInstance;
+    const upload = vi.spyOn(c, 'uploadDocument').mockResolvedValue(undefined);
+    const heading = el().querySelector<HTMLElement>('#kb-documents-heading')!;
+    expect(addContent().contains(heading)).toBe(false);
+    const event = dragEvent('drop', [pdf('notes.pdf')]);
+
+    heading.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+  });
+
+  it.each(['dragenter', 'dragover'] as const)(
+    'cancels the browser default on %s, so the tab never navigates to the file',
+    async (type) => {
+      // MUTATION GUARD: the dragenter case fails if (dragenter) is unbound.
+      await render([]);
+      const event = dragEvent(type, [pdf('notes.pdf')]);
+      const stop = vi.spyOn(event, 'stopPropagation');
+
+      addContent().dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(stop).toHaveBeenCalled();
+    },
+  );
+
+  it('does nothing when the drop carries no files', async () => {
+    await render([]);
+    const c = fixture.componentInstance;
+    const upload = vi.spyOn(c, 'uploadDocument').mockResolvedValue(undefined);
+    const event = dragEvent('drop', []);
+
+    addContent().dispatchEvent(event);
+    await fixture.whenStable();
+
+    expect(upload).not.toHaveBeenCalled();
+    // Still cancelled: dragged text must not navigate the tab either.
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('mints one draft record for a drop in create mode, not one per file', async () => {
+    const createDraft = vi.fn(async () => 'ast-new');
+    fixture.componentRef.setInput('createDraft', createDraft);
+    fixture.componentRef.setInput('permissionResolved', true);
+    fixture.detectChanges();
+    const c = fixture.componentInstance;
+    const upload = vi.spyOn(c, 'uploadDocument').mockResolvedValue(undefined);
+
+    addContent().dispatchEvent(dragEvent('drop', [pdf('a.pdf'), pdf('b.pdf')]));
+
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+    expect(createDraft).toHaveBeenCalledTimes(1);
+    expect(upload.mock.calls.every((args) => args[1] === 'ast-new')).toBe(true);
+  });
+
+  it('does not let a finished file clear the progress slot of the next file in a drop', async () => {
+    // `currentUpload` is one slot and `uploadDocument` clears it 2 s after a
+    // file completes. The next file in a drop starts straight away, so an
+    // unguarded clear blanks its progress card mid-upload and re-enables the
+    // destructive "Replace with a newer version" action while the batch runs.
+    vi.useFakeTimers();
+    try {
+      await render([]);
+      const c = fixture.componentInstance;
+      documents['requestUploadUrl'].mockImplementation(async (_recordId: string, file: File) => ({
+        documentId: `doc-${file.name}`,
+        uploadUrl: 'https://s3.test/put',
+      }));
+      // a.pdf completes at once; b.pdf is held open by hand.
+      let finishSecond!: () => void;
+      documents['uploadToS3']
+        .mockResolvedValueOnce(undefined)
+        .mockReturnValueOnce(new Promise<void>((resolve) => (finishSecond = resolve)));
+
+      addContent().dispatchEvent(dragEvent('drop', [pdf('a.pdf'), pdf('b.pdf')]));
+      await vi.waitFor(() => expect(documents['uploadToS3']).toHaveBeenCalledTimes(2));
+
+      // a.pdf's clear timer fires here, 2 s into b.pdf's upload.
+      await vi.advanceTimersByTimeAsync(2500);
+      fixture.detectChanges();
+
+      expect(c.currentUpload()?.file.name).toBe('b.pdf');
+      expect(c.currentUpload()?.status).toBe('uploading');
+      // The progress card is `@if (currentUpload(); as upload)`, and no row is
+      // listed, so b.pdf on screen is the card.
+      expect(el().textContent).toContain('b.pdf');
+      expect(c.replaceDisabled()).toBe(true);
+
+      finishSecond();
+      await vi.waitFor(() => expect(c.currentUpload()?.status).toBe('complete'));
+      // b.pdf's own timer still clears the slot once nothing newer owns it.
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(c.currentUpload()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('KnowledgeBaseSectionComponent — synced folders', () => {
   let fixture: ComponentFixture<KnowledgeBaseSectionComponent>;
   let documents: Record<string, ReturnType<typeof vi.fn>>;

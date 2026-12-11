@@ -51,6 +51,7 @@ from .models import ExportReceipt, MessageMetadata, PausedTurnSnapshot, PendingI
 # The headless delivery path (ensure_session_metadata_exists) calls
 # is_preview_session, so a lazy import would only defer the crash.
 from .preview import is_preview_session
+from apis.shared.feature_flags import standing_threads_enabled
 from .rewind import RewindState
 
 # Stdlib-only normalizer for the conversation-search attributes written beside
@@ -493,6 +494,10 @@ def _derive_cache_observability(
       different Agent / model than the previous call — an explained re-write
       (an ``@``-mention, a mid-conversation model switch). The waste stays in
       ``wastedUsd``; the flags let readers subtract it.
+    - ``compactionRewrite`` / ``documentRewrite``: set when the call's own
+      ``compactionEvents`` show the session manager changed its bytes on
+      purpose before it was sent (a compaction cut; a document offload,
+      rehydrate or image restore). Same discipline as the switches.
     - ``rewound``: set on the first call after a rewind (its ``rewindEpoch``
       is newer than the previous call's), the same kind of explanation.
 
@@ -519,9 +524,11 @@ def _derive_cache_observability(
 
         from apis.shared.observability import (
             CacheStatus,
+            RewriteCause,
             cache_ttl_seconds_for,
             classify_cache_status,
             compute_wasted_usd,
+            deliberate_rewrite_cause,
             prompt_cache_observability_enabled,
         )
 
@@ -657,13 +664,18 @@ def _derive_cache_observability(
 
         # The TTL is the serving model's, not a module constant: Bedrock is a
         # ~5-minute sliding window, the OpenAI Responses API on bedrock-runtime
-        # holds entries for 30 minutes. Using 5 minutes for the latter calls a
-        # live entry expired, which downgrades `partial_miss` to `hit` and
-        # `miss_avoidable` to `miss_ttl_expired` — both zeroing `wastedUsd`.
+        # holds entries for 30 minutes when the request asks for them (explicit
+        # mode) and about 10 best-effort otherwise (measured, `prompt_cache`).
+        # Using 5 minutes for the latter calls a live entry expired, which
+        # downgrades `partial_miss` to `hit` and `miss_avoidable` to
+        # `miss_ttl_expired` — both zeroing `wastedUsd`.
         model_info = message_metadata.model_info
+        provider = getattr(model_info, "provider", None)
+        model_id = getattr(model_info, "model_id", None)
         ttl_seconds = cache_ttl_seconds_for(
-            provider=getattr(model_info, "provider", None),
-            model_id=getattr(model_info, "model_id", None),
+            provider=provider,
+            model_id=model_id,
+            explicit_cache=_sent_explicit_cache(provider, model_id),
         )
 
         status = classify_cache_status(
@@ -730,6 +742,19 @@ def _derive_cache_observability(
         if prev_row is not None and own_model and prev_model and own_model != prev_model:
             result["modelSwitched"] = True
 
+        # And for the session manager's own mutations: a compaction cut or a
+        # document offload / rehydrate / image restore changed this call's
+        # bytes before it was sent, on purpose. Read from the call's own
+        # `compactionEvents` (already on the row, no read), with the same
+        # rule the release ledger applies to stored rows
+        # (`deliberate_rewrite_cause`). Same discipline: the spend stays in
+        # `wastedUsd`, the flag says it was explained.
+        cause = deliberate_rewrite_cause((message_metadata.model_extra or {}).get("compactionEvents"))
+        if cause is RewriteCause.COMPACTION:
+            result["compactionRewrite"] = True
+        elif cause is RewriteCause.DOCUMENT:
+            result["documentRewrite"] = True
+
         # `cacheGapSeconds` keeps its original meaning — seconds since the
         # previous call — because the anatomy page and its consumers read it as
         # a plain chronology. When the call that actually determined the verdict
@@ -771,6 +796,19 @@ def _derive_cache_observability(
         # cost-record write over it.
         logger.debug("Cache observability derivation skipped: %s", e)
         return {}
+
+
+def _sent_explicit_cache(provider: Optional[str], model_id: Optional[str]) -> bool:
+    """Whether an OpenAI Responses call sent explicit cache controls, by the transport's own rule.
+
+    An env read and a name match, no I/O. Only asked for ``bedrock-responses``;
+    every other provider has one window whatever this says.
+    """
+    if (provider or "").lower() != "bedrock-responses":
+        return False
+    from apis.shared.observability.prompt_cache import explicit_prompt_cache_enabled
+
+    return explicit_prompt_cache_enabled(model_id)
 
 
 def _is_prefix_unrelated(kind: Any, row: Optional[Mapping[str, Any]]) -> bool:
@@ -1580,6 +1618,63 @@ async def ensure_session_metadata_exists(
         # self-heals by retrying this call once if the row is missing post-stream.
         logger.error(f"ensure_session_metadata_exists failed: {e}", exc_info=True)
         return False
+
+
+def create_session_row(
+    session_id: str,
+    user_id: str,
+    *,
+    title: str,
+    preferences: Optional[Dict[str, Any]] = None,
+    extra: Optional[Mapping[str, Any]] = None,
+) -> bool:
+    """Create a conversation's row before its first turn, as the worker does for a standing
+    thread's daily session (chief-of-staff-thread.md §4.2, §6.2). Blocking.
+
+    The same shape :func:`ensure_session_metadata_exists` writes, plus the caller's
+    ``preferences`` (an Agent's or project's binding, so a reply from any client runs where
+    the thread runs) and ``extra`` attributes. Conditional on the static key, so a second
+    create of the same id writes nothing. Returns whether this call created it.
+    """
+    from botocore.exceptions import ClientError
+    from datetime import datetime, timezone
+
+    sessions_metadata_table = os.environ.get("DYNAMODB_SESSIONS_METADATA_TABLE_NAME")
+    if not sessions_metadata_table:
+        raise RuntimeError("DYNAMODB_SESSIONS_METADATA_TABLE_NAME environment variable is required")
+    now = datetime.now(timezone.utc).isoformat()
+    prefs = {k: v for k, v in (preferences or {}).items() if v is not None}
+    item: Dict[str, Any] = {
+        "PK": f"USER#{user_id}",
+        "SK": _static_session_sk(session_id),
+        "GSI_PK": f"SESSION#{session_id}",
+        "GSI_SK": "META",
+        **_recency_gsi_keys(user_id, session_id, now, is_active=True),
+        **_project_gsi_keys(user_id, session_id, now, prefs.get("projectId"), is_active=True),
+        "sessionId": session_id,
+        "userId": user_id,
+        "title": title or "New Conversation",
+        "status": "active",
+        "createdAt": now,
+        "lastMessageAt": now,
+        "messageCount": 0,
+        "starred": False,
+        "tags": [],
+    }
+    if prefs:
+        item["preferences"] = prefs
+    for key, value in (extra or {}).items():
+        if value is not None and key not in item:
+            item[key] = value
+    try:
+        get_dynamodb_table(sessions_metadata_table).put_item(
+            Item=item, ConditionExpression="attribute_not_exists(PK)"
+        )
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return False
+        raise
+    return True
 
 
 async def update_session_title(
@@ -3178,6 +3273,17 @@ async def list_user_sessions(
     )
 
 
+#: ``runMode`` on a conversation's row: the scheduled-runs worker creates a quiet watcher run's
+#: row itself, before the run starts, with this value (quiet-watcher.md), so the row says what
+#: it is from its first write.
+WATCH_RUN_MODE = "watch"
+
+
+def is_watch_run_row(item: Mapping[str, Any]) -> bool:
+    """Whether a session row is a quiet watcher's run: the worker stamped it ``runMode: "watch"``."""
+    return item.get("runMode") == WATCH_RUN_MODE
+
+
 def _item_to_session_metadata(item: Dict[str, Any]) -> Optional[SessionMetadata]:
     """Parse one DynamoDB item into SessionMetadata, or None if it should be skipped.
 
@@ -3191,6 +3297,17 @@ def _item_to_session_metadata(item: Dict[str, Any]) -> Optional[SessionMetadata]
 
         # Skip preview sessions - they should not appear in user's session list
         if is_preview_session(item.get('sessionId', '')):
+            return None
+
+        # A run that posted into a standing thread is reached from its post, not the
+        # sidebar (chief-of-staff-thread.md §4.3 step 5). Gated by the flag, so a
+        # deployment that turns threads off sees those runs listed again.
+        if item.get('threadRun') and standing_threads_enabled():
+            return None
+
+        # Every quiet watcher run is left out too, threaded or not: it is reached from the
+        # bell's inbox row or the schedule's run history, never the sidebar.
+        if is_watch_run_row(item):
             return None
 
         if "pendingInterrupts" in item:

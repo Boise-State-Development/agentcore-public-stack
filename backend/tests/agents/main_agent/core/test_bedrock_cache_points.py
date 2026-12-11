@@ -421,6 +421,59 @@ class TestStaticPrefixLongTtl:
         assert ModelConfig(model_id=CLAUDE_MODEL_ID, caching_enabled=False).long_ttl_static_prefix() is False
 
 
+class TestPerAgentStaticPrefixTtl:
+    """Quiet watcher §6.2: ``ModelConfig.static_prefix_ttl`` gives ONE agent the
+    PR-5 shape with the deployment-wide variable unset, and leaves every other
+    agent's bytes alone."""
+
+    def _request(self, monkeypatch, **config_kwargs):
+        monkeypatch.setenv("AWS_REGION", "us-west-2")
+        monkeypatch.delenv("AGENTCORE_PROMPT_CACHE_STATIC_PREFIX_TTL", raising=False)
+        from agents.main_agent.core.bedrock_count_tokens import CountTokensBedrockModel
+
+        config = ModelConfig.from_params(model_id=CLAUDE_MODEL_ID, caching_enabled=True, **config_kwargs)
+        model = CountTokensBedrockModel(**config.to_bedrock_config())
+        return config, model.format_request(
+            [{"role": "user", "content": [{"text": "hi"}]}],
+            [{"name": "t", "description": "d", "inputSchema": {"json": {"type": "object", "properties": {}}}}],
+            system_prompt_content=[{"text": "sys"}, {"cachePoint": {"type": "default"}}],
+        )
+
+    def test_1h_on_tools_and_system_only(self, monkeypatch):
+        config, req = self._request(monkeypatch, static_prefix_ttl="1h")
+        assert config.long_ttl_static_prefix() is True
+        assert req["toolConfig"]["tools"][-1] == {"cachePoint": {"type": "default", "ttl": "1h"}}
+        assert req["system"][-1] == {"cachePoint": {"type": "default", "ttl": "1h"}}
+        assert req["messages"][-1]["content"][-1] == {"cachePoint": {"type": "default"}}
+        assert _count_cache_points(req) == 3
+
+    def test_same_bytes_as_the_deployment_wide_arm(self, monkeypatch):
+        _, per_agent = self._request(monkeypatch, static_prefix_ttl="1h")
+        monkeypatch.setenv("AGENTCORE_PROMPT_CACHE_STATIC_PREFIX_TTL", "1h")
+        from agents.main_agent.core.bedrock_count_tokens import CountTokensBedrockModel
+
+        config = ModelConfig(model_id=CLAUDE_MODEL_ID, caching_enabled=True)
+        wide = CountTokensBedrockModel(**config.to_bedrock_config()).format_request(
+            [{"role": "user", "content": [{"text": "hi"}]}],
+            [{"name": "t", "description": "d", "inputSchema": {"json": {"type": "object", "properties": {}}}}],
+            system_prompt_content=[{"text": "sys"}, {"cachePoint": {"type": "default"}}],
+        )
+        assert per_agent == wide
+
+    @pytest.mark.parametrize("value", [None, "", "5m", "2h"])
+    def test_anything_but_1h_is_todays_bytes(self, monkeypatch, value):
+        config, req = self._request(monkeypatch, static_prefix_ttl=value)
+        _, default = self._request(monkeypatch)
+        assert config.static_prefix_ttl is None and config.long_ttl_static_prefix() is False
+        assert req == default
+        assert req["toolConfig"]["tools"][-1] == {"cachePoint": {"type": "default"}}
+
+    def test_non_anthropic_model_is_unaffected(self):
+        config = ModelConfig.from_params(model_id="us.amazon.nova-micro-v1:0", caching_enabled=True, static_prefix_ttl="1h")
+        assert config.to_bedrock_config()["cache_config"].tools_ttl is False
+        assert config.long_ttl_static_prefix() is False
+
+
 # ---------------------------------------------------------------------------
 # Shared Projects 2.2: a bound Memory-Space block takes the fourth point
 # ---------------------------------------------------------------------------

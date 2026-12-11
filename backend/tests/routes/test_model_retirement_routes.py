@@ -148,9 +148,9 @@ class TestApiConverse:
         key.name = "Test Key"
         limiter = MagicMock()
         limiter.check_rate_limit = AsyncMock(return_value=True)
-        with patch("apis.app_api.chat.converse_routes._validate_api_key", new_callable=AsyncMock, return_value=key), \
-             patch("apis.app_api.chat.converse_routes.get_app_role_service", return_value=svc), \
-             patch("apis.app_api.chat.converse_routes.resolve_effective_model", _resolve), \
+        with patch("apis.app_api.chat.api_key_guard._validate_api_key", new_callable=AsyncMock, return_value=key), \
+             patch("apis.app_api.chat.api_key_guard.get_app_role_service", return_value=svc), \
+             patch("apis.app_api.chat.api_key_guard.resolve_effective_model", _resolve), \
              patch("apis.shared.rate_limit.get_rate_limiter", return_value=limiter), \
              patch("apis.shared.quota.is_quota_enforcement_enabled", return_value=False):
             return TestClient(app, raise_server_exceptions=False).post(

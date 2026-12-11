@@ -10,22 +10,46 @@ import {
   inject,
   input,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { NgIcon, provideIcons } from '@ng-icons/core';
-import { heroArrowRight, heroChevronRight, heroMinusCircle, heroPaperClip, heroXMark } from '@ng-icons/heroicons/outline';
+import {
+  heroArrowRight,
+  heroArrowUpTray,
+  heroChevronRight,
+  heroDocumentArrowUp,
+  heroMinusCircle,
+  heroPaperClip,
+  heroXMark,
+} from '@ng-icons/heroicons/outline';
 
 import { AgentIconComponent } from '../../../agents/components/agent-icon.component';
 import { AgentMentionService } from '../../../agents/services/agent-mention.service';
 import { FEATURES } from '../../../services/features';
+import {
+  ALLOWED_EXTENSIONS,
+  FileTooLargeError,
+  FileUploadService,
+  InvalidFileTypeError,
+  formatBytes,
+} from '../../../services/file-upload/file-upload.service';
 import { pinnedVersionLine } from '../../../services/workflows/workflow-pins';
 import { ChecklistStepIconComponent } from '../../../workflows/components/checklist-step-icon.component';
 import { PromptStepIconComponent } from '../../../workflows/components/prompt-step-icon.component';
 import { SpinnerComponent } from '../../../components/spinner/spinner.component';
 import { formatFileSize } from '../../services/handoff/handoff-prompt';
 import { MAX_SHARED_FILES } from '../../services/handoff/handoff.models';
-import { checklistEstimate, estimateRunInputUsd, formatEstimateUsd } from '../../services/handoff/workflow-run-estimate';
+import {
+  ESTIMATE_SCOPE,
+  checklistEstimate,
+  estimateFile,
+  estimateRunInputUsd,
+  formatEstimateUsd,
+  promptEstimate,
+} from '../../services/handoff/workflow-run-estimate';
 import { RunReviewStep, RunReviewWorkflowStep, RunShareableFile } from '../../services/handoff/workflow-run.models';
 import { WorkflowRunStateService } from '../../services/handoff/workflow-run-state.service';
 import {
@@ -40,6 +64,7 @@ import {
 import { ModelService } from '../../services/model/model.service';
 import { WorkflowGraphComponent } from '../../../workflows/components/workflow-graph.component';
 import { MAX_WORKFLOW_STEPS } from '../../../workflows/workflow.models';
+import { canEditWorkflow } from '../../../services/workflows/workflow.models';
 import { reviewGraph } from '../../services/handoff/workflow-run-graph';
 import { fieldSetsLabel, isModelStepKind, promptWorkerLabel, stepNameLabel } from '../../services/handoff/workflow-run-progress';
 
@@ -81,12 +106,26 @@ interface StepRow {
  * used. One card for every step, with the single sheet's Preview / Edit / Remove; Preview asks
  * which step, because the requests may differ. The files are the single sheet's checkboxes, and
  * every step gets the ticked ones. One primary button starts the kept steps. Esc cancels.
+ *
+ * A saved workflow that takes files leads with them (#2786): a drop zone first, its default request
+ * folded away, and for a one-file workflow Start says why it is off until the file is there.
  */
 @Component({
   selector: 'app-workflow-run-sheet',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, NgIcon, SpinnerComponent, AgentIconComponent, PromptStepIconComponent, ChecklistStepIconComponent, WorkflowGraphComponent],
-  providers: [provideIcons({ heroArrowRight, heroChevronRight, heroMinusCircle, heroPaperClip, heroXMark })],
+  imports: [
+    FormsModule,
+    NgIcon,
+    NgTemplateOutlet,
+    SpinnerComponent,
+    AgentIconComponent,
+    PromptStepIconComponent,
+    ChecklistStepIconComponent,
+    WorkflowGraphComponent,
+  ],
+  providers: [
+    provideIcons({ heroArrowRight, heroArrowUpTray, heroChevronRight, heroDocumentArrowUp, heroMinusCircle, heroPaperClip, heroXMark }),
+  ],
   host: { '(keydown.escape)': 'cancel()' },
   template: `
     @if (review(); as r) {
@@ -96,6 +135,8 @@ interface StepRow {
         [attr.aria-label]="title()"
         tabindex="-1"
         [style.max-height.px]="fitMaxHeight()"
+        (dragover)="onSheetDragOver($event)"
+        (drop)="onSheetDrop($event)"
         class="mb-2 flex max-h-[min(42rem,calc(100dvh-14rem))] flex-col rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900"
       >
         <div class="shrink-0 border-b border-gray-200 px-4 pt-4 pb-3 dark:border-gray-700">
@@ -116,17 +157,120 @@ interface StepRow {
         <!-- The body scrolls between the fixed header and footer, so Start never leaves the screen. -->
         <div class="min-h-0 flex-1 overflow-y-auto px-4 pb-3" data-testid="run-sheet-body">
 
-        <label [attr.for]="requestId" class="mt-3 block text-xs font-medium text-gray-700 dark:text-gray-300">
-          Request
-        </label>
+        <!-- Always present, so a screen reader hears the upload start, finish or fail (#2786). -->
+        <p class="sr-only" aria-live="polite" data-testid="run-file-announce">{{ uploadAnnouncement() }}</p>
+
+        <!-- What the workflow is for, and any disclaimer (#2787): plain text, read before the file, steps and Start. -->
+        @if (description(); as text) {
+          <div class="mt-3 rounded-2xl bg-gray-50 px-3 py-2 dark:bg-white/5">
+            <h3 class="sr-only">About this workflow</h3>
+            <p class="text-sm/6 break-words text-gray-700 dark:text-gray-300" data-testid="run-description">{{ text }}</p>
+          </div>
+        }
+
+        <!-- A workflow that takes files leads with them (#2786): the drop zone, then what is ticked. -->
+        @if (leadsWithFile() && r.phase !== 'error') {
+          <input
+            #filePicker
+            type="file"
+            class="hidden"
+            tabindex="-1"
+            aria-hidden="true"
+            [accept]="acceptedFileTypes"
+            [multiple]="fileRule() === 'any'"
+            (change)="onFilePicked($event)"
+            data-testid="run-file-input"
+          />
+          <div
+            data-testid="run-file-drop"
+            (dragenter)="onDragEnter($event)"
+            (dragover)="onDragOver($event)"
+            (dragleave)="onDragLeave()"
+            (drop)="onDrop($event)"
+            class="mt-3 rounded-2xl border-2 border-dashed transition-colors motion-reduce:transition-none"
+            [class]="
+              dragging()
+                ? 'border-primary-accessible bg-primary-50 dark:border-primary-accessible-dark dark:bg-primary-900/30'
+                : 'border-gray-300 bg-gray-50 dark:border-gray-600 dark:bg-white/5'
+            "
+            [attr.data-dragging]="dragging() ? 'true' : null"
+          >
+            @if (fileAttached()) {
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+                <ng-icon name="heroArrowUpTray" class="size-5 shrink-0 text-gray-500 dark:text-gray-400" aria-hidden="true" />
+                <p class="min-w-0 flex-1 text-sm/6 text-gray-700 dark:text-gray-300">
+                  {{ fileRule() === 'one' ? 'Drop a different file here, or' : 'Drop more files here, or' }}
+                </p>
+                <ng-container [ngTemplateOutlet]="attachButton" />
+              </div>
+            } @else {
+              <div class="flex flex-col items-center gap-2 px-4 py-6 text-center">
+                <ng-icon name="heroDocumentArrowUp" class="size-8 text-gray-500 dark:text-gray-400" aria-hidden="true" />
+                <p class="line-clamp-3 text-sm/6 font-semibold text-gray-900 dark:text-white" [attr.title]="dropHeading()" data-testid="run-file-heading">{{ dropHeading() }}</p>
+                <p class="text-xs/5 text-gray-600 dark:text-gray-400">{{ dropHint() }}</p>
+                <ng-container [ngTemplateOutlet]="attachButton" />
+              </div>
+            }
+          </div>
+          <ng-template #attachButton>
+            <button
+              type="button"
+              class="inline-flex min-h-11 items-center gap-1.5 rounded-2xl border border-gray-300 bg-white px-4 text-sm/6 font-medium text-gray-900 shadow-xs hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-accessible disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:hover:bg-gray-700 dark:focus-visible:outline-primary-accessible-dark"
+              [disabled]="uploading().length > 0 || r.phase === 'starting'"
+              (click)="openFilePicker()"
+              data-testid="run-file-attach"
+            >
+              <ng-icon name="heroPaperClip" class="size-4" aria-hidden="true" />
+              {{ attachLabel() }}
+            </button>
+          </ng-template>
+          <!-- Not live regions themselves: the one above says each of these once, politely. -->
+          @if (uploading().length) {
+            <p class="mt-2 flex items-center gap-2 text-sm/6 text-gray-600 dark:text-gray-400" aria-hidden="true">
+              <app-spinner size="sm" />
+              Uploading {{ joinNames(uploading()) }}…
+            </p>
+          }
+          @if (uploadNote()) {
+            <p class="mt-2 text-xs/5 text-gray-600 dark:text-gray-400">{{ uploadNote() }}</p>
+          }
+          @if (uploadError()) {
+            <p class="mt-2 text-sm/6 text-state-danger-700 dark:text-state-danger-300" data-testid="run-file-error">{{ uploadError() }}</p>
+          }
+          <ng-container [ngTemplateOutlet]="fileList" />
+        }
+
+        @if (requestCollapsible()) {
+          <button
+            type="button"
+            class="mt-3 flex min-h-11 w-full items-center gap-1.5 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-accessible dark:focus-visible:outline-primary-accessible-dark"
+            [attr.aria-expanded]="requestOpen()"
+            [attr.aria-controls]="requestOpen() ? requestId : null"
+            data-testid="run-request-toggle"
+            (click)="requestShown.set(!requestShown())"
+          >
+            <ng-icon name="heroChevronRight" class="size-4 shrink-0 text-gray-600 transition-transform motion-reduce:transition-none dark:text-gray-400" [class.rotate-90]="requestOpen()" aria-hidden="true" />
+            <span class="shrink-0 text-xs font-medium text-gray-700 dark:text-gray-300">Request</span>
+            @if (!requestOpen()) {
+              <span class="min-w-0 truncate text-xs/5 text-gray-600 dark:text-gray-400">· {{ requestSummary() }}</span>
+            }
+          </button>
+        } @else {
+          <label [attr.for]="requestId" class="mt-3 block text-xs font-medium text-gray-700 dark:text-gray-300">
+            Request
+          </label>
+        }
+        @if (requestOpen()) {
         <textarea
           [id]="requestId"
+          [attr.aria-label]="requestCollapsible() ? 'Request' : null"
           rows="2"
           class="mt-1 block w-full resize-y rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm/6 text-gray-900 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/30 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
           [ngModel]="r.request"
           (ngModelChange)="runs.setRequest(sessionId(), $event)"
           [disabled]="r.phase === 'starting'"
         ></textarea>
+        }
 
         @switch (r.phase) {
           @case ('loading') {
@@ -384,18 +528,11 @@ interface StepRow {
           }
         }
 
-        @if (fileRule() === 'one' && !r.files?.length) {
-          <p class="mt-3 text-xs/5 text-gray-600 dark:text-gray-400">
-            This workflow takes one file from this conversation. Attach it with the + button, then
-            <button
-              type="button"
-              class="font-medium text-primary-accessible underline-offset-2 dark:text-primary-accessible-dark hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
-              (click)="runs.refreshFiles(sessionId())"
-            >
-              look again
-            </button>.
-          </p>
+        <!-- A run of mentions keeps its files here, below the steps; a workflow that takes files lists them under its drop zone. -->
+        @if (!leadsWithFile()) {
+          <ng-container [ngTemplateOutlet]="fileList" />
         }
+        <ng-template #fileList>
         @if (r.files?.length && fileRule() !== 'none') {
           <fieldset class="mt-3">
             <legend class="text-xs font-medium text-gray-700 dark:text-gray-300">Files from this conversation</legend>
@@ -431,6 +568,7 @@ interface StepRow {
             </ul>
           </fieldset>
         }
+        </ng-template>
 
         @if (attachmentCount() > 0) {
           <p class="mt-2 flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400">
@@ -459,7 +597,10 @@ interface StepRow {
 
         </div>
 
-        <div class="flex shrink-0 justify-end gap-2 border-t border-gray-200 px-4 py-3 dark:border-gray-700" data-testid="run-sheet-footer">
+        <div class="flex shrink-0 items-center justify-end gap-2 border-t border-gray-200 px-4 py-3 dark:border-gray-700" data-testid="run-sheet-footer">
+          @if (startReason(); as reason) {
+            <p [id]="startReasonId" class="mr-auto text-xs/5 text-gray-600 dark:text-gray-400" data-testid="run-start-reason">{{ reason }}</p>
+          }
           <button
             type="button"
             (click)="cancel()"
@@ -471,6 +612,7 @@ interface StepRow {
             type="button"
             (click)="start()"
             [disabled]="!startable()"
+            [attr.aria-describedby]="startReason() ? startReasonId : null"
             class="inline-flex items-center gap-1.5 rounded-2xl bg-primary-accessible px-3 py-1.5 text-sm/6 font-semibold text-white hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Start {{ agents() }}
@@ -488,6 +630,7 @@ export class WorkflowRunSheetComponent {
   private readonly injector = inject(Injector);
   private readonly features = inject(FEATURES);
   private readonly mentions = inject(AgentMentionService);
+  private readonly fileUpload = inject(FileUploadService);
 
   /** The Agents the user owns, from the `@` list already loaded: a pinned step's owner runs the pin too (§23.2). */
   private readonly ownAgentIds = computed(
@@ -512,6 +655,21 @@ export class WorkflowRunSheetComponent {
   protected readonly previewId = `run-preview-${this.uid}`;
   protected readonly previewPickerId = `run-preview-picker-${this.uid}`;
   protected readonly filesHintId = `run-files-hint-${this.uid}`;
+  protected readonly startReasonId = `run-start-reason-${this.uid}`;
+  protected readonly acceptedFileTypes = ALLOWED_EXTENSIONS.join(',');
+  protected readonly joinNames = joinNames;
+
+  /** The drop zone (#2786): what is uploading, what went wrong, and whether a file is held over it. */
+  protected readonly uploading = signal<string[]>([]);
+  protected readonly uploadError = signal('');
+  protected readonly uploadNote = signal('');
+  /** What the always-present live region says: uploading, attached, or why not. */
+  protected readonly uploadAnnouncement = signal('');
+  protected readonly dragging = signal(false);
+  private dragDepth = 0;
+  private readonly filePicker = viewChild<ElementRef<HTMLInputElement>>('filePicker');
+  /** The collapsed request, opened by the starter (#2786). */
+  protected readonly requestShown = signal(false);
   protected readonly maxFiles = MAX_SHARED_FILES;
   protected readonly maxSteps = MAX_WORKFLOW_STEPS;
   protected readonly graphId = `run-sheet-graph-${this.uid}`;
@@ -595,9 +753,80 @@ export class WorkflowRunSheetComponent {
   protected readonly agents = computed(() => stepsLabel(this.keptCount(), this.hasPromptSteps()));
   /** A saved workflow's sheet is titled with its name (§8.3); a run of mentions says who it goes to. */
   protected readonly title = computed(() => this.review()?.workflow?.document.workflow.title || `Hand off to ${this.agents()}`);
+  /** A saved workflow's description (#2787), read before anything else in the body; empty for none. */
+  protected readonly description = computed(() => (this.review()?.workflow?.document.workflow.description ?? '').trim());
 
   /** The saved workflow's `files` rule, or undefined for a run of mentions. */
   protected readonly fileRule = computed(() => this.review()?.workflow?.document.workflow.files);
+
+  /**
+   * A saved workflow that takes files (`one` or `any`) leads with them (#2786): a drop zone at the
+   * top, then the files, then the request. A run of mentions, and a workflow that takes none, keep
+   * the request on top.
+   */
+  protected readonly leadsWithFile = computed(() => {
+    const rule = this.fileRule();
+    return rule === 'one' || rule === 'any';
+  });
+
+  /** The author's default request (the Starts with card's), or '' when there is none. */
+  private readonly defaultRequest = computed(() => this.review()?.workflow?.document.workflow.request?.trim() ?? '');
+
+  /** Some file is ticked, so the drop zone shrinks to a line. */
+  protected readonly fileAttached = computed(() => (this.review()?.fileIds.length ?? 0) > 0);
+
+  /** The drop zone's first line: the workflow's own wording when the author wrote a default request. */
+  protected readonly dropHeading = computed(
+    () =>
+      this.defaultRequest() ||
+      (this.fileRule() === 'one' ? 'Drop the file this workflow needs here' : 'Drop the files for this workflow here'),
+  );
+
+  protected readonly dropHint = computed(() => {
+    const one = this.fileRule() === 'one';
+    const lead = this.defaultRequest() ? (one ? 'Drop the file here, or attach' : 'Drop the files here, or attach') : 'Or attach';
+    return one
+      ? `${lead} it from your device.`
+      : `${lead} them from your device. Optional, up to ${MAX_SHARED_FILES}.`;
+  });
+
+  protected readonly attachLabel = computed(() => {
+    const one = this.fileRule() === 'one';
+    if (this.fileAttached()) return one ? 'Choose another' : 'Choose more';
+    return one ? 'Attach a file' : 'Attach files';
+  });
+
+  /**
+   * With a default request, a workflow that leads with its file folds the request away (#2786), so
+   * a starter who only drops a file reads and types nothing. A request emptied out opens again.
+   */
+  protected readonly requestCollapsible = computed(() => this.leadsWithFile() && !!this.defaultRequest());
+
+  protected readonly requestOpen = computed(() => {
+    if (!this.requestCollapsible() || this.requestShown()) return true;
+    const r = this.review();
+    return r?.phase === 'ready' && !r.request.trim();
+  });
+
+  /** The folded request's one line: the request itself, unless it is still the default. */
+  protected readonly requestSummary = computed(() => {
+    const text = this.review()?.request.trim() ?? '';
+    return !text || text === this.defaultRequest() ? 'the workflow’s default' : text;
+  });
+
+  /** Why Start is off, beside it, when the cause is the file the workflow needs (#2786). */
+  protected readonly startReason = computed(() => {
+    const r = this.review();
+    if (!r || r.phase === 'error' || r.phase === 'starting' || !this.leadsWithFile()) return '';
+    if (this.fileRule() === 'one' && r.fileIds.length === 0) {
+      return this.uploading().length ? 'Start waits for the upload to finish.' : 'Attach the file to start.';
+    }
+    // The file is there, so the footer's promise is kept for the other thing Start needs.
+    if (r.phase === 'ready' && keptSteps(r).some((step) => step.kind !== 'checklist' && !stepRequest(r, step))) {
+      return 'Write a request to start.';
+    }
+    return '';
+  });
 
   /** A merging Result's instruction, as the server's sheet words it (PR-D.5b). */
   protected readonly mergeInstruction = computed(() => this.review()?.workflow?.document.sheet.mergeInstruction?.trim() || null);
@@ -610,8 +839,11 @@ export class WorkflowRunSheetComponent {
     return r ? reviewGraph(r, (stepId) => names.get(stepId) ?? 'Your selected model') : null;
   });
 
-  /** Mark as reviewed is the workflow owner's: it rewrites the file (§10). */
-  protected readonly isOwner = computed(() => !!this.review()?.workflow?.document.workflow.isOwned);
+  /** Mark as reviewed is for whoever can edit the workflow (its owner, or Can edit): it rewrites the file (§10). */
+  protected readonly isOwner = computed(() => {
+    const view = this.review()?.workflow?.document.workflow;
+    return !!view && canEditWorkflow(view);
+  });
 
   protected readonly stepRows = computed<StepRow[]>(() => {
     const r = this.review();
@@ -703,13 +935,19 @@ export class WorkflowRunSheetComponent {
   });
 
   /**
-   * "About $0.90 to start, before any follow-up (estimate)": every kept step's first message, at
-   * its model's input rate and tokenizer. A step whose Agent names no model is priced on the
-   * send's model. Anything unpriced says so rather than show a wrong number.
+   * "About $0.90 for what the steps are sent (estimate). Their answers and any follow-up cost
+   * extra.": every kept step's input, at its model's rates and tokenizer (`workflow-run-estimate`).
+   * A step whose Agent names no model is priced on the send's model. Anything unpriced says so
+   * rather than show a wrong number, and so does a workflow that takes one file while none is
+   * ticked: the file is most of what its steps are sent, and a figure without it read ten times
+   * low on dev (2026-12-01).
    */
   protected readonly estimateLine = computed(() => {
     const r = this.review();
     if (!r) return '';
+    if (this.fileRule() === 'one' && r.fileIds.length === 0) {
+      return 'The cost estimate appears once the file is attached: the file is most of what the steps are sent';
+    }
     const sendModel = this.models.selectedModel();
     const byId = new Map((r.files ?? []).map((file) => [file.uploadId, file]));
     const usd = estimateRunInputUsd({
@@ -720,16 +958,21 @@ export class WorkflowRunSheetComponent {
           : (sendModel?.inputPricePerMillionTokens ?? null),
         request: stepRequest(r, step),
         // A prompt step gets no card, and the files only when it reads them (§21.3). A checklist
-        // step makes one call per set, sharing its model's one cached copy of the files (§22.3).
-        ...(step.kind === 'prompt' ? { card: false, files: step.workflowStep?.readsFiles ?? true } : {}),
-        ...(step.kind === 'checklist' ? checklistEstimate(step.modelId, step.fieldSets) : {}),
+        // step makes one call per set (§22.3). Each kind's calls on one model share one cached
+        // copy of the files, unless run create says the model takes no cachePoint.
+        ...(step.kind === 'prompt'
+          ? promptEstimate(step.modelId, step.workflowStep?.readsFiles ?? true, step.cachesDocuments !== false)
+          : {}),
+        ...(step.kind === 'checklist' ? checklistEstimate(step.modelId, step.fieldSets, step.cachesDocuments !== false) : {}),
+        cacheWritePricePerMillionTokens: step.cacheWritePricePerMillionTokens ?? null,
+        cacheReadPricePerMillionTokens: step.cacheReadPricePerMillionTokens ?? null,
       })),
       card: r.cardRemoved ? '' : r.card,
-      fileTokens: r.fileIds.map((id) => byId.get(id)?.estimatedTokens ?? null),
+      files: r.fileIds.map((id) => estimateFile(byId.get(id))),
     });
     return usd === null
       ? 'Cost estimate unavailable: a model’s price or a file’s size isn’t known yet'
-      : `${formatEstimateUsd(usd)} to start, before any follow-up (estimate)`;
+      : `${formatEstimateUsd(usd)} ${ESTIMATE_SCOPE}`;
   });
 
   protected readonly startable = computed(() => {
@@ -751,6 +994,17 @@ export class WorkflowRunSheetComponent {
     effect(() => {
       if (!this.features.agentVersionPinning) return;
       if (this.review()?.steps.some((step) => step.workflowStep?.pin)) void this.mentions.load();
+    });
+
+    // A file attached while the sheet is open is listed (and, for a one-file workflow, ticked) as
+    // soon as its upload finishes, so nobody has to press Look again. Only a new upload re-runs
+    // this: a listing that still lacks the file must not list again, and again.
+    effect(() => {
+      const ready = this.fileUpload.readyUploadIds();
+      const r = untracked(this.review);
+      if (!r || r.files === undefined || untracked(this.fileRule) === 'none') return;
+      const listed = new Set(r.files.map((file) => file.uploadId));
+      if (ready.some((id) => !listed.has(id))) this.runs.refreshFiles(untracked(this.sessionId));
     });
 
     // Move focus into the sheet when it opens, so Esc and the keyboard land here and a screen
@@ -778,6 +1032,12 @@ export class WorkflowRunSheetComponent {
         this.previewStep.set(null);
         this.removalNote.set('');
         this.graphOpen.set(false);
+        this.requestShown.set(false);
+        this.uploadError.set('');
+        this.uploadNote.set('');
+        this.uploadAnnouncement.set('');
+        this.dragging.set(false);
+        this.dragDepth = 0;
       }
     });
   }
@@ -898,6 +1158,117 @@ export class WorkflowRunSheetComponent {
     void this.runs.start(this.sessionId());
   }
 
+  protected openFilePicker(): void {
+    this.filePicker()?.nativeElement.click();
+  }
+
+  protected onFilePicked(event: Event): void {
+    const picker = event.target as HTMLInputElement;
+    const files = Array.from(picker.files ?? []);
+    // Cleared, so picking the same file again after a failed upload still fires a change.
+    picker.value = '';
+    void this.attach(files);
+  }
+
+  protected onDragEnter(event: DragEvent): void {
+    // No highlight while an upload runs: a drop then is not taken.
+    if (!carriesFiles(event) || this.uploading().length > 0) return;
+    event.preventDefault();
+    this.dragDepth++;
+    this.dragging.set(true);
+  }
+
+  protected onDragOver(event: DragEvent): void {
+    if (!carriesFiles(event)) return;
+    // Without this the browser opens the file instead of dropping it here.
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+  }
+
+  protected onDragLeave(): void {
+    // Moving over the zone's own children leaves and re-enters; only the last leave counts.
+    this.dragDepth = Math.max(0, this.dragDepth - 1);
+    if (this.dragDepth === 0) this.dragging.set(false);
+  }
+
+  protected onDrop(event: DragEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.dragDepth = 0;
+    this.dragging.set(false);
+    void this.attach(Array.from(event.dataTransfer?.files ?? []));
+  }
+
+  /**
+   * The whole sheet accepts a file drag, so a drop that misses the dashed box never makes the
+   * browser open the file in this tab and lose the sheet. The box stays the visual target.
+   */
+  protected onSheetDragOver(event: DragEvent): void {
+    if (carriesFiles(event)) event.preventDefault();
+  }
+
+  /** A file dropped anywhere on the sheet: taken when the workflow takes files, else just kept from the browser. */
+  protected onSheetDrop(event: DragEvent): void {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    if (this.leadsWithFile() && this.review()?.phase !== 'error') this.onDrop(event);
+  }
+
+  /**
+   * Upload files dropped or picked on the sheet into this conversation, then list and tick them
+   * (#2786). They are the sheet's, not the composer's: each comes off the app-wide upload list as
+   * soon as it is done, so it never sits on a composer and goes with the next message as well (and
+   * the designer's test run, which has no composer, leaves nothing behind for the next one). A
+   * workflow that takes one file takes the first; any other, up to the run's limit.
+   */
+  protected async attach(files: readonly File[]): Promise<void> {
+    const r = this.review();
+    if (!r || files.length === 0 || this.uploading().length > 0 || r.phase === 'starting') return;
+    const one = this.fileRule() === 'one';
+    const picked = files.slice(0, one ? 1 : MAX_SHARED_FILES);
+    const sessionId = this.sessionId();
+    this.uploadError.set('');
+    this.uploadNote.set('');
+    this.uploading.set(picked.map((file) => file.name));
+    this.uploadAnnouncement.set(`Uploading ${joinNames(picked.map((file) => file.name))}…`);
+    const uploaded: string[] = [];
+    const attachedNames: string[] = [];
+    const failed: string[] = [];
+    for (const file of picked) {
+      try {
+        const done = await this.fileUpload.uploadFile(sessionId, file);
+        this.fileUpload.clearPendingUpload(done.uploadId);
+        uploaded.push(done.uploadId);
+        attachedNames.push(file.name);
+      } catch (error) {
+        // A failure after presign leaves the service's card in `error`, which a composer would
+        // show with Retry (sending it as a message attachment): take it off the list too.
+        const card = this.fileUpload.pendingUploadsList().find((upload) => upload.file === file);
+        if (card) this.fileUpload.clearPendingUpload(card.uploadId);
+        failed.push(uploadRefusal(file, error));
+      }
+    }
+    if (uploaded.length > 0) await this.runs.attachFiles(sessionId, uploaded);
+    this.uploading.set([]);
+    let note = '';
+    if (uploaded.length > 0 && files.length > picked.length) {
+      note = one
+        ? `This workflow takes one file, so only ${picked[0].name} was attached.`
+        : `A run takes up to ${MAX_SHARED_FILES} files, so only the first ${MAX_SHARED_FILES} were attached.`;
+    }
+    this.uploadNote.set(note);
+    this.uploadError.set(failed.join(' '));
+    this.uploadAnnouncement.set(
+      [attachedNames.length ? `${joinNames(attachedNames)} attached.` : '', note, ...failed].filter(Boolean).join(' '),
+    );
+    // The button that was focused is gone (the zone shrinks once a file is ticked) or was disabled
+    // during the upload, so focus would fall to the page: put it on the zone's button again.
+    afterNextRender(
+      () => this.host.nativeElement.querySelector<HTMLButtonElement>('[data-testid="run-file-attach"]')?.focus(),
+      { injector: this.injector },
+    );
+  }
+
   protected markReviewed(row: StepRow): void {
     if (row.stepName) void this.runs.markReviewed(this.sessionId(), row.stepName);
   }
@@ -964,6 +1335,25 @@ export function promptReadsLine(readsFiles: boolean, results: number): string {
   if (readsFiles) parts.push('the files');
   if (results) parts.push(`${results} ${results === 1 ? 'result' : 'results'}`);
   return parts.length ? `reads ${parts.join(' and ')}` : '';
+}
+
+/** Why an upload was refused, in the composer's words for the two refusals it words itself. */
+function uploadRefusal(file: File, error: unknown): string {
+  if (error instanceof InvalidFileTypeError) {
+    return `${file.name} is not a supported file type. Allowed: ${ALLOWED_EXTENSIONS.join(', ')}`;
+  }
+  if (error instanceof FileTooLargeError) {
+    const max = Number(error.details?.['maxSize']);
+    return Number.isFinite(max)
+      ? `${file.name} is ${formatBytes(file.size)}. The maximum for this file type is ${formatBytes(max)}.`
+      : `${file.name} is too large.`;
+  }
+  return `${file.name}: ${error instanceof Error ? error.message : 'Upload failed'}`;
+}
+
+/** A drag that holds files, not text or a link dragged from the page. */
+function carriesFiles(event: DragEvent): boolean {
+  return Array.from(event.dataTransfer?.types ?? []).includes('Files');
 }
 
 /** "A", "A and B", "A, B and C". */

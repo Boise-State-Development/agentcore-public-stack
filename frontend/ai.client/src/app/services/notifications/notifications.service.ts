@@ -9,11 +9,17 @@ import {
   InboxPromptsResponse,
   InboxRefusalCode,
   InboxRespondResponse,
+  ItemFeedback,
   NotificationResolution,
   NotificationsResponse,
 } from './notification.model';
 
 const PAGE_SIZE = 20;
+
+/** Whether marking `n` read takes one off the badge: absent means it counts, as before preferences. */
+function counted(n: AppNotification): boolean {
+  return n.countsTowardBadge !== false;
+}
 
 /**
  * A refused prompts read or answer (answer-from-inbox §3.4–3.5): the server's `code` and the
@@ -108,7 +114,7 @@ export class NotificationsService {
     this.items.update(list =>
       list.map(n => (n.notificationId === notification.notificationId ? { ...n, readAt } : n)),
     );
-    this.unread.update(n => Math.max(0, n - 1));
+    if (counted(notification)) this.unread.update(n => Math.max(0, n - 1));
     try {
       await firstValueFrom(
         this.http.post<void>(`${this.baseUrl()}/${encodeURIComponent(notification.notificationId)}/read`, {}, this.options),
@@ -134,7 +140,7 @@ export class NotificationsService {
     this.items.update(list =>
       list.map(n => {
         if (n.readAt || !match(n)) return n;
-        listed++;
+        if (counted(n)) listed++;
         return { ...n, readAt };
       }),
     );
@@ -188,11 +194,42 @@ export class NotificationsService {
       list.map(n => {
         if (n.notificationId !== notificationId) return n;
         if (resolution.state === 'retry') return { ...n, resolution };
-        if (!n.readAt) dropped++;
+        if (!n.readAt && counted(n)) dropped++;
         return { ...n, resolution, readAt: n.readAt ?? resolution.at };
       }),
     );
     if (dropped) this.unread.update(n => Math.max(0, n - dropped));
+  }
+
+  /**
+   * Mark a watcher's finding Not useful or Useful, or clear the mark with null (proactive-trust
+   * §3.2). Optimistic: the row shows the new mark at once and goes back to the old one if the
+   * server refuses. Returns whether it was kept.
+   */
+  async setFeedback(notification: AppNotification, value: ItemFeedback | null): Promise<boolean> {
+    return this.setFeedbackById(notification.notificationId, value);
+  }
+
+  /** `setFeedback` by the row's id, for a surface that holds the id but not the row (a thread's post). */
+  async setFeedbackById(id: string, value: ItemFeedback | null): Promise<boolean> {
+    const previous = this.items().find(n => n.notificationId === id)?.feedback ?? null;
+    const apply = (feedback: ItemFeedback | null) =>
+      this.items.update(list => list.map(n => (n.notificationId === id ? { ...n, feedback } : n)));
+    apply(value);
+    try {
+      const answer = await firstValueFrom(
+        this.http.post<{ notificationId: string; feedback?: ItemFeedback | null }>(
+          `${this.baseUrl()}/${encodeURIComponent(id)}/feedback`,
+          { value },
+          this.options,
+        ),
+      );
+      apply(answer?.feedback ?? null);
+      return true;
+    } catch {
+      apply(previous);
+      return false;
+    }
   }
 
   async markAllRead(): Promise<void> {

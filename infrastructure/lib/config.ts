@@ -84,6 +84,7 @@ export interface AppConfig {
   scheduledRuns: ScheduledRunsConfig;
   proactiveRuns: ProactiveRunsConfig;
   platformCosts: PlatformCostsConfig;
+  evalWorld: EvalWorldConfig;
   memorySpaces: MemorySpacesConfig;
   projects: ProjectsConfig;
   userGrants: UserGrantsConfig;
@@ -95,7 +96,10 @@ export interface AppConfig {
   sessionRewind: SessionRewindConfig;
   sessionFork: SessionForkConfig;
   quotaRequests: QuotaRequestsConfig;
+  apiKeyGateway: ApiKeyGatewayConfig;
   awsLimits: AwsLimitsConfig;
+  personalAssistants: PersonalAssistantsConfig;
+  pushNotifications: PushNotificationsConfig;
   organizeLists: OrganizeListsConfig;
   clientTurnTiming: ClientTurnTimingConfig;
   ttftProbe: TtftProbeConfig;
@@ -107,6 +111,7 @@ export interface AppConfig {
   skills: SkillsConfig;
   skillAuthoring: SkillAuthoringConfig;
   wordTrackedChanges: WordTrackedChangesConfig;
+  connectorToolAutoenable: ConnectorToolAutoenableConfig;
   assistantKbFullContext: AssistantKbFullContextConfig;
   agentKnowledgeFiles: AgentKnowledgeFilesConfig;
   meetingTasks: MeetingTasksConfig;
@@ -490,6 +495,17 @@ export interface ProactiveRunsConfig {
    */
   watchTriageEnabled: boolean;
   /**
+   * Standing threads (docs/specs/chief-of-staff-thread.md): a watch schedule
+   * that sets `postToThread` posts into one ongoing conversation per user and
+   * scope. **Opt-in while in development**: off unless
+   * CDK_STANDING_THREADS_ENABLED=true (or a `proactiveRuns.standingThreadsEnabled:
+   * true` cdk.json context), and true only while `enabled` is
+   * (`standingThreadsOn`). Sets STANDING_THREADS_ENABLED on app-api and the
+   * scheduled-runs worker. No Runtime copy: the Runtime acts only on rows the
+   * flagged writers create. A feature switch once finished.
+   */
+  standingThreadsEnabled: boolean;
+  /**
    * The daily budget, in USD, a schedule under 60 minutes gets when its request
    * names none (docs/specs/proactive-trust.md §4.3). **Configuration, not a
    * flag:** a positive number as a string, from CDK_SCHEDULE_DEFAULT_MAX_COST_PER_DAY
@@ -535,6 +551,19 @@ export function parseScheduleDefaultMaxCostPerDay(raw: unknown): string {
  * inference cost only, exactly as it did before.
  */
 export interface PlatformCostsConfig {
+  enabled: boolean;
+}
+
+/**
+ * Eval world (docs/specs/personal-assistants.md §14, PA.8): a synthetic mail, task and
+ * calendar MCP server that simulated users and the `personal_assistant` eval family read.
+ * Test infrastructure, so **default OFF**: only the literal "true" enables
+ * (CDK_EVAL_WORLD_ENABLED, or an `evalWorld.enabled: true` cdk.json context), and an unset
+ * workflow variable (an empty string) never does. On, it adds a table, a Lambda and its
+ * function URL (`EvalWorldConstruct`); off, nothing. No product code reads it, so no service
+ * gets a variable.
+ */
+export interface EvalWorldConfig {
   enabled: boolean;
 }
 
@@ -627,6 +656,21 @@ export interface QuotaRequestsConfig {
 }
 
 /**
+ * Coding-tool gateway (docs/specs/api-key-coding-tool-gateway.md): Anthropic-
+ * and OpenAI-compatible `/v1` routes on app-api, authenticated by the
+ * platform API key, so Claude Code and similar tools can use Bedrock through
+ * the platform's quotas and cost rows. **Opt-in while the feature is in
+ * development**: off unless CDK_API_KEY_GATEWAY_ENABLED=true (or an
+ * `apiKeyGateway.enabled: true` cdk.json context). Sets API_KEY_GATEWAY_ENABLED
+ * on **app-api only**. No new resources and no IAM change: Bedrock's
+ * `/anthropic` route authorizes as bedrock:InvokeModel, which the task role
+ * already holds (spike F2).
+ */
+export interface ApiKeyGatewayConfig {
+  enabled: boolean;
+}
+
+/**
  * AWS Limits admin page (GitHub issue #12): the account's Service Quotas for
  * the services this stack uses, with usage and increase requests.
  * **Opt-in while the feature is in development**: off unless
@@ -641,6 +685,49 @@ export interface QuotaRequestsConfig {
  */
 export interface AwsLimitsConfig {
   enabled: boolean;
+}
+
+/**
+ * Personal assistants (docs/specs/personal-assistants.md §11): admin blueprints
+ * and, from PA.2, each user's copy. **Opt-in while in development**: off unless
+ * CDK_PERSONAL_ASSISTANTS_ENABLED=true (or a `personalAssistants.enabled: true`
+ * cdk.json context), and true only while standing threads are
+ * (`personalAssistantsOn`). Sets PERSONAL_ASSISTANTS_ENABLED on app-api
+ * (`/admin/personal-assistants`, `/assistant`) and, from PA.2, the scheduled-runs
+ * worker, which adopts a copy's latest blueprint version before its run and gets
+ * GetItem/UpdateItem on the assistants and agent-templates tables only while on.
+ * No Runtime copy: the Runtime branches on the Agent record the flagged writer
+ * creates. No new resources: blueprints live in the agent-templates table,
+ * assignments on the app-roles table, and copies and their pointers in the
+ * assistants table.
+ */
+export interface PersonalAssistantsConfig {
+  enabled: boolean;
+}
+
+/**
+ * Push notifications (docs/specs/push-notifications.md, proactive-agent-gaps
+ * slice 3). **Opt-in while the feature is in development**: off unless
+ * CDK_PUSH_NOTIFICATIONS_ENABLED=true (or a `pushNotifications.enabled: true`
+ * cdk.json context). Sets PUSH_NOTIFICATIONS_ENABLED on app-api, which serves
+ * `/auth/devices/current/push`, and on the push-sender Lambda. No Runtime copy.
+ *
+ * While on it synthesizes the projects table's stream, the push-sender Lambda
+ * (with its log group, event source mapping and error alarm) and the APNs
+ * signing-key secret `{prefix}-apns-signing-key`, which the deployer fills with
+ * `aws secretsmanager put-secret-value` (CDK seeds a placeholder that signs
+ * nothing). While off, none of them exist. `push-sender.test.ts` pins both.
+ *
+ * The three APNs ids are deployment configuration, never in the tree: from
+ * CDK_APNS_TEAM_ID, CDK_APNS_KEY_ID and CDK_APNS_BUNDLE_ID (GitHub
+ * environment variables). Any one empty means no iOS push, the way an empty
+ * `nativeAuthRedirectUris` means no native sign-in.
+ */
+export interface PushNotificationsConfig {
+  enabled: boolean;
+  apnsTeamId: string;
+  apnsKeyId: string;
+  apnsBundleId: string;
 }
 
 /**
@@ -988,6 +1075,19 @@ export interface SkillAuthoringConfig {
  * environment budget. No SPA switch.
  */
 export interface WordTrackedChangesConfig {
+  enabled: boolean;
+}
+
+/**
+ * Connecting a connector turns on its tools: `POST /connectors/complete-consent`
+ * turns on the tools whose required OAuth provider is that connector, when
+ * none of them are on. **Default ON with a kill switch**: on unless
+ * CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED=false (or a
+ * `connectorToolAutoenable.enabled: false` cdk.json context). A rollout switch
+ * for a fix, not a feature. Sets CONNECTOR_TOOL_AUTOENABLE_ENABLED on app-api
+ * only, the one service that answers complete-consent. No SPA switch.
+ */
+export interface ConnectorToolAutoenableConfig {
   enabled: boolean;
 }
 
@@ -2207,6 +2307,10 @@ export function loadConfig(scope: cdk.App): AppConfig {
       watchTriageEnabled: process.env.CDK_WATCH_TRIAGE_ENABLED
         ? process.env.CDK_WATCH_TRIAGE_ENABLED.trim().toLowerCase() === 'true'
         : scope.node.tryGetContext('proactiveRuns')?.watchTriageEnabled ?? false,
+      // Same opt-in ternary. Read through `standingThreadsOn`, never on its own.
+      standingThreadsEnabled: process.env.CDK_STANDING_THREADS_ENABLED
+        ? process.env.CDK_STANDING_THREADS_ENABLED.trim().toLowerCase() === 'true'
+        : scope.node.tryGetContext('proactiveRuns')?.standingThreadsEnabled ?? false,
       // Configuration: the workflow forwards '' when unset, which means the default.
       scheduleDefaultMaxCostPerDay: parseScheduleDefaultMaxCostPerDay(
         process.env.CDK_SCHEDULE_DEFAULT_MAX_COST_PER_DAY ||
@@ -2221,6 +2325,13 @@ export function loadConfig(scope: cdk.App): AppConfig {
       enabled: process.env.CDK_PLATFORM_COSTS_ENABLED
         ? process.env.CDK_PLATFORM_COSTS_ENABLED === 'true'
         : scope.node.tryGetContext('platformCosts')?.enabled ?? false,
+    },
+    evalWorld: {
+      // Default OFF, opt-in test infrastructure (EvalWorldConfig). Only the literal "true"
+      // enables; the workflow forwards '' when unset.
+      enabled: process.env.CDK_EVAL_WORLD_ENABLED
+        ? process.env.CDK_EVAL_WORLD_ENABLED.trim().toLowerCase() === 'true'
+        : scope.node.tryGetContext('evalWorld')?.enabled === true,
     },
     feedbackEvalSampling: {
       // Default OFF, opt-in (the `fineTuning`-style deferred pattern inverted):
@@ -2333,11 +2444,34 @@ export function loadConfig(scope: cdk.App): AppConfig {
         ? process.env.CDK_QUOTA_REQUESTS_ENABLED.trim().toLowerCase() === 'true'
         : scope.node.tryGetContext('quotaRequests')?.enabled ?? false,
     },
+    apiKeyGateway: {
+      // Opt-in while in development, same parsing as quotaRequests above.
+      enabled: process.env.CDK_API_KEY_GATEWAY_ENABLED
+        ? process.env.CDK_API_KEY_GATEWAY_ENABLED.trim().toLowerCase() === 'true'
+        : scope.node.tryGetContext('apiKeyGateway')?.enabled ?? false,
+    },
     awsLimits: {
       // Opt-in while in development, same parsing as quotaRequests above.
       enabled: process.env.CDK_AWS_LIMITS_ENABLED
         ? process.env.CDK_AWS_LIMITS_ENABLED.trim().toLowerCase() === 'true'
         : scope.node.tryGetContext('awsLimits')?.enabled ?? false,
+    },
+    personalAssistants: {
+      // Opt-in while in development, same parsing as quotaRequests above.
+      // Read through `personalAssistantsOn`, never on its own.
+      enabled: process.env.CDK_PERSONAL_ASSISTANTS_ENABLED
+        ? process.env.CDK_PERSONAL_ASSISTANTS_ENABLED.trim().toLowerCase() === 'true'
+        : scope.node.tryGetContext('personalAssistants')?.enabled ?? false,
+    },
+    pushNotifications: {
+      // Opt-in while in development, same parsing as quotaRequests above.
+      enabled: process.env.CDK_PUSH_NOTIFICATIONS_ENABLED
+        ? process.env.CDK_PUSH_NOTIFICATIONS_ENABLED.trim().toLowerCase() === 'true'
+        : scope.node.tryGetContext('pushNotifications')?.enabled ?? false,
+      // Unset GitHub variables arrive as "", which means not configured.
+      apnsTeamId: (process.env.CDK_APNS_TEAM_ID ?? scope.node.tryGetContext('pushNotifications')?.apnsTeamId ?? '').trim(),
+      apnsKeyId: (process.env.CDK_APNS_KEY_ID ?? scope.node.tryGetContext('pushNotifications')?.apnsKeyId ?? '').trim(),
+      apnsBundleId: (process.env.CDK_APNS_BUNDLE_ID ?? scope.node.tryGetContext('pushNotifications')?.apnsBundleId ?? '').trim(),
     },
     organizeLists: {
       // Opt-in while in development, same parsing as quotaRequests above.
@@ -2410,6 +2544,12 @@ export function loadConfig(scope: cdk.App): AppConfig {
       enabled: process.env.CDK_WORD_TRACKED_CHANGES_ENABLED
         ? process.env.CDK_WORD_TRACKED_CHANGES_ENABLED.trim().toLowerCase() !== 'false'
         : scope.node.tryGetContext('wordTrackedChanges')?.enabled ?? true,
+    },
+    connectorToolAutoenable: {
+      // Default ON with a kill switch, same parsing as skillAuthoring above.
+      enabled: process.env.CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED
+        ? process.env.CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED.trim().toLowerCase() !== 'false'
+        : scope.node.tryGetContext('connectorToolAutoenable')?.enabled ?? true,
     },
     assistantKbFullContext: {
       // Opt-in while in development: '' (an unset workflow variable) and
@@ -3645,6 +3785,24 @@ export function promptStepsOn(config: Pick<AppConfig, 'handoffs' | 'workflowRuns
  */
 export function watchTriageOn(config: Pick<AppConfig, 'proactiveRuns'>): boolean {
   return config.proactiveRuns.enabled && config.proactiveRuns.watchTriageEnabled;
+}
+
+/**
+ * Whether standing threads are on: their own switch and the quiet watcher's
+ * (docs/specs/chief-of-staff-thread.md §12). The one answer app-api's and the
+ * scheduled-runs worker's environments are written from.
+ */
+export function standingThreadsOn(config: Pick<AppConfig, 'proactiveRuns'>): boolean {
+  return config.proactiveRuns.enabled && config.proactiveRuns.standingThreadsEnabled;
+}
+
+/**
+ * Whether personal assistants are on: their own switch and standing threads'
+ * whole chain (docs/specs/personal-assistants.md §11), since the assistant's
+ * surface is the thread. The one answer app-api's environment is written from.
+ */
+export function personalAssistantsOn(config: Pick<AppConfig, 'proactiveRuns' | 'personalAssistants'>): boolean {
+  return standingThreadsOn(config) && config.personalAssistants.enabled;
 }
 
 /**

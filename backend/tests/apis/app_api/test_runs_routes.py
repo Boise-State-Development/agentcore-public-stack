@@ -14,7 +14,7 @@ from typing import Optional
 
 import pytest
 from types import SimpleNamespace
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
 from apis.shared.auth.dependencies import get_current_user_from_session
@@ -24,6 +24,7 @@ from apis.shared.harness.grants import HeadlessGrant
 from apis.shared.harness.models import RunResult, ToolTraceEntry
 from apis.shared.tools.scoped_ids import base_tool_id
 
+from apis.app_api.runs import grant_access
 from apis.app_api.runs import routes as runs_routes
 
 NOW = int(time.time())
@@ -257,14 +258,14 @@ def _make_client(
 
     h = Harness(grants or FakeGrantService(), audit or FakeAudit(), FakeAuth(mint_error))
     _harnesses.append(h)
-    monkeypatch.setattr(runs_routes, "get_headless_grant_service", lambda: h.grants)
+    monkeypatch.setattr(grant_access, "get_headless_grant_service", lambda: h.grants)
     monkeypatch.setattr(runs_routes, "get_run_audit_recorder", lambda: h.audit)
     monkeypatch.setattr(runs_routes, "get_headless_auth", lambda: h.auth)
     monkeypatch.setattr(runs_routes, "get_app_role_service", lambda: FakeRoleService(role_tools))
     monkeypatch.setattr(runs_routes, "spawn_run", h.spawned.append)
     h.sessions = sessions or FakeSessionRepository()
     h.cognito = cognito or FakeCognito()
-    monkeypatch.setattr(runs_routes, "get_grant_token_deps", lambda: (h.sessions, h.cognito))
+    monkeypatch.setattr(grant_access, "get_grant_token_deps", lambda: (h.sessions, h.cognito))
 
     async def fake_run(**kwargs):
         h.run_calls.append(kwargs)
@@ -760,12 +761,28 @@ class TestPhoneAndTerminalNeverMoveTheGrant:
         assert call["session_id"] == "sess-live"
 
     @pytest.mark.asyncio
+    async def test_setup_from_the_phone_with_no_grant_carries_on_without_one(self, monkeypatch):
+        """``grant_access.enable_grant_if_possible`` (personal-assistant setup) answers ``None``
+        where the routes answer 409, and pins nothing."""
+        grants = FakeGrantService(None)
+        monkeypatch.setattr(grant_access, "get_headless_grant_service", lambda: grants)
+        record = FakeSessionRecord()
+        record.is_native = True
+        request = SimpleNamespace(state=SimpleNamespace(bff_session=record, bff_session_from_header=True))
+
+        assert await grant_access.enable_grant_if_possible(request, _user()) is None
+        with pytest.raises(HTTPException) as e:
+            await runs_routes._resolve_grant(request, _user())
+        assert e.value.status_code == 409 and "web app" in e.value.detail
+        assert grants.enable_calls == []
+
+    @pytest.mark.asyncio
     async def test_an_inbox_answer_from_the_phone_leaves_the_pin(self, monkeypatch):
         """``POST /notifications/{id}/respond`` renews through ``_resolve_grant``."""
         grant = _grant()
         grant.pinned_session_id = "sess-web"
         grants = FakeGrantService(grant)
-        monkeypatch.setattr(runs_routes, "get_headless_grant_service", lambda: grants)
+        monkeypatch.setattr(grant_access, "get_headless_grant_service", lambda: grants)
         record = FakeSessionRecord()
         record.is_native = True
         request = SimpleNamespace(state=SimpleNamespace(bff_session=record, bff_session_from_header=True))

@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from apis.app_api.chat import converse_routes
+from apis.app_api.chat import api_key_costs, converse_routes
 from apis.app_api.chat.models import ConverseMessage, ConverseRequest
 from apis.shared.sessions import metadata as md
 
@@ -60,8 +60,8 @@ def _usage(cache_read=0, cache_write=4000):
 async def _record(request, usage, pricing=PRICING):
     """Run the real _record_cost and return the MessageMetadata it stored."""
     store = AsyncMock()
-    with patch.object(converse_routes, "store_message_metadata", store), patch.object(
-        converse_routes, "create_pricing_snapshot", AsyncMock(return_value=pricing)
+    with patch.object(api_key_costs, "store_message_metadata", store), patch.object(
+        api_key_costs, "create_pricing_snapshot", AsyncMock(return_value=pricing)
     ):
         await converse_routes._record_cost(
             user_id="user-a",

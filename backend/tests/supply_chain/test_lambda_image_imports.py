@@ -105,6 +105,12 @@ IMAGES: Dict[str, Tuple[str, List[str], List[str]]] = {
         ["lambdas/large_document_prepare/handler.py"],
         ["lambdas/large_document_prepare"],
     ),
+    # Push notifications P.1: inbox rows to the recipient's phones through APNs.
+    "push-sender": (
+        "backend/Dockerfile.push-sender",
+        ["lambdas/push_sender/handler.py"],
+        ["lambdas/push_sender"],
+    ),
 }
 
 # The kb-sync image deliberately ships these alongside their packages but

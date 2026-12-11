@@ -6,6 +6,8 @@ import { heroDocumentText, heroChevronDown } from '@ng-icons/heroicons/outline';
 import { EntryType } from '../models/memory-space.model';
 import { MemorySpaceService } from '../services/memory-space.service';
 import { DialogShellComponent } from '../../components/dialog/dialog-shell.component';
+import { MemoryLintFlagsComponent } from '../../projects/memory/memory-lint-flags.component';
+import { MemoryLintFinding } from '../../projects/models/project.model';
 
 export interface EntryDialogData {
   spaceId: string;
@@ -27,7 +29,7 @@ export type EntryDialogResult = { action: 'saved' | 'deleted' } | undefined;
 @Component({
   selector: 'app-entry-dialog',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DialogShellComponent, FormsModule, NgIcon],
+  imports: [DialogShellComponent, FormsModule, NgIcon, MemoryLintFlagsComponent],
   providers: [provideIcons({ heroDocumentText, heroChevronDown })],
   host: { class: 'block' },
   template: `
@@ -98,6 +100,9 @@ export type EntryDialogResult = { action: 'saved' | 'deleted' } | undefined;
               class="mt-1 block w-full rounded-2xl border border-gray-300 bg-white px-3 py-2 font-mono text-sm/6 text-gray-900 placeholder:text-gray-400 read-only:bg-gray-50 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:read-only:bg-gray-900/40"
               placeholder="# Markdown body"
             ></textarea>
+            @if (lint().length) {
+              <app-memory-lint-flags [findings]="lint()" />
+            }
           }
         </div>
 
@@ -140,6 +145,8 @@ export class EntryDialogComponent {
   protected readonly type = signal<EntryType>(this.data.type ?? 'fact');
   protected readonly description = signal<string>(this.data.description ?? '');
   protected readonly body = signal<string>('');
+  /** What the content check found when the file was read (a personal assistant's space). */
+  protected readonly lint = signal<readonly MemoryLintFinding[]>([]);
   protected readonly loading = signal<boolean>(!!this.data.slug);
   protected readonly saving = signal<boolean>(false);
   protected readonly error = signal<string | null>(null);
@@ -160,6 +167,7 @@ export class EntryDialogComponent {
     try {
       const entry = await this.service.readEntry(this.data.spaceId, slug);
       this.body.set(entry.content);
+      this.lint.set(entry.lint ?? []);
     } catch (err) {
       this.error.set(err instanceof Error ? err.message : 'Failed to load entry');
     } finally {

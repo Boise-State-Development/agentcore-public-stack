@@ -17,7 +17,8 @@ records: tool ids and counts, token counts, timings, model ids, upload type and 
 
 | Pattern | Rule | Why it costs money | Lever |
 |---|---|---|---|
-| API pipeline | `api-converse-*` session | High call volume; cost stored without a breakdown | Visibility: these sessions are missing from the console's conversation list |
+| Coding tool | `api-converse-*` session with any row `apiSurface` of `v1-messages`, `v1-chat-completions` or `v1-responses` | One call per tool round trip; background calls on the main model unless a cheap one is pinned | Pin `ANTHROPIC_DEFAULT_HAIKU_MODEL`; keep `cache_control` intact |
+| API pipeline | `api-converse-*` session with no `v1-*` row (rows written before `apiSurface` existed count here) | High call volume; cost stored without a breakdown | Visibility: these sessions are missing from the console's conversation list |
 | Browser crawl | 25+ browse/fetch, or 10+ at 6+ calls/turn | Dozens of model calls per turn, each re-reading the whole context (reads dominate) | Browsing sub-agent with its own context; per-turn step budget |
 | Batch items | 15+ uploads, ≥1 per 3 turns | Independent items in one thread; each rides along for every later item | Batch mode with a fresh context per item |
 | Spreadsheet loop | 15+ spreadsheet tool calls | Code Interpreter probe loops and retries | Bound results; fix the error rate |

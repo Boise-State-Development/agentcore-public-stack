@@ -20,6 +20,10 @@ that client (``end_device_session``):
   logout's does. The grant itself is never touched here; it is revoked on
   ``/schedules``.
 
+The phone registers its APNs token on its own pointer through
+``/auth/devices/current/push`` (docs/specs/push-notifications.md §3.1), so a
+sign-out, which deletes the pointer, drops the token with it.
+
 This module imports from ``routes`` and never the other way around.
 """
 
@@ -38,7 +42,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from apis.shared.auth.dependencies import get_current_user_from_session
 from apis.shared.auth.models import User
 from apis.shared.sessions_bff.cache import get_default_cache
-from apis.shared.sessions_bff.models import DevicePointer, SessionRecord
+from apis.shared.feature_flags import push_notifications_enabled
+from apis.shared.push.config import ios_push_available
+from apis.shared.sessions_bff.models import (
+    APNS_ENVIRONMENTS,
+    DEVICE_KIND_NATIVE,
+    DevicePointer,
+    SessionRecord,
+    device_id_for,
+)
 from apis.shared.sessions_bff.repository import SessionRepository
 
 from .config import BFFAuthConfig
@@ -54,6 +66,9 @@ router = APIRouter(prefix="/auth/devices", tags=["auth-devices"])
 #: gets a 401 whatever id it sends.
 _DEVICE_ID = re.compile(r"^[0-9a-f]{32}$")
 
+#: An APNs device token as hex. Today's are 64 characters; Apple says to expect longer.
+_APNS_TOKEN = re.compile(r"^[0-9a-fA-F]{64,200}$")
+
 
 class DeviceView(BaseModel):
     """One signed-in app or terminal."""
@@ -68,6 +83,22 @@ class DeviceView(BaseModel):
     last_used_at: Optional[str] = Field(None, alias="lastUsedAt")
     expires_at: Optional[str] = Field(None, alias="expiresAt")
     current: bool = Field(False, description="The session making this request")
+
+
+class PushStatus(BaseModel):
+    """Whether this server sends push to the app, and whether this phone is registered."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    available: bool = Field(..., description="Push is on here and APNs is configured")
+    registered: bool = Field(..., description="This device has a token on file")
+
+
+class PushRegistration(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    token: str = Field(..., max_length=200, description="The APNs device token, hex")
+    environment: str = Field(..., description="sandbox (a Debug build) or production")
 
 
 class DevicesResponse(BaseModel):
@@ -212,3 +243,61 @@ async def delete_device(
     if result is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
     return result
+
+
+# ─── /auth/devices/current/push (docs/specs/push-notifications.md §3.1) ──
+
+
+async def _own_native_pointer(request: Request, user: User) -> DevicePointer:
+    """The calling phone's own pointer. 404 unless push is on and the caller is a native session."""
+    if not push_notifications_enabled():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    session = getattr(request.state, "bff_session", None)
+    if session is None or not session.is_native or session.user_id != user.user_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    pointer = await _repository().get_device_pointer(user.user_id, device_id_for(session.session_id))
+    if pointer is None or pointer.kind != DEVICE_KIND_NATIVE or pointer.session_id != session.session_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    return pointer
+
+
+@router.get("/current/push", response_model=PushStatus, response_model_by_alias=True)
+async def get_push_status(
+    request: Request,
+    user: User = Depends(get_current_user_from_session),
+) -> PushStatus:
+    """What the app reads before it offers to turn notifications on."""
+    pointer = await _own_native_pointer(request, user)
+    return PushStatus(available=ios_push_available(), registered=bool(pointer.apns_token))
+
+
+@router.put("/current/push", response_model=PushStatus, response_model_by_alias=True)
+async def put_push_registration(
+    body: PushRegistration,
+    request: Request,
+    user: User = Depends(get_current_user_from_session),
+) -> PushStatus:
+    """Register (or refresh) this phone's APNs token. The app sends it on every launch."""
+    pointer = await _own_native_pointer(request, user)
+    if not ios_push_available():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    if not _APNS_TOKEN.match(body.token) or body.environment not in APNS_ENVIRONMENTS:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid push registration")
+    stored = await _repository().set_device_push(
+        user.user_id, pointer.device_id, token=body.token.lower(), environment=body.environment
+    )
+    if not stored:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    logger.info("Push registered", extra={"event": "push_registered", "environment": body.environment})
+    return PushStatus(available=True, registered=True)
+
+
+@router.delete("/current/push", response_model=PushStatus, response_model_by_alias=True)
+async def delete_push_registration(
+    request: Request,
+    user: User = Depends(get_current_user_from_session),
+) -> PushStatus:
+    """Stop pushing to this phone (the user turned notifications off in the app)."""
+    pointer = await _own_native_pointer(request, user)
+    await _repository().clear_device_push(user.user_id, pointer.device_id)
+    return PushStatus(available=ios_push_available(), registered=False)

@@ -8,7 +8,7 @@ struct ProblemText: View {
 
     var body: some View {
         Text(message)
-            .foregroundStyle(.red)
+            .foregroundStyle(.statusDanger)
     }
 
     private var message: LocalizedStringKey {
@@ -31,6 +31,22 @@ struct ProblemText: View {
             "Your session ended. Sign in again."
         case .couldNotSaveSession:
             "Couldn't save your sign-in on this device. Try again."
+        }
+    }
+}
+
+/// `LoadProblem` in words.
+struct LoadProblemText: View {
+    let problem: LoadProblem
+
+    var body: some View {
+        switch problem {
+        case .unreachable:
+            Text("Couldn't reach the server. Check your connection and try again.")
+        case .notFound:
+            Text("This conversation isn't available. It may have been deleted.")
+        case .serverError:
+            Text("The server had a problem. Try again in a moment.")
         }
     }
 }

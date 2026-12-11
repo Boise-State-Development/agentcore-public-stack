@@ -1,6 +1,6 @@
 // Deployed dev environment. Swapped in for environment.ts by the `dev-deploy`
 // build configuration (angular.json), which the dev deploy workflows build
-// (SPA_BUILD_CONFIGURATION in frontend-deploy.yml and nightly-deploy-pipeline.yml).
+// (SPA_BUILD_CONFIGURATION in frontend-deploy.yml).
 //
 // Same shape and values as environment.production.ts except `features`, which
 // is where a deployment turns on work that is still in development.
@@ -58,6 +58,7 @@ export const environment = {
         projectFileReadiness: true,
         // Needs CDK_AWS_LIMITS_ENABLED=true in the `development` GitHub environment.
         awsLimits: true,
+        personalAssistants: true,
         // Needs CDK_ORGANIZE_LISTS_ENABLED=true in the `development` GitHub environment (set 2026-11-23).
         organizeLists: true,
         // Reads app-api's knowledge-base mode, which follows the Runtime's
@@ -69,5 +70,11 @@ export const environment = {
         mcpElicitation: true,
         // CDK_PROACTIVE_RUNS_ENABLED is on in the `development` GitHub environment.
         proactiveRuns: true,
+        // CDK_STANDING_THREADS_ENABLED is on in the `development` GitHub environment (set 2026-12-01).
+        standingThreads: true,
+        // CDK_PUSH_NOTIFICATIONS_ENABLED is on in the `development` GitHub environment.
+        pushNotifications: true,
+        // CDK_API_KEY_GATEWAY_ENABLED is on in the `development` GitHub environment.
+        apiKeyGateway: true,
     } satisfies FeatureFlags,
 };

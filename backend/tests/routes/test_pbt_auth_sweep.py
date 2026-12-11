@@ -49,7 +49,20 @@ PUBLIC_ROUTE_PATTERNS: set[str] = {
     "/auth/cli/verify",  # browser leg; authorizes nothing itself — it starts the normal Cognito login, exactly like /auth/login.
     "/auth/cli/token",  # the 256-bit device_code in the body *is* the credential, and it is single-use.
     "/auth/native/exchange",  # the 256-bit single-use handoff plus the app's PKCE verifier are the credential. Rate-limited per IP; 404 until NATIVE_AUTH_REDIRECT_URIS is set.
+    # AgentCore's consent redirect for the native app lands here from the
+    # sign-in sheet, which carries no app session. It only 302s to an
+    # allowlisted app scheme (404 otherwise) and reads or writes nothing; the
+    # session_id it forwards is redeemed by complete-consent, which is authed.
+    "/connectors/native-callback/{scheme}",
     "/chat/api-converse",
+    # The coding-tool gateway: platform API key in x-api-key or
+    # Authorization: Bearer, never a session. 404 while API_KEY_GATEWAY_ENABLED
+    # is off; its key checks are tested in tests/routes/v1/.
+    "/v1/messages",
+    "/v1/messages/count_tokens",
+    "/v1/models",
+    "/v1/chat/completions",
+    "/v1/responses",
     "/system/status",
     "/system/first-boot",
     "/openapi.json",

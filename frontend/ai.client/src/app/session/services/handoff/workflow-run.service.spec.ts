@@ -121,7 +121,7 @@ describe('WorkflowRunService', () => {
         provideHttpClientTesting(),
         { provide: ConfigService, useValue: { appApiUrl: () => API } },
         { provide: FEATURES, useFactory: () => features },
-        { provide: FileUploadService, useValue: { listSessionFiles: async () => sourceFiles } },
+        { provide: FileUploadService, useValue: { listSessionFiles: async () => sourceFiles, readyUploadIds: signal<string[]>([]) } },
         { provide: MessageMapService, useValue: { getMessagesForSession: () => signal(sourceMessages) } },
         {
           provide: ChatRequestService,
@@ -420,7 +420,7 @@ describe('the run estimate', () => {
         { modelId: 'claude-opus-5-5', inputPricePerMillionTokens: 5, request: '' },
       ],
       card: 'x'.repeat(4000), // 1,000 tokens
-      fileTokens: [99_000],
+      files: [{ textTokens: 99_000, pageImageTokens: 0 }],
     });
     // 100k tokens: 0.95 × 100k × $3/M + 1.40 × 100k × $5/M
     expect(usd).toBeCloseTo(0.285 + 0.7, 6);
@@ -428,8 +428,8 @@ describe('the run estimate', () => {
   });
 
   it('is unavailable when a rate or a file count is missing', () => {
-    expect(estimateRunInputUsd({ steps: [{ modelId: 'm', inputPricePerMillionTokens: null, request: '' }], card: '', fileTokens: [] })).toBeNull();
-    expect(estimateRunInputUsd({ steps: [{ modelId: 'm', inputPricePerMillionTokens: 0, request: '' }], card: '', fileTokens: [] })).toBeNull();
-    expect(estimateRunInputUsd({ steps: [{ modelId: 'm', inputPricePerMillionTokens: 3, request: '' }], card: '', fileTokens: [null] })).toBeNull();
+    expect(estimateRunInputUsd({ steps: [{ modelId: 'm', inputPricePerMillionTokens: null, request: '' }], card: '', files: [] })).toBeNull();
+    expect(estimateRunInputUsd({ steps: [{ modelId: 'm', inputPricePerMillionTokens: 0, request: '' }], card: '', files: [] })).toBeNull();
+    expect(estimateRunInputUsd({ steps: [{ modelId: 'm', inputPricePerMillionTokens: 3, request: '' }], card: '', files: [null] })).toBeNull();
   });
 });

@@ -24,16 +24,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from apis.app_api.runs import routes as runs_routes
 from apis.shared.assistants.service import get_assistant_with_access_check
 from apis.shared.auth import User, get_current_user_from_session
-from apis.shared.feature_flags import handoffs_enabled
+from apis.shared.feature_flags import handoffs_enabled, standing_thread_tasks_enabled
 from apis.shared.handoff import (
     Handoff,
     HandoffStore,
@@ -71,7 +73,11 @@ from apis.shared.handoff.notify import HANDOFF_NOTIFICATION_KINDS
 from apis.shared.handoff.relay import load_relayed_prompts
 from apis.shared.notifications import NotificationService
 from apis.shared.sessions.messages import get_messages
-from apis.shared.sessions.metadata import get_session_compaction, get_session_metadata
+from apis.shared.harness import GovernanceFloor, RunResult
+from apis.shared.scheduled_prompts.models import HEADLESS_SESSION_PREFIX
+from apis.shared.sessions.metadata import get_session_compaction, get_session_metadata, load_session_meta
+from apis.shared.threads.models import DEFAULT_SCOPE
+from apis.shared.threads.tasks import TASK_RUN_PROMPT_MAX_CHARS, invoke_task_run, task_card_context
 from apis.shared.sessions.rewind import parse_message_index
 from apis.shared.timestamps import utc_now_iso
 
@@ -405,6 +411,173 @@ async def start_suggestion(
         source_message_index=started.source_message_index,
         source_title=source_title,
     )
+
+
+class RunTaskRequest(BaseModel):
+    """A task card's **Run** (chief-of-staff-thread.md §9.4): the Agent and the prompt as the user left them."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    agent_id: Optional[str] = Field(None, alias="agentId", min_length=1, max_length=256)
+    prompt: Optional[str] = Field(None, min_length=1, max_length=TASK_RUN_PROMPT_MAX_CHARS)
+
+
+class RunTaskResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    handoff_id: str = Field(..., alias="handoffId")
+    run_id: str = Field(..., alias="runId")
+    target_session_id: str = Field(..., alias="targetSessionId")
+
+
+def _task_refused(code: int, detail: str) -> HTTPException:
+    return HTTPException(status_code=code, detail=detail)
+
+
+@router.post(
+    "/{session_id}/handoffs/{handoff_id}/run",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=RunTaskResponse,
+    response_model_by_alias=True,
+)
+async def run_task_card(
+    session_id: str,
+    handoff_id: str,
+    body: RunTaskRequest,
+    request: Request,
+    user: User = Depends(require_handoffs_user),
+    store: HandoffStore = Depends(get_handoff_store),
+) -> RunTaskResponse:
+    """Run a standing thread's task card in the background (chief-of-staff-thread.md §9.4).
+
+    Before the ``202``: the card (the caller's open suggestion in this thread session, not yet
+    run; a second Run is 409), its Agent (``agentId``, else the thread's own scope) with the
+    caller's access to it, the context the task is handed (the card itself: title, why and
+    proposal, ``task_card_context``, never the thread's excerpt; its hash written onto the row by
+    the same ``start_suggested`` as **Start**'s), the claim, the headless
+    grant renewed from the caller's session, the start audit row, and the async invoke of the
+    scheduled-runs worker. Any failure after the claim gives the card back. The worker runs the
+    target's first turn headlessly with ``handoff_context`` and posts the outcome into the thread.
+    404 while task cards are off (standing threads and handoffs).
+    """
+    if not standing_thread_tasks_enabled():
+        raise _task_refused(status.HTTP_404_NOT_FOUND, "Not found")
+    row = await _owned_row(store, user, session_id, handoff_id)
+    if row.kind != "suggested":
+        raise _task_refused(status.HTTP_404_NOT_FOUND, "Handoff not found")
+    if row.status != "open" or row.run_claimed_at:
+        raise _task_refused(status.HTTP_409_CONFLICT, "This task was already run or dismissed")
+    meta = (await load_session_meta(session_id, user.user_id)).row or {}
+    scope = meta.get("threadScope")
+    if not scope:
+        raise _task_refused(status.HTTP_404_NOT_FOUND, "Handoff not found")
+    source = await get_session_metadata(session_id, user.user_id)
+    if source is None:
+        raise _task_refused(status.HTTP_404_NOT_FOUND, "Conversation not found")
+
+    agent_id = body.agent_id or (scope if scope != DEFAULT_SCOPE else None)
+    if not agent_id:
+        raise _task_refused(status.HTTP_422_UNPROCESSABLE_CONTENT, "Choose an Agent to run this task")
+    agent, _permission = await get_assistant_with_access_check(
+        assistant_id=agent_id, user_id=user.user_id, user_email=user.email
+    )
+    if agent is None:
+        raise _task_refused(status.HTTP_404_NOT_FOUND, "Agent not found")
+
+    card = await _render_source_card(session_id, user)
+    # The task is handed the card, never the thread's excerpt (``task_card_context``).
+    context_text = task_card_context(title=row.title, why=row.tldr, kind=row.task_kind, proposal=row.proposal)
+    started = await asyncio.to_thread(
+        store.start_suggested,
+        user.user_id,
+        handoff_id,
+        agent_id=agent_id,
+        agent_name=agent.name or "",
+        source_title=source.title or "",
+        source_message_index=card.last_index,
+        excerpt_hash=context_hash(context_text),
+        excerpt_tokens=math.ceil(len(context_text) / CHARS_PER_TOKEN),
+        turns_covered=None,
+        source_project_id=_source_project_id(source),
+    )
+    if started is None:
+        raise _task_refused(status.HTTP_409_CONFLICT, "This task was already run or dismissed")
+    prompt = (body.prompt or "").strip() or started.request
+    claimed = await asyncio.to_thread(
+        store.claim_task_run,
+        user.user_id,
+        handoff_id,
+        request=prompt,
+        prompt_edited=prompt != started.request,
+    )
+    if claimed is None:
+        raise _task_refused(status.HTTP_409_CONFLICT, "This task was already run or dismissed")
+
+    async def _give_back() -> None:
+        try:
+            await asyncio.to_thread(store.release_task_run, user.user_id, handoff_id)
+        except Exception:
+            logger.warning("Task card %s: could not be given back", handoff_id, exc_info=True)
+
+    try:
+        # The worker mints from the headless grant; Run renews it, as Run now does.
+        await runs_routes._resolve_grant(request, user)
+    except HTTPException:
+        await _give_back()
+        raise
+
+    run_id = f"run-{uuid.uuid4().hex[:12]}"
+    target_session_id = f"{HEADLESS_SESSION_PREFIX}{uuid.uuid4().hex[:16]}"
+    title = claimed.title or "Task"
+    governance = GovernanceFloor(audit=runs_routes.get_run_audit_recorder())
+    try:
+        await governance.on_run_start(
+            run_id=run_id,
+            user_id=user.user_id,
+            session_id=target_session_id,
+            trigger="task",
+            prompt=prompt,
+            title=title,
+            extra={"handoffId": handoff_id, "threadSessionId": session_id},
+        )
+    except Exception:
+        logger.exception("Task card %s: could not write its audit row", handoff_id)
+        await _give_back()
+        raise _task_refused(status.HTTP_503_SERVICE_UNAVAILABLE, "Couldn't start the task. Try again.")
+
+    try:
+        await asyncio.to_thread(
+            invoke_task_run,
+            {
+                "userId": user.user_id,
+                "email": user.email,
+                "handoffId": handoff_id,
+                "runId": run_id,
+                "threadSessionId": session_id,
+                "targetSessionId": target_session_id,
+                "agentId": agent_id,
+                "prompt": prompt,
+                "contextText": context_text,
+                "title": title,
+            },
+        )
+    except Exception:
+        logger.exception("Task card %s: the worker could not be invoked", handoff_id)
+        await _give_back()
+        await governance.on_run_end(
+            result=RunResult(
+                run_id=run_id,
+                session_id=target_session_id,
+                user_id=user.user_id,
+                status="error",
+                error="The task could not be started.",
+                finished_at=utc_now_iso(),
+            )
+        )
+        raise _task_refused(status.HTTP_503_SERVICE_UNAVAILABLE, "Couldn't start the task. Try again.")
+
+    emit_handoff_metric("HandoffTaskRun", "suggested", session_id=session_id)
+    return RunTaskResponse(handoff_id=handoff_id, run_id=run_id, target_session_id=target_session_id)
 
 
 HandoffNotificationKind = Literal["handoff_needs_input", "handoff_done", "handoff_stopped"]

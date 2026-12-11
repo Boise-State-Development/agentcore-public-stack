@@ -374,12 +374,17 @@ export class ComposerAddMenuComponent {
     }
   }
 
-  /** Open the workflow's sheet in this conversation (or a new one when there is none yet). */
+  /**
+   * Open the workflow's sheet in this conversation (or a new one when there is none yet), on the
+   * Agent this composer is bound to. On an Agent's page with nothing sent or attached yet there is
+   * no conversation, and the new one must still be the Agent's: its result is merged by a turn there.
+   */
   protected pickWorkflow(workflow: WorkflowSummary): void {
     const sessionId = this.sessionId();
+    const assistantId = this.binding.boundAgentId();
     void this.workflowStart.start(
       { skillId: workflow.skillId, name: workflow.name },
-      sessionId ? { sessionId } : {},
+      { ...(sessionId ? { sessionId } : {}), ...(assistantId ? { assistantId } : {}) },
     );
   }
 

@@ -101,7 +101,7 @@ async def test_set_grant_stores_sorted_deduped_ids(service, mock_app_role_repo, 
 
 @pytest.mark.asyncio
 async def test_set_grant_invalidates_this_users_cache_and_bumps_the_watermark(
-    service, mock_app_role_cache, admin
+    service, mock_app_role_repo, mock_app_role_cache, admin
 ):
     from apis.shared.rbac.version import get_roles_version
 
@@ -110,6 +110,7 @@ async def test_set_grant_invalidates_this_users_cache_and_bumps_the_watermark(
 
     mock_app_role_cache.invalidate_user.assert_awaited_once_with("user-1")
     assert get_roles_version() > before
+    mock_app_role_repo.publish_role_change.assert_awaited_once()
 
 
 @pytest.mark.asyncio

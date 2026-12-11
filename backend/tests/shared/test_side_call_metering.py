@@ -369,6 +369,6 @@ class TestUnpricedDefault:
 
 
 def test_the_kind_sets_match_the_writers_constants():
-    assert scm.SIDE_CALL_KINDS == {scm.SESSION_TITLE, scm.TOOL_SUMMARY, scm.COMPACTION_SUMMARY}
+    assert scm.SIDE_CALL_KINDS == {scm.SESSION_TITLE, scm.TOOL_SUMMARY, scm.COMPACTION_SUMMARY, scm.THREAD_SWEEP}
     assert scm.SIDE_CALL_KINDS <= set(ledger_rollups.CALL_KINDS)
     assert "document_extract" in scm.PREFIX_UNRELATED_CALL_KINDS

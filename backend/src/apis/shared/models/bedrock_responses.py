@@ -42,11 +42,19 @@ own treats as disjoint. See :mod:`apis.shared.models.usage_normalization`.
 
 import logging
 import os
+import re
 from typing import Any, Dict, Optional
 
 # The OpenAI Responses API's native param names are a property of the *API*,
 # not of the transport, so this is the Mantle map aliased rather than copied —
 # the two surfaces can never drift apart.
+from apis.shared.observability.prompt_cache import (  # noqa: F401 - re-exported for this transport's callers
+    EXPLICIT_CACHE_ENABLED_ENV,
+    EXPLICIT_CACHE_REQUIRED_MODELS as _EXPLICIT_CACHE_REQUIRED_MODELS,
+    explicit_prompt_cache_enabled,
+    requires_explicit_cache as _requires_explicit_cache,
+)
+
 from .mantle import MANTLE_RESPONSES_PARAM_MAP as BEDROCK_RESPONSES_PARAM_MAP
 from .usage_normalization import usage_normalized
 
@@ -59,6 +67,8 @@ __all__ = [
     "EXPLICIT_CACHE_OPTIONS",
     "EXPLICIT_CACHE_TTL",
     "apply_explicit_prompt_cache",
+    "move_system_prompt_to_developer_message",
+    "sends_system_prompt_as_developer_message",
     "build_bedrock_responses_model",
     "build_prompt_cache_key",
     "explicit_prompt_cache_enabled",
@@ -184,7 +194,10 @@ def _warn_on_missing_inference_profile(model_id: str) -> None:
 # `inference-agentcore-construct.ts` is AT that cap — a 51st entry fails
 # CloudFormation *changeset validation*, i.e. after synth, tsc, jest and green
 # CI (it broke the dev Platform Stack deploy on 2026-08-05).
-EXPLICIT_CACHE_ENABLED_ENV = "BEDROCK_RESPONSES_EXPLICIT_CACHE_ENABLED"
+#
+# Defined in `apis.shared.observability.prompt_cache` (`EXPLICIT_CACHE_ENABLED_ENV`),
+# beside the cache windows, so the cache classifier reads the same rule without
+# importing this transport.
 
 # ── …but the measurement above is about GPT-5.6, and it does not generalize ──
 #
@@ -245,20 +258,9 @@ EXPLICIT_CACHE_ENABLED_ENV = "BEDROCK_RESPONSES_EXPLICIT_CACHE_ENABLED"
 # substring: `us.` / `global.` / `in.` all hit, but `moonshotai.kimi-k3.1`
 # does NOT — a substring match on "moonshotai.kimi-k3" swept it onto the
 # measurably worse path.
-_EXPLICIT_CACHE_REQUIRED_MODELS = ("moonshotai.kimi-k3",)
+#
+# Defined in `apis.shared.observability.prompt_cache` (`EXPLICIT_CACHE_REQUIRED_MODELS`).
 
-
-def _requires_explicit_cache(model_id: str) -> bool:
-    """Whether ``model_id`` names a member of the explicit-only list exactly.
-
-    ``model_id`` may be a bare model id or an inference profile
-    (``<geo>.<model id>``); a later version that merely starts with a listed
-    id (``moonshotai.kimi-k3.1``) is a different model and does not match.
-    """
-    return any(
-        model_id == name or model_id.endswith("." + name)
-        for name in _EXPLICIT_CACHE_REQUIRED_MODELS
-    )
 
 # Request-level cache controls. `ttl` is the string form of the same window
 # the cache-status classifier measures gaps against
@@ -272,35 +274,61 @@ EXPLICIT_CACHE_OPTIONS: Dict[str, str] = {"mode": "explicit", "ttl": EXPLICIT_CA
 _CACHE_BREAKPOINT = {"mode": "explicit"}
 
 
-def explicit_prompt_cache_enabled(model_id: Optional[str] = None) -> bool:
-    """Whether to send explicit cache breakpoints for ``model_id``.
+# ── GPT-6.2: the system prompt caches only as a developer message ──
+#
+# Strands sends the system prompt as the top-level ``instructions`` string. The
+# GPT-6.2 family never caches ``instructions``: it bills them as plain input on
+# every call, while the conversation behind them does cache. Measured on dev
+# 2026-12-01 (us-west-2, ``us.openai.gpt-6.2-sol``, unique 8k system prompt
+# per arm, ~1.5k of history added a turn, 4 turns; turn 4 shown):
+#
+#                                         input   read   write   turn 4 $
+#   stock (``instructions``)              5,813  4,556   1,521    0.0175
+#   developer message, implicit               2 10,368   1,521    0.0053
+#   explicit (developer + breakpoint)     6,079  5,811       0    0.0140
+#
+# Moved into a leading ``developer`` message with no cache options, the whole
+# prefix caches the way it does on GPT-6.1 Sol; explicit mode caches the system
+# prompt but leaves the growing history uncached. On the deployed turn path the
+# uncached part was 2,754 tokens a turn, ~48% of a warm turn's cost. Strands
+# 1.67 does the same move upstream (harness-sdk #6396, ``system_prompt_placement``
+# "message" for GPT-6.2); once we run it, ``instructions`` is already gone and
+# this is a no-op.
+#
+# Matched as a family after any inference-profile prefix: ``gpt-6.2-sol`` and
+# ``gpt-6.2-astra`` (upstream's model info marks both), not ``gpt-6.21``.
+DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES = ("openai.gpt-6.2",)
 
-    Two independent ways to be on, because the right answer is model-specific:
 
-    - **Per model, always on.** ``model_id`` naming a member of
-      :data:`_EXPLICIT_CACHE_REQUIRED_MODELS` returns ``True`` regardless of
-      the env flag. Those models do not cache at all without explicit
-      controls — they bill a write every turn and never read one back, which
-      is measurably worse than not caching. The env flag must not be able to
-      turn that back off.
-    - **Globally, default OFF.** For everything else, only the literal string
-      ``"true"`` opts in — explicit mode cost ~57% more than default implicit
-      caching on GPT-5.6 with a growing history.
+_DEVELOPER_MESSAGE_PATTERNS = tuple(
+    re.compile(r"(?:^|\.)" + re.escape(family) + r"(?:-|$)") for family in DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES
+)
 
-    Args:
-        model_id: The inference profile id for this request. ``None`` (the
-            pre-2026-09-21 signature) consults the env flag only, which keeps
-            every existing caller behaving exactly as before.
 
-    Returns:
-        Whether to stamp explicit cache controls onto the request.
+def sends_system_prompt_as_developer_message(model_id: Optional[str]) -> bool:
+    """Whether ``model_id`` gets its system prompt as a leading ``developer`` message."""
+    mid = (model_id or "").strip().lower()
+    return any(pattern.search(mid) for pattern in _DEVELOPER_MESSAGE_PATTERNS)
 
-    Read per call (no module-level caching) so tests and live config changes
-    behave predictably; the env read is negligible next to request assembly.
+
+def move_system_prompt_to_developer_message(request: Dict[str, Any]) -> Dict[str, Any]:
+    """Re-express ``instructions`` as a leading ``developer`` message, nothing more.
+
+    No breakpoint and no cache options: the model's implicit caching then covers
+    the system prompt and the history behind it. Mutates ``request`` in place and
+    returns it; a request with no ``instructions`` is returned untouched.
     """
-    if model_id and _requires_explicit_cache(model_id):
-        return True
-    return os.environ.get(EXPLICIT_CACHE_ENABLED_ENV, "").lower() == "true"
+    instructions = request.get("instructions")
+    if not instructions:
+        return request
+    developer_message = {
+        "type": "message",
+        "role": "developer",
+        "content": [{"type": "input_text", "text": instructions}],
+    }
+    request.pop("instructions", None)
+    request["input"] = [developer_message, *(request.get("input") or [])]
+    return request
 
 
 def build_prompt_cache_key(
@@ -451,11 +479,13 @@ def _bedrock_responses_model_cls() -> type:
             so both forms have to work.
             """
             request = super()._format_request(messages, tool_specs, system_prompt, *args, **kwargs)
-            if not explicit_prompt_cache_enabled(self._bedrock_model_id):
-                return request
-            return apply_explicit_prompt_cache(
-                request, system_prompt=system_prompt, tool_specs=tool_specs
-            )
+            if explicit_prompt_cache_enabled(self._bedrock_model_id):
+                return apply_explicit_prompt_cache(
+                    request, system_prompt=system_prompt, tool_specs=tool_specs
+                )
+            if sends_system_prompt_as_developer_message(self._bedrock_model_id):
+                return move_system_prompt_to_developer_message(request)
+            return request
 
     _model_cls = usage_normalized(BedrockRuntimeResponsesModel)
     return _model_cls

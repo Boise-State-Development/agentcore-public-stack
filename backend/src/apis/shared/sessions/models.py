@@ -247,12 +247,14 @@ class PausedTurnSnapshot(BaseModel):
                     "keeps media blocks in history away from it. None on snapshots "
                     "written before the field existed (treated as False).",
     )
-    run_mode: Optional[Literal["watch"]] = Field(
+    run_mode: Optional[Literal["watch", "task"]] = Field(
         default=None,
         alias="runMode",
         description="'watch' when a quiet watcher's headless run paused (answer-from-inbox §3.7): "
                     "the resume rebuilds `report`, so its toolConfig is the paused turn's and the "
-                    "resumed run can still save its cursors. None for every other turn.",
+                    "resumed run can still save its cursors. 'task' when a thread's task card run "
+                    "paused (chief-of-staff-thread.md §9.4), so the resume keeps its write gate. "
+                    "None for every other turn.",
     )
     run_id: Optional[str] = Field(
         default=None,
@@ -907,6 +909,23 @@ class SessionMetadataResponse(BaseModel):
         description="Set on a handoff's target conversation: {sessionId, handoffId, runId?, runSteps?, settled?}, from the row already loaded. A workflow run's step carries runId, and the sidebar nests it under its source (workflow-runs spec §20.4); settled is true once the handoff is done, so the sidebar reads no finished run",
     )
 
+    thread_scope: Optional[str] = Field(
+        default=None,
+        alias="threadScope",
+        description="Set on a standing thread's day session: the thread's scope (an assistant id, or 'default'). A client shows the conversation in its messages layout (chief-of-staff-thread.md §5.5)",
+    )
+    previous_session_id: Optional[str] = Field(
+        default=None,
+        alias="previousSessionId",
+        description="Set on a standing thread's day session that rotation created: the day before's session, which scrolling back loads (§5.5)",
+    )
+
+    @field_validator("thread_scope", "previous_session_id", mode="before")
+    @classmethod
+    def _optional_text(cls, value: Any) -> Any:
+        """Lenient: anything but a non-empty string reads as absent, never a failed row."""
+        return value if isinstance(value, str) and value else None
+
     @field_validator("spawned_from", mode="before")
     @classmethod
     def _readable_spawned_from(cls, value: Any) -> Any:
@@ -1282,6 +1301,11 @@ class MessagesListResponse(BaseModel):
         default_factory=list,
         alias="workflowRuns",
         description="Workflow runs started from this conversation (workflow-runs spec §9), oldest first, each shaped like `GET /sessions/{id}/workflow-runs/{runId}` ({runId, status, request, steps: [{stepId, handoffId, agentId, agentName, request, removed, handoff}], fileIds, limits, sourceMessageIndex, approvedAt, ...}). `status` is the run's own (`open`, `approved`, `dismissed`, `stopped`, or `abandoned` for an open run a day old); each step's `handoff` is its row's view, without `relayedPrompts` (a sent step is in `handoffs` too, with them). UI only. Empty while WORKFLOW_RUNS_ENABLED is off. Returned only on the first page.",
+    )
+    thread_posts: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        alias="threadPosts",
+        description="Posts a watch run made into this conversation when it is a standing thread's day session (chief-of-staff-thread.md §4.5), oldest first: {postId, postedAt, scheduleId, runId, runSessionId, label, kind, text, parts?, items, deliveredAt?}. `kind` is `finding`, `brief`, `waiting`, `task_started` or `task_result` (the last two name their task card in `taskIds` and carry its title as `label`); `parts` splits a brief into bubbles; `runSessionId` is the run's own conversation (\"How I found this\"). Clients place each by `postedAt` as a message from the agent. A delivered post is also in the next user message as a `<check_ins>` block, which clients strip from the bubble. Empty while STANDING_THREADS_ENABLED is off. Returned only on the first page.",
     )
     from_archive: bool = Field(
         False,

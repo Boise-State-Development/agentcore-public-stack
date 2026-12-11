@@ -17,6 +17,7 @@ from agents.main_agent.session.hooks import (
     AnalyzeSandboxHook,
     ContextLedgerHook,
     ToolCensusHook,
+    ToolLoopGuardHook,
     DisplayTextHook,
     SteeringHook,
     StopHook,
@@ -35,6 +36,7 @@ from agents.main_agent.tools import (
 )
 from agents.main_agent.multimodal import PromptBuilder
 from agents.main_agent.streaming import StreamCoordinator
+from agents.main_agent.streaming.stream_coordinator import _model_provider_value
 from apis.shared.tools.scoped_ids import base_tool_id
 
 from apis.shared.observability.build_stages import mark_stage, record_detail
@@ -82,6 +84,7 @@ class BaseAgent(ABC):
         memory_extraction: bool = True,
         knowledge_context: Optional[str] = None,
         client_surface: Optional[str] = None,
+        static_prefix_ttl: Optional[str] = None,
     ):
         """
         Initialize base agent with shared infrastructure.
@@ -116,6 +119,9 @@ class BaseAgent(ABC):
                 full-context mode (``apis.shared.assistants.kb_full_context``).
                 Sent at the end of the system prompt, inside the system cache
                 segment. Not snapshotted: see ``get_agent``.
+            static_prefix_ttl: ``"1h"`` gives this agent's tools and system
+                cachePoints the 1h TTL (a quiet watcher's run, quiet-watcher
+                spec §6.2). Not snapshotted: a resume sends the default bytes.
         """
         # Basic state
         self.session_id = session_id
@@ -144,6 +150,7 @@ class BaseAgent(ABC):
             mantle_api_mode=mantle_api_mode,
             mantle_region=mantle_region,
             text_only=text_only_model,
+            static_prefix_ttl=static_prefix_ttl,
         )
 
         # Frozen snapshot of agent-construction params, used when the turn
@@ -239,6 +246,11 @@ class BaseAgent(ABC):
             caching_enabled=self.model_config.caching_enabled,
             memory_retrieval=memory_retrieval,
             memory_extraction=memory_extraction,
+            # The restore's truncation-anchor advance judges cache expiry
+            # against this model's window (an OpenAI Responses entry outlives
+            # Bedrock's 5 minutes). Read off the config, no I/O.
+            model_id=self.model_config.model_id,
+            model_provider=_model_provider_value(self.model_config),
         )
         # Conversation restore from AgentCore Memory happens in here, so this
         # is a prime suspect for the cold build and has never been timed.
@@ -462,6 +474,15 @@ class BaseAgent(ABC):
         # COST_DIAGNOSTICS_ENABLED=false.
         self.tool_census_hook = ToolCensusHook()
         hooks.append(self.tool_census_hook)
+
+        # Ends a turn whose model keeps calling tools without converging: at
+        # 200 tool rounds, or at 10 rounds in a row that repeat the previous
+        # round exactly. Strands chains cycles by recursion, so an unbounded
+        # loop otherwise runs (and bills) until "maximum recursion depth
+        # exceeded" at about 316. Held on the wrapper so the stream coordinator
+        # can stream its notice and a `tool_loop_limit` stream_error. No I/O.
+        self.tool_loop_guard_hook = ToolLoopGuardHook()
+        hooks.append(self.tool_loop_guard_hook)
 
         # A call the provider declined (stop reason content_filtered or
         # guardrail_intervened, no text) gets a platform notice in its message
@@ -722,6 +743,7 @@ class BaseAgent(ABC):
                 approval_names=resolution.approval_names,
                 write_names=getattr(resolution, "write_names", None),
                 tool_ids=getattr(resolution, "tool_ids", None),
+                read_only_names=getattr(resolution, "read_only_names", None),
             )
             if gateway_client:
                 local_tools = self.gateway_integration.add_to_tool_list(local_tools)

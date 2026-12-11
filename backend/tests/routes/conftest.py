@@ -76,7 +76,7 @@ def stub_api_key_user_profile(monkeypatch):
     tests that only patch ``_validate_api_key`` would otherwise all 401.
 
     Tests exercising hydration itself — the fail-closed path, or which roles
-    reach RBAC — should re-patch ``converse_routes.get_user_repository``
+    reach RBAC — should re-patch ``api_key_guard.get_user_repository``
     directly rather than rely on this default.
     """
     from apis.shared.users import UserProfile
@@ -93,9 +93,57 @@ def stub_api_key_user_profile(monkeypatch):
     repo = AsyncMock()
     repo.get_user = AsyncMock(return_value=profile)
     monkeypatch.setattr(
-        "apis.app_api.chat.converse_routes.get_user_repository",
+        "apis.app_api.chat.api_key_guard.get_user_repository",
         lambda: repo,
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_real_aws_client_in_api_key_guard(monkeypatch):
+    """Fail a test whose API-key guard call built a real boto3 client.
+
+    Most guard steps are fail-open (rate limit, quota, routing), so a patch
+    that points at the wrong module goes silent: the step builds a real
+    client, the call fails or reaches AWS, the error is swallowed, and the
+    test still passes. The guard catches exceptions, so raising here would be
+    swallowed too; the creation is recorded and the test fails at teardown.
+    """
+    import sys
+
+    import boto3.session
+
+    from apis.app_api.chat import api_key_guard
+
+    guard_file = api_key_guard.__file__
+    created: list[str] = []
+    real_client = boto3.session.Session.client
+    real_resource = boto3.session.Session.resource
+
+    def _record(kind: str, service: str) -> None:
+        frame = sys._getframe(2)
+        while frame is not None:
+            if frame.f_code.co_filename == guard_file:
+                created.append(f"boto3 {kind}({service!r}) from {frame.f_code.co_name}")
+                return
+            frame = frame.f_back
+
+    def _client(self, service_name, *args, **kwargs):
+        _record("client", service_name)
+        return real_client(self, service_name, *args, **kwargs)
+
+    def _resource(self, service_name, *args, **kwargs):
+        _record("resource", service_name)
+        return real_resource(self, service_name, *args, **kwargs)
+
+    monkeypatch.setattr(boto3.session.Session, "client", _client)
+    monkeypatch.setattr(boto3.session.Session, "resource", _resource)
+    yield
+    if created:
+        pytest.fail(
+            "The API-key guard built a real AWS client; a patch probably targets "
+            "the wrong module (patch apis.app_api.chat.api_key_guard.<name>): "
+            + "; ".join(created)
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -307,6 +355,21 @@ def _no_live_infrastructure_reads(monkeypatch):
         ("apis.app_api.artifacts.service.ArtifactShareService.delete_for_session", 0),
     ]
     patchers = [_patch(target, new=_AsyncMock(return_value=value)) for target, value in stubs]
+    # The limiter singleton builds a real boto3 resource on first use, in
+    # whichever test reaches it first; hand out an allowing one instead.
+    from unittest.mock import MagicMock as _MagicMock
+
+    limiter = _MagicMock()
+    limiter.check_rate_limit = _AsyncMock(return_value=True)
+    patchers.append(_patch("apis.shared.rate_limit.get_rate_limiter", return_value=limiter))
+    # Same for the quota checker singleton: an allowed result on a tier, so a
+    # test that never mentions quota neither builds real clients nor depends
+    # on the no-tier case. Quota tests patch ``get_quota_checker`` themselves.
+    quota_checker = _MagicMock()
+    quota_checker.check_quota = _AsyncMock(
+        return_value=_MagicMock(allowed=True, tier=_MagicMock(), quota_limit=None, message="")
+    )
+    patchers.append(_patch("apis.shared.quota.get_quota_checker", return_value=quota_checker))
     for patcher in patchers:
         patcher.start()
     try:

@@ -5,6 +5,7 @@ import { adminGuard } from './auth/admin.guard';
 import { firstBootGuard } from './auth/first-boot.guard';
 import { legacyMigrationHostGuard } from './shared/utils/legacy-migration-host';
 import { FEATURES } from './services/features';
+import { workflowLinkGuard } from './services/workflows/workflow-link';
 
 /** Matches only in a build with Shared Projects on (compile-time; see environments/feature-flags.ts). */
 const projectsEnabled = () => inject(FEATURES).projects;
@@ -13,12 +14,15 @@ const fieldSetAuthoringEnabled = () => inject(FEATURES).fieldSetAuthoring;
 const workflowsEnabled = () => inject(FEATURES).workflows;
 /** Quiet watchers (docs/specs/quiet-watcher.md): a schedule's detail page is unmatched while off. */
 const proactiveRunsEnabled = () => inject(FEATURES).proactiveRuns;
+const personalAssistantsEnabled = () => inject(FEATURES).personalAssistants;
 
 export const routes: Routes = [
     {
         path: '',
         loadComponent: () => import('./session/session.page').then(m => m.ConversationPage),
-        canActivate: [authGuard],
+        // A workflow's share link (`/?workflow=<skillId>/<name>`, #2789) starts it and drops the param.
+        // Guards don't rerun on a query-only change, so this handles full page loads, not in-app links.
+        canActivate: [authGuard, workflowLinkGuard],
         // The conversation page positions the scroll container itself (remembered
         // offset per conversation, latest turn, stick-to-bottom while streaming),
         // so navigation scroll handling (RouteScrollService) leaves it alone.
@@ -206,6 +210,21 @@ export const routes: Routes = [
         path: 'schedules/:scheduleId',
         loadComponent: () => import('./schedules/schedule-detail/schedule-detail.page').then(m => m.ScheduleDetailPage),
         canMatch: [proactiveRunsEnabled],
+        canActivate: [authGuard],
+    },
+    // The personal assistant's onboarding and its own page, which holds its settings
+    // (docs/specs/personal-assistants.md §8.1). `/settings/assistant` redirects to the page.
+    {
+        path: 'assistant/setup',
+        loadComponent: () => import('./personal-assistant/assistant-setup.page').then(m => m.AssistantSetupPage),
+        canMatch: [personalAssistantsEnabled],
+        canActivate: [authGuard],
+    },
+    {
+        path: 'assistant',
+        pathMatch: 'full',
+        loadComponent: () => import('./personal-assistant/assistant.page').then(m => m.AssistantPage),
+        canMatch: [personalAssistantsEnabled],
         canActivate: [authGuard],
     },
     {

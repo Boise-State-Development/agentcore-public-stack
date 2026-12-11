@@ -4,6 +4,136 @@ All notable changes to this project are documented in this file. Format follows 
 
 For narrative release notes written for operators and product owners, see [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
+## [1.42.0] - 2026-12-11
+
+A turn whose model keeps calling tools now stops at 200 tool rounds or 10 identical rounds. A Bedrock stream that fails before any text reaches the user is retried. Connecting a connector turns on its tools (`CONNECTOR_TOOL_AUTOENABLE_ENABLED`, a new default-on rollout switch). Role and grant changes reach every app-api server within about 5 seconds. Fewer avoidable prompt-cache re-writes: a document offload waits for the hard ceiling, OpenAI models use their own cache TTL, and GPT-6.2 reads PDFs as text and caches its system prompt. Standing threads, personal assistants, push notifications, the coding-tool gateway and more saved-workflow features land in development, all off by default. No new tables, GSIs, backfills or always-on resources, and no change to the AgentCore Runtime's environment.
+
+### 🚀 Added
+
+- **Tool-loop guard.** `ToolLoopGuardHook` ends a turn at 200 tool rounds or 10 rounds in a row that repeat the previous one exactly, with a recoverable `stream_error` `tool_loop_limit` and `toolLoopStop` on the last `C#` row (#2664)
+- **Connecting a connector turns on its tools** when none are on. `complete-consent` returns `enabled_tool_ids`, and Customize › Connectors lists each connector's tools with a **Turn on** button (#2684, `CONNECTOR_TOOL_AUTOENABLE_ENABLED`, default on)
+- **Run window for interval schedules:** `activeHours: {start, end}` in the schedule's time zone, on web and iOS (#2718)
+- **Ergo 1.0** (`us.amazon.ergo-1.0`) in the curated model catalog (#2675)
+- **Dropping files on a knowledge base uploads them** (#2747)
+- **`aps-tui` detects newer releases and adds `/update`** (#2633)
+- **Standing threads, in development** (`STANDING_THREADS_ENABLED` / `CDK_STANDING_THREADS_ENABLED` / `features.standingThreads`, default off, needs proactive runs):
+  - data, posting and daily rotation (#2613, #2615)
+  - thread turns (#2617)
+  - watch runs read the thread, and the nightly notes sweep (#2619, #2624, #2735)
+  - web and iOS clients (#2625, #2622)
+  - task cards (#2631, #2637, #2635, #2654, #2660, #2662, #2732)
+  - open loops (#2693, #2702, #2706, #2709, #2710, #2712, #2714, #2705)
+  - `backend/scripts/thread_readout.py` (#2629)
+- **Personal assistants, in development** (`PERSONAL_ASSISTANTS_ENABLED` / `CDK_PERSONAL_ASSISTANTS_ENABLED` / `features.personalAssistants`, default off, needs standing threads):
+  - admin blueprints and their pickers (#2720, #2722, #2774, #2776)
+  - starting blueprints, seeded by `backend/scripts/seed_personal_assistant_blueprints.py` (#2772)
+  - the per-user copy (#2739)
+  - memory, sources, schedules and loop sources (#2746, #2743, #2744, #2756, #2765, #2766)
+  - web and iOS clients and onboarding (#2758, #2762, #2778)
+- **Personal assistant evals:**
+  - the eval world MCP server and simulator (`CDK_EVAL_WORLD_ENABLED`, test infrastructure, default off) (#2768, #2784)
+  - simulated users (#2780, #2782)
+  - the `personal_assistant` eval family and its Haiku 5.5 baseline (#2797, #2810)
+  - `backend/scripts/pa_readout.py` (#2805)
+- **Push notifications, in development** (`PUSH_NOTIFICATIONS_ENABLED` / `CDK_PUSH_NOTIFICATIONS_ENABLED` / `features.pushNotifications`, default off):
+  - device registry and APNs sender (#2538, #2568)
+  - iOS registration, lock-screen actions, an off switch and a service extension (#2543, #2550, #2552, #2565, #2605)
+  - a daily push limit (#2598)
+- **Notification preferences:** quiet hours and channels per urgency. On while proactive runs or push is on (#2555)
+- **Coding-tool gateway, in development** (`API_KEY_GATEWAY_ENABLED` / `CDK_API_KEY_GATEWAY_ENABLED` / `features.apiKeyGateway`, default off):
+  - `/v1/messages`, `/v1/messages/count_tokens` and `/v1/models` (#2590, #2592, #2593, #2600, #2602, #2638)
+  - `/v1/chat/completions` (#2597, #2669, #2672)
+  - `/v1/responses` (#2678)
+  - the "Use with coding tools" tab (#2594, #2595, #2603, #2681)
+  - docs (#2694)
+- **Saved workflows, in development:**
+  - Can use and Can edit sharing (#2648, #2656), and sharing carries the workflow's Agents (#2666)
+  - Start from the Workflows page (#2799)
+  - an optional `description:` (#2787, #2803)
+  - a share link that opens the run sheet (#2789, #2811)
+- **Proactive agents, in development:**
+  - budgets, standing instructions, feedback and the action list in the web app (#2560, #2574)
+  - a morning brief lists unopened findings (#2601)
+  - a short-interval watcher caches its static prefix for 1h (#2609)
+- **iOS companion app** (outside the deploy pipeline):
+  - chat with streaming and markdown (#2572, #2577)
+  - schedules and watchers (#2676)
+  - connectors from the Today tab (#2683, #2685, #2699)
+  - branding from `brand.config.ts` (#2680)
+  - a collapsing, icon-only tab bar (#2642, #2716, #2730)
+  - run results (#2612, #2679)
+- Specs:
+  - chief-of-staff thread (#2607)
+  - personal assistants (#2688)
+  - hold for brief and daily limit (#2581)
+  - workflow script step (#2649)
+  - the quiet-watcher triage T.2 readout (#2727)
+
+### ✨ Improved
+
+- A Bedrock stream that fails with a transient fault before any text or reasoning reaches the client is retried, and error codes match without case (#2668)
+- GPT-6.2 models read PDFs as text and cache their system prompt as a developer message (#2627)
+- Document offload waits for the hard ceiling while the prompt cache is live (offload reason `hard_ceiling`) (#2558)
+- Head-of-turn compaction, offload and the restore-time anchor slide use the turn model's own cache TTL: 600 s or 1,800 s for OpenAI Responses (#2561, #2566)
+- Memory loads on the turn path reuse the process's cached DynamoDB connection (#2752)
+- The release readout subtracts compaction and document re-writes from unexplained waste. The `C#` row gains `compactionRewrite` / `documentRewrite` (#2545)
+- Watch runs are told when they started and what now / today / fyi mean (#2588, #2589)
+- The conversation cost meter counts workflow step costs live (`workflow_prompt_step.cost`) (#2788, #2806)
+- The run sheet: in an Agent's new conversation, keeping its Agent, file first, a one-file workflow's file ticked, and an estimate priced as steps are billed (#2647, #2651, #2658, #2671, #2800)
+
+### ⚠️ Changed
+
+- `/chat/api-converse` and the gateway share one API-key guard, which refuses a user with no quota tier (#2591)
+- Share export and fork pace their Memory writes at 4 a second, and a share export with a failed write now fails with 500 instead of creating a partial conversation (#2690)
+
+### 🐛 Fixed
+
+- A stopped turn stores its partial answer again (broken since 1.39.0) (#2579)
+- Role and grant changes reach every app-api server within about 5 seconds, through an `RBAC_CHANGES` counter and a per-process watcher, instead of up to ~15 minutes (#2640)
+- Pinned Agents show the published version to non-editors, not the draft (#2808)
+- The KB reconciler anchors a cap-refused version on the ledger, not S3, and clamps at zero (#2725, #2740)
+- The KB ingestion consumer keeps retrying its retrievability probe through a Bedrock `Retrieve` outage (#2728)
+- Inbox payload counts return as numbers (#2557)
+- Schedule page rows wrap on a phone (#2576)
+- Quiet watcher runs stay out of the sidebar (#2737)
+- Connector consent from a phone finishes through an https forward (#2691)
+- iOS: a notification tap no longer crashes the app (#2550), Other sign-in options can choose another account (#2548), and the assistant's Ready screen shows (#2778)
+
+### 🔒 Security
+
+- Dependabot alerts (#2750):
+  - the `dompurify` override is now ≥3.5.0
+  - `lxml-html-clean` 0.4.7
+  - `aws-cdk-lib` 2.278.0, for its bundled `minimatch`
+  - `glob` 14.0.6 and `minimatch` 11.0.11 overrides
+  - docs-site `i18next` 26.7.2
+  - an `image-size` 2.0.3 override in the code sandbox's Office packages
+- The push sender never logs an APNs device token (#2568)
+
+### 🏗️ Infrastructure
+
+- No new tables, GSIs or always-on resources, and no change to the AgentCore Runtime's environment
+- **Only while their flags are on:**
+  - push notifications add the projects table's stream, the push-sender Lambda and the `{prefix}-apns-signing-key` secret (#2538)
+  - the eval world adds a table, a Lambda, a function URL and its simulator (#2768, #2784)
+  - personal assistants add a worker grant on the assistants and agent-templates tables (#2739)
+- **New environment variables:**
+  - app-api: `STANDING_THREADS_ENABLED`, `API_KEY_GATEWAY_ENABLED`, `PERSONAL_ASSISTANTS_ENABLED`, `PUSH_NOTIFICATIONS_ENABLED`, `APNS_*` and `CONNECTOR_TOOL_AUTOENABLE_ENABLED`
+  - the scheduled-runs worker: `STANDING_THREADS_ENABLED`, `HANDOFFS_ENABLED` and `PERSONAL_ASSISTANTS_ENABLED`
+- The `agentcore-memory-throttles` alarm description says to check the operation first (#2690)
+
+### 🔧 CI/CD
+
+- The nightly keeps tests and the eval track. A new `weekly.yml` runs E2E against dev and scans the backend images. `nightly-deploy-pipeline.yml` is removed (#2643)
+- Kiro worker pipeline files (`.kiro/agents/pipeline-*.json`, `AGENTS.md`, `schemas/finding.schema.json`, `scripts/gate.py`), merged into `main` directly and carried into this release (#2723, #2724)
+- Weekly kaizen and efficiency reviews (#2498, #2517, #2696, #2697, #2701)
+
+### 📦 Dependencies
+
+- Backend: `h2` 4.4.1 added (APNs), `anthropic` 2.15.0 added (tests only), `lxml-html-clean` 0.4.5 → 0.4.7
+- Frontend: `dompurify` override ≥3.4.16 → ≥3.5.0
+- Infrastructure: `aws-cdk-lib` 2.274.0 → 2.278.0, `aws-cdk` 2.1146.1 → 2.1149.0, `glob` 14.0.4 → 14.0.6
+
 ## [1.41.0] - 2026-11-28
 
 Structured extraction, field-set authoring and source provenance are now on by default (`=false` opts out), after two weeks in production. Organize lists and skill version history turn on in our prod and stay off by default. Also in this release: a PDF preview side panel, whole generated images with a lightbox, live thinking, a list of signed-in apps and terminals, and fixes that keep scheduled runs alive across sign-out. Proactive agents, prewarm prepare, the Runtime V2 warmup hook and native-app sign-in land in development, all off by default. `HEADLESS_ACTION_AUDIT_ENABLED` is a new default-on rollout switch. Manual steps: set two production variables, check the extraction model's catalog row, and run `backfill_schedule_budgets.py` only where proactive runs is on.

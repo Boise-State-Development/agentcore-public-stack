@@ -636,6 +636,21 @@ async def get_messages_from_cloud(
 
             return await get_session_rewind(session_id, user_id)
 
+        async def fetch_thread_posts():
+            """A standing thread's posts (chief-of-staff-thread.md §4.5). First page only.
+
+            One ``SessionLookupIndex`` query beside the others; nothing while the flag is off.
+            """
+            from apis.shared.feature_flags import standing_threads_enabled
+
+            if next_token or not standing_threads_enabled():
+                return []
+            from apis.shared.threads.posting import ThreadPostStore
+
+            return await asyncio.to_thread(
+                ThreadPostStore().list_for_session, session_id=session_id, user_id=user_id
+            )
+
         # Run fetches in parallel
         (
             messages_raw,
@@ -647,6 +662,7 @@ async def get_messages_from_cloud(
             extraction_rows,
             handoff_replay,
             rewind_state,
+            thread_posts,
         ) = await asyncio.gather(
             fetch_messages(),
             fetch_metadata(),
@@ -657,6 +673,7 @@ async def get_messages_from_cloud(
             fetch_extractions(),
             fetch_handoffs(),
             fetch_rewind(),
+            fetch_thread_posts(),
         )
 
         messages_raw = list(messages_raw or [])
@@ -802,6 +819,7 @@ async def get_messages_from_cloud(
             spawned_from=spawned_from,
             deliveries=deliveries,
             workflow_runs=workflow_runs,
+            thread_posts=thread_posts,
             next_message_index=len(messages_raw) if rewind_state is not None else None,
         )
 

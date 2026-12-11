@@ -13,10 +13,7 @@ struct SignInView: View {
             Spacer()
 
             VStack(spacing: 12) {
-                Image(systemName: "bubble.left.and.text.bubble.right")
-                    .font(.system(size: 56))
-                    .foregroundStyle(.tint)
-                    .accessibilityHidden(true)
+                BrandLogo(side: 88)
                 Text("Sign in")
                     .font(.largeTitle.bold())
                 if let host = session.server?.baseURL.host() {
@@ -72,21 +69,26 @@ struct SignInView: View {
         .controlSize(.large)
 
         if prominent {
-            button.buttonStyle(.borderedProminent)
+            button.buttonStyle(.borderedProminent).tint(.accentFill)
         } else {
             button.buttonStyle(.bordered)
         }
     }
 
-    /// Opens the system sign-in sheet. Shared with Safari, not ephemeral, so
-    /// an existing sign-in, the Enterprise SSO plug-in and passkeys all work
-    /// (docs/specs/native-app-auth.md, D2b).
-    private func authenticate(_ url: URL, _ callbackScheme: String) async throws -> URL {
+    /// Opens the system sign-in sheet. A provider's sign-in shares Safari's
+    /// cookies, so an existing sign-in, the Enterprise SSO plug-in and passkeys
+    /// all work; the hosted sign-in is ephemeral, so it always asks who you are
+    /// (`NativeSignIn.browserSession`, docs/specs/native-app-auth.md D2b).
+    private func authenticate(
+        _ url: URL,
+        _ callbackScheme: String,
+        _ browserSession: SignInBrowserSession
+    ) async throws -> URL {
         do {
             return try await webAuthenticationSession.authenticate(
                 using: url,
                 callback: .customScheme(callbackScheme),
-                preferredBrowserSession: .shared,
+                preferredBrowserSession: browserSession == .ephemeral ? .ephemeral : .shared,
                 additionalHeaderFields: [:]
             )
         } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {

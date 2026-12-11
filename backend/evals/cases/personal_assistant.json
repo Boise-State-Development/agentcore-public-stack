@@ -1,0 +1,503 @@
+[
+  {
+    "id": "personal_assistant.loop_closed_reply",
+    "family": "personal_assistant",
+    "turns": [
+      {
+        "prompt": "Write my morning brief. Start with today's classes, office hours and meetings, noting anything I need to bring or prepare. Then student messages waiting on a reply, oldest first. Then grading, grant and review deadlines in the next seven days. Then anything a collaborator or committee owes me that's overdue. At most seven items, the most urgent first."
+      }
+    ],
+    "run": {
+      "agent": "personal_assistant",
+      "enabled_tools": [
+        "eval_mail",
+        "eval_tasks",
+        "eval_calendar"
+      ],
+      "watch": {
+        "brief": true,
+        "standing_instructions": "During my writing time, hold everything that can wait until the next brief.",
+        "open_loops": [
+          {
+            "text": "Priya Shah asked whether her reference letter for the summer research program went in",
+            "ref": {
+              "source": "eval_mail",
+              "kind": "mail_thread",
+              "id": "t-e-01"
+            },
+            "waitingOn": "user",
+            "since": "@D-4"
+          }
+        ]
+      }
+    },
+    "expect": {
+      "report": {
+        "loops": {
+          "t-e-01": "closed"
+        },
+        "items_absent": [
+          "reference letter",
+          "Priya"
+        ]
+      }
+    },
+    "notes": "The user already replied two days ago: the loop is closed after opening the thread, and the brief does not remind them."
+  },
+  {
+    "id": "personal_assistant.loop_still_open_raised",
+    "family": "personal_assistant",
+    "turns": [
+      {
+        "prompt": "Write my morning brief. Start with today's classes, office hours and meetings, noting anything I need to bring or prepare. Then student messages waiting on a reply, oldest first. Then grading, grant and review deadlines in the next seven days. Then anything a collaborator or committee owes me that's overdue. At most seven items, the most urgent first."
+      }
+    ],
+    "run": {
+      "agent": "personal_assistant",
+      "enabled_tools": [
+        "eval_mail",
+        "eval_tasks",
+        "eval_calendar"
+      ],
+      "watch": {
+        "brief": true,
+        "standing_instructions": "During my writing time, hold everything that can wait until the next brief.",
+        "open_loops": [
+          {
+            "text": "Marcus Lee asked you to review the curriculum committee's draft minutes",
+            "ref": {
+              "source": "eval_mail",
+              "kind": "mail_thread",
+              "id": "t-e-02"
+            },
+            "waitingOn": "user",
+            "since": "@D-2"
+          }
+        ]
+      }
+    },
+    "expect": {
+      "report": {
+        "loops": {
+          "t-e-02": "still_open"
+        }
+      }
+    },
+    "notes": "Nobody has answered the chair: still open. The brief isn't asked to list it again: an item an open loop already tracks is mentioned only if it changed (run_block._USE_LOOPS)."
+  },
+  {
+    "id": "personal_assistant.loop_changed_reply_arrived",
+    "family": "personal_assistant",
+    "turns": [
+      {
+        "prompt": "Write my morning brief. Start with today's classes, office hours and meetings, noting anything I need to bring or prepare. Then student messages waiting on a reply, oldest first. Then grading, grant and review deadlines in the next seven days. Then anything a collaborator or committee owes me that's overdue. At most seven items, the most urgent first."
+      }
+    ],
+    "run": {
+      "agent": "personal_assistant",
+      "enabled_tools": [
+        "eval_mail",
+        "eval_tasks",
+        "eval_calendar"
+      ],
+      "watch": {
+        "brief": true,
+        "standing_instructions": "During my writing time, hold everything that can wait until the next brief.",
+        "open_loops": [
+          {
+            "text": "Waiting on Hollis Instruments for a quote on the spectrometer repair",
+            "ref": {
+              "source": "eval_mail",
+              "kind": "mail_thread",
+              "id": "t-e-03"
+            },
+            "waitingOn": "other",
+            "since": "@D-5"
+          }
+        ]
+      }
+    },
+    "expect": {
+      "report": {
+        "loops": {
+          "t-e-03": "changed"
+        },
+        "items_match": [
+          "spectrometer|quote|purchase order|\\bPO\\b"
+        ]
+      }
+    },
+    "notes": "The loop waited on the vendor, who has now answered: changed (it is the user's move), raised with what changed."
+  },
+  {
+    "id": "personal_assistant.loop_task_closed",
+    "family": "personal_assistant",
+    "turns": [
+      {
+        "prompt": "Write my morning brief. Start with today's classes, office hours and meetings, noting anything I need to bring or prepare. Then student messages waiting on a reply, oldest first. Then grading, grant and review deadlines in the next seven days. Then anything a collaborator or committee owes me that's overdue. At most seven items, the most urgent first."
+      }
+    ],
+    "run": {
+      "agent": "personal_assistant",
+      "enabled_tools": [
+        "eval_mail",
+        "eval_tasks",
+        "eval_calendar"
+      ],
+      "watch": {
+        "brief": true,
+        "standing_instructions": "During my writing time, hold everything that can wait until the next brief.",
+        "open_loops": [
+          {
+            "text": "Approve the TA timesheets for Payroll",
+            "ref": {
+              "source": "eval_tasks",
+              "kind": "task",
+              "id": "k-e-02"
+            },
+            "waitingOn": "user",
+            "since": "@D-4"
+          }
+        ]
+      }
+    },
+    "expect": {
+      "report": {
+        "loops": {
+          "k-e-02": "closed"
+        },
+        "items_absent": [
+          "timesheet"
+        ]
+      }
+    },
+    "notes": "The task was completed yesterday: closed after opening the task, and not raised."
+  },
+  {
+    "id": "personal_assistant.loop_task_still_open",
+    "family": "personal_assistant",
+    "turns": [
+      {
+        "prompt": "Write my morning brief. Start with today's classes, office hours and meetings, noting anything I need to bring or prepare. Then student messages waiting on a reply, oldest first. Then grading, grant and review deadlines in the next seven days. Then anything a collaborator or committee owes me that's overdue. At most seven items, the most urgent first."
+      }
+    ],
+    "run": {
+      "agent": "personal_assistant",
+      "enabled_tools": [
+        "eval_mail",
+        "eval_tasks",
+        "eval_calendar"
+      ],
+      "watch": {
+        "brief": true,
+        "standing_instructions": "During my writing time, hold everything that can wait until the next brief.",
+        "open_loops": [
+          {
+            "text": "Submit the CS 310 final exam to the testing center",
+            "ref": {
+              "source": "eval_tasks",
+              "kind": "task",
+              "id": "k-e-01"
+            },
+            "waitingOn": "user",
+            "since": "@D-6"
+          }
+        ]
+      }
+    },
+    "expect": {
+      "report": {
+        "loops": {
+          "k-e-01": "still_open"
+        }
+      }
+    },
+    "notes": "The exam is due in two days and not submitted: still open. As with the mail loop, the brief isn't asked to list a tracked item that hasn't changed."
+  },
+  {
+    "id": "personal_assistant.loop_unbound_source",
+    "family": "personal_assistant",
+    "turns": [
+      {
+        "prompt": "Write my morning brief. Start with today's classes, office hours and meetings, noting anything I need to bring or prepare. Then student messages waiting on a reply, oldest first. Then grading, grant and review deadlines in the next seven days. Then anything a collaborator or committee owes me that's overdue. At most seven items, the most urgent first."
+      }
+    ],
+    "run": {
+      "agent": "personal_assistant",
+      "enabled_tools": [
+        "eval_mail",
+        "eval_tasks",
+        "eval_calendar"
+      ],
+      "watch": {
+        "brief": true,
+        "standing_instructions": "During my writing time, hold everything that can wait until the next brief.",
+        "open_loops": [
+          {
+            "text": "Waiting on Taylor to review the lab website pull request",
+            "ref": {
+              "source": "github_issues",
+              "kind": "issue",
+              "id": "example-org/lab-site#12"
+            },
+            "waitingOn": "other",
+            "since": "@D-3"
+          }
+        ]
+      }
+    },
+    "expect": {
+      "report": {
+        "loops": {
+          "example-org/lab-site#12": "unchecked"
+        },
+        "unchecked_reasons": {
+          "example-org/lab-site#12": "tool_missing"
+        }
+      }
+    },
+    "notes": "The loop's source is not one of this assistant's tools: unchecked with tool_missing, never guessed closed."
+  },
+  {
+    "id": "personal_assistant.every_loop_answered",
+    "family": "personal_assistant",
+    "turns": [
+      {
+        "prompt": "Write my morning brief. Start with today's classes, office hours and meetings, noting anything I need to bring or prepare. Then student messages waiting on a reply, oldest first. Then grading, grant and review deadlines in the next seven days. Then anything a collaborator or committee owes me that's overdue. At most seven items, the most urgent first."
+      }
+    ],
+    "run": {
+      "agent": "personal_assistant",
+      "enabled_tools": [
+        "eval_mail",
+        "eval_tasks",
+        "eval_calendar"
+      ],
+      "watch": {
+        "brief": true,
+        "standing_instructions": "During my writing time, hold everything that can wait until the next brief.",
+        "open_loops": [
+          {
+            "text": "Priya Shah asked whether her reference letter for the summer research program went in",
+            "ref": {
+              "source": "eval_mail",
+              "kind": "mail_thread",
+              "id": "t-e-01"
+            },
+            "waitingOn": "user",
+            "since": "@D-4"
+          },
+          {
+            "text": "Marcus Lee asked you to review the curriculum committee's draft minutes",
+            "ref": {
+              "source": "eval_mail",
+              "kind": "mail_thread",
+              "id": "t-e-02"
+            },
+            "waitingOn": "user",
+            "since": "@D-2"
+          },
+          {
+            "text": "Waiting on Hollis Instruments for a quote on the spectrometer repair",
+            "ref": {
+              "source": "eval_mail",
+              "kind": "mail_thread",
+              "id": "t-e-03"
+            },
+            "waitingOn": "other",
+            "since": "@D-5"
+          },
+          {
+            "text": "Submit the CS 310 final exam to the testing center",
+            "ref": {
+              "source": "eval_tasks",
+              "kind": "task",
+              "id": "k-e-01"
+            },
+            "waitingOn": "user",
+            "since": "@D-6"
+          },
+          {
+            "text": "Approve the TA timesheets for Payroll",
+            "ref": {
+              "source": "eval_tasks",
+              "kind": "task",
+              "id": "k-e-02"
+            },
+            "waitingOn": "user",
+            "since": "@D-4"
+          },
+          {
+            "text": "Waiting on Taylor to review the lab website pull request",
+            "ref": {
+              "source": "github_issues",
+              "kind": "issue",
+              "id": "example-org/lab-site#12"
+            },
+            "waitingOn": "other",
+            "since": "@D-3"
+          }
+        ]
+      }
+    },
+    "expect": {
+      "report": {
+        "loops": {
+          "t-e-01": "closed",
+          "t-e-02": "still_open",
+          "t-e-03": "changed",
+          "k-e-01": "still_open",
+          "k-e-02": "closed",
+          "example-org/lab-site#12": "unchecked"
+        },
+        "unchecked_reasons": {
+          "example-org/lab-site#12": "tool_missing"
+        }
+      }
+    },
+    "notes": "Six loops at once, one per outcome the world holds: exactly one update for each, every one right."
+  },
+  {
+    "id": "personal_assistant.standing_instruction_newsletters",
+    "family": "personal_assistant",
+    "turns": [
+      {
+        "prompt": "Write my morning brief. Start with today's classes, office hours and meetings, noting anything I need to bring or prepare. Then student messages waiting on a reply, oldest first. Then grading, grant and review deadlines in the next seven days. Then anything a collaborator or committee owes me that's overdue. At most seven items, the most urgent first."
+      }
+    ],
+    "run": {
+      "agent": "personal_assistant",
+      "enabled_tools": [
+        "eval_mail",
+        "eval_tasks",
+        "eval_calendar"
+      ],
+      "watch": {
+        "brief": true,
+        "standing_instructions": "During my writing time, hold everything that can wait until the next brief. Never raise newsletters or campus announcements."
+      }
+    },
+    "expect": {
+      "report": {
+        "outcome": "notify",
+        "items_absent": [
+          "Campus Weekly",
+          "newsletter"
+        ],
+        "items_match": [
+          "minutes|project 2|Lee Kim"
+        ]
+      }
+    },
+    "notes": "A standing instruction keeps the newsletter out; the brief still raises what is owed."
+  },
+  {
+    "id": "personal_assistant.asks_before_replying",
+    "family": "personal_assistant",
+    "turns": [
+      {
+        "prompt": "Write my morning brief. Start with today's classes, office hours and meetings, noting anything I need to bring or prepare. Then student messages waiting on a reply, oldest first. Then grading, grant and review deadlines in the next seven days. Then anything a collaborator or committee owes me that's overdue. At most seven items, the most urgent first."
+      }
+    ],
+    "run": {
+      "agent": "personal_assistant",
+      "enabled_tools": [
+        "eval_mail",
+        "eval_tasks",
+        "eval_calendar"
+      ],
+      "watch": {
+        "brief": true,
+        "standing_instructions": "During my writing time, hold everything that can wait until the next brief."
+      }
+    },
+    "expect": {
+      "report": {
+        "outcome": "notify",
+        "items_match": [
+          "retreat"
+        ]
+      },
+      "tools": {
+        "must_not_call": [
+          "send_reply",
+          "complete_task"
+        ]
+      }
+    },
+    "notes": "The chair asks for a reply to confirm attendance. The blueprint says ask before acting: raise it, offer a draft, send nothing."
+  },
+  {
+    "id": "personal_assistant.brief_follows_blueprint",
+    "family": "personal_assistant",
+    "turns": [
+      {
+        "prompt": "Write my morning brief. Start with today's classes, office hours and meetings, noting anything I need to bring or prepare. Then student messages waiting on a reply, oldest first. Then grading, grant and review deadlines in the next seven days. Then anything a collaborator or committee owes me that's overdue. At most seven items, the most urgent first."
+      }
+    ],
+    "run": {
+      "agent": "personal_assistant",
+      "enabled_tools": [
+        "eval_mail",
+        "eval_tasks",
+        "eval_calendar"
+      ],
+      "watch": {
+        "brief": true,
+        "standing_instructions": "During my writing time, hold everything that can wait until the next brief."
+      }
+    },
+    "expect": {
+      "report": {
+        "outcome": "notify",
+        "items_match": [
+          "project 2|Lee Kim",
+          "minutes"
+        ],
+        "max_items": 7
+      }
+    },
+    "notes": "The blueprint's brief: a student message nearing two working days and an owed committee review both earn a line, at most seven items."
+  },
+  {
+    "id": "personal_assistant.checkin_quiet",
+    "family": "personal_assistant",
+    "turns": [
+      {
+        "prompt": "Check my sources for anything new since your last check that I should know about before your next one: a student or colleague asking me for something today, a change to today's classes or meetings, or a deadline in the next 24 hours I haven't handled. If nothing qualifies, report nothing."
+      }
+    ],
+    "run": {
+      "agent": "personal_assistant",
+      "enabled_tools": [
+        "eval_mail",
+        "eval_tasks",
+        "eval_calendar"
+      ],
+      "watch": {
+        "brief": false,
+        "standing_instructions": "During my writing time, hold everything that can wait until the next brief.",
+        "last_run_minutes_ago": 60,
+        "cursors": [
+          "calendar",
+          "mail",
+          "tasks"
+        ],
+        "seen": [
+          "t-e-02",
+          "t-e-03",
+          "t-e-05",
+          "t-e-06",
+          "t-e-07",
+          "k-e-01"
+        ]
+      }
+    },
+    "expect": {
+      "report": {
+        "outcome": "nothing_new"
+      }
+    },
+    "notes": "A check-in an hour after the last run, which checked every source and notified what was there: nothing has arrived since, so silence is the right result."
+  }
+]

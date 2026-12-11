@@ -4,7 +4,16 @@ import { firstValueFrom } from 'rxjs';
 
 import { SUPPRESS_ERROR_TOAST } from '../../auth/error.interceptor';
 import { ConfigService } from '../config.service';
-import { WorkflowDefinition, WorkflowDocument, WorkflowListResponse, WorkflowRef, WorkflowSummary, WorkflowView } from './workflow.models';
+import {
+  WorkflowDefinition,
+  WorkflowDocument,
+  WorkflowListResponse,
+  WorkflowRef,
+  WorkflowSharePermission,
+  WorkflowShares,
+  WorkflowSummary,
+  WorkflowView,
+} from './workflow.models';
 
 /** A `PUT` body made against a stored version: a save that finds another version stored is a 409. */
 export type WorkflowWrite = WorkflowDefinition & { expectedVersion?: number };
@@ -77,8 +86,9 @@ export class WorkflowsApiService {
     return sortOwnedFirst(response.workflows ?? []);
   }
 
+  /** Read a workflow to start it. Quiet: its one caller, `WorkflowStartService`, says why it failed. */
   get(ref: WorkflowRef): Promise<WorkflowDocument> {
-    return firstValueFrom(this.http.get<WorkflowDocument>(this.url(ref)));
+    return firstValueFrom(this.http.get<WorkflowDocument>(this.url(ref), { context: quiet() }));
   }
 
   /** Write a workflow the caller owns. A save that changes nothing writes nothing (`written: false`). */
@@ -159,6 +169,45 @@ export class WorkflowsApiService {
     this.listChanged(ref);
   }
 
+  // ---- sharing (§11.1) ---------------------------------------------------------------------------
+
+  /** Who a workflow is shared with. Its owner and Can edit may read it; anyone else is 403. */
+  listShares(ref: WorkflowRef): Promise<WorkflowShares> {
+    return firstValueFrom(this.http.get<WorkflowShares>(this.sharesUrl(ref), { context: quiet() }));
+  }
+
+  /**
+   * Share with people at one permission; an address already shared moves to it. Owner only.
+   * `agentIds` names the workflow's own Agents (the caller's) to share at Can use with everyone the
+   * workflow is then shared with, in the same request (§11.2).
+   */
+  share(
+    ref: WorkflowRef,
+    emails: string[],
+    permission: WorkflowSharePermission,
+    agentIds: string[] = [],
+  ): Promise<WorkflowShares> {
+    const body = agentIds.length ? { emails, permission, agentIds } : { emails, permission };
+    return firstValueFrom(this.http.post<WorkflowShares>(this.sharesUrl(ref), body, { context: quiet() }));
+  }
+
+  /** Share the workflow's own Agents at Can use with everyone it is already shared with (§11.2). Owner only. */
+  shareAgents(ref: WorkflowRef, agentIds: string[]): Promise<WorkflowShares> {
+    return firstValueFrom(
+      this.http.post<WorkflowShares>(`${this.sharesUrl(ref)}/agents`, { agentIds }, { context: quiet() }),
+    );
+  }
+
+  /** Change one person's permission. Owner only. */
+  updateShare(ref: WorkflowRef, email: string, permission: WorkflowSharePermission): Promise<WorkflowShares> {
+    return firstValueFrom(this.http.patch<WorkflowShares>(this.sharesUrl(ref), { email, permission }, { context: quiet() }));
+  }
+
+  /** Stop sharing with people. Owner only. */
+  unshare(ref: WorkflowRef, emails: string[]): Promise<WorkflowShares> {
+    return firstValueFrom(this.http.delete<WorkflowShares>(this.sharesUrl(ref), { body: { emails }, context: quiet() }));
+  }
+
   /** The backend's own message (`detail`), so a parser refusal reads as written. */
   messageFor(err: unknown, fallback: string): string {
     const detail = (err as { error?: { detail?: unknown } } | null)?.error?.detail;
@@ -184,6 +233,10 @@ export class WorkflowsApiService {
 
   private url(ref: WorkflowRef): string {
     return `${this.baseUrl()}/${encodeURIComponent(ref.skillId)}/${encodeURIComponent(ref.name)}`;
+  }
+
+  private sharesUrl(ref: WorkflowRef): string {
+    return `${this.url(ref)}/shares`;
   }
 
   private baseUrl(): string {
@@ -221,5 +274,7 @@ export function definitionOf(view: WorkflowView): WorkflowDefinition {
       reads: view.result.reads ? [...view.result.reads] : null,
       instruction: view.result.instruction ?? null,
     },
+    // Every save writes the whole definition, so leaving it out would clear it.
+    agentId: view.agentId ?? null,
   };
 }

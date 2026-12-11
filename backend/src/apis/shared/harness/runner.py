@@ -36,11 +36,12 @@ from apis.shared.scheduled_prompts.models import HEADLESS_SESSION_PREFIX
 
 if TYPE_CHECKING:
     from apis.shared.scheduled_prompts.watch_triage import TriageVerdict, WatchTriageRequest
+    from apis.shared.threads.sweep import ThreadSweepRequest
 
 
 #: The triggers whose runs are unattended: their requests carry ``run_id`` / ``run_trigger``
 #: for the Runtime's action audit (docs/specs/proactive-trust.md §7.2).
-UNATTENDED_TRIGGERS = frozenset({"schedule", "run_now", "inbox_respond"})
+UNATTENDED_TRIGGERS = frozenset({"schedule", "run_now", "inbox_respond", "task"})
 logger = logging.getLogger(__name__)
 
 # Connect, write and pool timeouts for the Runtime request, as on the app-api
@@ -211,6 +212,7 @@ async def run_agent_headless(
     client_tools: Optional[List[Dict[str, Any]]] = None,
     interrupt_responses: Optional[List[Dict[str, Any]]] = None,
     run_mode: Optional[str] = None,
+    static_prefix_ttl: Optional[str] = None,
     incognito: Optional[bool] = None,
     schedule_id: Optional[str] = None,
     act_without_asking: Optional[List[str]] = None,
@@ -222,8 +224,13 @@ async def run_agent_headless(
     governance: Optional[GovernanceFloor] = None,
     on_event: Optional[OnEvent] = None,
     audit_started: bool = False,
+    handoff_context: Optional[Dict[str, Any]] = None,
 ) -> RunResult:
     """Run one agent turn as ``user_id`` with no live session.
+
+    ``handoff_context`` makes the turn a handoff target's first turn (a standing thread's task
+    card, chief-of-staff-thread.md §9.4): the Runtime accepts and links it exactly as for a
+    client's first turn.
 
     The run-config parameters (``model_id``, ``rag_assistant_id``,
     ``enabled_tools``, ``agent_type``, ``inference_params``,
@@ -250,6 +257,9 @@ async def run_agent_headless(
     ``report``, docs/specs/quiet-watcher.md §3.3), and ``incognito=True`` makes
     the new conversation read long-term memory without adding to it. Both are
     sent only when given, so every other caller's payload is unchanged.
+    ``static_prefix_ttl="1h"`` asks a watch run's agent to cache its tools and
+    system prompt for an hour (quiet-watcher spec §6.2); the Runtime ignores it
+    on any other run, and it too is sent only when given.
     ``mark_unread=False`` leaves the unread dot to the caller: the
     scheduled-runs worker sets it only on a watch run that notifies.
 
@@ -335,6 +345,8 @@ async def run_agent_headless(
         payload["interrupt_responses"] = interrupt_responses
     if run_mode is not None:
         payload["run_mode"] = run_mode
+    if static_prefix_ttl is not None:
+        payload["static_prefix_ttl"] = static_prefix_ttl
     if incognito is not None:
         payload["incognito"] = incognito
     if trigger in UNATTENDED_TRIGGERS:
@@ -344,6 +356,8 @@ async def run_agent_headless(
             payload["run_schedule_id"] = schedule_id
     if act_without_asking:
         payload["act_without_asking"] = list(act_without_asking)
+    if handoff_context is not None:
+        payload["handoff_context"] = handoff_context
 
     acc = InvocationStreamAccumulator()
     sent_at = time.monotonic()
@@ -552,3 +566,51 @@ async def run_watch_triage(
     ms = int((time.monotonic() - started) * 1000)
     verdict = verdict_from_frame(frame) if frame is not None else escalate(TRIAGE_FAILED)
     return verdict, ms
+
+
+#: The sweep's model call is limited to 20 s in the Runtime; this covers the request around it.
+THREAD_SWEEP_MAX_DURATION_SECONDS = 45.0
+
+
+async def run_thread_sweep(
+    *,
+    user_id: str,
+    session_id: str,
+    request: "ThreadSweepRequest",
+    auth: BearerAuthStrategy,
+    invocations_base_url: Optional[str] = None,
+    max_duration_seconds: float = THREAD_SWEEP_MAX_DURATION_SECONDS,
+) -> Optional[Dict[str, Any]]:
+    """Ask the Runtime to sweep a standing thread's closed day (chief-of-staff-thread.md §7.2).
+
+    Sent as ``user_id`` on ``session_id``, the posting run's own headless session, so it lands on
+    that run's warm microVM. Returns the ``thread_sweep_result`` frame, or ``None`` when there was
+    none (an HTTP error, a timeout, a stream without it). Never raises but ``HeadlessAuthError``.
+    """
+    from apis.shared.threads.sweep import THREAD_SWEEP_EVENT
+
+    bearer = await auth.mint_bearer_for_user(user_id)
+    base_url = invocations_base_url or os.environ.get("INFERENCE_API_URL", "http://localhost:8001")
+    payload: Dict[str, Any] = {"session_id": session_id, "thread_sweep": request.model_dump(by_alias=True)}
+    frame: Optional[Dict[str, Any]] = None
+    try:
+        async with asyncio.timeout(max_duration_seconds), _build_http_client(max_duration_seconds) as client:
+            async with client.stream(
+                "POST",
+                build_invocations_url(base_url),
+                headers=apply_runtime_session_header(
+                    {"Content-Type": "application/json", "Authorization": f"Bearer {bearer}"},
+                    session_id,
+                    user_id,
+                ),
+                json=payload,
+            ) as response:
+                if response.status_code >= 400:
+                    logger.warning("Thread sweep: HTTP %s", response.status_code)
+                else:
+                    async for name, data in iter_sse_events(response.aiter_lines()):
+                        if name == THREAD_SWEEP_EVENT:
+                            frame = data
+    except (httpx.HTTPError, TimeoutError) as exc:
+        logger.warning("Thread sweep did not finish: %s", type(exc).__name__)
+    return frame

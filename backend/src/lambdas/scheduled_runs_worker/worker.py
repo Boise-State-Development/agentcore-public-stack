@@ -65,6 +65,20 @@ to replay the stored probe (``run_watch_triage``, on the run's own session id),
 records the verdict on the run's ``SCHEDRUN#`` row as ``triage``, and then runs
 the full run **regardless**. A failed triage is an escalation, never a failed
 run.
+A watcher's prompt also carries its standing instructions, and while it may raise a
+suggestion (none in seven days), the user's Not useful / Useful counts
+(docs/specs/proactive-trust.md §3). The counts are read with the state in one
+``BatchGetItem``. Each ``agent_item`` row carries the item's normalised ``source``. A run
+that suggests new instructions keeps that suggestion on ``SCHEDFEEDBACK#``, if none was
+kept in the last seven days, and writes one ``agent_suggestion`` bell row of ids only. A
+full run's probe is stored with the hash of its prompt and instructions, so an edit since
+makes the next run skip triage (``instructions_changed``).
+A watcher with ``includeHeld`` (a morning brief, docs/specs/hold-for-brief-and-daily-limit.md
+§3.3) also reads the owner's unread ``agent_item`` rows from other runs, created since its last
+notifying run (``heldThrough``, 24 hours on a first run), at most 20, and the count of runs
+waiting on an answer: one inbox ``Query``, put in a ``<held_items>`` block of the user message.
+A run that notifies saves ``heldThrough`` with its state and then marks those rows read
+(``coveredBy`` the run); a quiet or failed one marks nothing. Triage skips it (``held_items``).
 A standard schedule, or any schedule while the flag is off, runs as before.
 
 While the flag is on, every personal run's cost (``RunResult.cost_usd``) is
@@ -101,7 +115,7 @@ import logging
 import os
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Tuple
+from typing import AbstractSet, Any, Dict, FrozenSet, List, Optional, Tuple
 
 from apis.shared.harness import (
     CognitoRefreshBearerAuth,
@@ -110,24 +124,42 @@ from apis.shared.harness import (
     RunAuditRecorder,
     RunResult,
     run_agent_headless,
+    run_thread_sweep,
     run_watch_triage,
 )
-from apis.shared.feature_flags import proactive_runs_enabled, watch_triage_enabled
+from apis.shared.feature_flags import (
+    personal_assistants_enabled,
+    proactive_runs_enabled,
+    standing_threads_enabled,
+    watch_triage_enabled,
+)
+from apis.shared.personal_assistants.adoption import adopt_before_run, has_memory_space, scope_has_memory_space
+from apis.shared.personal_assistants.schedules import sync_before_run
 from apis.shared.projects.schedule_delivery import ScheduleDelivery
 from apis.shared.projects.schedules import ProjectSchedules
 from apis.shared.scheduled_prompts.conversation_resume import WATCH_RESUME_REPORT_ATTR, apply_conversation_resume
 from apis.shared.scheduled_prompts.models import HEADLESS_SESSION_PREFIX, ScheduledPrompt
 from apis.shared.scheduled_prompts.budget import count_run_cost, mark_cost_pending, reconcile_pending_costs
 from apis.shared.scheduled_prompts.grant_warning import maybe_warn_grant_expiry
+from apis.shared.scheduled_prompts.held_items import HeldItems, held_since, mark_held_read, read_held_items
 from apis.shared.scheduled_prompts.pausing import pause_schedule
 from apis.shared.scheduled_prompts.needs_user import (
     INBOX_RESUME_KIND,
     live_pending_prompts,
     needs_user_kind,
     needs_user_payload,
+    task_of,
 )
 from apis.shared.scheduled_prompts.resume_run import finish_resumed_run
 from apis.shared.scheduled_prompts.runs import ScheduleRunStatus, record_schedule_run
+from apis.shared.scheduled_prompts.watch_feedback import (
+    WatchFeedback,
+    feedback_summary,
+    get_watch_reads,
+    instructions_hash,
+    may_suggest,
+    record_suggestion,
+)
 from apis.shared.scheduled_prompts.watch_probe import FullRunTriage, full_run_triage
 from apis.shared.scheduled_prompts.watch_triage import (
     TRIAGE_FAILED,
@@ -152,6 +184,7 @@ from apis.shared.scheduled_prompts.watch_state import (
 from apis.shared.scheduled_prompts.service import (
     get_scheduled_prompt,
     record_run_result,
+    watch_static_prefix_ttl,
 )
 
 logger = logging.getLogger(__name__)
@@ -161,6 +194,12 @@ logger.setLevel(logging.INFO)
 #: carries as ``triage``. Set once per ``run_schedule``; ``None`` when no triage applied.
 _RUN_TRIAGE: "contextvars.ContextVar[Optional[Dict[str, Any]]]" = contextvars.ContextVar(
     "watch_run_triage", default=None
+)
+#: Whether the run's thread scope keeps lasting facts in a memory space of its own
+#: (personal-assistants.md §6.2), from the Agent record the run already read before it ran.
+#: ``None`` when this invocation didn't read it (an inbox resume): a rotation then reads it.
+_RUN_THREAD_MEMORY: "contextvars.ContextVar[Optional[bool]]" = contextvars.ContextVar(
+    "run_thread_memory", default=None
 )
 
 
@@ -190,6 +229,7 @@ async def _record_history(
     with_session: bool = True,
     expires_at: Optional[str] = None,
     prompt_count: int = 0,
+    thread=None,
 ) -> None:
     """Leave the run's history row: personal schedules only, and only while the flag is on.
 
@@ -222,6 +262,8 @@ async def _record_history(
         cost_usd=cost_usd,
         cost_pending=cost_pending,
         write_count=result.write_count if result is not None else 0,
+        thread_session_id=thread.thread_session_id if thread is not None else None,
+        post_id=thread.post_id if thread is not None else None,
     )
     if cost_pending:
         await asyncio.to_thread(mark_cost_pending, schedule.user_id, schedule.schedule_id)
@@ -296,6 +338,7 @@ async def _save_watch_state(
     outcome: WatchOutcome,
     finished_at: str,
     triage: Optional[FullRunTriage] = None,
+    held_through: Optional[str] = None,
 ) -> None:
     """Save the watcher's next state, conditional on the version the run read. Never raises."""
     try:
@@ -306,11 +349,31 @@ async def _save_watch_state(
             next_watch_state(previous, outcome, finished_at),
             expected_version=previous.version if previous is not None else None,
             triage=triage,
+            held_through=held_through,
         )
         if not saved:
             logger.warning(f"Schedule {schedule.schedule_id}: watcher state moved on during the run; not saved")
     except Exception:
         logger.warning(f"Schedule {schedule.schedule_id}: could not save watcher state", exc_info=True)
+
+
+def _create_watch_run_row(schedule: ScheduledPrompt, session_id: str) -> None:
+    """Create a watch run's conversation row before the run starts, marked ``runMode: "watch"``.
+
+    The mark is what keeps the run out of the sidebar (it is reached from the bell and the
+    schedule's run history), so it is written with the row rather than after it. The row is
+    incognito because the run is, and the Runtime reads that from an existing row, never the
+    request. Raises on a failed write.
+    """
+    from apis.shared.sessions.metadata import WATCH_RUN_MODE, create_session_row
+
+    create_session_row(
+        session_id,
+        schedule.user_id,
+        title=schedule.label,
+        preferences={"incognito": True},
+        extra={"runMode": WATCH_RUN_MODE},
+    )
 
 
 def _soft_delete_quiet_session(user_id: str, session_id: str) -> None:
@@ -324,8 +387,316 @@ def _soft_delete_quiet_session(user_id: str, session_id: str) -> None:
         logger.warning("Quiet watcher run: could not delete its session", exc_info=True)
 
 
-def _notify_items(schedule: ScheduledPrompt, result: RunResult, outcome: WatchOutcome) -> int:
-    """One ``agent_item`` inbox row per new item, to the owner. Returns how many were written."""
+def _posts_to_thread(schedule: ScheduledPrompt) -> bool:
+    """Whether this run posts into the owner's standing thread (chief-of-staff-thread.md §11)."""
+    return bool(schedule.post_to_thread) and not schedule.project_id and standing_threads_enabled()
+
+
+_THREAD_BINDING_KEYS = ("assistantId", "projectId", "agentType")
+
+
+def _thread_scope_of(schedule: ScheduledPrompt) -> str:
+    from apis.shared.threads import thread_scope
+
+    return thread_scope(schedule.assistant_id)
+
+
+def render_thread_block(thread, *, brief: bool, timezone_name: Optional[str]) -> str:
+    """The run's ``<thread>`` text (chief-of-staff-thread.md §8.1); see ``threads.run_block``.
+
+    It invites task cards (§9.3) only while they are on.
+    """
+    from apis.shared.feature_flags import standing_thread_tasks_enabled
+    from apis.shared.threads.run_block import render_thread_block as render
+
+    return render(thread, brief=brief, timezone_name=timezone_name, tasks=standing_thread_tasks_enabled())
+
+
+def render_loop_check(thread, *, brief: bool) -> str:
+    """A brief's open-loop check, put after its prompt (chief-of-staff-thread.md §8.4); see
+    ``threads.run_block.render_loop_check``."""
+    from apis.shared.threads.run_block import render_loop_check as render
+
+    return render(thread, brief=brief)
+
+
+def _thread_title(schedule: ScheduledPrompt, binding: Dict[str, Any]) -> str:
+    """The thread's display name: its project's name, else the schedule's label (§4.2).
+
+    Called by the poster only when it creates a thread, so a post costs no project read.
+    Never raises.
+    """
+    project_id = binding.get("projectId")
+    if project_id:
+        try:
+            from apis.shared.projects.repository import ProjectRepository
+
+            project = ProjectRepository().get_project(project_id)
+            if project is not None and project.name:
+                return project.name
+        except Exception:
+            logger.warning(f"Schedule {schedule.schedule_id}: could not read the thread's project name", exc_info=True)
+    return schedule.label
+
+
+def _thread_sweeper(
+    schedule: Optional[ScheduledPrompt],
+    run_session_id: str,
+    loop: asyncio.AbstractEventLoop,
+    *,
+    scope: str,
+    user_id: Optional[str] = None,
+    owner_email: Optional[str] = None,
+    run_id: Optional[str] = None,
+    memory_space: Optional[bool] = None,
+):
+    """The sweeper a rotation calls (chief-of-staff-thread.md §7.2), on the run's own session.
+
+    The poster runs in a worker thread, so the Runtime call is scheduled back onto this
+    invocation's loop and waited for there. Any failure leaves the notes as they were.
+
+    ``memory_space`` (personal-assistants.md §6.2): whether the scope is a copy with its own
+    memory, as the run read it; ``None`` reads the Agent record, once, only if the day is swept.
+    A watch schedule's rotation also proposes a lasting request as its standing instructions
+    (§6.3, ``threads.request_suggestions``); a task card's has no schedule and only counts.
+    """
+    from apis.shared.harness.runner import THREAD_SWEEP_MAX_DURATION_SECONDS
+    from apis.shared.threads.request_suggestions import RequestSuggester, record_suggestion_for, request_tracker
+    from apis.shared.threads.sweep import ThreadSweeper
+
+    def invoke(request):
+        future = asyncio.run_coroutine_threadsafe(
+            run_thread_sweep(
+                user_id=user_id or schedule.user_id,
+                session_id=run_session_id,
+                request=request,
+                auth=CognitoRefreshBearerAuth(),
+            ),
+            loop,
+        )
+        return future.result(timeout=THREAD_SWEEP_MAX_DURATION_SECONDS + 5)
+
+    def scope_memory() -> bool:
+        return memory_space if memory_space is not None else scope_has_memory_space(scope)
+
+    suggester = None
+    if schedule is not None and run_id and _is_watch(schedule):
+        suggester = RequestSuggester(
+            schedule_id=schedule.schedule_id,
+            standing_instructions=schedule.standing_instructions,
+            record=record_suggestion_for(schedule.user_id, schedule.schedule_id, run_id),
+        )
+    return ThreadSweeper(
+        owner_email=owner_email or (schedule.owner_email if schedule else None),
+        invoke=invoke,
+        memory_space=scope_memory,
+        after_write=request_tracker(suggester),
+    )
+
+
+async def _post_to_thread(
+    schedule: ScheduledPrompt,
+    result: RunResult,
+    *,
+    kind: str,
+    text: str,
+    items: Optional[List[Dict[str, str]]] = None,
+    offers: Optional[list] = None,
+):
+    """Post what the run said into the owner's thread (chief-of-staff-thread.md §4.3).
+
+    ``offers`` are the run's task cards (§9.3, :func:`_task_offers`): their ids go on the post,
+    and the cards are written on the session the post landed in.
+
+    Returns the :class:`PostResult`, or ``None`` when posting failed: the caller then
+    delivers the run as a conversation of its own, as before, so a finding is never lost.
+    The thread's day sessions take the run's binding (Agent, project), read from the run's
+    own row, so a reply from any client runs where the run ran.
+    """
+    from apis.shared.threads.posting import ThreadPost, ThreadPoster, mark_thread_run
+
+    try:
+        row = await _load_meta_row(result.session_id, schedule.user_id) if result.session_id else None
+        prefs = (row or {}).get("preferences") or {}
+        binding = {k: prefs.get(k) for k in _THREAD_BINDING_KEYS if prefs.get(k)}
+        if schedule.assistant_id:
+            binding.setdefault("assistantId", schedule.assistant_id)
+        post = ThreadPost(
+            schedule_id=schedule.schedule_id,
+            run_id=result.run_id,
+            run_session_id=result.session_id or "",
+            label=schedule.label,
+            kind=kind,  # type: ignore[arg-type]
+            text=text,
+            items=items or [],
+            task_ids=[offer.handoff_id for offer in offers or []],
+        )
+        # A rotation sweeps the closed day on the run's session, so a run without one can't.
+        sweeper = (
+            _thread_sweeper(
+                schedule,
+                result.session_id,
+                asyncio.get_running_loop(),
+                scope=_thread_scope_of(schedule),
+                run_id=result.run_id,
+                memory_space=_RUN_THREAD_MEMORY.get(),
+            )
+            if result.session_id
+            else None
+        )
+        posted = await asyncio.to_thread(
+            ThreadPoster(sweep=sweeper).post,
+            user_id=schedule.user_id,
+            scope=_thread_scope_of(schedule),
+            timezone_name=schedule.timezone,
+            title=lambda: _thread_title(schedule, binding),
+            preferences=binding,
+            post=post,
+        )
+    except Exception:
+        logger.warning(f"Schedule {schedule.schedule_id}: could not post run {result.run_id} to its thread", exc_info=True)
+        return None
+    if result.session_id:
+        await asyncio.to_thread(mark_thread_run, schedule.user_id, result.session_id, posted.scope, posted.post_id)
+    if offers:
+        await asyncio.to_thread(_write_task_cards, schedule, result, posted, offers)
+    logger.info(
+        f"Schedule {schedule.schedule_id}: run {result.run_id} posted {kind} {posted.post_id} to its thread"
+        + (" (new thread)" if posted.created else "")
+        + (" (rotated)" if posted.rotated else "")
+    )
+    return posted
+
+
+async def _reconcile_thread_loops(schedule: ScheduledPrompt, result: RunResult, *, kept_session: bool) -> None:
+    """Apply the run's open-loop updates to its thread, and post any connection-health line.
+
+    personal-assistants.md §6.4 (OL.2). For a schedule that posts into a thread, quiet or not:
+    ``loop_reconcile`` applies ``report.state.loopUpdates`` under ``notesVersion``, refusing a
+    closure with no successful call to the loop's source behind it, and counts the sources whose
+    loops came back unchecked. A source that reaches three runs in a row gets one line in the
+    thread through the ordinary posting path. ``kept_session``: the run's conversation is kept, so
+    the line can point at it. Never raises.
+    """
+    if not _posts_to_thread(schedule):
+        return
+    from apis.shared.threads.loop_reconcile import reconcile_loops
+    from apis.shared.threads.loop_updates import health_line
+    from apis.shared.threads.posting import ThreadPost, ThreadPoster, local_day
+
+    now = datetime.now(timezone.utc)
+    try:
+        reconciled = await asyncio.to_thread(
+            reconcile_loops,
+            user_id=schedule.user_id,
+            scope=_thread_scope_of(schedule),
+            report_input=result.report_input,
+            tool_trace=result.tool_trace,
+            day=local_day(now, schedule.timezone),
+            now=now.isoformat().replace("+00:00", "Z"),
+            schedule_id=schedule.schedule_id,
+            run_id=result.run_id,
+            brief=bool(schedule.include_held),
+        )
+    except Exception:
+        logger.warning(f"Schedule {schedule.schedule_id}: could not apply run {result.run_id}'s loop updates", exc_info=True)
+        return
+    if reconciled.summary:
+        logger.info(reconciled.summary)
+    for source in reconciled.notify_sources:
+        try:
+            post = ThreadPost(
+                schedule_id=schedule.schedule_id,
+                run_id=result.run_id,
+                run_session_id=(result.session_id or "") if kept_session else "",
+                label=schedule.label,
+                kind="finding",
+                text=health_line(source),
+            )
+            # No sweeper: a health line never rotates on a quiet run's warm session it doesn't keep.
+            await asyncio.to_thread(
+                ThreadPoster().post,
+                user_id=schedule.user_id,
+                scope=_thread_scope_of(schedule),
+                timezone_name=schedule.timezone,
+                title=schedule.label,
+                preferences={"assistantId": schedule.assistant_id} if schedule.assistant_id else {},
+                post=post,
+                rotate=False,
+            )
+            logger.info(f"Schedule {schedule.schedule_id}: posted a connection-health line for {source}")
+        except Exception:
+            logger.warning(f"Schedule {schedule.schedule_id}: could not post the health line for {source}", exc_info=True)
+
+
+def _task_offers(schedule: ScheduledPrompt, outcome: WatchOutcome) -> list:
+    """The task cards a notifying run may write (chief-of-staff-thread.md §9.3). Never raises.
+
+    Only while task cards are on, at most two, none for an item that already had a card in this
+    thread (the pointer remembers them). Read before the post, so the post can list their ids.
+    """
+    from apis.shared.feature_flags import standing_thread_tasks_enabled
+
+    if not standing_thread_tasks_enabled() or not any(item.task for item in outcome.items):
+        return []
+    try:
+        from apis.shared.threads import ThreadRepository
+        from apis.shared.threads.tasks import choose_offers
+
+        thread = ThreadRepository()._get(schedule.user_id, _thread_scope_of(schedule))
+        return choose_offers(outcome.items, thread.task_cards if thread is not None else [])
+    except Exception:
+        logger.warning(f"Schedule {schedule.schedule_id}: could not choose its task cards", exc_info=True)
+        return []
+
+
+def _write_task_cards(schedule: ScheduledPrompt, result: RunResult, posted, offers: list) -> None:
+    """Write a post's task cards on the thread session it landed in (§9.3). Never raises."""
+    from apis.shared.threads.tasks import TaskCardWriter
+
+    try:
+        written = TaskCardWriter().write(
+            user_id=schedule.user_id,
+            scope=posted.scope,
+            thread_session_id=posted.thread_session_id,
+            schedule_id=schedule.schedule_id,
+            run_id=result.run_id,
+            offers=offers,
+        )
+        logger.info(f"Schedule {schedule.schedule_id}: run {result.run_id} offered {len(written)} task card(s)")
+    except Exception:
+        logger.warning(f"Schedule {schedule.schedule_id}: its task cards were not written", exc_info=True)
+
+
+def _post_text(result: RunResult, outcome: WatchOutcome) -> str:
+    """What a notifying run said to the user; its items' titles when it said nothing else."""
+    text = (result.final_message or "").strip()
+    if text:
+        return text
+    return "\n".join(f"• {item.title}" for item in outcome.items)
+
+
+def _post_items(outcome: WatchOutcome) -> List[Dict[str, str]]:
+    # ``tool``: the source of the call the item was found with, what a loop opened from it
+    # references (personal-assistants.md §6.4). Absent when the run named no call.
+    return [
+        {
+            "key": item.key,
+            "title": item.title,
+            "urgency": item.urgency,
+            "source": item.source,
+            **({"tool": item.tool} if item.tool else {}),
+        }
+        for item in outcome.items
+    ]
+
+
+def _notify_items(schedule: ScheduledPrompt, result: RunResult, outcome: WatchOutcome, thread=None) -> int:
+    """One ``agent_item`` inbox row per new item, to the owner. Returns how many were written.
+
+    ``thread``: where the run posted (chief-of-staff-thread.md §4.3 step 6). Its ids are added
+    to each row; ``sessionId`` stays the run's, so an older client opens the run as before.
+    """
     email = schedule.owner_email
     if not email:
         logger.info(f"Schedule {schedule.schedule_id}: no owner email on record, so no inbox rows")
@@ -334,8 +705,9 @@ def _notify_items(schedule: ScheduledPrompt, result: RunResult, outcome: WatchOu
 
     service = NotificationService()
     written = 0
+    ids_by_key: Dict[str, str] = {}
     for item in outcome.items:
-        if service.notify_own(
+        notification = service.notify_own(
             recipient_email=email,
             kind="agent_item",
             payload={
@@ -346,9 +718,22 @@ def _notify_items(schedule: ScheduledPrompt, result: RunResult, outcome: WatchOu
                 "title": item.title,
                 "urgency": item.urgency,
                 "key": item.key,
+                # Normalised; what the user's Not useful / Useful counts are kept by (§3.2).
+                "source": item.source,
+                **(
+                    {"threadSessionId": thread.thread_session_id, "postId": thread.post_id}
+                    if thread is not None
+                    else {}
+                ),
             },
-        ) is not None:
+        )
+        if notification is not None:
             written += 1
+            ids_by_key[item.key] = notification.notification_id
+    if thread is not None and ids_by_key:
+        from apis.shared.threads.posting import attach_item_notifications
+
+        attach_item_notifications(schedule.user_id, thread, ids_by_key)
     return written
 
 
@@ -372,6 +757,9 @@ def _full_run_triage(schedule: ScheduledPrompt, result: RunResult) -> Optional[F
     except Exception:
         logger.warning(f"Schedule {schedule.schedule_id}: could not read the run's probe", exc_info=True)
         return FullRunTriage(last_full_run_at=result.finished_at or _now_iso())
+    if triage.probe is not None:
+        # The instructions this run was given: the schedule as read when it started (§3.1).
+        triage.instructions_hash = instructions_hash(schedule.prompt_text, schedule.standing_instructions)
     logger.info(
         f"Schedule {schedule.schedule_id}: watch run {result.run_id} "
         + (f"left a probe of {len(triage.probe)} call(s)" if triage.probe else "left no probe")
@@ -380,12 +768,75 @@ def _full_run_triage(schedule: ScheduledPrompt, result: RunResult) -> Optional[F
     return triage
 
 
+def _keep_suggestion(
+    schedule: ScheduledPrompt, result: RunResult, outcome: WatchOutcome, *, offered: bool
+) -> Optional[str]:
+    """Keep the run's suggested instructions for the user, and tell them (proactive-trust §3.3).
+
+    Only on a run whose prompt offered it (``offered``: the feedback counts were shown), so a
+    model can't raise one unasked. Refused by the write's own condition when one was kept in the
+    last seven days, and skipped when it only repeats the current instructions. The bell row
+    carries ids and the label, never the text. The older suggestion's row is marked read, since
+    its Review would answer 409.
+    Never raises. Returns the new ``suggestionId``, or ``None``.
+    """
+    suggestion = outcome.instruction_suggestion
+    if not offered or not suggestion or suggestion["text"] == (schedule.standing_instructions or "").strip():
+        return None
+    schedule_id = schedule.schedule_id
+    try:
+        suggestion_id = record_suggestion(
+            schedule.user_id,
+            schedule_id,
+            text=suggestion["text"],
+            reason=suggestion["reason"],
+            run_id=result.run_id,
+            now=datetime.now(timezone.utc),
+        )
+    except Exception:
+        logger.warning(f"Schedule {schedule_id}: could not keep the run's suggestion", exc_info=True)
+        return None
+    if suggestion_id is None:
+        logger.info(f"Schedule {schedule_id}: a suggestion was kept in the last seven days; not another")
+        return None
+    email = schedule.owner_email
+    if email:
+        service = _inbox_service()
+        try:
+            service.mark_read_matching(email, kinds=["agent_suggestion"], payload={"scheduleId": schedule_id})
+        except Exception:
+            logger.warning(f"Schedule {schedule_id}: could not settle the older suggestion's row", exc_info=True)
+        service.notify_own(
+            recipient_email=email,
+            kind="agent_suggestion",
+            payload={
+                "scheduleId": schedule_id,
+                "suggestionId": suggestion_id,
+                "runId": result.run_id,
+                "label": schedule.label,
+            },
+        )
+    logger.info(f"Schedule {schedule_id}: watch run {result.run_id} suggested new instructions ({suggestion_id})")
+    return suggestion_id
+
+
 async def _finish_watch_run(
     schedule: ScheduledPrompt,
     result: RunResult,
     previous: Optional[WatchState],
+    *,
+    suggestion_offered: bool = False,
+    held: Optional[HeldItems] = None,
 ) -> Dict[str, Any]:
-    """A completed watch run: quiet or notify (spec §3.3), then save the state."""
+    """A completed watch run: quiet or notify (spec §3.3), then save the state.
+
+    ``suggestion_offered``: the run's prompt showed the feedback counts, so it may suggest
+    new instructions (proactive-trust §3.3).
+
+    ``held``: what a schedule with ``includeHeld`` was given (hold-for-brief-and-daily-limit.md
+    §3.4). A run that notifies records ``heldThrough`` with its state and then marks those rows
+    read; a quiet one does neither, so the next run lists them again.
+    """
     triage = _full_run_triage(schedule, result)
     outcome = decide_watch_outcome(
         result.report_input,
@@ -395,20 +846,51 @@ async def _finish_watch_run(
         label=schedule.label,
         # A run that wrote is never quiet (proactive-trust §7.3).
         write_count=result.write_count,
+        tool_trace=result.tool_trace,
     )
     schedule_id = schedule.schedule_id
+    await asyncio.to_thread(_keep_suggestion, schedule, result, outcome, offered=suggestion_offered)
 
     if outcome.notify:
-        try:
-            from apis.shared.sessions.metadata import set_session_unread
+        thread = None
+        if _posts_to_thread(schedule):
+            thread = await _post_to_thread(
+                schedule,
+                result,
+                kind="brief" if schedule.include_held else "finding",
+                text=_post_text(result, outcome),
+                items=_post_items(outcome),
+                offers=await asyncio.to_thread(_task_offers, schedule, outcome),
+            )
+        # After the post, so a rotation's sweep has already folded the closed day in.
+        await _reconcile_thread_loops(schedule, result, kept_session=True)
+        if thread is None:
+            # The thread carries the unread dot when the run posted to it.
+            try:
+                from apis.shared.sessions.metadata import set_session_unread
 
-            await set_session_unread(result.session_id, schedule.user_id, True)
-        except Exception:
-            logger.warning(f"Schedule {schedule_id}: could not mark the run unread", exc_info=True)
+                await set_session_unread(result.session_id, schedule.user_id, True)
+            except Exception:
+                logger.warning(f"Schedule {schedule_id}: could not mark the run unread", exc_info=True)
         await record_run_result(schedule.user_id, schedule_id, status="completed", session_id=result.session_id)
-        await asyncio.to_thread(_notify_items, schedule, result, outcome)
-        await _record_history(schedule, "notify", result, item_count=len(outcome.items))
-        await _save_watch_state(schedule, previous, outcome, result.finished_at, triage)
+        await asyncio.to_thread(_notify_items, schedule, result, outcome, thread)
+        await _record_history(schedule, "notify", result, item_count=len(outcome.items), thread=thread)
+        await _save_watch_state(
+            schedule,
+            previous,
+            outcome,
+            result.finished_at,
+            triage,
+            held_through=held.read_at if held is not None else None,
+        )
+        if held is not None and held.notification_ids:
+            marked = await asyncio.to_thread(
+                mark_held_read, schedule.owner_email or "", held.notification_ids, run_id=result.run_id
+            )
+            logger.info(
+                f"Schedule {schedule_id}: watch run {result.run_id} covered {marked} of "
+                f"{len(held.notification_ids)} held item(s)"
+            )
         logger.info(f"Schedule {schedule_id}: watch run {result.run_id} notified {len(outcome.items)} item(s)")
         if (_RUN_TRIAGE.get() or {}).get("verdict") == "quiet":
             # The shadow's one failure (triage §6.5): read each by hand; no content is logged.
@@ -421,7 +903,8 @@ async def _finish_watch_run(
         }
 
     # Quiet: nothing left behind. No session id, so lastRunSessionId still
-    # names the last run that had something to show.
+    # names the last run that had something to show. A quiet brief may still have closed loops.
+    await _reconcile_thread_loops(schedule, result, kept_session=False)
     if result.session_id:
         await asyncio.to_thread(_soft_delete_quiet_session, schedule.user_id, result.session_id)
     await record_run_result(schedule.user_id, schedule_id, status="completed")
@@ -545,16 +1028,25 @@ async def _finish_needs_user_run(
         return await _record_completed(schedule, result)
 
     await record_run_result(schedule.user_id, schedule_id, status="completed", session_id=result.session_id)
-    await _record_history(schedule, "needs_user", result, expires_at=expires_at, prompt_count=len(prompts))
+    # A watch run that posts to a thread posts a "waiting" card there (chief-of-staff-thread.md
+    # §5.3), first, so the history row can link to it (§5.1).
+    posted = None
+    if watch and _posts_to_thread(schedule):
+        posted = await _post_to_thread(schedule, result, kind="waiting", text=_waiting_text(prompts))
+    await _record_history(
+        schedule, "needs_user", result, expires_at=expires_at, prompt_count=len(prompts), thread=posted
+    )
     await asyncio.to_thread(_notify_needs_user, schedule, result, prompts, expires_at)
     if watch:
-        # A watch run leaves the unread dot to the worker, and this one holds a card.
-        try:
-            from apis.shared.sessions.metadata import set_session_unread
+        # A watch run leaves the unread dot to the worker, and this one holds a card; a run that
+        # posted leaves it on the thread.
+        if posted is None:
+            try:
+                from apis.shared.sessions.metadata import set_session_unread
 
-            await set_session_unread(result.session_id, schedule.user_id, True)
-        except Exception:
-            logger.warning(f"Schedule {schedule_id}: could not mark the run unread", exc_info=True)
+                await set_session_unread(result.session_id, schedule.user_id, True)
+            except Exception:
+                logger.warning(f"Schedule {schedule_id}: could not mark the run unread", exc_info=True)
         if expires_at:
             try:
                 held = await asyncio.to_thread(
@@ -578,6 +1070,40 @@ async def _finish_needs_user_run(
     }
 
 
+def _waiting_text(prompts) -> str:
+    """A waiting card's text: one display line per prompt, from the inbox's own lines."""
+    from apis.shared.scheduled_prompts.needs_user import inbox_prompt
+
+    lines = []
+    for prompt in prompts:
+        entry = inbox_prompt(prompt)
+        detail = entry.get("headline") or entry.get("toolName") or entry.get("serverName") or ""
+        lines.append(f"Waiting for you: {detail}" if detail else "Waiting for your answer")
+    return "\n".join(lines) or "Waiting for your answer"
+
+
+async def _read_held(schedule: ScheduledPrompt, state: Optional[WatchState]) -> Optional[HeldItems]:
+    """The owner's held items for a schedule with ``includeHeld`` (hold-for-brief-and-daily-limit.md
+    §3.3), or ``None`` when they can't be read: the run then goes ahead with no block, and marks
+    nothing. One inbox ``Query``, before the model is called; ids and counts only are logged.
+    """
+    email = schedule.owner_email
+    if not email:
+        logger.info(f"Schedule {schedule.schedule_id}: no owner email on record, so no held items")
+        return None
+    now = datetime.now(timezone.utc)
+    since = held_since(state.held_through if state is not None else None, now)
+    try:
+        held = await asyncio.to_thread(read_held_items, email, schedule.schedule_id, since=since, now=now)
+    except Exception:
+        logger.warning(f"Schedule {schedule.schedule_id}: could not read held items", exc_info=True)
+        return None
+    logger.info(
+        f"Schedule {schedule.schedule_id}: {len(held.items)} held item(s), {held.waiting} run(s) waiting"
+    )
+    return held
+
+
 async def _shadow_triage(
     schedule: ScheduledPrompt, state: Optional[WatchState], session_id: str
 ) -> Optional[Dict[str, Any]]:
@@ -589,7 +1115,13 @@ async def _shadow_triage(
     """
     if not watch_triage_enabled():
         return None
-    skipped = skip_reason(state, datetime.now(timezone.utc))
+    skipped = skip_reason(
+        state,
+        datetime.now(timezone.utc),
+        instructions_hash=instructions_hash(schedule.prompt_text, schedule.standing_instructions),
+        # A brief reads the inbox, which no probe replays (hold-for-brief-and-daily-limit.md §3.3).
+        include_held=schedule.include_held,
+    )
     if skipped is not None:
         logger.info(f"Schedule {schedule.schedule_id}: no triage ({skipped})")
         return history_triage(None, ms=0, skipped=skipped)
@@ -622,6 +1154,7 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     # A worker that handles several runs in one context must not carry one's triage to the next.
     _RUN_TRIAGE.set(None)
+    _RUN_THREAD_MEMORY.set(None)
     schedule = await get_scheduled_prompt(user_id, schedule_id)
     if schedule is None:
         logger.info(f"Scheduled-runs worker: schedule {schedule_id} no longer exists; dropping run")
@@ -638,6 +1171,18 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
         if await reconcile_pending_costs(schedule) is not None:
             logger.info(f"Scheduled-runs worker: schedule {schedule_id} reached its budget; not running")
             return {"scheduleId": schedule_id, "result": "held_budget"}
+    if personal_assistants_enabled() and schedule.assistant_id and not schedule.project_id:
+        # A personal assistant adopts its blueprint's latest version before it runs
+        # (personal-assistants §4.3), so a publish reaches a copy nobody opens. One read
+        # of the Agent record; a copy already current, or any other Agent, writes nothing.
+        adoption = await adopt_before_run(schedule.assistant_id)
+        # The thread's sweep keeps no "About the user" for a copy with its own memory (§6.2).
+        # No adoption is not a copy (or a read that failed, which keeps today's behaviour).
+        _RUN_THREAD_MEMORY.set(has_memory_space(adoption.item) if adoption is not None else False)
+        if adoption is not None:
+            # Then this schedule follows the copy's version, unless the user edited its
+            # text (§7), so this run already uses the new prompt.
+            schedule = await sync_before_run(schedule, adoption.item)
 
     run_config: Dict[str, Any] = {}
     if schedule.model_id:
@@ -647,24 +1192,69 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     watch = _is_watch(schedule)
     watch_state: Optional[WatchState] = None
+    feedback: Optional[WatchFeedback] = None
+    #: The feedback counts the prompt shows; a run may suggest new instructions only when it shows some.
+    shown_feedback: list = []
+    #: What a schedule with ``includeHeld`` was given from the inbox; ``None`` for any other run.
+    inbox_held: Optional[HeldItems] = None
     prompt = schedule.prompt_text
     if watch:
         # The worker decides the unread dot; the run never feeds long-term memory.
         run_config.update(run_mode="watch", incognito=True, mark_unread=False)
+        # A watcher that runs again inside the hour keeps its tools and system
+        # prompt cached between runs (quiet-watcher spec §6.2).
+        static_ttl = watch_static_prefix_ttl(schedule)
+        if static_ttl:
+            run_config["static_prefix_ttl"] = static_ttl
 
     try:
         if watch:
-            watch_state = await asyncio.to_thread(get_watch_state, user_id, schedule_id)
+            # One BatchGetItem for all three: the counts and the thread cost the run no round trip
+            # (proactive-trust §3.2, chief-of-staff-thread.md §8.1).
+            posts = _posts_to_thread(schedule)
+            watch_state, feedback, standing_thread = await asyncio.to_thread(
+                get_watch_reads,
+                user_id,
+                schedule_id,
+                thread_scope=_thread_scope_of(schedule) if posts else None,
+            )
             held, watch_state = await _watcher_holds(schedule, watch_state)
             if held:
                 # Nothing is invoked and no history row is written: the
                 # schedule page shows the wait from the state (§3.8).
                 logger.info(f"Schedule {schedule_id}: holding while an earlier run waits on the user")
                 return {"scheduleId": schedule_id, "result": "held"}
-            prompt = build_watch_prompt(schedule.prompt_text, watch_state)
+            # Shown only while the watcher may suggest, so the counts never just suppress (§3.3).
+            if may_suggest(feedback, datetime.now(timezone.utc)):
+                shown_feedback = feedback_summary(feedback)
+            if schedule.include_held:
+                inbox_held = await _read_held(schedule, watch_state)
+            prompt = build_watch_prompt(
+                schedule.prompt_text,
+                watch_state,
+                standing_instructions=schedule.standing_instructions,
+                feedback=shown_feedback,
+                # A brief has to know what "today" is; the model has no clock of its own.
+                now=datetime.now(timezone.utc),
+                timezone_name=schedule.timezone,
+                held=inbox_held,
+                thread=(
+                    render_thread_block(
+                        standing_thread, brief=bool(schedule.include_held), timezone_name=schedule.timezone
+                    )
+                    if posts
+                    else None
+                ),
+                loop_check=(
+                    render_loop_check(standing_thread, brief=bool(schedule.include_held)) if posts else None
+                ),
+            )
             # The triage and the full run share one session, so they land on one microVM (§4.1).
             run_config["session_id"] = f"{HEADLESS_SESSION_PREFIX}{uuid.uuid4().hex[:16]}"
             _RUN_TRIAGE.set(await _shadow_triage(schedule, watch_state, run_config["session_id"]))
+            # Inside the try: a run whose row can't say it's a watch run is a failed run, not one
+            # that lands in the sidebar.
+            await asyncio.to_thread(_create_watch_run_row, schedule, run_config["session_id"])
         result: RunResult = await run_agent_headless(
             user_id=user_id,
             prompt=prompt,
@@ -726,7 +1316,9 @@ async def run_schedule(payload: Dict[str, Any]) -> Dict[str, Any]:
         )
 
     if result.status == "completed" and watch:
-        return await _finish_watch_run(schedule, result, watch_state)
+        return await _finish_watch_run(
+            schedule, result, watch_state, suggestion_offered=bool(shown_feedback), held=inbox_held
+        )
 
     if result.status == "completed":
         return await _record_completed(schedule, result)
@@ -777,6 +1369,8 @@ async def _end_lost_resume(user_id: str, email: str, notification_id: str, resum
 
 async def run_inbox_resume(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Resume a paused scheduled run with the answers given in the inbox (§3.5)."""
+    # A resume reads no Agent record before it runs, so a rotation it causes reads it (§6.2).
+    _RUN_THREAD_MEMORY.set(None)
     user_id = payload["userId"]
     email = payload["email"]
     notification_id = payload["notificationId"]
@@ -863,6 +1457,31 @@ async def run_inbox_resume(payload: Dict[str, Any]) -> Dict[str, Any]:
         watch_state=watch_state,
         service=service,
     )
+    if (
+        schedule is not None
+        and _is_watch(schedule)
+        and _posts_to_thread(schedule)
+        and result.status == "completed"
+        and (result.final_message or "").strip()
+    ):
+        # The answered run's result posts like any other (chief-of-staff-thread.md §4.3).
+        await _post_to_thread(schedule, result, kind="finding", text=result.final_message)
+    task = task_of(notification.payload)
+    if task is not None and summary.get("row") == "answered":
+        # An answered task posts what it did next into its thread, as its first run did (§9.5):
+        # its result, a waiting card for a second pause, or that it couldn't finish. A resume
+        # that ran nothing (given back, answered elsewhere, expired) posts nothing.
+        await _post_task_result(
+            {
+                **task,
+                "userId": user_id,
+                "email": email,
+                "runId": resume_run_id,
+                "targetSessionId": session_id,
+                "title": notification.payload.get("label") or "",
+            },
+            result,
+        )
     if schedule is not None and not schedule.project_id and proactive_runs_enabled():
         # The user chose to answer, so a resume is never refused for the budget, but its
         # cost counts toward the day and can be what reaches it (proactive-trust §4.2).
@@ -872,8 +1491,236 @@ async def run_inbox_resume(payload: Dict[str, Any]) -> Dict[str, Any]:
     return summary
 
 
+#: A paused task's waiting line, by what it asks. A pause of several kinds, or one whose
+#: prompts couldn't be read, gets the general line.
+_TASK_WAITING_BY_KIND = {
+    "tool_approval": "Needs your approval",
+    "user_question": "Waiting for you: the task has a question. Open it to answer.",
+    "mcp_elicitation": "Waiting for you: the task needs a few details. Open it to fill them in.",
+    "browser_login": "Waiting for you: the task needs you to sign in to a site. Open it to do that.",
+}
+_TASK_WAITING = "Waiting for you: open the task to answer it."
+_TASK_WAITING_OAUTH = "Waiting for you: the task needs an account connected. Open it to connect it."
+_TASK_STOPPED = "The task couldn't finish. Open it to see where it stopped."
+_TASK_NO_GRANT = "The task couldn't run: scheduled runs need turning on again. Open Schedules to do that, then start it again."
+
+
+def _task_waiting_line(status: str, prompt_kinds: AbstractSet[str]) -> str:
+    """What a paused task is waiting on, in the words of its one kind of prompt."""
+    if status == "oauth_required":
+        return _TASK_WAITING_OAUTH
+    if len(prompt_kinds) == 1:
+        return _TASK_WAITING_BY_KIND.get(next(iter(prompt_kinds)), _TASK_WAITING)
+    return _TASK_WAITING
+
+
+def _task_post_text(result: RunResult, prompt_kinds: AbstractSet[str] = frozenset()) -> Tuple[str, str]:
+    """A task run's post (chief-of-staff-thread.md §9.5): its kind and text."""
+    said = (result.final_message or "").strip()
+    if result.status in ("needs_user", "oauth_required"):
+        waiting = _task_waiting_line(result.status, prompt_kinds)
+        return "waiting", (f"{said}\n\n{waiting}" if said else waiting)
+    if result.status == "completed":
+        return "task_result", said or "Done."
+    return "task_result", _TASK_STOPPED
+
+
+async def _task_prompt_kinds(payload: Dict[str, Any], result: RunResult) -> FrozenSet[str]:
+    """The kinds of prompt a paused task is waiting on. Never raises; empty when unread."""
+    if result.status != "needs_user":
+        return frozenset()
+    try:
+        row = await _load_meta_row(result.session_id or payload["targetSessionId"], payload["userId"])
+        prompts, _ = live_pending_prompts(row, result.pending_interrupt_ids)
+    except Exception:
+        logger.warning(f"Task {result.run_id}: could not read what its pause asks", exc_info=True)
+        return frozenset()
+    return frozenset(p.kind for p in prompts)
+
+
+async def _post_task_started(payload: Dict[str, Any]) -> None:
+    """Say in the thread that the task has started (§9.10). Never raises.
+
+    Posted once the card is marked started, beside the run, so the user sees it while the task
+    works. It names its card and sets no unread dot: the user pressed Start a moment ago.
+    """
+    from apis.shared.threads.posting import TASK_STARTED_TEXT
+
+    await _post_task_update(
+        payload, kind="task_started", text=TASK_STARTED_TEXT, run_id=payload["runId"], unread=False, rotate=False
+    )
+
+
+async def _post_task_result(payload: Dict[str, Any], result: RunResult) -> None:
+    """Post a task's outcome into the thread it came from (§9.5). Never raises."""
+    kind, text = _task_post_text(result, await _task_prompt_kinds(payload, result))
+    await _post_task_update(payload, kind=kind, text=text, run_id=result.run_id)
+
+
+async def _post_task_update(
+    payload: Dict[str, Any], *, kind: str, text: str, run_id: str, unread: bool = True, rotate: bool = True
+) -> None:
+    """Post about a task card's run into the thread the card came from. Never raises.
+
+    The thread is the one the card's session belongs to (``threadScope`` on its row), bound as
+    that session is, so a reply runs where the thread runs. ``rotate=False`` never starts a new
+    day (and so never sweeps): the task's own session isn't there to sweep on until it has run.
+    """
+    from apis.shared.threads import ThreadRepository
+    from apis.shared.threads.posting import ThreadPost, ThreadPoster
+
+    user_id = payload["userId"]
+    try:
+        row = await _load_meta_row(payload["threadSessionId"], user_id) or {}
+        scope = row.get("threadScope")
+        if not scope:
+            logger.warning(f"Task {payload['runId']}: its card's session is not a thread's; nothing posted")
+            return
+        prefs = row.get("preferences") or {}
+        binding = {k: prefs.get(k) for k in _THREAD_BINDING_KEYS if prefs.get(k)}
+        thread = await asyncio.to_thread(ThreadRepository()._get, user_id, scope)
+        post = ThreadPost(
+            schedule_id="",
+            run_id=run_id,
+            run_session_id=payload["targetSessionId"],
+            label=str(payload.get("title") or "Task"),
+            kind=kind,  # type: ignore[arg-type]
+            text=text,
+            task_ids=[payload["handoffId"]],
+            unread=unread,
+        )
+        sweeper = _thread_sweeper(
+            None,
+            payload["targetSessionId"],
+            asyncio.get_running_loop(),
+            scope=scope,
+            user_id=user_id,
+            owner_email=payload.get("email"),
+        )
+        posted = await asyncio.to_thread(
+            ThreadPoster(sweep=sweeper).post,
+            user_id=user_id,
+            scope=scope,
+            timezone_name=thread.timezone if thread is not None else None,
+            title=(thread.title if thread is not None else "") or str(payload.get("title") or ""),
+            preferences=binding,
+            post=post,
+            rotate=rotate,
+        )
+        logger.info(f"Task {payload['runId']}: posted {kind} {posted.post_id} to its thread")
+    except Exception:
+        logger.warning(f"Task {payload['runId']}: could not post {kind} to the thread", exc_info=True)
+
+
+async def _notify_task_waiting(payload: Dict[str, Any], result: RunResult) -> int:
+    """A paused task's one ``agent_needs_*`` inbox row (chief-of-staff-thread.md §9.4). Never raises.
+
+    The same row a paused scheduled run leaves, so the task is answered the same way: from the
+    bell, or the phone's Today and inbox, through ``/notifications/{id}/respond``. It names no
+    schedule and carries the card and its thread, so the resume posts what the task did next.
+    The Runtime writes no ``handoff_needs_input`` row for a task, so this is the wait's only row.
+    Returns the prompts listed, ``0`` when nothing was written.
+    """
+    email = payload.get("email")
+    if not email:
+        logger.info(f"Task {payload['runId']}: no email for the user, so no inbox row")
+        return 0
+    session_id = result.session_id or payload["targetSessionId"]
+    try:
+        row = await _load_meta_row(session_id, payload["userId"])
+        prompts, expires_at = live_pending_prompts(row, result.pending_interrupt_ids)
+    except Exception:
+        logger.warning(f"Task {payload['runId']}: could not read its pause", exc_info=True)
+        return 0
+    if not prompts:
+        logger.info(f"Task {payload['runId']}: paused, but the pause is gone")
+        return 0
+    try:
+        written = await asyncio.to_thread(
+            _inbox_service().notify_own,
+            recipient_email=email,
+            kind=needs_user_kind(prompts),
+            payload=needs_user_payload(
+                schedule_id="",
+                run_id=result.run_id,
+                run_finished_at=result.finished_at or _now_iso(),
+                session_id=session_id,
+                label=str(payload.get("title") or "Task"),
+                expires_at=expires_at,
+                prompts=prompts,
+                task={"handoffId": payload["handoffId"], "threadSessionId": payload["threadSessionId"]},
+            ),
+        )
+    except Exception:
+        logger.warning(f"Task {payload['runId']}: could not write its inbox row", exc_info=True)
+        return 0
+    return len(prompts) if written is not None else 0
+
+
+async def run_task(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Run a task card the user approved (chief-of-staff-thread.md §9.4), then post its outcome.
+
+    The target conversation's first turn, headless, with ``handoff_context`` (so the Runtime
+    accepts and links the handoff exactly as for a client's first turn) and ``run_mode: "task"``
+    (every write asks first, nothing exempt). Guarded by ``taskStartedAt`` on the card, so a
+    retried event never runs it twice. app-api wrote the start audit row before its 202.
+    """
+    from apis.shared.feature_flags import standing_thread_tasks_enabled
+    from apis.shared.handoff.store import HandoffStore
+
+    user_id = payload["userId"]
+    run_id = payload["runId"]
+    handoff_id = payload["handoffId"]
+    if not standing_thread_tasks_enabled():
+        logger.info(f"Task {run_id}: task cards are off; dropping the run")
+        return {"runId": run_id, "result": "dropped"}
+    if not await asyncio.to_thread(HandoffStore().mark_task_started, user_id, handoff_id, run_id):
+        logger.info(f"Task {run_id}: already started, or no longer claimed; dropping the event")
+        return {"runId": run_id, "result": "dropped"}
+    # Beside the run, never ahead of it: the task doesn't wait on the thread's writes. It is
+    # awaited before the outcome is posted, so "I've started." always comes first.
+    started_post = asyncio.create_task(_post_task_started(payload))
+    try:
+        result = await run_agent_headless(
+            user_id=user_id,
+            prompt=payload["prompt"],
+            auth=CognitoRefreshBearerAuth(),
+            session_id=payload["targetSessionId"],
+            run_id=run_id,
+            title=payload.get("title") or None,
+            rag_assistant_id=payload.get("agentId") or None,
+            run_mode="task",
+            trigger="task",
+            mark_unread=False,
+            audit_started=True,
+            handoff_context={"handoffId": handoff_id, "text": payload.get("contextText") or ""},
+        )
+    except HeadlessAuthError:
+        logger.warning(f"Task {run_id}: the owner's headless grant could not be used")
+        try:
+            await asyncio.to_thread(
+                _audit().end_if_started, user_id=user_id, run_id=run_id, status="error", error="reauth_required"
+            )
+        except Exception:
+            logger.warning(f"Task {run_id}: could not end its audit row", exc_info=True)
+        await started_post
+        # The thread already says it started, so it also says it stopped.
+        await _post_task_update(payload, kind="task_result", text=_TASK_NO_GRANT, run_id=run_id)
+        return {"runId": run_id, "result": "reauth_required"}
+    await started_post
+    await _post_task_result(payload, result)
+    summary: Dict[str, Any] = {"runId": run_id, "result": result.status, "sessionId": payload["targetSessionId"]}
+    if result.status == "needs_user":
+        summary["promptCount"] = await _notify_task_waiting(payload, result)
+    return summary
+
+
 def lambda_handler(event, context):
-    """Async-invoke entry point (InvocationType=Event from the dispatcher, or app-api's respond)."""
+    """Async-invoke entry point (InvocationType=Event from the dispatcher, or app-api's respond or task Run)."""
+    from apis.shared.threads.tasks import TASK_RUN_KIND
+
     if isinstance(event, dict) and event.get("kind") == INBOX_RESUME_KIND:
         return asyncio.run(run_inbox_resume(event))
+    if isinstance(event, dict) and event.get("kind") == TASK_RUN_KIND:
+        return asyncio.run(run_task(event))
     return asyncio.run(run_schedule(event))

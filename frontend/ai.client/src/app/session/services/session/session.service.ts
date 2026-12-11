@@ -184,6 +184,11 @@ export interface MessagesListResponse {
    */
   workflowRuns?: unknown[];
   /**
+   * A standing thread's posts in this session (chief-of-staff-thread.md §4.5), oldest first. Raw:
+   * `ThreadPostsStateService` validates them. First page only; empty while the backend flag is off.
+   */
+  threadPosts?: unknown[];
+  /**
    * True when Memory's events for this session have expired and these
    * messages are the conversation archive's text-only copy. The agent cannot
    * restore from the archive, and a new turn would overwrite the archived

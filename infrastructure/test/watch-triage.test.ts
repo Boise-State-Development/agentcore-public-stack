@@ -52,7 +52,7 @@ function load(ctx: Record<string, unknown> = {}): AppConfig {
 function synth(enabled: boolean, watchTriageEnabled: boolean): Template {
   const config = createMockConfig({
     scheduledRuns: { enabled: true },
-    proactiveRuns: { enabled, watchTriageEnabled },
+    proactiveRuns: { enabled, watchTriageEnabled, standingThreadsEnabled: false },
   });
   const app = new cdk.App();
   mockSsmContext(app, config);

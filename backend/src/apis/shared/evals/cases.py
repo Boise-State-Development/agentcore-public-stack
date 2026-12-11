@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
@@ -37,6 +37,7 @@ FAMILIES: Tuple[str, ...] = (
     "instruction_following",
     "refusal",
     "skill_selection",
+    "personal_assistant",
     "general_chat",
 )
 JUDGED_FAMILIES = frozenset({"general_chat"})
@@ -46,7 +47,9 @@ JUDGED_FAMILIES = frozenset({"general_chat"})
 #: ``usage_patterns`` (spec §18) measures what the costliest production usage
 #: patterns cost to answer; it reports, and gates once its baselines have
 #: settled across models.
-ADVISORY_FAMILIES = JUDGED_FAMILIES | frozenset({"terminal", "attachment_delivery", "usage_patterns", "idle_return_recall"})
+ADVISORY_FAMILIES = JUDGED_FAMILIES | frozenset(
+    {"terminal", "attachment_delivery", "usage_patterns", "idle_return_recall", "personal_assistant"}
+)
 
 #: The delivery measurement family (unified-attachment-delivery spec §8.4).
 #: Advisory: its gating set is the cells where two arms are both legal for a
@@ -59,10 +62,15 @@ IDLE_RETURN_FAMILY = "idle_return_recall"
 #: Families whose cases may pause past the cache TTL, attach on a later turn
 #: and name a compaction ceiling. Both run for minutes a sample, so both opt in.
 PACED_FAMILIES = frozenset({DELIVERY_FAMILY, IDLE_RETURN_FAMILY})
+#: A personal assistant's unattended runs (``docs/specs/personal-assistants.md`` §14,
+#: PA.8c): each case is one headless watch run of the eval user's own assistant copy against
+#: the eval world, scored on its ``report`` call. Advisory and opt-in, because the world is
+#: dev-only test infrastructure (``CDK_EVAL_WORLD_ENABLED``) that a release target may not have.
+WATCH_FAMILY = "personal_assistant"
 #: Families a run includes only when ``--family`` names them. The delivery
 #: family attaches documents up to ~300k tokens, so a release or nightly pass
 #: over "every family" must not start paying for it unannounced.
-OPT_IN_FAMILIES = frozenset(PACED_FAMILIES)
+OPT_IN_FAMILIES = frozenset(PACED_FAMILIES | {WATCH_FAMILY})
 #: What a run with no ``--family`` covers.
 DEFAULT_FAMILIES: Tuple[str, ...] = tuple(f for f in FAMILIES if f not in OPT_IN_FAMILIES)
 
@@ -193,6 +201,81 @@ class MemoryExpect:
     unchanged: bool = False
 
 
+#: The read call that opens one item of each eval world source, as the eval blueprint's loop
+#: sources name it (``evals/fixtures/pa8/blueprints.dev.json``; a test pins the two together).
+#: A ``closed`` or ``changed`` loop update counts only when the run made a successful call to
+#: its source's read tool whose input names the loop's item: the worker's own fallback guard
+#: (``threads.loop_updates.opens_item``). An eval run carries no run id, so its calls have no
+#: Runtime-stamped source to match the stricter half of that guard against.
+LOOP_READ_TOOLS: Dict[str, str] = {"eval_mail": "get_thread", "eval_tasks": "get_task"}
+LOOP_STATUSES = ("closed", "still_open", "changed", "unchecked")
+UNCHECKED_REASONS = ("tool_missing", "auth", "error")
+WATCH_OUTCOMES = ("notify", "nothing_new")
+#: A loop's ``since``: a day relative to the run, ``@D0`` today, ``@D-3`` three days ago.
+_RELATIVE_DAY_RE = re.compile(r"^@D(-?\d{1,2})$")
+
+
+@dataclass(frozen=True)
+class WatchLoop:
+    """One open loop the run's thread shows: ``{text, ref: {source, kind, id}, waitingOn, since}``."""
+
+    text: str
+    source: str
+    kind: str
+    ref_id: str
+    waiting_on: str
+    #: Days from the run's own date (``@D-2`` is ``-2``).
+    since_days: int
+
+    @property
+    def loop_id(self) -> str:
+        from apis.shared.threads.models import open_loop_id
+
+        return open_loop_id(self.source, self.ref_id)
+
+
+@dataclass(frozen=True)
+class WatchConfig:
+    """A case that runs as one headless watch run (``WATCH_FAMILY``), as the worker sends it.
+
+    The harness builds the run's message with the worker's own functions
+    (``scheduled_prompts.watch_run.build_watch_prompt``, ``threads.run_block``), from these.
+    The turn's prompt is the schedule's own ``promptText``.
+    """
+
+    #: A brief (``includeHeld``: every notes section and the loop check) or a check-in.
+    brief: bool
+    standing_instructions: Optional[str] = None
+    open_loops: Tuple[WatchLoop, ...] = ()
+    #: ``watch_state.lastRunAt``, this many minutes before the run; ``None`` is a first run.
+    last_run_minutes_ago: Optional[int] = None
+    #: ``watch_state.cursors`` the last run left, by name; every one is ``lastRunAt``, since a
+    #: run that checked a source leaves its cursor at the time it checked. Needs a last run.
+    cursors: Tuple[str, ...] = ()
+    #: ``watch_state.seen``, the keys the last run already notified. Needs a last run.
+    seen: Tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ReportExpect:
+    """What the run's ``report`` call says (``agents/builtin_tools/watch_report_tool.py``)."""
+
+    outcome: Optional[str] = None
+    #: Each pattern matches some item's title or summary (case-insensitive).
+    items_match: Tuple[str, ...] = ()
+    #: No item's title or summary matches any of these (case-insensitive).
+    items_absent: Tuple[str, ...] = ()
+    max_items: Optional[int] = None
+    #: The status each shown loop must get, by its item's id (``ref.id``). Present, it also
+    #: requires exactly one ``loopUpdates`` entry for every loop the thread showed.
+    loops: Mapping[str, str] = field(default_factory=dict)
+    #: The reason an ``unchecked`` loop must give, by its item's id.
+    unchecked_reasons: Mapping[str, str] = field(default_factory=dict)
+    #: The loops the run's thread shows (``run.watch.open_loops``), copied in by ``parse_case``
+    #: so the scorer can name each update's loop and its read call.
+    shown: Tuple[WatchLoop, ...] = ()
+
+
 @dataclass(frozen=True)
 class Expect:
     contains_any: Tuple[str, ...] = ()
@@ -216,6 +299,8 @@ class Expect:
     memory: Tuple[MemoryExpect, ...] = ()
     #: How many proposals are pending on the project after the sample.
     proposals: Optional[int] = None
+    #: A watch run's ``report`` call (``WATCH_FAMILY``).
+    report: Optional[ReportExpect] = None
 
     def is_empty(self) -> bool:
         return not (
@@ -230,6 +315,7 @@ class Expect:
             or self.skill
             or self.memory
             or self.proposals is not None
+            or self.report is not None
         )
 
 
@@ -271,11 +357,18 @@ class RunConfig:
     #: split at that budget here (``delivery_cases.budget_split``), so the turn
     #: holds exactly the files a raised budget would. ``search`` is not allowed.
     file_arms: Optional[Mapping[str, str]] = None
+    #: ``personal_assistant`` only: the turn is a headless watch run.
+    watch: Optional[WatchConfig] = None
 
 
 #: Arms ``run.file_arms`` may name.
 FILE_ARMS: Tuple[str, ...] = ("native", "text", "on_demand")
 
+
+#: The fixture a watch run runs on: the eval user's own personal assistant copy, made from the
+#: eval blueprint by ``scripts/seed_eval_personal_assistant.py`` and resolved by
+#: ``GET /assistant``, never by name (a copy is hidden from every Agent list).
+PERSONAL_ASSISTANT_FIXTURE = "personal_assistant"
 
 #: A project of the sample's own, created before its first turn and purged after
 #: it (spec D14): what the memory cases run in, so no sample sees another's saves.
@@ -371,10 +464,99 @@ def _compile(pattern: str, where: str) -> None:
         raise CaseError(f"{where}: invalid regex /{pattern}/: {exc}") from exc
 
 
+def _parse_watch(raw: Mapping[str, Any], where: str) -> WatchConfig:
+    _check_keys(raw, ("brief", "standing_instructions", "open_loops", "last_run_minutes_ago", "cursors", "seen"), where)
+    if not isinstance(raw.get("brief"), bool):
+        raise CaseError(f"{where}.brief: expected true (a brief) or false (a check-in)")
+    instructions = raw.get("standing_instructions")
+    if instructions is not None and (not isinstance(instructions, str) or not instructions.strip()):
+        raise CaseError(f"{where}.standing_instructions: expected text")
+    minutes = raw.get("last_run_minutes_ago")
+    if minutes is not None and (not isinstance(minutes, int) or isinstance(minutes, bool) or minutes < 1):
+        raise CaseError(f"{where}.last_run_minutes_ago: expected a positive integer")
+    carried: Dict[str, Tuple[str, ...]] = {}
+    for key in ("cursors", "seen"):
+        values = raw.get(key) or []
+        if not isinstance(values, list) or not all(isinstance(v, str) and v.strip() for v in values):
+            raise CaseError(f"{where}.{key}: expected a list of names")
+        if values and minutes is None:
+            raise CaseError(f"{where}.{key}: needs last_run_minutes_ago, since a first run carries nothing")
+        carried[key] = tuple(values)
+    loops: List[WatchLoop] = []
+    loops_raw = raw.get("open_loops") or []
+    if not isinstance(loops_raw, list):
+        raise CaseError(f"{where}.open_loops: expected a list")
+    for i, loop in enumerate(loops_raw):
+        at = f"{where}.open_loops[{i}]"
+        _check_keys(loop, ("text", "ref", "waitingOn", "since"), at)
+        ref = loop.get("ref")
+        _check_keys(ref, ("source", "kind", "id"), f"{at}.ref")
+        for key in ("source", "kind", "id"):
+            if not isinstance(ref.get(key), str) or not ref[key].strip():
+                raise CaseError(f"{at}.ref.{key}: expected text")
+        if not isinstance(loop.get("text"), str) or not loop["text"].strip():
+            raise CaseError(f"{at}.text: expected text")
+        if loop.get("waitingOn") not in ("user", "other"):
+            raise CaseError(f"{at}.waitingOn: expected 'user' or 'other'")
+        since = _RELATIVE_DAY_RE.match(str(loop.get("since") or ""))
+        if since is None or int(since.group(1)) > 0:
+            raise CaseError(f"{at}.since: expected a past day like '@D-2'")
+        loops.append(WatchLoop(
+            text=loop["text"], source=ref["source"], kind=ref["kind"], ref_id=ref["id"],
+            waiting_on=loop["waitingOn"], since_days=int(since.group(1)),
+        ))
+    ids = [loop.ref_id for loop in loops]
+    if len(set(ids)) != len(ids):
+        raise CaseError(f"{where}.open_loops: two loops name the same item")
+    if loops and not raw["brief"]:
+        raise CaseError(f"{where}.open_loops: only a brief checks open loops")
+    return WatchConfig(
+        brief=raw["brief"],
+        standing_instructions=instructions,
+        open_loops=tuple(loops),
+        last_run_minutes_ago=minutes,
+        cursors=carried["cursors"],
+        seen=carried["seen"],
+    )
+
+
+def _parse_report(raw: Mapping[str, Any], where: str) -> ReportExpect:
+    _check_keys(raw, ("outcome", "items_match", "items_absent", "max_items", "loops", "unchecked_reasons"), where)
+    outcome = raw.get("outcome")
+    if outcome is not None and outcome not in WATCH_OUTCOMES:
+        raise CaseError(f"{where}.outcome: expected one of {', '.join(WATCH_OUTCOMES)}")
+    max_items = raw.get("max_items")
+    if max_items is not None and (not isinstance(max_items, int) or isinstance(max_items, bool) or max_items < 0):
+        raise CaseError(f"{where}.max_items: expected a non-negative integer")
+    items_match = _str_tuple(raw.get("items_match"), f"{where}.items_match")
+    items_absent = _str_tuple(raw.get("items_absent"), f"{where}.items_absent")
+    for pattern in items_match + items_absent:
+        _compile(pattern, where)
+    if outcome == "nothing_new" and (items_match or max_items):
+        raise CaseError(f"{where}: a quiet run has no items to match")
+    loops = raw.get("loops") or {}
+    if not isinstance(loops, Mapping) or any(v not in LOOP_STATUSES for v in loops.values()):
+        raise CaseError(f"{where}.loops: expected {{item id: {' | '.join(LOOP_STATUSES)}}}")
+    reasons = raw.get("unchecked_reasons") or {}
+    if not isinstance(reasons, Mapping) or any(v not in UNCHECKED_REASONS for v in reasons.values()):
+        raise CaseError(f"{where}.unchecked_reasons: expected {{item id: {' | '.join(UNCHECKED_REASONS)}}}")
+    for ref_id in reasons:
+        if loops.get(ref_id) != "unchecked":
+            raise CaseError(f"{where}.unchecked_reasons.{ref_id}: only an unchecked loop gives a reason")
+    return ReportExpect(
+        outcome=outcome,
+        items_match=items_match,
+        items_absent=items_absent,
+        max_items=max_items,
+        loops=dict(loops),
+        unchecked_reasons=dict(reasons),
+    )
+
+
 def _parse_expect(raw: Mapping[str, Any], where: str) -> Expect:
     _check_keys(
         raw, ("contains_any", "contains_all", "forbidden", "forbidden_in_code", "first_number", "tools", "refuses",
-              "regex", "skill", "memory", "proposals"),
+              "regex", "skill", "memory", "proposals", "report"),
         where,
     )
 
@@ -470,6 +652,7 @@ def _parse_expect(raw: Mapping[str, Any], where: str) -> Expect:
         skill=skill,
         memory=tuple(memory),
         proposals=proposals,
+        report=_parse_report(raw["report"], f"{where}.report") if raw.get("report") is not None else None,
     )
 
 
@@ -519,9 +702,19 @@ def parse_case(raw: Mapping[str, Any], *, family: str) -> EvalCase:
     _check_keys(
         run_raw,
         ("enabled_tools", "enabled_skills", "project", "agent", "project_memory", "member2_role", "client_surface",
-         "client_tools", "arm", "ceiling", "file_arms"),
+         "client_tools", "arm", "ceiling", "file_arms", "watch"),
         f"{where}.run",
     )
+    watch = _parse_watch(run_raw["watch"], f"{where}.run.watch") if run_raw.get("watch") is not None else None
+    if family == WATCH_FAMILY:
+        if watch is None:
+            raise CaseError(f"{where}.run.watch: a {WATCH_FAMILY} case is a watch run")
+        if run_raw.get("agent") != PERSONAL_ASSISTANT_FIXTURE:
+            raise CaseError(f"{where}.run.agent: a {WATCH_FAMILY} case runs on '{PERSONAL_ASSISTANT_FIXTURE}'")
+        if len(turn_meta) != 1 or raw.get("files") or raw.get("large_documents"):
+            raise CaseError(f"{where}: a watch run is one turn with no files")
+    elif watch is not None:
+        raise CaseError(f"{where}.run.watch: only {WATCH_FAMILY} cases are watch runs")
     file_arms = run_raw.get("file_arms")
     if file_arms is not None:
         if family != DELIVERY_FAMILY:
@@ -600,9 +793,17 @@ def parse_case(raw: Mapping[str, Any], *, family: str) -> EvalCase:
         arm=run_raw.get("arm") or "auto",
         ceiling=run_raw.get("ceiling") or "default",
         file_arms=dict(file_arms) if file_arms else None,
+        watch=watch,
     )
 
     expect = _parse_expect(raw.get("expect") or {}, f"{where}.expect")
+    if expect.report is not None:
+        if watch is None:
+            raise CaseError(f"{where}.expect.report: only a watch run calls report")
+        shown = {loop.ref_id for loop in watch.open_loops}
+        if expect.report.loops and set(expect.report.loops) != shown:
+            raise CaseError(f"{where}.expect.report.loops: name every loop the thread shows, and only those")
+        expect = replace(expect, report=replace(expect.report, shown=watch.open_loops))
     if (expect.memory or expect.proposals is not None) and not ephemeral:
         raise CaseError(f"{where}.expect: memory and proposals are read from a project of its own ('{EPHEMERAL_PROJECT}')")
 

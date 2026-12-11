@@ -74,14 +74,14 @@ def _post(app_role_svc, repo):
     }
 
     with patch(
-        "apis.app_api.chat.converse_routes._validate_api_key",
+        "apis.app_api.chat.api_key_guard._validate_api_key",
         new_callable=AsyncMock,
         return_value=_make_validated_key(),
     ), patch(
-        "apis.app_api.chat.converse_routes.get_user_repository",
+        "apis.app_api.chat.api_key_guard.get_user_repository",
         return_value=repo,
     ), patch(
-        "apis.app_api.chat.converse_routes.get_app_role_service",
+        "apis.app_api.chat.api_key_guard.get_app_role_service",
         return_value=app_role_svc,
     ), patch(
         "apis.app_api.chat.converse_routes._get_bedrock_client",

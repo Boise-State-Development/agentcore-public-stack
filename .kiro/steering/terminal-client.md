@@ -37,6 +37,20 @@ fork that wants its own release page changes that one line. The rename from
 `agentcore-tui` (`2abd8e6a`) was for the same audience: AWS may ship an
 "agentcore" CLI, and a fork's users would confuse the two.
 
+**Updates: `/update`, sourced from uv's receipt.** `update.py` reads
+`uv-receipt.toml` in `sys.prefix` for the release URL the user installed from,
+so the repo to check is the fork they installed from, with nothing stamped into
+the build; `update_repo` in the config overrides it. "Latest" is GitHub's
+`releases/latest`, cached a day in `state.json` (failures too: 60 unauthenticated
+requests an hour per IP). The startup check is a background worker that only
+ever adds a Notice. `/update` forces a check, then the app **exits** with an
+`UpdateRequest` and `cli._install_update` runs `uv tool install --force <url>`
+on a normal terminal and `os.execv`s the same argv. Installing inside Textual
+would hide uv's output, and a running Python cannot load the new code anyway.
+No receipt or no `uv` on PATH means it prints the command and changes nothing.
+Tests: an autouse fixture stubs `update.fetch_latest` and the state file, so no
+test can reach GitHub; `update_check` defaults off on a bare `Config`.
+
 ## UX paradigm: slash commands invoke features, keys do not
 
 Decided 2026-10-29, modelled on Kiro CLI. **Every feature is a slash command**
@@ -336,9 +350,16 @@ were retired in the BFF migration" — true, but the useful consequence is that
 adding a *session* resolution path costs one middleware branch and changes no
 route.
 
-The only API-key endpoint in all of app-api is `POST /chat/api-converse`, which
-is a bare Bedrock Converse wrapper — **no tools, no memory, no session
-persistence**. Everything richer is session-authenticated.
+The API-key endpoints in app-api are `POST /chat/api-converse`, a bare Bedrock
+Converse wrapper, and the coding-tool gateway (`POST /v1/messages`,
+`POST /v1/messages/count_tokens`, `POST /v1/chat/completions`,
+`POST /v1/responses`, `GET /v1/models`, behind
+`API_KEY_GATEWAY_ENABLED`): Anthropic Messages, OpenAI Chat Completions and
+OpenAI Responses for tools like Claude Code, OpenCode and Codex, with
+open-weight and GPT models passed through to Bedrock's OpenAI routes on the
+OpenAI ones (Responses: GPT and Kimi K3 only). Both are stateless: **no
+server-side memory, no session persistence**, and the gateway's tools run in
+the client, not here. Everything richer is session-authenticated.
 
 `/invocations` accepts `Authorization: Bearer` via `get_current_user_trusted`,
 which decodes with `verify_signature: False` because AgentCore's JWT authorizer
@@ -367,7 +388,8 @@ tui/src/aps_tui/
 ├── credentials.py    which credential is held (API key / BFF session) + capabilities
 ├── keyring_store.py  credential access (OS keyring or encrypted file); owns APP_NAME
 ├── credential_file.py the passphrase-encrypted store for hosts with no keyring
-├── state.py          local bookkeeping the client writes (banner version)
+├── state.py          local bookkeeping the client writes (banner version, update cache)
+├── update.py         newer-release check (uv receipt -> GitHub) and the /update command
 ├── conversation.py   domain: Message + ConversationStore
 ├── turn.py           BaseTurnController + TurnController/AgentTurnController,
 │                     behind the TurnSink protocol

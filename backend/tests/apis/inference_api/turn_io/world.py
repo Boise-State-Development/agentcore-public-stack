@@ -11,6 +11,7 @@ What makes it production-sized:
 * a user with long personal instructions (a production-sized system prompt);
 * an Agent with a knowledge base, long instructions and tool bindings;
 * a Shared Project with its harness and shared memory space;
+* a personal assistant (a ``kind: "personal"`` copy) with its memory space and a saved file;
 * a PDF attachment on the first turn.
 """
 
@@ -34,6 +35,7 @@ USER_NAME = "Pat Example"
 
 CHAT_SESSION = "sess-tio-chat-000000000000001"
 PROJECT_SESSION = "sess-tio-project-0000000000001"
+PERSONAL_SESSION = "sess-tio-personal-000000000001"
 FRESH_SESSION = "sess-tio-fresh-00000000000001"
 PREPARE_SESSION = "sess-tio-prepare-000000000001"
 UPLOAD_ID = "20261101T000000-tio-upload-0001"
@@ -92,6 +94,7 @@ class World:
     model_id: str
     agent_id: str
     project_harness_id: str
+    personal_assistant_id: str
 
 
 def _seed_bootstrap() -> List[str]:
@@ -176,6 +179,8 @@ async def build_world(fake: FakeAws) -> World:
         )
     )
 
+    personal_assistant_id = await _personal_assistant(user)
+
     return World(
         fake=fake,
         tool_ids=tool_ids,
@@ -183,4 +188,55 @@ async def build_world(fake: FakeAws) -> World:
         model_id=model_id,
         agent_id=agent.assistant_id,
         project_harness_id=project.harness_agent_id,
+        personal_assistant_id=personal_assistant_id,
     )
+
+
+async def _personal_assistant(user) -> str:
+    """A user's personal assistant as ``/assistant`` setup writes it, with its memory in use.
+
+    The copy is written through ``assistant_item`` (as setup does, without the blueprint
+    transaction the turn never reads) and its space through ``create_assistant_space``,
+    with an index line so the turn renders a non-empty block.
+    """
+    import asyncio
+
+    from apis.shared.assistants.models import AgentBinding, Assistant
+    from apis.shared.assistants.service import assistant_item, new_assistant_id
+    from apis.shared.memory.service import MemorySpaceService
+    from apis.shared.memory.store import compute_content_hash
+    from apis.shared.memory.templates import get_template
+    from apis.shared.personal_assistants.adoption import assistants_table_name, dynamodb_resource
+
+    assistant_id = new_assistant_id()
+    memory = MemorySpaceService()
+    space = memory.create_assistant_space(
+        assistant_id=assistant_id, owner_id=USER_ID, owner_email=USER_EMAIL, name="Chief of staff", template="chief-of-staff"
+    )
+    # The index a save leaves behind, written straight: the turn reads only META and this object.
+    index = get_template("chief-of-staff").starter_index + "\n- [[people/sam]] — Sam: budget office lead\n"
+    space.index_s3_key = memory.store.put(space_id=space.space_id, content=index.encode(), content_type="text/markdown")
+    space.index_content_hash = compute_content_hash(index.encode())
+    memory.repository.put_space(space)
+    copy = Assistant(
+        assistant_id=assistant_id,
+        owner_id=USER_ID,
+        owner_name=USER_NAME,
+        name="Chief of staff",
+        description="",
+        instructions=AGENT_INSTRUCTIONS,
+        vector_index_id="",
+        visibility="PRIVATE",
+        status="COMPLETE",
+        created_at="2026-12-08T00:00:00Z",
+        updated_at="2026-12-08T00:00:00Z",
+        bindings=[AgentBinding(kind="tool", ref=t) for t in ("calculator", "fetch_url_content")],
+        kind="personal",
+        blueprint_id="bp-000000000001",
+        blueprint_version=1,
+        about_user="I run the registrar's office.",
+        sources=["fetch_url_content"],
+        personal_space_id=space.space_id,
+    )
+    await asyncio.to_thread(dynamodb_resource().Table(assistants_table_name()).put_item, Item=assistant_item(copy))
+    return assistant_id

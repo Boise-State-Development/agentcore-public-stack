@@ -35,6 +35,14 @@ their own pin, which survives. The role ids come from ``resolve_user_permissions
 ``app_roles`` is the list of roles that actually matched (including the ``default``
 substitution); the pins themselves are read by their own query, never from
 ``EffectivePermissions``.
+
+**5. A row shows the version the caller would open, never the author's draft.** A
+published Agent's edits land on its live record and reach nobody until a new version is
+approved, so projecting the live record here put a draft's name, tagline and icon on a
+stranger's shelf and in their sidebar while the store tile and the Agent itself still
+showed the approved version. Rows follow ``resolve_display_agent``'s table: the owner and
+editors see their draft (they are the ones editing it), everyone else the published
+snapshot, read in one ``BatchGetItem`` for the whole shelf.
 """
 
 import logging
@@ -59,9 +67,12 @@ from apis.shared.assistants.pins import (
 from apis.shared.assistants.listing import is_listed
 from apis.shared.assistants.publishers import list_publishers
 from apis.shared.assistants.role_pins import list_pins_for_roles
+from apis.shared.assistants.version_repository import batch_get_versions
+from apis.shared.assistants.versions import apply_version
 from apis.shared.assistants.service import (
     get_assistant_with_access_check,
-    is_project_harness,
+    is_hidden_agent,
+    is_personal_assistant,
     resolve_assistant_permission,
 )
 from apis.shared.auth.models import User
@@ -69,6 +80,11 @@ from apis.shared.feature_flags import agent_marketplace_enabled
 from apis.shared.rbac.service import get_app_role_service
 
 logger = logging.getLogger(__name__)
+
+# The permissions that see an Agent's draft rather than its published version, the
+# ``can_edit`` that ``resolve_display_agent`` takes (``INSTRUCTIONS_PERMISSIONS`` on the
+# routes): the people trusted with the system prompt are the people editing the draft.
+_DRAFT_PERMISSIONS = ("owner", "editor")
 
 __all__ = ["PinError", "list_pins", "pin_agent", "reorder_pins", "unpin_agent"]
 
@@ -123,6 +139,49 @@ def _pin_row(
         locked=bool(seed and seed.locked),
         pinned_at=(ref.pinned_at if ref else (seed.created_at if seed else None)),
     )
+
+
+def _published_ref(assistant: Assistant, permission: Optional[str]) -> Optional[Tuple[str, int]]:
+    """``(agent_id, published_version)`` when this caller is shown the snapshot, else ``None``.
+
+    ``None`` for an Agent with nothing published (never submitted, still in review, or
+    taken down, which clears the pointer) and for an owner or editor, who see the draft.
+    """
+    listing = assistant.listing
+    published = listing.published_version if listing else None
+    if published is None or permission in _DRAFT_PERMISSIONS:
+        return None
+    return assistant.assistant_id, published
+
+
+async def _shown_agents(
+    resolved: List[Tuple[Assistant, Optional[str]]],
+) -> Dict[str, Optional[Assistant]]:
+    """The Agent each caller is shown, keyed by id: the snapshot overlaid, or the live record.
+
+    A published Agent whose snapshot is missing maps to ``None`` and its row is dropped,
+    as ``resolve_display_agent`` refuses it rather than showing the draft; opening it would
+    fail the same way.
+    """
+    refs = [ref for ref in (_published_ref(a, p) for a, p in resolved) if ref is not None]
+    versions = await batch_get_versions(refs) if refs else {}
+
+    shown: Dict[str, Optional[Assistant]] = {}
+    for assistant, permission in resolved:
+        ref = _published_ref(assistant, permission)
+        if ref is None:
+            shown[assistant.assistant_id] = assistant
+            continue
+        version = versions.get(assistant.assistant_id)
+        if version is None:
+            logger.warning(
+                f"Pinned agent {assistant.assistant_id} names published version {ref[1]}, "
+                "but it could not be loaded; dropping the row"
+            )
+            shown[assistant.assistant_id] = None
+            continue
+        shown[assistant.assistant_id] = apply_version(assistant, version)
+    return shown
 
 
 async def _role_seeds(user: User) -> Dict[str, _Seed]:
@@ -235,7 +294,7 @@ async def list_pins(user: User) -> List[PinnedAgentResponse]:
 
     publishers = {p.id: p for p in await list_publishers()}
 
-    rows: List[Tuple[Tuple[int, int, int, int, str], PinnedAgentResponse]] = []
+    reachable: List[Tuple[Optional[PinnedAgentRef], Optional[_Seed], Assistant, str]] = []
     for agent_id, ref, seed in candidates:
         try:
             assistant, permission = await get_assistant_with_access_check(agent_id, user.user_id, user.email)
@@ -247,11 +306,19 @@ async def list_pins(user: User) -> List[PinnedAgentResponse]:
         # the response; the stored pin is left alone, because a read is not the place to
         # garbage-collect writes and both conditions are reversible. A role seed the
         # caller cannot reach drops here too — the pin never becomes a grant.
-        if assistant is None or permission is None or is_project_harness(assistant):
+        if assistant is None or permission is None or is_hidden_agent(assistant):
             continue
+        reachable.append((ref, seed, assistant, permission))
 
-        row = _pin_row(assistant, ref, publishers, seed)
-        rows.append((_shelf_key(ref, seed, assistant.name, state.ordered), row))
+    shown = await _shown_agents([(assistant, permission) for _r, _s, assistant, permission in reachable])
+
+    rows: List[Tuple[Tuple[int, int, int, int, str], PinnedAgentResponse]] = []
+    for ref, seed, assistant, _permission in reachable:
+        display = shown.get(assistant.assistant_id)
+        if display is None:
+            continue
+        row = _pin_row(display, ref, publishers, seed)
+        rows.append((_shelf_key(ref, seed, display.name, state.ordered), row))
 
     rows.sort(key=lambda entry: entry[0])
     return [row for _key, row in rows]
@@ -267,7 +334,10 @@ async def pin_agent(user: User, agent_id: str) -> PinnedAgentResponse:
     the store *offers*, not what a user may bookmark.
     """
     assistant, permission = await get_assistant_with_access_check(agent_id, user.user_id, user.email)
-    if is_project_harness(assistant):
+    if is_personal_assistant(assistant):
+        # Reached from its own entry, never the Agent menu (personal-assistants §4.1).
+        raise PinError(400, "Your personal assistant can't be pinned. Open it from your assistant instead.")
+    if is_hidden_agent(assistant):
         # A project member reaches the harness through the project; pinning would put a
         # project's working agent in the personal agent menu, detached from its project.
         raise PinError(400, "A project's agent can't be pinned. Open the project instead.")
@@ -313,7 +383,11 @@ async def pin_agent(user: User, agent_id: str) -> PinnedAgentResponse:
     # into its list, so a row that said ``locked: false`` about an Agent the caller's role
     # has locked would offer a remove control until the next full read took it away.
     seed = (await _role_seeds(user)).get(agent_id)
-    return _pin_row(assistant, ref, publishers, seed)
+    # The row the SPA splices in must name the version the caller will open, as the next
+    # full read will; a snapshot that can't be read falls back to the live record here
+    # rather than failing a pin that has already been written.
+    display = (await _shown_agents([(assistant, permission)])).get(agent_id) or assistant
+    return _pin_row(display, ref, publishers, seed)
 
 
 async def unpin_agent(user: User, agent_id: str) -> None:

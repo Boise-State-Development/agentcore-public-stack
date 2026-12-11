@@ -7,6 +7,11 @@
 //   Local.xcconfig          Signing team and bundle id. Untracked; copy
 //                           Local.xcconfig.example to create it. Not needed
 //                           for the simulator or CI.
+//   Branding.xcconfig       The name under the icon (AGENTCORE_DISPLAY_NAME),
+//                           generated from the web's brand.config.ts by
+//                           frontend/ai.client/scripts/branding/generate-ios-assets.ts.
+
+#include "Branding.xcconfig"
 
 // Platform
 SDKROOT = iphoneos
@@ -34,12 +39,29 @@ DEAD_CODE_STRIPPING = YES
 PRODUCT_NAME = $(TARGET_NAME)
 PRODUCT_BUNDLE_IDENTIFIER = org.example.agentcore
 CODE_SIGN_STYLE = Automatic
+// Push (docs/specs/push-notifications.md §5.1): aps-environment and Time Sensitive
+// Notifications. The file holds no ids; an unsigned build ignores it.
+CODE_SIGN_ENTITLEMENTS = Config/AgentCore.entitlements
 DEVELOPMENT_TEAM =
 CURRENT_PROJECT_VERSION = 1
 
-// Generated Info.plist (no Info.plist file in the tree to merge-conflict on).
+// The Keychain access group the app shares with its notification service
+// extension (docs/specs/push-notifications.md §5.5), so the extension can read a
+// notification's row with the app's session. Both targets' entitlements list
+// $(AppIdentifierPrefix)$(AGENTCORE_KEYCHAIN_GROUP), so the team prefix comes
+// from signing and nothing here names a team. A deployment may set its own in
+// Local.xcconfig. AGENTCORE_APP_BUNDLE_IDENTIFIER is the app's id in both
+// targets (NotificationService.xcconfig derives it there).
+AGENTCORE_APP_BUNDLE_IDENTIFIER = $(PRODUCT_BUNDLE_IDENTIFIER)
+AGENTCORE_KEYCHAIN_GROUP = $(AGENTCORE_APP_BUNDLE_IDENTIFIER).shared
+
+// Generated Info.plist. The one file merged into it carries only the two custom
+// keys the INFOPLIST_KEY_ lines can't (the shared Keychain group and the app's
+// id), filled in from the settings above.
 GENERATE_INFOPLIST_FILE = YES
-INFOPLIST_KEY_CFBundleDisplayName = AgentCore
+INFOPLIST_FILE = Config/AgentCore-Info.plist
+// From Branding.xcconfig (generated; edit nativeAppName in brand.config.ts).
+INFOPLIST_KEY_CFBundleDisplayName = $(AGENTCORE_DISPLAY_NAME)
 INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES
 INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES
 INFOPLIST_KEY_UILaunchScreen_Generation = YES

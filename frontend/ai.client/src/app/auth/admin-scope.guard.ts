@@ -75,6 +75,8 @@ const LANDING_CANDIDATES: ReadonlyArray<{ scope: AdminScopeId; path: string }> =
   { scope: 'admin.skills', path: '/admin/skills' },
   { scope: 'admin.skill_scripts', path: '/admin/skills/scripts' },
   { scope: 'admin.connectors', path: '/admin/connectors' },
+  // Unmatched in a build with personal assistants off, like quota requests above.
+  { scope: 'admin.personal_assistants', path: '/admin/personal-assistants' },
   { scope: 'admin.marketplace', path: '/admin/marketplace/review' },
   { scope: 'admin.users', path: '/admin/users' },
   { scope: 'admin.roles', path: '/admin/roles' },

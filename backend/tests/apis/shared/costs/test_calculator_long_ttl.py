@@ -51,3 +51,26 @@ def test_write_smaller_than_static_is_capped_by_the_write():
 
 def test_no_write_no_cost():
     assert _write_cost(read=10_000, write=0, static=10_000) == 0.0
+
+
+def _write_cost_exact(write, one_hour, read=0, static=None):
+    usage = {"inputTokens": 0, "outputTokens": 0, "cacheReadInputTokens": read, "cacheWriteInputTokens": write}
+    _, b = CostCalculator.calculate_message_cost(
+        usage, PRICING, long_ttl_static_prefix_tokens=static, long_ttl_write_tokens=one_hour
+    )
+    return round(b.cache_write_cost, 9)
+
+
+def test_exact_1h_count_bills_that_share_at_2x():
+    # Anthropic usage reports the split exactly (cache_creation.ephemeral_1h_input_tokens).
+    assert _write_cost_exact(write=11_712, one_hour=11_712) == pytest.approx(11_712 / 1e6 * 4.0)
+    assert _write_cost_exact(write=30_000, one_hour=10_000) == pytest.approx(
+        10_000 / 1e6 * 4.0 + 20_000 / 1e6 * 2.5
+    )
+    assert _write_cost_exact(write=30_000, one_hour=0) == pytest.approx(30_000 / 1e6 * 2.5)
+
+
+def test_exact_1h_count_is_clamped_and_wins_over_the_heuristic():
+    assert _write_cost_exact(write=5_000, one_hour=9_000) == pytest.approx(5_000 / 1e6 * 4.0)
+    # The static-prefix inference would bill all 30k at 2x; the exact count says none was 1h.
+    assert _write_cost_exact(write=30_000, one_hour=0, static=30_000) == pytest.approx(30_000 / 1e6 * 2.5)

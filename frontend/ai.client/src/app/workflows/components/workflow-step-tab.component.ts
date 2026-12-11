@@ -7,7 +7,7 @@ import { AgentIconComponent } from '../../agents/components/agent-icon.component
 import { MentionableAgent } from '../../agents/services/agent-mention.service';
 import { DraftStep, MAX_CHECKLIST_FIELD_SETS, isModelDraftStep } from '../workflow-draft';
 import { RESULT_NODE, START_NODE, WorkflowDesignerStore } from '../workflow-designer.store';
-import { MAX_WORKFLOW_STEPS, WorkflowFiles } from '../workflow.models';
+import { MAX_WORKFLOW_DESCRIPTION_CHARS, MAX_WORKFLOW_STEPS, WorkflowFiles } from '../workflow.models';
 import { pinnedVersionLine } from '../../services/workflows/workflow-pins';
 
 /** Why the server says this user can't run a prompt step's model (`ModelView.reason`). */
@@ -76,7 +76,36 @@ const FILE_CHOICES: { value: WorkflowFiles; label: string; hint: string }[] = [
         <section class="space-y-6" aria-labelledby="wf-step-heading">
           <div>
             <h2 id="wf-step-heading" class="text-base/7 font-semibold text-gray-900 dark:text-white">Starts with</h2>
-            <p class="text-xs/5 text-gray-600 dark:text-gray-400">What a person starting this workflow is asked for.</p>
+            <p class="text-xs/5 text-gray-600 dark:text-gray-400">What a person starting this workflow reads and is asked for.</p>
+          </div>
+
+          <div>
+            <div class="flex items-baseline justify-between gap-3">
+              <label for="wf-description" class="block text-sm/6 font-medium text-gray-700 dark:text-gray-300">Description</label>
+              @if (editable()) {
+                <span id="wf-description-count" class="text-xs/5 text-gray-600 tabular-nums dark:text-gray-400" data-testid="wf-description-count">
+                  {{ draft().description.length }} / {{ maxDescription }}<span class="sr-only"> characters</span>
+                </span>
+              }
+            </div>
+            <textarea
+              id="wf-description"
+              rows="3"
+              [attr.maxlength]="maxDescription"
+              [value]="draft().description"
+              [readOnly]="!editable()"
+              (input)="store.setDescription(textOf($event))"
+              (keydown.enter)="$event.preventDefault()"
+              [placeholder]="editable() ? 'What it does, what it is for, and where it stops. A disclaimer fits here too.' : 'No description'"
+              [attr.aria-describedby]="editable() ? 'wf-description-help wf-description-count' : null"
+              class="mt-1 block w-full rounded-2xl border border-gray-300 bg-white px-3 py-2 text-sm/6 text-gray-900 placeholder:text-gray-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:focus:ring-primary-accessible-dark dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:placeholder:text-gray-500"
+            ></textarea>
+            @if (editable()) {
+              <p id="wf-description-help" class="mt-1 text-xs/5 text-gray-600 dark:text-gray-400">
+                Shown under the name on the Workflows page, on the sheet before Start, and in the Share dialog. Plain text, one
+                paragraph, up to {{ maxDescription }} characters. No step reads it.
+              </p>
+            }
           </div>
 
           <fieldset>
@@ -126,6 +155,28 @@ const FILE_CHOICES: { value: WorkflowFiles; label: string; hint: string }[] = [
           <div>
             <h2 id="wf-step-heading" class="text-base/7 font-semibold text-gray-900 dark:text-white">Result</h2>
             <p class="text-xs/5 text-gray-600 dark:text-gray-400">What comes back to the conversation that started the run.</p>
+          </div>
+          <div>
+            <label for="wf-runs-in" class="block text-sm/6 font-medium text-gray-700 dark:text-gray-300">Runs in</label>
+            <select
+              id="wf-runs-in"
+              [value]="draft().agentId ?? ''"
+              [disabled]="!editable()"
+              (change)="store.setWorkflowAgent(textOf($event) || null)"
+              aria-describedby="wf-runs-in-help"
+              class="mt-1 block w-full rounded-2xl border border-gray-300 bg-white px-3 py-2 text-sm/6 text-gray-900 focus:border-primary-500 focus:ring-2 focus:ring-primary-500 focus:outline-none disabled:opacity-60 dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:focus:ring-primary-accessible-dark"
+            >
+              <option value="">Whatever conversation starts it</option>
+              @for (agent of store.workflowAgentChoices(); track agent.agentId) {
+                <option [value]="agent.agentId" [selected]="agent.agentId === draft().agentId">
+                  {{ agent.emoji ? agent.emoji + ' ' : '' }}{{ agent.name }}
+                </option>
+              }
+            </select>
+            <p id="wf-runs-in-help" class="mt-1 text-xs/5 text-gray-600 dark:text-gray-400">
+              Starting it opens a conversation with this Agent, so a merge is that Agent’s answer, with its skills and tools.
+              Sharing the workflow offers to share the Agent too.
+            </p>
           </div>
           <fieldset>
             <legend class="text-sm/6 font-medium text-gray-700 dark:text-gray-300">How it comes back</legend>
@@ -382,7 +433,7 @@ const FILE_CHOICES: { value: WorkflowFiles; label: string; hint: string }[] = [
                             }
                           </span>
                           <span class="flex shrink-0 items-center gap-1">
-                            @if (store.fieldSetAuthoringOn && editable() && skillId()) {
+                            @if (store.fieldSetAuthoringOn && ownsSkill() && skillId()) {
                               <!-- A new tab, so the draft stays as it is; Refresh the list reads the skill again. -->
                               <a
                                 [routerLink]="['/customize/skills', skillId(), 'field-sets', name]"
@@ -431,7 +482,13 @@ const FILE_CHOICES: { value: WorkflowFiles; label: string; hint: string }[] = [
                     </ol>
                   }
 
-                  @if (editable()) {
+                  @if (editable() && !ownsSkill()) {
+                    <p class="mt-3 text-xs/5 text-gray-600 dark:text-gray-400" data-testid="wf-skill-sets-owner-only">
+                      You can reorder or remove this step’s field sets. Only the workflow’s owner can add one, since
+                      they live in the owner’s skill.
+                    </p>
+                  }
+                  @if (ownsSkill()) {
                     <div class="mt-3" data-testid="wf-skill-sets">
                       @if (!skillId()) {
                         <p class="text-xs/5 text-gray-600 dark:text-gray-400">
@@ -777,6 +834,7 @@ export class WorkflowStepTabComponent {
     'mt-1 block w-full rounded-2xl border border-gray-300 bg-white px-3 py-1.5 text-sm/6 text-gray-900 placeholder:text-gray-500 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:focus:ring-primary-accessible-dark dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:placeholder:text-gray-400';
   protected readonly maxSteps = MAX_WORKFLOW_STEPS;
   protected readonly maxSets = MAX_CHECKLIST_FIELD_SETS;
+  protected readonly maxDescription = MAX_WORKFLOW_DESCRIPTION_CHARS;
   protected readonly iconButtonClass =
     'rounded-lg p-1 text-gray-600 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-40 dark:text-gray-300 dark:hover:bg-gray-700 dark:focus-visible:outline-primary-accessible-dark';
   protected readonly linkButtonClass =
@@ -797,7 +855,10 @@ export class WorkflowStepTabComponent {
   });
 
   protected readonly draft = this.store.draft;
-  protected readonly editable = this.store.isOwned;
+  /** Owner or Can edit: may change the definition. */
+  protected readonly editable = this.store.canEdit;
+  /** The field-set files live in the owner's skill, so only the owner adds sets or edits their files. */
+  protected readonly ownsSkill = this.store.isOwned;
 
   protected readonly kind = computed<'start' | 'result' | 'step'>(() => {
     const selected = this.store.selected();

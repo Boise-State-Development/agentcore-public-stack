@@ -125,6 +125,22 @@ public struct AgentCoreClient: Sendable {
         _ = try await send(request(path: "notifications/read-all", method: "POST", session: session))
     }
 
+    /// `GET /notifications/{id}`: one of the caller's rows, read without marking it
+    /// read. The notification service extension reads a finding's title here
+    /// (docs/specs/push-notifications.md §5.5), within `timeout` seconds when given.
+    public func inboxItem(
+        session: String,
+        notificationId: String,
+        timeout: TimeInterval? = nil
+    ) async throws(AgentCoreClientError) -> InboxItem {
+        var request = request(components: ["notifications", notificationId], session: session)
+        if let timeout {
+            request.timeoutInterval = timeout
+        }
+        let (data, _) = try await send(request)
+        return try decode(InboxItem.self, from: data, keys: .useDefaultKeys)
+    }
+
     /// `GET /notifications/{id}/prompts`: the live prompts behind a waiting run's row.
     public func inboxPrompts(
         session: String,
@@ -150,14 +166,417 @@ public struct AgentCoreClient: Sendable {
         // Answers carry the user's own keys (question headers, form field names), which a
         // key strategy would rewrite.
         request.httpBody = try encode(body, keys: .useDefaultKeys)
-        let (data, _) = try await send(request)
+        let (data, response) = try await sendUnchecked(request)
+        // Two refusals share 409: the row was already answered (`already_answered`), or the
+        // account has no headless grant, which only the web app can turn on.
+        if response.statusCode == 409,
+            (try? JSONDecoder().decode(RefusalBody.self, from: data))?.code != "already_answered"
+        {
+            throw .scheduledRunsOff
+        }
+        try Self.check(response)
         return try decode(RespondResponse.self, from: data, keys: .useDefaultKeys).resumeRunId
+    }
+
+    /// `POST /notifications/{id}/feedback`: a watcher's finding marked Useful or
+    /// Not useful, or the mark cleared with `nil` (proactive-trust.md §3.2).
+    public func feedback(
+        session: String,
+        notificationId: String,
+        value: InboxItem.Feedback?
+    ) async throws(AgentCoreClientError) {
+        let path = ["notifications", notificationId, "feedback"]
+        var request = request(components: path, method: "POST", session: session)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data((value.map { #"{"value":"\#($0.rawValue)"}"# } ?? #"{"value":null}"#).utf8)
+        _ = try await send(request)
+    }
+
+    /// `GET /threads`: the user's standing threads, most recently posted to
+    /// first. Empty on a server without them (the route 404s while they're off).
+    public func threads(session: String) async throws(AgentCoreClientError) -> [StandingThread] {
+        do {
+            let (data, _) = try await send(request(components: ["threads"], session: session))
+            return try decode(ThreadList.self, from: data, keys: .useDefaultKeys).threads
+        } catch .notSupported {
+            return []
+        }
+    }
+
+    /// `GET /threads/{scope}/notes`: the thread's notes, with its open loops.
+    public func threadNotes(session: String, scope: String) async throws(AgentCoreClientError) -> ThreadNotesSnapshot {
+        let (data, _) = try await send(request(components: ["threads", scope, "notes"], session: session))
+        return try decode(ThreadNotesSnapshot.self, from: data, keys: .useDefaultKeys)
+    }
+
+    /// `POST /threads/{scope}/loops/{loopId}/done`: close an open loop now
+    /// (personal-assistants.md §6.4 step 3). The server removes it, adds a dated
+    /// "Marked done" What lands line and answers with the notes. A loop already
+    /// closed elsewhere answers with the notes as they stand.
+    public func markLoopDone(
+        session: String, scope: String, loopId: String
+    ) async throws(AgentCoreClientError) -> ThreadNotesSnapshot {
+        let path = ["threads", scope, "loops", loopId, "done"]
+        let (data, _) = try await send(request(components: path, method: "POST", session: session))
+        return try decode(ThreadNotesSnapshot.self, from: data, keys: .useDefaultKeys)
+    }
+
+    /// `GET /sessions/{id}/handoffs/{handoffId}`: one task card with its full
+    /// instructions, which the thread's replay leaves out.
+    public func taskCard(
+        session: String, conversationId: String, handoffId: String
+    ) async throws(AgentCoreClientError) -> TaskCard {
+        let path = ["sessions", conversationId, "handoffs", handoffId]
+        let (data, _) = try await send(request(components: path, session: session))
+        return try decode(TaskCard.self, from: data, keys: .useDefaultKeys)
+    }
+
+    /// `POST /sessions/{id}/handoffs/{handoffId}/dismiss`: the card's Not now.
+    public func dismissTaskCard(
+        session: String, conversationId: String, handoffId: String
+    ) async throws(AgentCoreClientError) {
+        let path = ["sessions", conversationId, "handoffs", handoffId, "dismiss"]
+        _ = try await send(request(components: path, method: "POST", session: session))
+    }
+
+    /// `POST /sessions/{id}/handoffs/{handoffId}/run`: run a task card in the
+    /// background. No `agentId` runs it on the thread's own Agent; no `prompt`
+    /// runs the card's instructions as they are.
+    public func runTaskCard(
+        session: String, conversationId: String, handoffId: String, agentId: String?, prompt: String?
+    ) async throws(TaskRunProblem) -> TaskRunStarted {
+        let path = ["sessions", conversationId, "handoffs", handoffId, "run"]
+        var request = request(components: path, method: "POST", session: session)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: String] = [:]
+        if let agentId { body["agentId"] = agentId }
+        if let prompt { body["prompt"] = prompt }
+        do {
+            request.httpBody = try JSONEncoder().encode(body)
+        } catch {
+            throw .failed
+        }
+        let data: Data
+        let response: HTTPURLResponse
+        do {
+            (data, response) = try await sendUnchecked(request)
+        } catch {
+            throw .unreachable
+        }
+        switch response.statusCode {
+        case 200..<300:
+            guard let started = try? JSONDecoder().decode(TaskRunStarted.self, from: data) else { throw .failed }
+            return started
+        case 409: throw .alreadyHandled
+        case 422: throw .needsAgent
+        case 404: throw .unavailable
+        case 401: throw .signedOut
+        default: throw .failed
+        }
+    }
+
+    /// The Agents the user can hand work to: their own finished Agents
+    /// (`GET /agents`) and their pins (`GET /agents/pins`), own first, each once.
+    /// Empty on a server without Agents.
+    public func mentionableAgents(session: String) async throws(AgentCoreClientError) -> [MentionableAgent] {
+        var agents: [MentionableAgent] = []
+        let reads: [(path: [String], query: [URLQueryItem])] = [
+            (["agents"], [URLQueryItem(name: "include_drafts", value: "false")]),
+            (["agents", "pins"], []),
+        ]
+        for read in reads {
+            do {
+                let (data, _) = try await send(request(components: read.path, query: read.query, session: session))
+                for agent in try decode(AgentList.self, from: data, keys: .useDefaultKeys).agents
+                where !agents.contains(where: { $0.agentId == agent.agentId }) {
+                    agents.append(agent)
+                }
+            } catch .notSupported {
+                continue
+            }
+        }
+        return agents
+    }
+
+    /// `POST /sessions/{id}/read`: clear the conversation's unread dot.
+    public func markConversationRead(session: String, conversationId: String) async throws(AgentCoreClientError) {
+        _ = try await send(request(components: ["sessions", conversationId, "read"], method: "POST", session: session))
     }
 
     /// `GET /runs/{runId}`.
     public func run(session: String, id runId: String) async throws(AgentCoreClientError) -> RunStatus {
         let (data, _) = try await send(request(components: ["runs", runId], session: session))
         return try decode(RunStatus.self, from: data, keys: .useDefaultKeys)
+    }
+
+    /// `GET /auth/devices/current/push`: whether this server sends push to the
+    /// app, and whether this phone has a token on file. `.notSupported` when the
+    /// server has no push (the route 404s while it is off).
+    public func pushStatus(session: String) async throws(AgentCoreClientError) -> PushStatus {
+        let (data, _) = try await send(request(path: "auth/devices/current/push", session: session))
+        return try decode(PushStatus.self, from: data, keys: .useDefaultKeys)
+    }
+
+    /// `PUT /auth/devices/current/push`: register this phone's APNs token. Sent on
+    /// every launch, because APNs can change a token.
+    public func registerPush(
+        session: String,
+        token: String,
+        environment: PushEnvironment
+    ) async throws(AgentCoreClientError) -> PushStatus {
+        var request = request(path: "auth/devices/current/push", method: "PUT", session: session)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encode(PushRegistrationRequest(token: token, environment: environment.rawValue))
+        let (data, _) = try await send(request)
+        return try decode(PushStatus.self, from: data, keys: .useDefaultKeys)
+    }
+
+    /// `DELETE /auth/devices/current/push`: stop pushing to this phone.
+    public func unregisterPush(session: String) async throws(AgentCoreClientError) {
+        _ = try await send(request(path: "auth/devices/current/push", method: "DELETE", session: session))
+    }
+
+    // MARK: - Connectors
+
+    /// `GET /connectors/`: the connectors an admin enabled for the user's roles.
+    public func connectors(session: String) async throws(AgentCoreClientError) -> [Connector] {
+        let (data, _) = try await send(request(components: ["connectors"], session: session, trailingSlash: true))
+        return try decode(ConnectorList.self, from: data).connectors
+    }
+
+    /// `GET /connectors/{id}/status`: whether the user has a usable grant. A read
+    /// with no side effects. The callback header is the one consent would use,
+    /// which app-api needs to ask AgentCore at all.
+    public func connectorStatus(
+        session: String, providerId: String, callbackURL: String
+    ) async throws(AgentCoreClientError) -> Bool {
+        var request = request(components: ["connectors", providerId, "status"], session: session)
+        request.setValue(callbackURL, forHTTPHeaderField: "OAuth2CallbackUrl")
+        let (data, _) = try await send(request)
+        return try decode(ConsentStart.self, from: data).connected
+    }
+
+    /// `POST /connectors/{id}/initiate-consent`: already connected, or the
+    /// provider's consent URL, which ends on `callbackURL`.
+    func initiateConsent(
+        session: String, providerId: String, callbackURL: String
+    ) async throws(AgentCoreClientError) -> ConsentStart {
+        var request = request(
+            components: ["connectors", providerId, "initiate-consent"], method: "POST", session: session)
+        request.setValue(callbackURL, forHTTPHeaderField: "OAuth2CallbackUrl")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("{}".utf8)
+        let (data, _) = try await send(request)
+        return try decode(ConsentStart.self, from: data)
+    }
+
+    /// `POST /connectors/complete-consent`: redeem the redirect's `session_id`
+    /// for this user, which puts the grant in the vault. Answers with the ids of
+    /// the tools connecting turned on (`enabled_tool_ids`), empty when none were,
+    /// or when the server predates it.
+    @discardableResult
+    public func completeConsent(
+        session: String, sessionURI: String, providerId: String
+    ) async throws(AgentCoreClientError) -> [String] {
+        var request = request(components: ["connectors", "complete-consent"], method: "POST", session: session)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encode(CompleteConsentRequest(sessionUri: sessionURI, providerId: providerId))
+        let (data, _) = try await send(request)
+        return (try? decode(CompleteConsentResult.self, from: data))?.enabledToolIds ?? []
+    }
+
+    /// `DELETE /connectors/{id}/connection`: the next use asks for consent again.
+    public func disconnectConnector(session: String, providerId: String) async throws(AgentCoreClientError) {
+        _ = try await send(
+            request(components: ["connectors", providerId, "connection"], method: "DELETE", session: session))
+    }
+
+    // MARK: - Chat
+
+    /// `GET /tools/`: the ids a turn sends as `enabled_tools`, in the server's
+    /// order and built as the web app builds them (`ToolSelection.enabledIds`).
+    public func enabledTools(session: String) async throws(AgentCoreClientError) -> [String] {
+        let tools = try await userTools(session: session)
+        return ToolSelection.enabledIds(tools)
+    }
+
+    /// `GET /tools/`: every tool the user can reach, with whether it's on.
+    public func userTools(session: String) async throws(AgentCoreClientError) -> [UserTool] {
+        // Trailing slash: the router mounts it that way, and the bare path redirects.
+        let (data, _) = try await send(request(components: ["tools"], session: session, trailingSlash: true))
+        return try decode(UserToolsPage.self, from: data, keys: .useDefaultKeys).tools
+    }
+
+    /// `PUT /tools/preferences`: save the given tools' on/off, leaving the rest.
+    public func saveToolPreferences(session: String, preferences: [String: Bool]) async throws(AgentCoreClientError) {
+        var request = request(components: ["tools", "preferences"], method: "PUT", session: session)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encode(ToolPreferencesRequest(preferences: preferences), keys: .useDefaultKeys)
+        _ = try await send(request)
+    }
+
+    /// `GET /skills/`: the ids of the skills the user has on. Empty when the
+    /// deployment has skills off (the route 404s).
+    public func enabledSkills(session: String) async throws(AgentCoreClientError) -> [String] {
+        do {
+            let (data, _) = try await send(request(components: ["skills"], session: session, trailingSlash: true))
+            return try decode(UserSkillsPage.self, from: data, keys: .useDefaultKeys).enabledIds
+        } catch .notSupported {
+            return []
+        }
+    }
+
+    /// `GET /sessions/{id}/metadata`: the model, Agent and mode the conversation runs with.
+    public func conversationSettings(
+        session: String,
+        conversationId: String
+    ) async throws(AgentCoreClientError) -> ConversationSettings {
+        let path = ["sessions", conversationId, "metadata"]
+        let (data, _) = try await send(request(components: path, session: session))
+        return try decode(ConversationSettings.self, from: data, keys: .useDefaultKeys)
+    }
+
+    /// `POST /chat/stream`: send one message and stream the answer.
+    ///
+    /// Throws before any event for a refusal: `.serverError(409)` while the
+    /// conversation is already answering, `.unauthorized` when signed out. A
+    /// failure after that arrives as a `.failure` event, because the server
+    /// has already answered 200. The event stream throws only when the
+    /// connection drops. Never resend a turn on a dropped connection: the
+    /// server has kept the message and may have run tools.
+    public func chatStream(
+        session: String,
+        turn: ChatTurnRequest
+    ) async throws(AgentCoreClientError) -> AsyncThrowingStream<ChatEvent, any Error> {
+        var request = request(path: "chat/stream", method: "POST", session: session)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        // A tool can keep a turn quiet for minutes; the server's own budget is 600 s.
+        request.timeoutInterval = 600
+        request.httpBody = try encode(turn, keys: .useDefaultKeys)
+
+        let response: HTTPURLResponse
+        let lines: AsyncThrowingStream<String, any Error>
+        do {
+            (response, lines) = try await transport.lines(for: request)
+        } catch {
+            throw .unreachable
+        }
+        try Self.check(response)
+
+        return AsyncThrowingStream { continuation in
+            let reader = Task {
+                var decoder = ServerSentEventDecoder()
+                do {
+                    for try await line in lines {
+                        if let event = decoder.feed(line) {
+                            continuation.yield(ChatEvent.parse(event))
+                        }
+                    }
+                    if let event = decoder.flush() {
+                        continuation.yield(ChatEvent.parse(event))
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in reader.cancel() }
+        }
+    }
+
+    /// `POST /sessions/{id}/interrupt` with `user_stopped`: the web app's Stop.
+    /// The server cancels the turn and records that the user stopped it.
+    public func stopTurn(session: String, conversationId: String) async throws(AgentCoreClientError) {
+        var request = request(components: ["sessions", conversationId, "interrupt"], method: "POST", session: session)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(#"{"reason":"user_stopped"}"#.utf8)
+        _ = try await send(request)
+    }
+
+    // MARK: - Schedules
+
+    /// `GET /schedules`: the user's schedules and what this deployment's offer.
+    /// `.notSupported` when the server has scheduled runs off (every route 404s).
+    public func schedules(
+        session: String
+    ) async throws(AgentCoreClientError) -> (
+        schedules: [Schedule], features: ScheduleFeatures
+    ) {
+        let (data, _) = try await send(request(components: ["schedules"], session: session))
+        let list = try decode(ScheduleList.self, from: data, keys: .useDefaultKeys)
+        return (list.schedules, list.features)
+    }
+
+    /// `GET /runs/grant`: whether the account's scheduled runs are on. Only the
+    /// web app turns them on.
+    public func scheduledRunsOn(session: String) async throws(AgentCoreClientError) -> Bool {
+        let (data, _) = try await send(request(components: ["runs", "grant"], session: session))
+        return try decode(GrantStatus.self, from: data, keys: .useDefaultKeys).enabled
+    }
+
+    /// `POST /schedules`.
+    public func createSchedule(
+        session: String, body: [String: JSONValue]
+    ) async throws(ScheduleProblem) -> Schedule {
+        var request = request(components: ["schedules"], method: "POST", session: session)
+        try Self.attach(body, to: &request)
+        return try Self.schedule(from: await scheduleWrite(request))
+    }
+
+    /// `PATCH /schedules/{id}` with only what changed.
+    public func updateSchedule(
+        session: String, id scheduleId: String, body: [String: JSONValue]
+    ) async throws(ScheduleProblem) -> Schedule {
+        var request = request(components: ["schedules", scheduleId], method: "PATCH", session: session)
+        try Self.attach(body, to: &request)
+        return try Self.schedule(from: await scheduleWrite(request))
+    }
+
+    /// `POST /schedules/{id}/pause` or `…/resume`.
+    public func setSchedulePaused(
+        session: String, id scheduleId: String, paused: Bool
+    ) async throws(ScheduleProblem) -> Schedule {
+        let path = ["schedules", scheduleId, paused ? "pause" : "resume"]
+        return try Self.schedule(from: await scheduleWrite(request(components: path, method: "POST", session: session)))
+    }
+
+    /// `DELETE /schedules/{id}`: the schedule and its timer, gone.
+    public func deleteSchedule(session: String, id scheduleId: String) async throws(ScheduleProblem) {
+        _ = try await scheduleWrite(request(components: ["schedules", scheduleId], method: "DELETE", session: session))
+    }
+
+    /// A schedule write's answer, or what went wrong in the server's own words.
+    private func scheduleWrite(_ request: URLRequest) async throws(ScheduleProblem) -> Data {
+        let data: Data
+        let response: HTTPURLResponse
+        do {
+            (data, response) = try await sendUnchecked(request)
+        } catch {
+            throw .unreachable
+        }
+        switch response.statusCode {
+        case 200..<300: return data
+        case 401: throw .signedOut
+        case 404: throw .notFound
+        case 400, 409, 422: throw .refused(RefusalDetail.sentence(in: data) ?? "The server refused this change.")
+        default: throw .failed
+        }
+    }
+
+    private static func attach(_ body: [String: JSONValue], to request: inout URLRequest) throws(ScheduleProblem) {
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        do {
+            // Default keys: the body is already in the route's camelCase aliases.
+            request.httpBody = try JSONEncoder().encode(body)
+        } catch {
+            throw .failed
+        }
+    }
+
+    private static func schedule(from data: Data) throws(ScheduleProblem) -> Schedule {
+        guard let schedule = try? JSONDecoder().decode(Schedule.self, from: data) else { throw .failed }
+        return schedule
     }
 
     /// 50 pages of 200 is far past any conversation compaction allows.
@@ -176,15 +595,17 @@ public struct AgentCoreClient: Sendable {
     }
 
     /// `components` are escaped one by one, so an id can never add a path segment.
-    private func request(
+    func request(
         components: [String],
         method: String = "GET",
         query: [URLQueryItem] = [],
-        session: String? = nil
+        session: String? = nil,
+        trailingSlash: Bool = false
     ) -> URLRequest {
         var url = server.baseURL
-        for component in components {
-            url.append(component: component, directoryHint: .notDirectory)
+        for (index, component) in components.enumerated() {
+            let last = index == components.count - 1
+            url.append(component: component, directoryHint: last && trailingSlash ? .isDirectory : .notDirectory)
         }
         if !query.isEmpty {
             url.append(queryItems: query)
@@ -199,16 +620,24 @@ public struct AgentCoreClient: Sendable {
     }
 
     private func send(_ request: URLRequest) async throws(AgentCoreClientError) -> (Data, HTTPURLResponse) {
-        let data: Data
-        let response: HTTPURLResponse
+        let (data, response) = try await sendUnchecked(request)
+        try Self.check(response)
+        return (data, response)
+    }
+
+    /// The answer, whatever its status; only no answer at all throws.
+    func sendUnchecked(_ request: URLRequest) async throws(AgentCoreClientError) -> (Data, HTTPURLResponse) {
         do {
-            (data, response) = try await transport.send(request)
+            return try await transport.send(request)
         } catch {
             throw .unreachable
         }
+    }
+
+    private static func check(_ response: HTTPURLResponse) throws(AgentCoreClientError) {
         switch response.statusCode {
         case 200..<300:
-            return (data, response)
+            return
         case 401:
             throw .unauthorized
         case 404:
@@ -261,6 +690,37 @@ public enum AgentCoreClientError: Error, Equatable, Sendable {
     case rejected
     case serverError(status: Int)
     case unexpectedResponse
+    /// The account's scheduled runs are off (no headless grant), so a waiting run
+    /// can't be answered from here. Only the web app turns them on.
+    case scheduledRunsOff
+}
+
+/// A refusal's `detail` (`{"detail": {"code", "message"}}`), read for its code only.
+private struct RefusalBody: Decodable {
+    let code: String?
+
+    private enum CodingKeys: String, CodingKey { case detail }
+    private struct Detail: Decodable { let code: String? }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        code = (try? container.decode(Detail.self, forKey: .detail))?.code
+    }
+}
+
+/// A refusal's `detail` as a sentence: FastAPI's `HTTPException` sends a
+/// string, and a request that fails validation sends a list whose first `msg`
+/// is the reason ("Value error, interval must be at least 15 minutes").
+enum RefusalDetail {
+    static func sentence(in data: Data) -> String? {
+        guard let body = try? JSONDecoder().decode([String: JSONValue].self, from: data), let detail = body["detail"]
+        else { return nil }
+        if let text = detail.stringValue, !text.isEmpty { return text }
+        guard let first = detail.arrayValue?.first?.objectValue?["msg"]?.stringValue else { return nil }
+        let prefix = "Value error, "
+        let text = first.hasPrefix(prefix) ? String(first.dropFirst(prefix.count)) : first
+        return text.isEmpty ? nil : text.prefix(1).uppercased() + text.dropFirst()
+    }
 }
 
 private struct ExchangeRequest: Encodable {
@@ -283,6 +743,16 @@ private struct RespondRequest: Encodable {
     }
 
     let responses: [Answer]
+}
+
+private struct CompleteConsentRequest: Encodable {
+    let sessionUri: String
+    let providerId: String
+}
+
+private struct PushRegistrationRequest: Encodable {
+    let token: String
+    let environment: String
 }
 
 private struct RespondResponse: Decodable {

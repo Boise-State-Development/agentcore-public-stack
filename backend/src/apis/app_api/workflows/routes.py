@@ -6,10 +6,22 @@
     PUT    /workflows/{skillId}/{name}    write it; ``?validate=true`` writes nothing; a stale
                                           ``expectedVersion`` is 409 with the current document
     DELETE /workflows/{skillId}/{name}    the file, and its carrying skill when that held nothing else
+    GET    /workflows/{skillId}/{name}/shares   who it is shared with (owner and Can edit)
+    POST   /workflows/{skillId}/{name}/shares   share with people, Can use or Can edit, and the
+                                                ticked Agents with them (owner)
+    POST   /workflows/{skillId}/{name}/shares/agents   share Agents with everyone it is shared with (owner)
+    PATCH  /workflows/{skillId}/{name}/shares   change one person's permission (owner)
+    DELETE /workflows/{skillId}/{name}/shares   stop sharing with people (owner)
 
-A workflow is ``references/workflow.<name>.md`` in a skill (D1), so access is the skill's: anyone
-who can use the skill can read and start it, and only its owner can write it. Each Agent step is
-checked **as the caller**, as a mention is, so sharing a workflow never shares its Agents (§11).
+A workflow is ``references/workflow.<name>.md`` in a skill (D1), so access is the skill's: its
+owner, anyone it is shared with (``apis.shared.workflows.sharing``), or anyone a role grants the
+skill. **Can use** (``viewer``, and every role grant) reads, previews and starts it; **Can edit**
+(``editor``) also saves an existing workflow's definition; adding a workflow to the skill, deleting
+one, and sharing are the owner's. A share is on the carrying skill, so every workflow in it shares
+alike (a designer-made carrier holds one). Each Agent step is checked **as the caller**, as a
+mention is, so a workflow share alone never shares its Agents (§11). The owner's share dialog lists
+the Agents the workflow uses and shares the owner's own with its people when asked (§11.2,
+``agent_shares``).
 
 All 404 to a signed-in user while ``WORKFLOWS_ENABLED`` is off, and 401 unauthenticated
 regardless: each handler declares ``get_current_user_from_session`` and checks the flag after it.
@@ -23,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from dataclasses import replace
 from typing import List, Optional, Tuple
 
@@ -73,21 +86,38 @@ from apis.shared.workflows.field_set_refs import (
     skill_field_set_refs,
     unreadable_sets,
 )
+from apis.shared.workflows.sharing import (
+    EDIT_PERMISSIONS,
+    MAX_SHARES_PER_WORKFLOW,
+    WorkflowPermission,
+    WorkflowShare,
+    get_workflow_share_store,
+    normalize_email,
+    share_counts_for,
+)
 from apis.shared.workflows.sheet import (
     WorkflowNotFound,
     WorkflowUnreadable,
     is_active_skill,
     read_stored_workflow_text,
     readable_workflow_skill,
+    readable_workflow_skill_with_permission,
     workflow_document,
     workflow_ref,
 )
 
+from .agent_shares import AgentShareRefused, share_workflow_agents, workflow_agent_shares
 from .models import (
     CreateWorkflowRequest,
+    ShareWorkflowAgentsRequest,
+    ShareWorkflowRequest,
+    UnshareWorkflowRequest,
+    UpdateWorkflowShareRequest,
     WorkflowDefinitionModel,
     WorkflowDocument,
     WorkflowListResponse,
+    WorkflowShareEntry,
+    WorkflowSharesResponse,
     WorkflowSummary,
 )
 
@@ -139,6 +169,13 @@ async def _readable_skill(skill_id: str, user: User) -> SkillDefinition:
         raise _not_found(e)
 
 
+async def _readable_skill_with_permission(skill_id: str, user: User) -> Tuple[SkillDefinition, WorkflowPermission]:
+    try:
+        return await readable_workflow_skill_with_permission(skill_id, user)
+    except WorkflowNotFound as e:
+        raise _not_found(e)
+
+
 async def _read_stored(skill: SkillDefinition, name: str) -> Tuple[SkillResourceRef, str]:
     try:
         return await read_stored_workflow_text(skill, name)
@@ -149,9 +186,14 @@ async def _read_stored(skill: SkillDefinition, name: str) -> Tuple[SkillResource
 
 
 async def _document(
-    skill: SkillDefinition, workflow: Workflow, user: User, *, written: Optional[bool] = None
+    skill: SkillDefinition,
+    workflow: Workflow,
+    user: User,
+    *,
+    written: Optional[bool] = None,
+    permission: Optional[WorkflowPermission] = None,
 ) -> WorkflowDocument:
-    return await workflow_document(skill, workflow, user, written=written)
+    return await workflow_document(skill, workflow, user, written=written, permission=permission)
 
 
 # --- List -----------------------------------------------------------------------------------------
@@ -159,26 +201,47 @@ async def _document(
 
 @router.get("", response_model=WorkflowListResponse, response_model_by_alias=True, response_model_exclude_none=True)
 async def list_workflows(user: User = Depends(get_current_user_from_session)) -> WorkflowListResponse:
-    """Workflows in skills the caller owns or can use, from their manifests, each file read once."""
+    """Workflows in skills the caller owns, can use, or has had shared with them, each file read once.
+
+    A person share counts only while its maker still owns the skill and the skill is ACTIVE, as
+    :func:`apis.shared.workflows.sharing.workflow_skill_permission` rules for a single read.
+    """
     _require_workflows()
-    accessible = await resolve_accessible_skill_ids(user)
-    if not accessible:
+    accessible, shares = await asyncio.gather(resolve_accessible_skill_ids(user), _shares_with(user))
+    by_skill = {share.skill_id: share for share in shares}
+    granted = set(accessible)
+    ids = list(accessible) + [sid for sid in by_skill if sid not in granted]
+    if not ids:
         return WorkflowListResponse(workflows=[])
-    records = await get_skill_catalog_repository().batch_get_skills(accessible)
+    records = await get_skill_catalog_repository().batch_get_skills(ids)
+
+    def permission_for(skill: SkillDefinition) -> Optional[WorkflowPermission]:
+        if skill.owner_id == user.user_id:
+            return "owner"
+        share = by_skill.get(skill.skill_id)
+        if share_counts_for(share, skill):
+            return share.permission  # type: ignore[union-attr]
+        return "viewer" if skill.skill_id in granted else None
+
     found = [
-        (skill, name)
+        (skill, name, permission)
         for skill in records
         if is_active_skill(skill)
+        for permission in [permission_for(skill)]
+        if permission is not None
         for name in sorted(filter(None, (workflow_name_of_ref(r) for r in skill.resources)))
     ]
     store = get_user_skill_service().bundle_files.resource_store
 
-    async def summary(skill: SkillDefinition, name: str) -> WorkflowSummary:
+    async def summary(skill: SkillDefinition, name: str, permission: WorkflowPermission) -> WorkflowSummary:
+        share = by_skill.get(skill.skill_id)
         base = dict(
             skill_id=skill.skill_id,
             skill_name=skill.display_name,
             name=name,
-            is_owned=skill.owner_id == user.user_id,
+            is_owned=permission == "owner",
+            permission=permission,
+            shared_by=share.owner_name if permission != "owner" and share_counts_for(share, skill) else None,
             designer_made=skill.kind == WORKFLOW_SKILL_KIND,
         )
         try:
@@ -191,12 +254,25 @@ async def list_workflows(user: User = Depends(get_current_user_from_session)) ->
             logger.warning("Workflow list: a file could not be read", exc_info=True)
             return WorkflowSummary(**base, problem="This workflow's file could not be read")
         return WorkflowSummary(
-            **base, title=workflow.title, version=workflow.version, step_count=len(workflow.steps)
+            **base,
+            title=workflow.title,
+            description=workflow.description,
+            version=workflow.version,
+            step_count=len(workflow.steps),
         )
 
-    summaries = await asyncio.gather(*(summary(skill, name) for skill, name in found))
+    summaries = await asyncio.gather(*(summary(skill, name, permission) for skill, name, permission in found))
     summaries = sorted(summaries, key=lambda s: ((s.title or s.name).lower(), s.skill_id, s.name))
     return WorkflowListResponse(workflows=list(summaries))
+
+
+async def _shares_with(user: User) -> List[WorkflowShare]:
+    """The person shares naming the caller. A failed read lists none, never fails the page."""
+    try:
+        return await get_workflow_share_store().list_for_email(user.email)
+    except Exception:  # noqa: BLE001 - the caller's own and role-granted workflows still list
+        logger.warning("Workflow list: the shares with the caller could not be read", exc_info=True)
+        return []
 
 
 # --- Create ---------------------------------------------------------------------------------------
@@ -450,13 +526,13 @@ async def read_workflow(
     """
     _require_workflows()
     name = _name(name)
-    skill = await _readable_skill(skill_id, user)
+    skill, permission = await _readable_skill_with_permission(skill_id, user)
     _ref, markdown = await _read_stored(skill, name)
     try:
         workflow, _layout = read_workflow_file(markdown, name=name)
     except WorkflowError as e:
         return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"detail": str(e), "markdown": markdown})
-    return await _document(skill, workflow, user)
+    return await _document(skill, workflow, user, permission=permission)
 
 
 # --- Write ----------------------------------------------------------------------------------------
@@ -468,6 +544,7 @@ async def _version_conflict(
     stored: Optional[Workflow],
     expected: int,
     user: User,
+    permission: WorkflowPermission,
 ) -> Optional[JSONResponse]:
     """409 when the stored file is no longer the version the save was made against, else ``None``.
 
@@ -487,7 +564,7 @@ async def _version_conflict(
         )
     if stored is None or stored.version == expected:
         return None
-    current = await _document(skill, stored, user)
+    current = await _document(skill, stored, user, permission=permission)
     logger.info("Refused a stale workflow save", extra={"event": "workflow_version_conflict"})
     return JSONResponse(
         status_code=status.HTTP_409_CONFLICT,
@@ -515,7 +592,11 @@ async def write_workflow(
     validate: bool = False,
     user: User = Depends(get_current_user_from_session),
 ) -> WorkflowDocument | JSONResponse:
-    """Create or replace one workflow on a skill the caller owns.
+    """Create or replace one workflow on a skill the caller owns, or save one shared with them to edit.
+
+    Anyone who can read it may ``?validate=true`` (it writes nothing). Saving needs ``owner`` or
+    ``editor`` (Can edit), and only the owner may add a workflow the skill doesn't hold yet: a
+    share is on what exists. Can use is 403, and nobody else learns the workflow exists (404).
 
     ``?validate=true`` writes nothing and answers with the normalised definition and its sheet. A
     save whose definition is the stored one writes nothing and leaves ``version`` alone; any other
@@ -528,13 +609,22 @@ async def write_workflow(
     _require_workflows()
     name = _name(name)
     service = get_user_skill_service()
-    try:
-        skill = await service.require_owned(skill_id, user)
-    except UserSkillError as e:
-        raise _skill_error(e)
+    skill, permission = await _readable_skill_with_permission(skill_id, user)
+    if not validate and permission not in EDIT_PERMISSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can use this workflow, but not edit it. Ask its owner for Can edit",
+        )
 
     filename = workflow_filename(name)
     stored_ref = next((r for r in skill.resources if r.path == filename), None)
+    if stored_ref is None and permission != "owner":
+        if validate:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only this skill's owner can add a workflow to it",
+        )
     if stored_ref is not None and stored_ref.kind != "reference":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -551,7 +641,7 @@ async def write_workflow(
             stored, layout = None, None  # a broken file is replaced whole
 
     if body.expected_version is not None and not validate:
-        conflict = await _version_conflict(skill, stored_ref, stored, body.expected_version, user)
+        conflict = await _version_conflict(skill, stored_ref, stored, body.expected_version, user, permission)
         if conflict is not None:
             return conflict
 
@@ -574,20 +664,29 @@ async def write_workflow(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
     if validate:
-        return await _document(skill, target, user, written=False)
+        return await _document(skill, target, user, written=False, permission=permission)
     if unchanged or (stored_ref is not None and stored_ref.content_hash == compute_content_hash(content)):
-        return await _document(skill, target, user, written=False)
+        return await _document(skill, target, user, written=False, permission=permission)
 
     try:
-        await service.add_resource(
-            skill_id, filename=filename, content=content, content_type="text/markdown", user=user, kind="reference"
-        )
+        if permission == "owner":
+            await service.add_resource(
+                skill_id, filename=filename, content=content, content_type="text/markdown", user=user, kind="reference"
+            )
+        else:
+            # Can edit, on a workflow that exists (checked above): the owner's write, as the editor.
+            await service.add_resource_as_editor(
+                skill, filename=filename, content=content, content_type="text/markdown", user=user
+            )
     except UserSkillError as e:
         raise _skill_error(e)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    logger.info("Wrote a saved workflow", extra={"event": "workflow_written", "skill_id": skill_id})
-    return await _document(skill, target, user, written=True)
+    logger.info(
+        "Wrote a saved workflow",
+        extra={"event": "workflow_written", "skill_id": skill_id, "as_editor": permission != "owner"},
+    )
+    return await _document(skill, target, user, written=True, permission=permission)
 
 
 async def _check_field_sets(service, skill: SkillDefinition, workflow: Workflow) -> None:
@@ -639,3 +738,217 @@ async def delete_workflow(
         raise _skill_error(e)
     logger.info("Deleted a saved workflow", extra={"event": "workflow_deleted", "skill_id": skill_id})
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- Sharing (workflow-designer §11.1) -------------------------------------------------------------
+
+#: Good enough to tell an address from a typo; identity is whatever the user signs in with.
+_EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+
+
+def _clean_emails(emails: List[str], *, owner: User) -> List[str]:
+    """Normalised, de-duplicated, without the owner's own address. 422 for one that isn't an address."""
+    cleaned: List[str] = []
+    for raw in emails:
+        email = normalize_email(raw)
+        if not email:
+            continue
+        if not _EMAIL.match(email) or len(email) > 320:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"'{raw}' isn't an email address")
+        if email == normalize_email(owner.email) or email in cleaned:
+            continue
+        cleaned.append(email)
+    return cleaned
+
+
+async def _owned_workflow_skill(skill_id: str, name: str, user: User) -> SkillDefinition:
+    """The owner's skill holding this workflow; 404 for anyone else and for a missing file."""
+    try:
+        skill = await get_user_skill_service().require_owned(skill_id, user)
+    except UserSkillError as e:
+        raise _skill_error(e)
+    if workflow_ref(skill, name) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
+    return skill
+
+
+async def _parsed_workflow(skill: SkillDefinition, name: str) -> Optional[Workflow]:
+    """The stored workflow, or ``None`` when its file can't be read or parsed."""
+    try:
+        _ref, markdown = await read_stored_workflow_text(skill, name)
+        return read_workflow_file(markdown, name=name)[0]
+    except (WorkflowNotFound, WorkflowUnreadable, WorkflowError):
+        return None
+
+
+async def _people(skill: SkillDefinition) -> List[WorkflowShare]:
+    return [s for s in await get_workflow_share_store().list_for_skill(skill.skill_id) if share_counts_for(s, skill)]
+
+
+async def _shares_response(
+    skill: SkillDefinition, name: str, *, can_manage: bool, user: User
+) -> WorkflowSharesResponse:
+    shares = await _people(skill)
+    agents = []
+    if can_manage:
+        workflow = await _parsed_workflow(skill, name)
+        if workflow is not None:
+            agents = await workflow_agent_shares(workflow, user, [s.email for s in shares])
+    return WorkflowSharesResponse(
+        skill_id=skill.skill_id,
+        name=name,
+        shared_with=[WorkflowShareEntry(email=s.email, permission=s.permission) for s in shares],
+        can_manage=can_manage,
+        agents=agents,
+    )
+
+
+async def _share_agents(skill: SkillDefinition, name: str, agent_ids: List[str], people: List[str], user: User) -> None:
+    """Share the workflow's own Agents named in ``agent_ids`` with ``people``. 422 for one that can't be."""
+    if not agent_ids:
+        return
+    workflow = await _parsed_workflow(skill, name)
+    if workflow is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="This workflow's file can't be read, so its Agents can't be shared from here",
+        )
+    try:
+        await share_workflow_agents(workflow, user, agent_ids, people)
+    except AgentShareRefused as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+
+
+@router.get(
+    "/{skill_id}/{name}/shares",
+    response_model=WorkflowSharesResponse,
+    response_model_by_alias=True,
+)
+async def list_workflow_shares(
+    skill_id: str,
+    name: str,
+    user: User = Depends(get_current_user_from_session),
+) -> WorkflowSharesResponse:
+    """Who the workflow is shared with. Its owner and Can edit may read it; only the owner changes it."""
+    _require_workflows()
+    name = _name(name)
+    skill, permission = await _readable_skill_with_permission(skill_id, user)
+    if workflow_ref(skill, name) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
+    if permission not in EDIT_PERMISSIONS:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only its owner and editors can see who has this workflow")
+    return await _shares_response(skill, name, can_manage=permission == "owner", user=user)
+
+
+@router.post(
+    "/{skill_id}/{name}/shares",
+    response_model=WorkflowSharesResponse,
+    response_model_by_alias=True,
+)
+async def share_workflow(
+    skill_id: str,
+    name: str,
+    body: ShareWorkflowRequest,
+    user: User = Depends(get_current_user_from_session),
+) -> WorkflowSharesResponse:
+    """Share with people at Can use (``viewer``) or Can edit (``editor``). Owner only.
+
+    An address already shared is moved to the requested permission. ``agentIds`` names the
+    workflow's own Agents, owned by the caller, to share at Can use with everyone the workflow is
+    then shared with (§11.2); they are shared first, so a refused id writes nothing. An Agent not
+    named stays as it is: each recipient's steps are judged as them when they open or start it.
+    """
+    _require_workflows()
+    name = _name(name)
+    skill = await _owned_workflow_skill(skill_id, name, user)
+    emails = _clean_emails(body.emails, owner=user)
+    if not emails:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Add someone other than yourself")
+    store = get_workflow_share_store()
+    existing = {s.email for s in await store.list_for_skill(skill.skill_id)}
+    if len(existing | set(emails)) > MAX_SHARES_PER_WORKFLOW:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"A workflow can be shared with at most {MAX_SHARES_PER_WORKFLOW} people",
+        )
+    people = [s.email for s in await _people(skill)]
+    await _share_agents(skill, name, body.agent_ids, list(dict.fromkeys([*people, *emails])), user)
+    await store.put_many(skill.skill_id, emails, body.permission, owner=user)
+    logger.info(
+        "Shared a saved workflow",
+        extra={"event": "workflow_shared", "skill_id": skill.skill_id, "count": len(emails), "permission": body.permission},
+    )
+    return await _shares_response(skill, name, can_manage=True, user=user)
+
+
+@router.post(
+    "/{skill_id}/{name}/shares/agents",
+    response_model=WorkflowSharesResponse,
+    response_model_by_alias=True,
+)
+async def share_workflow_agents_route(
+    skill_id: str,
+    name: str,
+    body: ShareWorkflowAgentsRequest,
+    user: User = Depends(get_current_user_from_session),
+) -> WorkflowSharesResponse:
+    """Share the workflow's own Agents at Can use with everyone it is already shared with (§11.2). Owner only.
+
+    For a workflow shared before its Agents were: the dialog's "Share with them" on an Agent that
+    someone can't use. 422 for an Agent the workflow doesn't use or the caller doesn't own.
+    """
+    _require_workflows()
+    name = _name(name)
+    skill = await _owned_workflow_skill(skill_id, name, user)
+    people = [s.email for s in await _people(skill)]
+    if not people:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="This workflow isn't shared with anyone yet")
+    await _share_agents(skill, name, body.agent_ids, people, user)
+    return await _shares_response(skill, name, can_manage=True, user=user)
+
+
+@router.patch(
+    "/{skill_id}/{name}/shares",
+    response_model=WorkflowSharesResponse,
+    response_model_by_alias=True,
+)
+async def update_workflow_share(
+    skill_id: str,
+    name: str,
+    body: UpdateWorkflowShareRequest,
+    user: User = Depends(get_current_user_from_session),
+) -> WorkflowSharesResponse:
+    """Change one person's permission. Owner only; 404 when the workflow isn't shared with them."""
+    _require_workflows()
+    name = _name(name)
+    skill = await _owned_workflow_skill(skill_id, name, user)
+    if not await get_workflow_share_store().set_permission(skill.skill_id, body.email, body.permission):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This workflow isn't shared with that person")
+    logger.info(
+        "Changed a workflow share",
+        extra={"event": "workflow_share_changed", "skill_id": skill.skill_id, "permission": body.permission},
+    )
+    return await _shares_response(skill, name, can_manage=True, user=user)
+
+
+@router.delete(
+    "/{skill_id}/{name}/shares",
+    response_model=WorkflowSharesResponse,
+    response_model_by_alias=True,
+)
+async def unshare_workflow(
+    skill_id: str,
+    name: str,
+    body: UnshareWorkflowRequest,
+    user: User = Depends(get_current_user_from_session),
+) -> WorkflowSharesResponse:
+    """Stop sharing with people. Owner only. An address that wasn't shared is ignored."""
+    _require_workflows()
+    name = _name(name)
+    skill = await _owned_workflow_skill(skill_id, name, user)
+    await get_workflow_share_store().delete_many(skill.skill_id, body.emails)
+    logger.info(
+        "Unshared a saved workflow",
+        extra={"event": "workflow_unshared", "skill_id": skill.skill_id, "count": len(body.emails)},
+    )
+    return await _shares_response(skill, name, can_manage=True, user=user)

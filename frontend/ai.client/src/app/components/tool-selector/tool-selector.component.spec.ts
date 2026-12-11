@@ -237,6 +237,38 @@ describe('ToolSelectorComponent', () => {
       expect(el.textContent).toContain('1 of 2 tools');
     });
 
+    it('keeps an addBlocked tool off, with its note, but lets a selected one be turned off', () => {
+      host.items.set(
+        ITEMS.map((item) =>
+          item.id === 'canvas'
+            ? {
+                ...item,
+                children: [
+                  { name: 'list_courses', summary: 'List courses.' },
+                  { name: 'grade_submission', addBlocked: true, note: 'In Forbidden' },
+                ],
+              }
+            : item,
+        ),
+      );
+      host.selected.set(new Set(['canvas::list_courses']));
+      fixture.detectChanges();
+      (el.querySelector('button[aria-label="Choose individual Canvas tools"]') as HTMLButtonElement).click();
+      fixture.detectChanges();
+
+      const blocked = checkboxFor('grade_submission');
+      expect(blocked.disabled).toBe(true);
+      expect(el.textContent).toContain('In Forbidden');
+      const describedBy = blocked.getAttribute('aria-describedby')!;
+      expect(el.querySelector(`#${describedBy}`)!.textContent).toContain('In Forbidden');
+
+      const open = checkboxFor('list_courses');
+      expect(open.disabled).toBe(false);
+      open.click();
+      fixture.detectChanges();
+      expect(sorted()).toEqual([]);
+    });
+
     it('reveals a tool’s Args: detail on request', () => {
       host.selected.set(new Set(['canvas']));
       fixture.detectChanges();

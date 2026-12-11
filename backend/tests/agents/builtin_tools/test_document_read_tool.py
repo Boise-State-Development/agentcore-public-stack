@@ -74,7 +74,7 @@ class TestTool:
         # byte budget (all of it, alone).
         read.assert_awaited_once_with(
             "u1", "s1", "up-1", page_range="4-7", pattern=None, max_pages=6, offset=0, text_only=False,
-            max_document_bytes=7_000_000,
+            max_document_bytes=7_000_000, pdf_as_text=False,
         )
         assert result["content"] == [{"json": {"pages_returned": 4}}, block]
 

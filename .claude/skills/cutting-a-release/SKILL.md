@@ -287,6 +287,19 @@ default-on is a product change for every deployment) and any flag **retired**
 (as a CHANGELOG `Removed` entry naming the variable, because a deployment that
 set it `=false` loses that opt-out).
 
+**For every flag under Default changes that has a Runtime copy, read the
+inference construct before you cut** (`inference-agentcore-construct.ts`). The
+promotion release must still write the explicit `"true"` while the flag is on.
+Moving the copy to "written only while off" belongs to the **next** release.
+The reason is deploy order: the platform deploy changes the Runtime's
+environment before the backend deploy swaps its image, and the old image reads
+an absent variable as off. 1.41.0 shipped with both changes in one release, and
+structured extraction and `verify_sources` were off on prod for the ~25 minutes
+between the two deploys (#2569). If you find the copy already dropped, restore
+the explicit `"true"` on the release branch, and list the drop for the next
+release's notes. Apply the same check to any service whose environment can
+change before its code.
+
 **And account for every flag that is on in prod but still off by default**, in a
 **Still opt-in** line under the table, whether or not this release touched it.
 These are the features a fresh install does not get, and "promote it later" is

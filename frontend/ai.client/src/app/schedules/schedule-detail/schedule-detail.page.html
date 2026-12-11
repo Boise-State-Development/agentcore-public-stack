@@ -45,6 +45,14 @@
             <dd class="text-gray-600 dark:text-gray-300" data-testid="schedule-mode">{{ modeLabel() }}</dd>
             <dt class="font-medium text-gray-900 dark:text-white">Model</dt>
             <dd class="text-gray-600 dark:text-gray-300" data-testid="schedule-model">{{ modelLabel() }}</dd>
+            @if (!current.projectId) {
+              <dt class="font-medium text-gray-900 dark:text-white">Daily budget</dt>
+              <dd class="text-gray-600 dark:text-gray-300" data-testid="schedule-budget">{{ budgetLabel() }}</dd>
+            }
+            @if (instructions(); as text) {
+              <dt class="font-medium text-gray-900 dark:text-white">Instructions</dt>
+              <dd class="break-words whitespace-pre-line text-gray-600 dark:text-gray-300" data-testid="schedule-instructions">{{ text }}</dd>
+            }
           </dl>
         </div>
         @if (!current.projectId) {
@@ -62,6 +70,39 @@
           This schedule runs in a project. Its runs are listed in the project’s Schedules.
         </p>
       } @else {
+        @if (budgetHold(); as held) {
+          <div
+            role="status"
+            data-testid="budget-hold"
+            class="mt-8 rounded-2xl border border-state-warning-200 bg-state-warning-50 px-4 py-3 dark:border-state-warning-800 dark:bg-state-warning-900/20"
+          >
+            <p class="text-sm/6 font-semibold text-gray-900 dark:text-gray-100">{{ held.title }}</p>
+            <p class="mt-0.5 text-sm/6 text-gray-800 dark:text-gray-200">{{ held.sentence }}</p>
+            <a
+              [routerLink]="['/schedules', current.scheduleId, 'edit']"
+              class="mt-2 inline-block rounded-2xl text-sm/6 font-medium text-primary-accessible underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-accessible-dark"
+            >
+              Change the budget
+            </a>
+          </div>
+        }
+        @if (pendingSuggestion()) {
+          <div
+            data-testid="suggestion-banner"
+            class="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-state-info-200 bg-state-info-50 px-4 py-3 dark:border-state-info-800 dark:bg-state-info-900/20"
+          >
+            <p class="min-w-0 flex-1 text-sm/6 text-gray-900 dark:text-gray-100">
+              It suggests a change to its standing instructions. Nothing changes unless you accept it.
+            </p>
+            <button
+              type="button"
+              (click)="reviewSuggestion()"
+              class="shrink-0 rounded-2xl bg-primary-accessible px-3 py-1.5 text-sm/6 font-semibold text-white hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
+            >
+              Review<span class="sr-only"> the suggestion</span>
+            </button>
+          </div>
+        }
         @if (hold(); as held) {
           <div
             role="status"
@@ -175,12 +216,17 @@
           } @else {
             <p class="mt-1 text-sm/6 text-gray-600 dark:text-gray-400" data-testid="day-summary">
               <span class="sr-only">Last 24 hours: </span>{{ daySummary() }}
+              @if (spendToday(); as spend) {
+                <span aria-hidden="true"> · </span><span data-testid="spend-today">{{ spend }}</span>
+              }
             </p>
             <ul role="list" class="mt-3 rounded-2xl border border-gray-200 bg-white px-4 dark:border-gray-700 dark:bg-gray-800" data-testid="run-list">
               @for (row of runRows(); track row.run.runId) {
                 <li class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-gray-100 py-3 last:border-0 dark:border-white/5">
                   <span [class]="row.badgeClass">{{ row.label }}</span>
-                  <div class="min-w-0 flex-1">
+                  <!-- A 12rem basis, not flex-1's 0, so on a phone the link wraps below instead of
+                       squeezing the token line into a column one word wide. -->
+                  <div data-testid="run-text" class="min-w-0 grow basis-48">
                     <p class="text-sm/6 text-gray-900 dark:text-white">
                       <time [attr.datetime]="row.run.finishedAt" [attr.title]="row.absolute">{{ row.when }}</time>
                     </p>
@@ -188,6 +234,17 @@
                       <p class="text-xs/5 text-gray-500 tabular-nums dark:text-gray-400">{{ row.tokens }}</p>
                     }
                   </div>
+                  @if (row.run.threadSessionId && row.run.postId) {
+                    <!-- The run posted to a standing thread (chief-of-staff-thread.md §5.1): its post. -->
+                    <a
+                      [routerLink]="['/s', row.run.threadSessionId]"
+                      [queryParams]="current.assistantId ? { assistantId: current.assistantId } : null"
+                      [fragment]="'post-' + row.run.postId"
+                      class="shrink-0 rounded-2xl px-3 py-1.5 text-sm/6 font-medium text-primary-accessible hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-accessible-dark dark:hover:bg-gray-700"
+                    >
+                      Open post<span class="sr-only"> from {{ row.when }}</span>
+                    </a>
+                  }
                   @if (row.run.sessionId) {
                     <a
                       [routerLink]="['/s', row.run.sessionId]"
@@ -201,6 +258,8 @@
             </ul>
           }
         </section>
+
+        <app-schedule-actions class="mt-8" [scheduleId]="current.scheduleId" />
       }
     }
   </div>

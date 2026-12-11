@@ -7,12 +7,11 @@ On read, a cached entry is treated as a miss whenever the watermark has
 advanced past the entry's tag. Callers that mutate roles or otherwise
 need to invalidate authorization caches call :func:`bump_roles_version`.
 
-This is intentionally an in-process counter, not a distributed one. In a
-multi-task ECS deployment each task's counter runs independently — that
-matches how the existing ``AppRoleCache`` works (see ``cache.py``) and
-keeps the dependency surface minimal. Cross-task coherence already lags
-by ``refresh_leeway_seconds`` for BFF sessions; this watermark only
-shortens the window for a process that has just observed a mutation.
+This is an in-process counter. Other app-api tasks learn of a mutation
+from the shared counter in ``role_changes.py``: the writer calls
+``announce_role_change`` (which bumps this watermark too), and each task's
+``run_role_change_watcher`` clears its ``AppRoleCache`` when the shared
+counter moves, which bumps this watermark there as well.
 
 The module exposes a small, thread-safe API:
 

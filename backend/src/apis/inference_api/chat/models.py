@@ -16,6 +16,7 @@ from apis.shared.handoff.delivery_turn import DELIVERY_FIELD_MAX_ITEMS, Delivery
 from apis.shared.handoff.prompt_steps import WorkflowPromptRequest
 from apis.shared.handoff.turn import HandoffContextRequest
 from apis.shared.scheduled_prompts.watch_triage import WatchTriageRequest
+from apis.shared.threads.sweep import ThreadSweepRequest
 from apis.shared.sessions.session_lease import STEER_QUEUE_MAX_CHARS
 
 # Hard upper bound on a request's ``system_prompt``. The Agent Designer preview sends an
@@ -208,7 +209,16 @@ class InvocationRequest(BaseModel):
     # the `report` tool (only on a headless session, and only while the
     # Runtime's PROACTIVE_RUNS_ENABLED is on). Absent on every interactive
     # request, so a web or terminal turn is byte-for-byte unchanged.
-    run_mode: Optional[Literal["watch"]] = None
+    # "task" is a standing thread's task card run (docs/specs/chief-of-staff-thread.md §9.4): the
+    # worker's headless first turn of a handoff the user approved. It gets the write gate with
+    # nothing exempt, is never cached, and gets no `report`.
+    run_mode: Optional[Literal["watch", "task"]] = None
+    # A quiet watcher whose next run lands inside the hour asks for a 1h TTL on
+    # its tools + system cachePoints, so that run reads the prefix the last one
+    # wrote instead of re-writing it (docs/specs/quiet-watcher.md §6.2). Sent
+    # only by the scheduled-runs worker, honoured only on a watch run
+    # (`_is_watch_run`), so no interactive turn's bytes can change.
+    static_prefix_ttl: Optional[Literal["1h"]] = None
     # The action audit (docs/specs/proactive-trust.md §7.2): the unattended run this
     # request belongs to, sent only by the harness (`run_agent_headless`) for a scheduled
     # run, a Run now or an inbox resume. With both, the Runtime's `HeadlessActionAudit`
@@ -217,7 +227,7 @@ class InvocationRequest(BaseModel):
     # lands on the run's rows. Absent from the SPA, the TUI and the iOS app, so a request
     # without them behaves exactly as before.
     run_id: Optional[str] = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
-    run_trigger: Optional[Literal["schedule", "run_now", "inbox_respond"]] = None
+    run_trigger: Optional[Literal["schedule", "run_now", "inbox_respond", "task"]] = None
     # The schedule a scheduled run belongs to, for the action rows' listing partition
     # (`RUNACTS#{userId}#{scheduleId}`). Sent with `run_trigger: "schedule"` only.
     run_schedule_id: Optional[str] = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
@@ -290,6 +300,13 @@ class InvocationRequest(BaseModel):
     # through the turn's phases, replays the calls and streams one `watch_triage_result` frame,
     # then `done`. Honoured only on a headless session while WATCH_TRIAGE_ENABLED is on.
     watch_triage: Optional[WatchTriageRequest] = None
+    # A standing thread's nightly notes sweep (docs/specs/chief-of-staff-thread.md §7.2): the closed
+    # day's text, landing signals and notes, sent by the scheduled-runs worker on the posting run's
+    # own headless session while it rotates the thread. Never a turn: one model call on the
+    # `thread_sweep` Task-models slot, metered on the thread's closed session, then one
+    # `thread_sweep_result` frame and `done`. Honoured only on a headless session for a closed
+    # session whose row carries `threadScope`.
+    thread_sweep: Optional[ThreadSweepRequest] = None
     # Deliveries (agent-handoffs-and-consults.md §4.8): the cards waiting on this conversation's
     # composer that this send carries, `[{deliveryId, text?}]`, `text` present only when the card
     # was edited. Each is attached exactly once (a conditional write, issued beside the agent build)

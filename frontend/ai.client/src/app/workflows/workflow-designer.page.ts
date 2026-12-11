@@ -22,6 +22,8 @@ import {
   heroCheckCircle,
   heroExclamationTriangle,
   heroPencilSquare,
+  heroPlay,
+  heroShare,
   heroTrash,
 } from '@ng-icons/heroicons/outline';
 import { firstValueFrom } from 'rxjs';
@@ -37,11 +39,17 @@ import {
   WorkflowGraphComponent,
 } from './components/workflow-graph.component';
 import { WorkflowPreviewTabComponent } from './components/workflow-preview-tab.component';
+import {
+  ShareWorkflowDialogComponent,
+  ShareWorkflowDialogData,
+  ShareWorkflowDialogResult,
+} from './components/share-workflow-dialog.component';
 import { WorkflowStepTabComponent } from './components/workflow-step-tab.component';
 import { WorkflowTestRunPanelComponent } from './components/workflow-test-run-panel.component';
-import { DraftStep, stepReads } from './workflow-draft';
+import { DraftStep, oneLine, stepReads } from './workflow-draft';
 import { RESULT_NODE, START_NODE, WorkflowDesignerStore } from './workflow-designer.store';
 import { WorkflowTestRunService, isStartedRun } from './workflow-test-run.service';
+import { WorkflowStartService } from '../services/workflows/workflow-start.service';
 import { MAX_WORKFLOW_STEPS, WorkflowFiles } from './workflow.models';
 
 type PanelTab = 'step' | 'preview' | 'test';
@@ -60,6 +68,11 @@ const START_META: Record<WorkflowFiles, string> = {
  * Save creates the carrying skill and writes the file in one go, then the URL becomes the
  * workflow's own without a navigation, so the page and its selection stay put.
  * `/workflows/:skillId/:name` opens a saved one.
+ *
+ * **Can use opens the same route read-only** (§11.1, #2785): nothing on the page edits, saves,
+ * shares or deletes; the panel opens on Preview, which is the sheet; and the header's Start begins
+ * a run in a new conversation, as the Workflows page's Start does. The canvas can still be clicked
+ * to read a step, whose fields are all read-only.
  */
 @Component({
   selector: 'app-workflow-designer-page',
@@ -74,7 +87,7 @@ const START_META: Record<WorkflowFiles, string> = {
   ],
   providers: [
     WorkflowDesignerStore,
-    provideIcons({ heroArrowLeft, heroCheck, heroCheckCircle, heroExclamationTriangle, heroPencilSquare, heroTrash }),
+    provideIcons({ heroArrowLeft, heroCheck, heroCheckCircle, heroExclamationTriangle, heroPencilSquare, heroPlay, heroShare, heroTrash }),
   ],
   templateUrl: './workflow-designer.page.html',
 })
@@ -85,6 +98,7 @@ export class WorkflowDesignerPage {
   private readonly dialog = inject(Dialog);
   private readonly injector = inject(Injector);
   private readonly testRuns = inject(WorkflowTestRunService);
+  private readonly starter = inject(WorkflowStartService);
 
   /** Route params, bound by `withComponentInputBinding()`. Absent on `/workflows/new`. */
   readonly skillId = input<string>();
@@ -94,6 +108,8 @@ export class WorkflowDesignerPage {
   private readonly graph = viewChild(WorkflowGraphComponent);
 
   protected readonly tab = signal<PanelTab>('step');
+  /** Can use's Start is opening its conversation. */
+  protected readonly starting = signal(false);
   protected readonly maxSteps = MAX_WORKFLOW_STEPS;
 
   constructor() {
@@ -108,6 +124,7 @@ export class WorkflowDesignerPage {
     });
 
     // Coming back to a workflow whose test run is still shown opens its tab, once per workflow.
+    // Can use has nothing to edit, so it opens on Preview, the sheet a start shows.
     let shownFor: string | null = null;
     effect(() => {
       const ref = this.store.ref();
@@ -116,6 +133,7 @@ export class WorkflowDesignerPage {
       if (shownFor === key) return;
       shownFor = key;
       if (untracked(() => this.testRuns.recordFor(ref))) this.tab.set('test');
+      else if (!untracked(() => this.store.canEdit())) this.tab.set('preview');
     });
 
     // The test run was cancelled on its sheet, or closed: back to the Preview it started from.
@@ -194,7 +212,7 @@ export class WorkflowDesignerPage {
       case 'unsaved':
         return 'Unsaved changes';
       default:
-        return `Saved · version ${this.store.version()}`;
+        return this.store.canEdit() ? `Saved · version ${this.store.version()}` : `Version ${this.store.version()}`;
     }
   });
 
@@ -339,12 +357,53 @@ export class WorkflowDesignerPage {
     untracked(() => this.location.replaceState(`/workflows/${encodeURIComponent(ref.skillId)}/${encodeURIComponent(ref.name)}`));
   });
 
+  /** Can use's Start (§8.3): a new conversation with the sheet up, as the Workflows page's. */
+  protected async start(): Promise<void> {
+    const ref = this.store.ref();
+    if (!ref || this.starting()) return;
+    this.starting.set(true);
+    try {
+      await this.starter.start(ref);
+    } finally {
+      this.starting.set(false);
+    }
+  }
+
   protected async save(): Promise<void> {
     const wasNew = this.store.ref() === null;
     const ref = await this.store.save();
     if (ref && wasNew) {
       this.location.replaceState(`/workflows/${encodeURIComponent(ref.skillId)}/${encodeURIComponent(ref.name)}`);
     }
+  }
+
+  /**
+   * Share (§11.1): the owner manages who can use or edit it; Can edit sees who has it. It needs a
+   * saved workflow, since a share is on the stored one.
+   */
+  protected async openShare(): Promise<void> {
+    const ref = this.store.ref();
+    const document = this.store.document();
+    if (!ref || !document) return;
+    const agentNames = [
+      ...new Set(
+        document.workflow.steps
+          .filter((step) => step.kind !== 'prompt' && step.kind !== 'checklist')
+          .map((step) => step.agent.name)
+          .filter((name): name is string => !!name),
+      ),
+    ];
+    const dialogRef = this.dialog.open<ShareWorkflowDialogResult>(ShareWorkflowDialogComponent, {
+      data: {
+        ref,
+        title: this.store.draft().title.trim() || document.workflow.title,
+        // The description as edited, as the title is: the header reads what the author sees.
+        description: oneLine(this.store.draft().description),
+        permission: this.store.permission(),
+        agentNames,
+      } satisfies ShareWorkflowDialogData,
+    });
+    await firstValueFrom(dialogRef.closed);
   }
 
   protected async confirmDelete(): Promise<void> {

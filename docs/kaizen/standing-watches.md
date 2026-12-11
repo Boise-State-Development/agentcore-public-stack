@@ -85,6 +85,14 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
      SDK half alone after a pin bump.
    - Movement on #3546 / #4617 / #4618, and whether #4193 has reached a release.
      All of them change what our cost math may assume.
+   - **Status 2026-12-04:** #4618 unchanged; no `Usage` change in python/v1.68.0 or v1.69.0, so still no bump
+     gate. New in 1.68.0: #6548/#6607 place cache points for GPT-5.6+ **on Converse**, falling back to implicit
+     caching (and remembering the refusal per region) when Converse refuses them. Inert for us, since every curated
+     GPT row is `apiMode: 'responses'`, but a hand-added GPT-5.6 Converse row would get upstream's points unmeasured:
+     probe it first. Also #6604: stateless Responses calls now replay encrypted reasoning
+     (`include: ["reasoning.encrypted_content"]`), a request-shape and per-turn input change on every GPT call; a
+     gate on the bump (`scoping/strands-1-69-0-readout.md`). Claude Code 2.1.334 prices `cacheWrite5m` /
+     `cacheWrite1h` separately and adds the Haiku 5.5 long-prompt card, matching our model.
    - **Status 2026-11-27:** #4618 unchanged. `_total_prompt_tokens` is still at `telemetry/metrics.py:184` in
      the python/v1.67.0 wheel, so there is no bump gate. #6399 (1.67.0) adds `usage_by_model` and a
      genai-prices cost plugin. It doesn't change the `Usage` convention and isn't a swap for `CostCalculator`.
@@ -126,8 +134,9 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
    - `docs/specs/agent-handoffs-and-consults.md`: handoffs (Phase 0), deliveries
      (§4.8), consults (Phase 1), messages between conversations (Phase 2)
    - `docs/specs/workflow-runs.md` (added 2026-11-20): several Agents handed work
-     under one approval, returned as one delivery with parts (step 1 built through
-     W.4a behind `WORKFLOW_RUNS_ENABLED`, off)
+     under one approval, returned as one delivery with parts (step 1 built behind
+     `WORKFLOW_RUNS_ENABLED`, off; step 2's saved workflows, prompt and checklist
+     steps, version pinning and sharing live in `docs/specs/workflow-designer.md`)
 
    Read all three before scanning. Lens (b), **capability unlock**, usually dominates
    here, but subtraction matters too: each upstream release that ships a piece of
@@ -170,6 +179,16 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
    item with **Surface: docs**. This skill still never edits the specs; the sync lands
    in its own small PR after review, like every other idea. An empty week says
    "no drift found" explicitly, so silence is distinguishable from not checking.
+
+   **Upstream signals to track (2026-12-04):** python/v1.68.0 and v1.69.0 left `strands/multiagent/`,
+   `vended_tools/subagent`, interrupts and `PresetOptions` untouched (last changes still #6093 and #6281), so
+   neither §4.2 verify-first has an answer and no §4 row retires. a2a-python 1.4.0 adds OTel and plugin hooks; the
+   A2A spec stays at v1.0.1. Claude Code 2.1.333–337 adds per-agent stop inside a workflow, expiry notices for held
+   cross-session messages, an `Interrupt` hook naming who stopped a turn, and workflow resume without re-running
+   finished agents (references for workflow-runs §8, step 3 and handoffs §13 Q11). Our code: standing-thread task
+   cards (ST.8) are the first headless handoffs (`run_agent_headless` + `handoff_context`), which de-risks
+   workflow-runs step 3. 8 new Spec sync rows plus one re-listed (11-13 S6); none of the 21 earlier rows is fixed,
+   so 30 rows now wait on one docs PR.
 
    **Upstream signals to track (2026-11-27):** python/v1.66.0 and v1.67.0 change nothing in Python
    `strands/multiagent/` beyond #6281's docstring. §4.2's two verify-firsts have no upstream answer, and no §4

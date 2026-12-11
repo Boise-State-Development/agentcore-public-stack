@@ -475,12 +475,16 @@ async def read_document(
     offset: int = 0,
     text_only: bool = False,
     max_document_bytes: Optional[int] = None,
+    pdf_as_text: bool = False,
 ) -> DocumentReadResult:
     """Read part of one document. See the module docstring for the modes.
 
     ``text_only`` is for a model whose catalog row declares TEXT input only:
     a PDF page range comes back as those pages' text layer instead of a
     native ``document`` block, which such a model rejects outright.
+    ``pdf_as_text`` does the same for PDFs alone, for a model that reads
+    images but refuses PDFs (``apis.shared.models.native_pdf``); an image
+    still comes back as an image.
 
     ``max_document_bytes`` caps the native PDF a page range returns: the
     range is shortened until it fits (``next_start`` says where to resume),
@@ -520,10 +524,11 @@ async def read_document(
 
     byte_cap = max_document_bytes if max_document_bytes and max_document_bytes > 0 else None
 
+    pdf_text_only = text_only or pdf_as_text
     if prepared:
         return await _read_prepared(
             user_id, upload_id, meta, fmt, base,
-            pages=pages, pattern=pattern_text, limit=limit, offset=offset, text_only=text_only,
+            pages=pages, pattern=pattern_text, limit=limit, offset=offset, text_only=pdf_text_only,
             max_document_bytes=byte_cap,
         )
 
@@ -531,7 +536,7 @@ async def read_document(
         raw = await _fetch_bytes(meta)
         if pattern_text:
             return await asyncio.to_thread(_pdf_pattern, raw, pattern_text, base)
-        if pages and text_only:
+        if pages and pdf_text_only:
             return await asyncio.to_thread(_pdf_pages_text, raw, pages, limit, base)
         if pages:
             return await asyncio.to_thread(_pdf_pages, raw, pages, limit, base, meta.filename, byte_cap)

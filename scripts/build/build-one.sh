@@ -256,6 +256,8 @@ case "$SERVICE" in
             "backend/src/apis/shared/audit"
             "backend/src/apis/shared/tool_summaries"
             "backend/src/apis/shared/conversation_archive"
+            # Standing threads: posting, rotation and the posts' replay.
+            "backend/src/apis/shared/threads"
         )
         # Single-file COPYs hashed as manifests (same as kb-sync/rag-ingestion);
         # the dispatcher's requirements.txt lives inside its own source dir.
@@ -279,6 +281,11 @@ case "$SERVICE" in
             "backend/src/apis/shared/costs/__init__.py"
             "backend/src/apis/shared/costs/models.py"
             "backend/src/apis/shared/costs/calculator.py"
+            # Personal assistants: adoption before a run (personal-assistants.md §4.3).
+            "backend/src/apis/shared/personal_assistants/__init__.py"
+            "backend/src/apis/shared/personal_assistants/adoption.py"
+            "backend/src/apis/shared/personal_assistants/materialize.py"
+            "backend/src/apis/shared/personal_assistants/schedules.py"
         )
         # Both scheduled-runs Lambdas are arm64 (see the scheduled-runs
         # CDK construct).
@@ -328,9 +335,33 @@ case "$SERVICE" in
         PLATFORM="linux/arm64"
         SSM_KEY="/${CDK_PROJECT_PREFIX}/large-document-prepare/image-tag"
         ;;
+    push-sender)
+        # Push notifications P.1: sends inbox rows through APNs. Keep
+        # SOURCE_DIRS and MANIFESTS in lockstep with Dockerfile.push-sender's
+        # COPY list.
+        DOCKERFILE="backend/Dockerfile.push-sender"
+        SOURCE_DIRS=(
+            "backend/src/lambdas/push_sender"
+            "backend/src/apis/shared/push"
+            "backend/src/apis/shared/notification_prefs"
+            "backend/src/apis/shared/notifications"
+        )
+        MANIFESTS=(
+            "backend/src/apis/shared/__init__.py"
+            "backend/src/apis/shared/feature_flags.py"
+            "backend/src/apis/shared/timestamps.py"
+            "backend/src/apis/shared/auth/models.py"
+            "backend/src/apis/shared/sessions_bff/models.py"
+            "backend/src/apis/shared/sessions_bff/repository.py"
+            "backend/src/apis/shared/users/models.py"
+            "backend/src/apis/shared/users/repository.py"
+        )
+        PLATFORM="linux/arm64"
+        SSM_KEY="/${CDK_PROJECT_PREFIX}/push-sender/image-tag"
+        ;;
     *)
         echo "Unknown service: $SERVICE" >&2
-        echo "Expected one of: app-api | inference-api | rag-ingestion | kb-sync | kb-migration | conversation-index | scheduled-runs | memory-maintenance | large-document-prepare" >&2
+        echo "Expected one of: app-api | inference-api | rag-ingestion | kb-sync | kb-migration | conversation-index | scheduled-runs | memory-maintenance | large-document-prepare | push-sender" >&2
         exit 1
         ;;
 esac

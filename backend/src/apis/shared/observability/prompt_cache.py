@@ -56,8 +56,9 @@ def prompt_cache_observability_enabled() -> bool:
 #
 # The TTL is a property of the MODEL, not of this module. Bedrock/Anthropic
 # prompt caching is a ~5-minute sliding window; the OpenAI Responses API on
-# `bedrock-runtime` holds entries for 30 minutes. Treating every model as
-# 5 minutes is wrong by 6x for GPT-5.6, and wrong in the direction that
+# `bedrock-runtime` holds entries for 30 minutes in explicit mode and about
+# 10 in implicit mode (measured, below). Treating every model as
+# 5 minutes was wrong for GPT-5.6, and wrong in the direction that
 # HIDES waste: a gap inside the real TTL gets called `miss_ttl_expired`
 # (unavoidable) instead of `miss_avoidable`, and `partial_miss` — whose gate
 # is `gap <= ttl` — silently degrades to `hit`. Both suppress `wastedUsd`,
@@ -69,12 +70,64 @@ def prompt_cache_observability_enabled() -> bool:
 CACHE_TTL_SECONDS = 300
 DEFAULT_CACHE_TTL_SECONDS = CACHE_TTL_SECONDS
 
-# OpenAI Responses API on bedrock-runtime: entries live 30 minutes.
+# OpenAI Responses API on bedrock-runtime, **explicit** cache mode: the request
+# itself asks for a 30-minute entry (`EXPLICIT_CACHE_TTL` in
+# `apis.shared.models.bedrock_responses`, pinned to this by a test).
 # Corroborated by the Price List API's own SKU naming for these models —
 # the cache-write usage types are `...-cache-write-tokens-30m-...`.
 OPENAI_RESPONSES_CACHE_TTL_SECONDS = 1800
 
-# Providers whose models use the OpenAI Responses 30-minute TTL.
+# The same API in its default **implicit** mode, where nothing asks for a
+# window and entries are kept best-effort. Measured on prod, 2026-11-20..28,
+# `global.openai.gpt-6.1-sol` calls that read from cache, by the gap since the
+# previous call: < 60 s 99% (n=650), 60-300 s 94% (120), 5-10 min 81% (21),
+# 10-20 min 56% (18), 20-30 min 0% (5). Past 10 minutes a zero-read miss is
+# as likely an eviction as a changed prefix, and calling it `miss_avoidable`
+# is crying wolf. Inside 10 minutes reads are the norm, so a miss there still
+# counts. A prefix that really changes changes at every gap, so the short
+# gaps still catch it.
+OPENAI_RESPONSES_IMPLICIT_CACHE_TTL_SECONDS = 600
+
+# Whether an OpenAI Responses request sends explicit cache controls. The
+# transport (`apis.shared.models.bedrock_responses`) stamps the request from
+# this, and the cache classifier picks the window from it, so the two can never
+# disagree. It lives here rather than on the transport so the classifier's
+# importers (the row writer, which the scheduled-runs Lambdas also import) do
+# not pull the transport into their images. The measurements behind both
+# decisions are on the transport.
+#
+# Opt-in for everything else: only the literal string "true" enables it.
+EXPLICIT_CACHE_ENABLED_ENV = "BEDROCK_RESPONSES_EXPLICIT_CACHE_ENABLED"
+
+# Models that cache only in explicit mode, matched on the id after the
+# inference-profile prefix (`moonshotai.kimi-k3.1` is a different model and
+# must NOT match).
+EXPLICIT_CACHE_REQUIRED_MODELS = ("moonshotai.kimi-k3",)
+
+
+def requires_explicit_cache(model_id: str) -> bool:
+    """Whether ``model_id`` (bare, or ``<geo>.<model id>``) names a member of the explicit-only list exactly."""
+    return any(
+        model_id == name or model_id.endswith("." + name)
+        for name in EXPLICIT_CACHE_REQUIRED_MODELS
+    )
+
+
+def explicit_prompt_cache_enabled(model_id: Optional[str] = None) -> bool:
+    """Whether an OpenAI Responses request for ``model_id`` sends explicit cache controls.
+
+    Always for a model in :data:`EXPLICIT_CACHE_REQUIRED_MODELS`, whatever the
+    env flag says; otherwise only while ``BEDROCK_RESPONSES_EXPLICIT_CACHE_ENABLED``
+    is the literal ``"true"`` (explicit mode cost ~57% more than implicit on
+    GPT-5.6 with a growing history). ``None`` consults the env flag only. Read
+    per call, so tests and live config changes behave predictably.
+    """
+    if model_id and requires_explicit_cache(model_id):
+        return True
+    return os.environ.get(EXPLICIT_CACHE_ENABLED_ENV, "").lower() == "true"
+
+
+# Providers whose models use the OpenAI Responses windows above.
 #
 # Deliberately NOT the whole OpenAI family. `mantle` serves `openai.gpt-5.4`
 # with implicit-only caching whose retention AWS does not document as 30m,
@@ -87,6 +140,8 @@ _OPENAI_RESPONSES_TTL_PROVIDERS = frozenset({"bedrock-responses"})
 def cache_ttl_seconds_for(
     provider: Optional[str] = None,
     model_id: Optional[str] = None,
+    *,
+    explicit_cache: bool = False,
 ) -> int:
     """Prompt-cache TTL in seconds for the model that served a call.
 
@@ -95,20 +150,27 @@ def cache_ttl_seconds_for(
             ``bedrock-responses``, ...). The authoritative signal.
         model_id: Model id, used only as a fallback when the provider is
             absent on older metadata rows written before the field existed.
+        explicit_cache: Whether the call sent explicit cache controls
+            (:func:`explicit_prompt_cache_enabled`), which ask
+            for a 30-minute entry. Without them an OpenAI Responses entry is
+            kept best-effort, and the measured window applies.
 
     Returns:
         The TTL to measure this call's gap against. Falls back to
         :data:`DEFAULT_CACHE_TTL_SECONDS` for anything unrecognized —
         under-reporting waste rather than inventing it.
     """
+    responses_ttl = (
+        OPENAI_RESPONSES_CACHE_TTL_SECONDS if explicit_cache else OPENAI_RESPONSES_IMPLICIT_CACHE_TTL_SECONDS
+    )
     if provider and provider.lower() in _OPENAI_RESPONSES_TTL_PROVIDERS:
-        return OPENAI_RESPONSES_CACHE_TTL_SECONDS
+        return responses_ttl
     if not provider and model_id:
         # Historical rows: infer from the inference-profile-prefixed id the
         # bedrock-runtime transport requires (us./global. + openai.gpt-5.6).
         normalized = model_id.lower()
         if "openai.gpt-5.6" in normalized:
-            return OPENAI_RESPONSES_CACHE_TTL_SECONDS
+            return responses_ttl
     return DEFAULT_CACHE_TTL_SECONDS
 
 # How many times larger than the cache *read* a cache *write* has to be before
@@ -296,3 +358,62 @@ def compute_wasted_usd(
         rewritten = min(cache_write_tokens, previously_cached)
 
     return (rewritten / 1_000_000) * premium_per_mtok
+
+
+# ---------------------------------------------------------------------------
+# Deliberate prefix rewrites
+# ---------------------------------------------------------------------------
+#
+# A miss is "explained" when this call's own bytes were changed on purpose
+# before it was sent. `agentSwitched` / `modelSwitched` cover a different
+# Agent or model. These two cover the session manager's own mutations, read
+# from the call's `compactionEvents` ledger (`ContextLedgerHook`), which holds
+# the head-of-turn decisions that changed what this call sends.
+#
+# Only head-of-turn kinds count. `checkpoint`, `forced` and `floor_unreachable`
+# are decided by `update_after_turn` *after* the turn's last call and land on
+# that call's row, so they say nothing about why that call missed: its bytes
+# were fixed before the decision. Counting them would hide a miss the decision
+# did not cause (prod 2026-11-28: a 223k-token re-write at a 0 s gap whose row
+# carried only a post-turn `forced`).
+
+#: Head-of-turn compaction kinds that change the bytes the call sends: a parked
+#: cut promoted in place, or a restore-time slice (both `applied`), and the
+#: tool-result truncation anchor sliding forward.
+COMPACTION_REWRITE_EVENT_KINDS = frozenset({"applied", "truncation_anchor"})
+
+#: Document lifecycle kinds that change the bytes the call sends: an inline
+#: document swapped for its digest or a page slice stubbed (`document_offload`),
+#: restore rendering documents as digests or placeholders, and restore putting
+#: images back.
+DOCUMENT_REWRITE_EVENT_KINDS = frozenset({
+    "document_offload", "document_rehydrated", "document_stripped", "image_restored",
+})
+
+
+class RewriteCause(str, Enum):
+    """Why a call's prefix was deliberately re-written by the session manager."""
+
+    COMPACTION = "compaction"
+    DOCUMENT = "document"
+
+
+def deliberate_rewrite_cause(compaction_events: Any) -> Optional[RewriteCause]:
+    """The session-manager mutation behind this call's bytes, from its ``compactionEvents``.
+
+    ``compaction`` wins over ``document`` when a call carries both (a parked
+    cut and an offload on one head of turn): the cut alone re-writes
+    everything after the summary, so it is the larger cause. ``None`` when the
+    call carries neither, or the field is missing or malformed. Pure, and
+    reads nothing but its argument: the classifier calls it at write time and
+    the release ledger on the stored row, so a backfilled row and a live one
+    get the same answer.
+    """
+    if not isinstance(compaction_events, list):
+        return None
+    kinds = {e.get("kind") for e in compaction_events if isinstance(e, Mapping)}
+    if kinds & COMPACTION_REWRITE_EVENT_KINDS:
+        return RewriteCause.COMPACTION
+    if kinds & DOCUMENT_REWRITE_EVENT_KINDS:
+        return RewriteCause.DOCUMENT
+    return None

@@ -23,6 +23,27 @@ Design notes
   item comes due, so a later triage forces a full run then even if no source changed. Optional
   and additive, so it has no flag of its own: ``report``'s gate gates it. The worker keeps the
   earliest future value, drops a past one and clamps one beyond 30 days (``watch_probe``).
+* **``items[].source`` and ``state.instructionSuggestion``** (proactive-trust spec §3.2–§3.3):
+  where an item came from, which the user's Not useful / Useful marks are counted by, and new
+  standing instructions the model may suggest from those counts. Both optional and additive, so
+  ``report``'s gate gates them too. The worker normalises ``source`` (``watch_feedback``) and
+  keeps a suggestion only on a run whose prompt offered it, and only for the user to accept;
+  nothing applies it on its own. Measured on Haiku 4.5 CountTokens: 416 → 505 tokens (+89).
+* **``items[].task.kind`` and ``.proposal``** (chief-of-staff-thread.md §9.9): what kind of
+  solution a task card offers, and the solution itself as the user reads it on the card (a
+  reply's text, the calendar changes), so a card is something to accept or decline rather than
+  a description of work. Optional and additive, so ``report``'s gate gates them; the worker
+  trims them and keeps them only while task cards are on.
+* **``items[].toolUseId`` and ``state.loopUpdates``** (personal-assistants.md §6.4, OL.2): the
+  call an item was found with, and what a run found when it checked each of the thread's open
+  loops: ``{id, status, toolUseId?, reason?, evidence, waitingOn?, since?}``. Optional and
+  additive, so ``report``'s gate gates them. How to use them is said in the ``<thread>`` block,
+  in the user message, only for a run that posts into a standing thread. The worker applies the
+  updates to the thread's notes, and refuses a ``closed`` or ``changed`` one unless the run's
+  tool trace has a successful call with that ``toolUseId`` to the loop's source
+  (``apis.shared.threads.loop_updates``). Measured on Haiku 4.5 and Sonnet 4.6 CountTokens beside
+  one anchor tool: 654 → 884 tokens (+230), then 898 (+14) when ``loopUpdates`` was told it
+  takes one entry per open loop shown, after two dev briefs sent none.
 """
 
 from __future__ import annotations
@@ -41,6 +62,23 @@ RECORDED = "Recorded."
 MAX_ITEMS = 10
 MAX_TITLE_CHARS = 120
 MAX_SUMMARY_CHARS = 300
+MAX_SOURCE_CHARS = 64
+MAX_INSTRUCTIONS_CHARS = 2000
+MAX_REASON_CHARS = 200
+#: A task card an item may offer (chief-of-staff-thread.md §9.3). Explained in the user message
+#: only for a run that posts to a thread with task cards on, and kept by the worker only then.
+MAX_TASK_TITLE_CHARS = 60
+MAX_TASK_WHY_CHARS = 200
+MAX_TASK_PROMPT_CHARS = 1500
+MAX_TASK_AGENT_CHARS = 120
+MAX_TASK_PROPOSAL_CHARS = 1000
+#: What a task card proposes (§9.9): a drafted reply, calendar changes, or anything else.
+TASK_KINDS = ("reply", "calendar", "other")
+#: Open-loop updates (personal-assistants.md §6.4): one per loop the thread shows, at most 15.
+MAX_LOOP_UPDATES = 15
+MAX_EVIDENCE_CHARS = 200
+LOOP_STATUSES = ("closed", "still_open", "changed", "unchecked")
+UNCHECKED_REASONS = ("tool_missing", "auth", "error")
 
 _DESCRIPTION = (
     "You are on an unattended watcher run: nobody is reading this conversation. When you have "
@@ -68,6 +106,28 @@ _INPUT_SCHEMA: Dict[str, Any] = {
                         "title": {"type": "string", "maxLength": MAX_TITLE_CHARS},
                         "summary": {"type": "string", "maxLength": MAX_SUMMARY_CHARS},
                         "urgency": {"type": "string", "enum": ["now", "today", "fyi"]},
+                        "source": {
+                            "type": "string",
+                            "maxLength": MAX_SOURCE_CHARS,
+                            "description": "Where it came from, e.g. github:org/repo",
+                        },
+                        "toolUseId": {"type": "string", "description": "The call you found it with"},
+                        "task": {
+                            "type": "object",
+                            "properties": {
+                                "title": {"type": "string", "maxLength": MAX_TASK_TITLE_CHARS},
+                                "why": {"type": "string", "maxLength": MAX_TASK_WHY_CHARS},
+                                "prompt": {"type": "string", "maxLength": MAX_TASK_PROMPT_CHARS},
+                                "agent": {"type": "string", "maxLength": MAX_TASK_AGENT_CHARS},
+                                "kind": {"type": "string", "enum": list(TASK_KINDS)},
+                                "proposal": {
+                                    "type": "string",
+                                    "maxLength": MAX_TASK_PROPOSAL_CHARS,
+                                    "description": "What you propose, in full, as the user will read it",
+                                },
+                            },
+                            "required": ["title", "prompt"],
+                        },
                     },
                     "required": ["key", "title"],
                 },
@@ -80,6 +140,41 @@ _INPUT_SCHEMA: Dict[str, Any] = {
                     "wakeAt": {
                         "type": "string",
                         "description": "ISO 8601. Run the full check at or after this time, even if nothing changes",
+                    },
+                    # Explained in the user message only when the run may suggest (watch_run), and
+                    # kept by the worker only then, so the spec spends nothing on saying when.
+                    "instructionSuggestion": {
+                        "type": "object",
+                        "properties": {
+                            "text": {"type": "string", "maxLength": MAX_INSTRUCTIONS_CHARS},
+                            "reason": {"type": "string", "maxLength": MAX_REASON_CHARS},
+                        },
+                    },
+                    # Explained in the <thread> block, only for a run that posts into a thread.
+                    "loopUpdates": {
+                        "type": "array",
+                        "maxItems": MAX_LOOP_UPDATES,
+                        "description": "One entry per open loop the thread shows you",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": {"type": "string"},
+                                "status": {"type": "string", "enum": list(LOOP_STATUSES)},
+                                "toolUseId": {
+                                    "type": "string",
+                                    "description": "The call that checked it; required for closed and changed",
+                                },
+                                "reason": {
+                                    "type": "string",
+                                    "enum": list(UNCHECKED_REASONS),
+                                    "description": "Required for unchecked",
+                                },
+                                "evidence": {"type": "string", "maxLength": MAX_EVIDENCE_CHARS},
+                                "waitingOn": {"type": "string", "enum": ["user", "other"]},
+                                "since": {"type": "string", "description": "YYYY-MM-DD"},
+                            },
+                            "required": ["id", "status", "evidence"],
+                        },
                     },
                 },
             },

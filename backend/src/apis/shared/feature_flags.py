@@ -343,6 +343,57 @@ def watch_triage_enabled() -> bool:
     return proactive_runs_enabled()
 
 
+def standing_threads_enabled() -> bool:
+    """Whether a user's watch schedules can post into one ongoing thread.
+
+    ``docs/specs/chief-of-staff-thread.md``. While on, app-api serves ``/threads`` and
+    accepts a watch schedule's ``postToThread``, the sidebar leaves out a run conversation
+    that posted to a thread, and the scheduled-runs worker posts a notifying run into the
+    owner's thread. **Opt-in while in development**: only ``"true"`` enables it; an unset
+    GitHub variable arrives as ``""`` and is off. It needs ``PROACTIVE_RUNS_ENABLED`` too,
+    here as in CDK (``standingThreadsOn``), which writes the variable on app-api and the
+    worker. The Runtime has no copy: it acts only on rows the flagged writers create.
+
+    A **feature switch** once finished: it is a product choice that changes what a user sees.
+    """
+    if os.environ.get("STANDING_THREADS_ENABLED", "").strip().lower() != "true":
+        return False
+    return proactive_runs_enabled()
+
+
+
+def personal_assistants_enabled() -> bool:
+    """Whether personal assistants are on: admin blueprints and, from PA.2, each user's copy.
+
+    ``docs/specs/personal-assistants.md`` §11. PA.1 gates app-api's
+    ``/admin/personal-assistants`` routes, which 404 after authentication while off.
+    **Opt-in while in development**: only ``"true"`` enables it; an unset GitHub
+    variable arrives as ``""`` and is off. True only while standing threads are on
+    (``standing_threads_enabled``), here as in CDK (``personalAssistantsOn``), since
+    the assistant's whole surface is the thread.
+
+    **No Runtime copy**: the Runtime will branch on the Agent record (``kind:
+    "personal"``), which only the flagged writer creates, so the flag spends none of
+    the V2 environment budget. The scheduled-runs worker gets a copy with PA.2, the
+    first PR in which it reads one (version adoption, §4.3).
+
+    A **feature switch** once finished: it costs money per user and is a product choice.
+    """
+    if os.environ.get("PERSONAL_ASSISTANTS_ENABLED", "").strip().lower() != "true":
+        return False
+    return standing_threads_enabled()
+
+
+def standing_thread_tasks_enabled() -> bool:
+    """Task cards in a standing thread (chief-of-staff-thread.md §9): standing threads **and** handoffs.
+
+    No flag of its own: task cards are part of the in-development standing threads and are built
+    from handoffs, so both must be on. Read by app-api (the Run route) and the scheduled-runs
+    worker (writing cards, running tasks). The Runtime's half acts only on a ``run_mode: "task"``
+    request, which only this gate lets the worker send.
+    """
+    return standing_threads_enabled() and handoffs_enabled()
+
 def memory_spaces_enabled() -> bool:
     """Whether the Memory Spaces feature is enabled for this environment.
 
@@ -1930,3 +1981,74 @@ def headless_action_audit_enabled() -> bool:
     flipped and the dev readout's action counts recorded.
     """
     return os.environ.get("HEADLESS_ACTION_AUDIT_ENABLED", "").strip().lower() != "false"
+
+
+def push_notifications_enabled() -> bool:
+    """Whether inbox rows reach the user's phone as push notifications.
+
+    ``docs/specs/push-notifications.md`` (proactive-agent-gaps slice 3). Gates
+    app-api's ``/auth/devices/current/push`` routes, which 404 after
+    authentication while off, and the push sender Lambda, which CDK
+    synthesizes only while on (with the projects table's stream and the APNs
+    signing-key secret). **Opt-in while the feature is in development**
+    (CLAUDE.md "Feature flags"): only ``"true"`` (case-insensitive) enables it,
+    so an unset GitHub variable (``""``) is off. CDK sets it from
+    ``config.pushNotifications.enabled``. No Runtime copy: nothing on the turn
+    path reads it. A **feature switch** once finished: it adds AWS resources and
+    is a product choice.
+
+    The APNs configuration (``APNS_TEAM_ID``, ``APNS_KEY_ID``,
+    ``APNS_BUNDLE_ID``) is a second switch beside it: empty means no iOS push
+    (``apis.shared.push.config``).
+    """
+    return os.environ.get("PUSH_NOTIFICATIONS_ENABLED", "").strip().lower() == "true"
+
+
+def notification_preferences_enabled() -> bool:
+    """Whether a user can set notification preferences, and the bell applies them.
+
+    ``docs/specs/proactive-trust.md`` §6 (PR 4.5) and ``push-notifications.md``
+    P.3, built once. Not a variable of its own: the preferences serve the bell
+    (slice 4, ``PROACTIVE_RUNS_ENABLED``) and the push sender (slice 3,
+    ``PUSH_NOTIFICATIONS_ENABLED``), so they are on while either is. While off,
+    ``/users/me/notification-preferences`` 404s after authentication and the
+    bell reads no preferences, so its order and badge are as before. The push
+    sender reads them whenever it runs, since it exists only while push is on.
+    """
+    return proactive_runs_enabled() or push_notifications_enabled()
+
+
+def api_key_gateway_enabled() -> bool:
+    """Whether the coding-tool gateway (``/v1/messages``, ``/v1/models``) is served.
+
+    ``docs/specs/api-key-coding-tool-gateway.md`` §5.9. Gates app-api's ``/v1``
+    routes, which 404 while off; they authenticate with the caller's platform
+    API key. **Opt-in while the feature is in development** (CLAUDE.md "Feature
+    flags"): only ``"true"`` (case-insensitive) enables it, so an unset GitHub
+    variable (``""``) is off. CDK sets it on app-api from
+    ``config.apiKeyGateway.enabled``. No Runtime copy: the gateway never reaches
+    the Runtime. A **feature switch** once finished: letting key holders point
+    coding tools at the platform is a budget choice a deployment may not want.
+
+    The routes also 404 while quota enforcement is off
+    (``ENABLE_QUOTA_ENFORCEMENT=false``), since quota is the gateway's only
+    spend control (``apis.app_api.v1.common.gateway_available``).
+    """
+    return os.environ.get("API_KEY_GATEWAY_ENABLED", "").strip().lower() == "true"
+
+
+def connector_tool_autoenable_enabled() -> bool:
+    """Whether connecting a connector turns on its tools.
+
+    ``POST /connectors/complete-consent`` turns on the tools whose
+    ``requires_oauth_provider`` is the connector, when none of them are on
+    (``ToolCatalogService.enable_connector_tools``). Without it a user can
+    connect a connector with every tool off, and the agent never gets them.
+    **Default ON with a kill switch**: it fixes that silent failure rather
+    than adding a surface, so unset or empty resolves to enabled and only the
+    literal ``"false"`` (case-insensitive) disables. A **rollout switch**:
+    retire it once it has run a release without trouble. CDK sets it on
+    app-api only, the one service that answers ``complete-consent``. No SPA
+    or app switch: the clients read the result from the response.
+    """
+    return os.environ.get("CONNECTOR_TOOL_AUTOENABLE_ENABLED", "").strip().lower() != "false"

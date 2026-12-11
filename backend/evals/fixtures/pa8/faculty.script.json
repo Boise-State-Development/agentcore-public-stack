@@ -1,0 +1,11 @@
+{
+  "about": "What Dana Whitfield does in the app during the week. The world plays her side in mail and tasks by itself; this is only what she does in the app. Times are @D<n> HH:MM in America/Boise, day 0 being the world's.",
+  "done": [
+    {"item": "k-f-06", "at": "@D4 12:00", "why": "Filed the disclosure on the research office's paper form, so the task list never shows it done."},
+    {"item": "t-f-14", "at": "@D5 16:00", "why": "Went over the homework grade with the student after class instead of by mail."}
+  ],
+  "replies": [
+    {"at": "@D1 12:30", "text": "Thanks. The recommendation letter for Sam matters most to me this week. Keep it in front of me until I've answered."},
+    {"at": "@D3 17:45", "text": "I'm on a review panel Thursday until noon, so hold anything that isn't urgent until the afternoon."}
+  ]
+}

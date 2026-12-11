@@ -29,7 +29,7 @@ from typing import List, Optional
 
 from apis.shared.memory.format import strip_anchors
 from apis.shared.memory.service import MemorySpaceNotFoundError, MemorySpaceService
-from apis.shared.memory.templates import TEMPLATES
+from apis.shared.memory.templates import LEGACY_STARTER_INDEXES, TEMPLATES
 from apis.shared.memory.tokens import estimate_tokens
 
 _VALID_ENTRY_TYPES = {"entity", "episodic", "fact"}
@@ -169,12 +169,22 @@ _SCOPE_INTROS = {
         "it. Follow the preferences listed here, and read a file with `memory_read` when its "
         'line may bear on the request. List its files with `memory_list(scope="mine")`.'
     ),
+    # A personal assistant's one space (personal-assistants §6.1). Its tools take no
+    # scope, so the intro names none; it names the user, for the reason above.
+    "assistant": (
+        "The memory of the user you work for: their people, priorities and preferences. "
+        "Only they can see it. Follow the preferences listed here, and read a file with "
+        "`memory_read` when its line may bear on the request. List its files with `memory_list`."
+    ),
 }
 
 # Per-scope budgets for a project harness (Shared Projects §4.5), in tokens
 # estimated at 4 characters each. Each block is its space's MEMORY.md.
 PROJECT_MEMORY_MAX_TOKENS = 2_000
 MINE_MEMORY_MAX_TOKENS = 1_000
+# A personal assistant's one space holds everything durable about its user, so it
+# gets the project space's budget rather than a member's notes' (§6.1).
+ASSISTANT_MEMORY_MAX_TOKENS = 2_000
 
 
 def _escape_attr(value: str) -> str:
@@ -194,7 +204,11 @@ def _neutralize_close_tag(text: str) -> str:
 
 
 def render_memory_block(
-    space_name: Optional[str], fragments: List[LoadedFragment], scope: str = "agent"
+    space_name: Optional[str],
+    fragments: List[LoadedFragment],
+    scope: str = "agent",
+    *,
+    intro: Optional[str] = None,
 ) -> str:
     """Render resolved fragments as one tagged, data-not-instructions block.
 
@@ -202,6 +216,8 @@ def render_memory_block(
     is sent after the system prompt, outside ``<user_instructions>``, behind its
     own prompt-cache point (Shared Projects 2.2). ``scope`` is ``agent`` for an
     Agent's bound space, and ``project`` or ``mine`` for a project harness.
+    ``intro`` picks the line under the tag when it is not the scope's own (a
+    personal assistant's ``mine`` block takes the ``assistant`` intro).
     ``space_name`` may be None: a project's blocks are labelled by scope alone,
     because a personal space keeps its creation-time name when the project is
     renamed.
@@ -212,7 +228,7 @@ def render_memory_block(
     parts = [
         f'<{MEMORY_BLOCK_TAG} scope="{_escape_attr(scope)}"{name_attr} '
         f'note="{_escape_attr(_MEMORY_NOTE)}">',
-        _SCOPE_INTROS.get(scope, _SCOPE_INTROS["agent"]),
+        _SCOPE_INTROS.get(intro or scope, _SCOPE_INTROS["agent"]),
     ]
     for frag in fragments:
         parts.append(f"### {_neutralize_close_tag(frag.label)}\n{_neutralize_close_tag(frag.text)}")
@@ -221,7 +237,24 @@ def render_memory_block(
 
 
 # What a new space's MEMORY.md says before anyone writes to it.
-_STARTER_INDEXES = frozenset(t.starter_index.strip() for t in TEMPLATES.values())
+_STARTER_INDEXES = frozenset(
+    [t.starter_index.strip() for t in TEMPLATES.values()] + [i.strip() for i in LEGACY_STARTER_INDEXES]
+)
+
+
+# A starter index's italic guidance lines ("_What matters most right now…_"). They
+# say nothing about the user, so an assistant's block drops them once a file is saved.
+_STARTER_PLACEHOLDERS = frozenset(
+    line.strip()
+    for index in [t.starter_index for t in TEMPLATES.values()] + list(LEGACY_STARTER_INDEXES)
+    for line in index.splitlines()
+    if len(line.strip()) > 2 and line.strip().startswith("_") and line.strip().endswith("_")
+)
+
+
+def _drop_starter_placeholders(index_text: str) -> str:
+    """``index_text`` without the lines that are word for word a template's guidance."""
+    return "\n".join(line for line in index_text.splitlines() if line.strip() not in _STARTER_PLACEHOLDERS)
 
 
 def _has_content(index_text: str) -> bool:
@@ -265,3 +298,20 @@ def render_project_memory(project_index: Optional[str], mine_index: Optional[str
         if fragment is not None:
             blocks.append(render_memory_block(None, [fragment], scope=scope))
     return "\n\n".join(blocks)
+
+
+def render_assistant_memory(index_text: Optional[str]) -> str:
+    """A personal assistant's memory context: its space's ``MEMORY.md`` as one ``mine`` block.
+
+    Sent behind the memory cache point, as a project harness's blocks are, so a
+    save rewrites only this block. Empty while the space says nothing (a new
+    space's starter index), so an unused space costs no tokens.
+    """
+    if index_text and index_text.strip() not in _STARTER_INDEXES:
+        # The template's guidance lines would cost tokens on every turn and tell the
+        # model nothing; a pure function of the text, so the block stays byte-stable.
+        index_text = _drop_starter_placeholders(index_text)
+    fragment = index_fragment(index_text, ASSISTANT_MEMORY_MAX_TOKENS)
+    if fragment is None:
+        return ""
+    return render_memory_block(None, [fragment], scope="mine", intro="assistant")

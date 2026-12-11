@@ -80,6 +80,7 @@ class TestCloudSessionCreation:
             compaction_enabled=None,
             compaction_threshold=None,
             memory_retrieval=True, memory_extraction=True,
+            model_id=None, model_provider=None,
         )
 
     @patch("agents.main_agent.session.session_factory.AGENTCORE_MEMORY_AVAILABLE", True)
@@ -112,6 +113,7 @@ class TestCloudSessionCreation:
             compaction_enabled=True,
             compaction_threshold=50000,
             memory_retrieval=True, memory_extraction=True,
+            model_id=None, model_provider=None,
         )
 
 

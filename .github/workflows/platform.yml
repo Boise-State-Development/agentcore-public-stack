@@ -310,12 +310,36 @@ jobs:
       # in an environment to turn it on there. app-api only. The SPA's matching
       # switch will be `features.quotaRequests` in src/environments/*.ts.
       CDK_QUOTA_REQUESTS_ENABLED: ${{ vars.CDK_QUOTA_REQUESTS_ENABLED }}
+      # Coding-tool gateway: /v1/messages and /v1/models for API-key holders
+      # (docs/specs/api-key-coding-tool-gateway.md). Opt-in while in
+      # development: set `CDK_API_KEY_GATEWAY_ENABLED` to "true" in an
+      # environment to turn it on there. app-api only.
+      CDK_API_KEY_GATEWAY_ENABLED: ${{ vars.CDK_API_KEY_GATEWAY_ENABLED }}
+      # Push notifications (docs/specs/push-notifications.md). Opt-in while in
+      # development: set `CDK_PUSH_NOTIFICATIONS_ENABLED` to "true" in an
+      # environment to turn it on there. It adds the projects table's stream,
+      # the push-sender Lambda and the `{prefix}-apns-signing-key` secret, which
+      # you fill once with `aws secretsmanager put-secret-value`. The three
+      # APNs ids come from your Apple Developer account (team id, the key's id,
+      # your app's bundle id); unset or empty means no iOS push. None of them
+      # belong in the repo.
+      CDK_PUSH_NOTIFICATIONS_ENABLED: ${{ vars.CDK_PUSH_NOTIFICATIONS_ENABLED }}
+      CDK_APNS_TEAM_ID: ${{ vars.CDK_APNS_TEAM_ID }}
+      CDK_APNS_KEY_ID: ${{ vars.CDK_APNS_KEY_ID }}
+      CDK_APNS_BUNDLE_ID: ${{ vars.CDK_APNS_BUNDLE_ID }}
       # AWS Limits admin page (GitHub issue #12): the account's Service Quotas
       # for this stack, with usage and increase requests. Opt-in while in
       # development: set `CDK_AWS_LIMITS_ENABLED` to "true" in an environment to
       # turn it on there. app-api only; the Service Quotas IAM grants exist only
       # while on. The SPA's matching switch is `features.awsLimits`.
       CDK_AWS_LIMITS_ENABLED: ${{ vars.CDK_AWS_LIMITS_ENABLED }}
+      # Personal assistants (docs/specs/personal-assistants.md §11): admin
+      # blueprints, and from PA.2 each user's copy. Opt-in while in development:
+      # set `CDK_PERSONAL_ASSISTANTS_ENABLED` to "true" in an environment to turn
+      # it on there; true only while CDK_STANDING_THREADS_ENABLED (and so
+      # CDK_PROACTIVE_RUNS_ENABLED) is. app-api only in PA.1; no Runtime copy.
+      # The SPA's matching switch is `features.personalAssistants`.
+      CDK_PERSONAL_ASSISTANTS_ENABLED: ${{ vars.CDK_PERSONAL_ASSISTANTS_ENABLED }}
       # Organizing the Agents and Projects pages: members hide items and set a
       # custom order (docs/specs/agent-project-organization.md). Opt-in while in
       # development: set `CDK_ORGANIZE_LISTS_ENABLED` to "true" in an
@@ -434,6 +458,11 @@ jobs:
       # `CDK_WORD_TRACKED_CHANGES_ENABLED` variable to "false" in an environment
       # to turn it off there. Sets the flag on both app-api and the Runtime.
       CDK_WORD_TRACKED_CHANGES_ENABLED: ${{ vars.CDK_WORD_TRACKED_CHANGES_ENABLED }}
+      # Connecting a connector turns on its tools when none of them are on.
+      # Default ON with a kill switch: unset (empty string) means on; set the
+      # `CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED` variable to "false" in an
+      # environment to turn it off there. Sets the flag on app-api only.
+      CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED: ${{ vars.CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED }}
       # Assistant KB full-context mode: an assistant whose whole knowledge base
       # fits 50,000 tokens gets it in the system prompt instead of retrieved
       # chunks. Opt-in while in development: set the
@@ -610,6 +639,10 @@ jobs:
       # the `CDK_PLATFORM_COSTS_ENABLED` variable to "true" in an environment to
       # deploy the daily sync Lambda there.
       CDK_PLATFORM_COSTS_ENABLED: ${{ vars.CDK_PLATFORM_COSTS_ENABLED }}
+      # Eval world (docs/specs/personal-assistants.md §14, PA.8): a synthetic MCP server
+      # for simulated users and the personal_assistant eval family. Test infrastructure,
+      # default OFF: only the literal "true" deploys it (a table, a Lambda, a function URL).
+      CDK_EVAL_WORLD_ENABLED: ${{ vars.CDK_EVAL_WORLD_ENABLED }}
       # MCP user-identity forwarding — optional Cognito Pre-Token-Generation v2
       # Lambda that copies user attributes into access-token claims so
       # personalized MCP tools can identify the caller
@@ -711,6 +744,14 @@ jobs:
       # `CDK_WATCH_TRIAGE_ENABLED` variable to "true" in an environment to turn
       # it on there. Unset (empty string) or anything else means off.
       CDK_WATCH_TRIAGE_ENABLED: ${{ vars.CDK_WATCH_TRIAGE_ENABLED }}
+      # Standing threads (docs/specs/chief-of-staff-thread.md): a watch schedule
+      # that sets postToThread posts into one ongoing conversation per user and
+      # scope. Set on app-api and the scheduled-runs worker; no Runtime copy.
+      # True only while CDK_PROACTIVE_RUNS_ENABLED is. Opt-in while in
+      # development: set the `CDK_STANDING_THREADS_ENABLED` variable to "true"
+      # in an environment to turn it on there. Unset (empty string) or anything
+      # else means off.
+      CDK_STANDING_THREADS_ENABLED: ${{ vars.CDK_STANDING_THREADS_ENABLED }}
       # Conversation search read path: GET /sessions/search on app-api
       # (docs/specs/conversation-search.md §5). Default on: set the
       # `CDK_CONVERSATION_SEARCH_ENABLED` variable to "false" in an environment

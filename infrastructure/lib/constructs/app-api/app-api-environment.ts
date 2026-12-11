@@ -7,7 +7,7 @@
  * objects it can pass to the task definition and IAM grants module.
  */
 
-import { AppConfig, DEFAULT_SCHEDULE_MAX_COST_PER_DAY, agentVersionPinningOn, buildCorsOrigins, checklistStepsOn, promptStepsOn, sessionPrewarmPrepareOn } from '../../config';
+import { AppConfig, DEFAULT_SCHEDULE_MAX_COST_PER_DAY, agentVersionPinningOn, buildCorsOrigins, checklistStepsOn, personalAssistantsOn, promptStepsOn, sessionPrewarmPrepareOn, standingThreadsOn } from '../../config';
 import { managedKbMetricNamespace } from '../managed-kb/managed-kb-role-construct';
 import { PlatformComputeRefs } from '../platform-compute-refs';
 
@@ -340,6 +340,10 @@ export function buildAppApiEnvironment(
     // Quiet watcher (docs/specs/quiet-watcher.md): a schedule's mode and
     // modelId, and /schedules/{id}/runs and /schedules/{id}/state, only while on.
     PROACTIVE_RUNS_ENABLED: config.proactiveRuns.enabled ? 'true' : 'false',
+    // Standing threads (docs/specs/chief-of-staff-thread.md): /threads, a
+    // schedule's postToThread, and the sidebar skip of a run that posted to a
+    // thread. True only while proactive runs is on.
+    STANDING_THREADS_ENABLED: standingThreadsOn(config) ? 'true' : 'false',
     // The budget a schedule under 60 minutes gets when it names none
     // (docs/specs/proactive-trust.md §4.3). Configuration, read only while the
     // flag above is on.
@@ -415,9 +419,24 @@ export function buildAppApiEnvironment(
     // Quota requests (opt-in while in development): gates /quota/* and the
     // admin request queue. app-api only; extensions resolve everywhere.
     QUOTA_REQUESTS_ENABLED: config.quotaRequests.enabled ? 'true' : 'false',
+    // Coding-tool gateway (opt-in while in development): gates /v1/messages
+    // and /v1/models. app-api only; the gateway never reaches the Runtime.
+    API_KEY_GATEWAY_ENABLED: config.apiKeyGateway.enabled ? 'true' : 'false',
     // AWS Limits (opt-in while in development): gates /admin/aws-limits.
     // app-api only; the Runtime never reads Service Quotas.
     AWS_LIMITS_ENABLED: config.awsLimits.enabled ? 'true' : 'false',
+    // Personal assistants (opt-in while in development): gates
+    // /admin/personal-assistants. True only while standing threads are on.
+    // No Runtime copy (docs/specs/personal-assistants.md §11).
+    PERSONAL_ASSISTANTS_ENABLED: personalAssistantsOn(config) ? 'true' : 'false',
+    // Push notifications (opt-in while in development): gates
+    // /auth/devices/current/push. The APNs ids are not secrets and empty means
+    // no iOS push; app-api uses them only to answer `available`. The signing key
+    // is read by the push sender alone.
+    PUSH_NOTIFICATIONS_ENABLED: config.pushNotifications.enabled ? 'true' : 'false',
+    APNS_TEAM_ID: config.pushNotifications.apnsTeamId,
+    APNS_KEY_ID: config.pushNotifications.apnsKeyId,
+    APNS_BUNDLE_ID: config.pushNotifications.apnsBundleId,
     // Organize lists (opt-in while in development): gates
     // /users/me/arrangements/*. app-api only; nothing on the turn path reads it.
     ORGANIZE_LISTS_ENABLED: config.organizeLists.enabled ? 'true' : 'false',
@@ -457,6 +476,9 @@ export function buildAppApiEnvironment(
     // built here and numbers paragraphs the way the Runtime's document_read
     // does, so this must match the Runtime's copy.
     WORD_TRACKED_CHANGES_ENABLED: config.wordTrackedChanges.enabled ? 'true' : 'false',
+    // Connecting a connector turns on its tools (default on). app-api only:
+    // complete-consent is the one place it happens.
+    CONNECTOR_TOOL_AUTOENABLE_ENABLED: config.connectorToolAutoenable.enabled ? 'true' : 'false',
     // Large document attachments (default on). app-api only:
     // complete_upload enqueues a reference-class upload for preparation. The
     // Runtime reads a prepared file by its row and needs no copy.

@@ -41,7 +41,9 @@ struct InboxReviewView: View {
             } description: {
                 Text("The run is continuing. You can close this; the inbox shows how it ends.")
             } actions: {
-                ProgressView()
+                PulseOrb()
+                    .padding(.top, 8)
+                    .accessibilityLabel("Waiting for the run")
             }
         case .ended(let outcome):
             outcomeView(outcome)
@@ -55,6 +57,10 @@ struct InboxReviewView: View {
                 detail: "This was answered somewhere else before your answer arrived.")
         case .expired:
             result("Expired", symbol: "clock.badge.xmark", detail: "This expired before it was answered.")
+        case .scheduledRunsOff:
+            result(
+                "Scheduled runs are off", symbol: "pause.circle",
+                detail: "Turn scheduled runs back on in the web app's Schedules page, then answer again.")
         case .openConversationInstead:
             result(
                 "Answer this one on the web", symbol: "safari",
@@ -69,6 +75,7 @@ struct InboxReviewView: View {
                     Task { await model.load() }
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(.accentFill)
             }
         }
     }
@@ -101,6 +108,7 @@ struct InboxReviewView: View {
         } actions: {
             Button("Open conversation", action: openConversation)
                 .buttonStyle(.borderedProminent)
+                .tint(.accentFill)
         }
     }
 
@@ -153,7 +161,7 @@ struct PromptsForm: View {
             if let problem = model.sendProblem {
                 Section {
                     LoadProblemText(problem: problem)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(.statusDanger)
                 }
             }
         }
@@ -290,7 +298,7 @@ struct FormSection: View {
                         }
                         if let problem = problems[field.name] {
                             FieldProblemText(problem: problem)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(.statusDanger)
                         }
                     }
                 }

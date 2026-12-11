@@ -121,6 +121,13 @@ async def lifespan(app: FastAPI):
 
     revocation_task = asyncio.create_task(run_revocation_watcher())
 
+    # A role or grant change leaves every task's RBAC caches within one poll,
+    # not one role-cache TTL (apis/shared/rbac/role_changes.py). Background
+    # only: one GetItem per poll, nothing per request.
+    from apis.shared.rbac.role_changes import run_role_change_watcher
+
+    role_change_task = asyncio.create_task(run_role_change_watcher())
+
     yield  # Application is running
 
     # Shutdown
@@ -128,9 +135,12 @@ async def lifespan(app: FastAPI):
     reconcile_task.cancel()
     lag_task.cancel()
     revocation_task.cancel()
+    role_change_task.cancel()
     # return_exceptions swallows the tasks' CancelledError, so shutdown waits
     # for the loops to finish without re-raising it.
-    await asyncio.gather(reconcile_task, lag_task, revocation_task, return_exceptions=True)
+    await asyncio.gather(
+        reconcile_task, lag_task, revocation_task, role_change_task, return_exceptions=True
+    )
     # TODO: Cleanup agent pool, MCP clients, etc.
 
 # Create FastAPI app with lifespan
@@ -257,6 +267,7 @@ from apis.app_api.costs.routes import router as costs_router
 from apis.app_api.quota.routes import router as quota_requests_router
 from apis.app_api.chat.routes import router as chat_router
 from apis.app_api.chat.converse_routes import router as converse_router
+from apis.app_api.v1 import router as v1_gateway_router
 from apis.app_api.chat.proxy_routes import router as bff_chat_proxy_router
 from apis.app_api.telemetry.routes import router as telemetry_router
 from apis.app_api.mcp_apps.routes import router as mcp_apps_router
@@ -286,6 +297,9 @@ from apis.app_api.assistants.knowledge_mode import voice_router as voice_knowled
 from apis.app_api.users.routes import router as users_router
 from apis.app_api.user_settings.routes import router as user_settings_router
 from apis.app_api.arrangements.routes import router as arrangements_router
+from apis.app_api.notification_preferences.routes import router as notification_preferences_router
+from apis.app_api.threads.routes import router as threads_router
+from apis.app_api.personal_assistant.routes import router as personal_assistant_router
 from apis.app_api.connectors.routes import router as connectors_router
 from apis.app_api.file_sources.routes import router as file_sources_router
 from apis.app_api.export_targets.routes import router as export_targets_router
@@ -327,11 +341,15 @@ app.include_router(kb_upgrade_router)  # Owner-facing KB upgrade card; phase "no
 app.include_router(users_router)
 app.include_router(user_settings_router)
 app.include_router(arrangements_router)  # /users/me/arrangements/*; 404s while ORGANIZE_LISTS_ENABLED is off
+app.include_router(notification_preferences_router)  # 404s unless PROACTIVE_RUNS_ENABLED or PUSH_NOTIFICATIONS_ENABLED
+app.include_router(threads_router)  # Standing threads; 404s unless STANDING_THREADS_ENABLED (and PROACTIVE_RUNS_ENABLED)
+app.include_router(personal_assistant_router)  # /assistant; 404s unless PERSONAL_ASSISTANTS_ENABLED
 app.include_router(models_router)
 app.include_router(costs_router)
 app.include_router(quota_requests_router)  # /quota/* quota requests; 404s while QUOTA_REQUESTS_ENABLED is off
 app.include_router(chat_router)  # Application-specific chat endpoints
 app.include_router(converse_router)  # API-key authenticated /chat/api-converse (Bedrock Converse)
+app.include_router(v1_gateway_router)  # API-key coding-tool gateway (/v1/messages, /v1/models); 404s while API_KEY_GATEWAY_ENABLED is off
 app.include_router(bff_chat_proxy_router)  # Cookie-authenticated SSE proxy (Phase 4, dormant until SPA cutover)
 app.include_router(telemetry_router)  # POST /telemetry/turn-timing; 404s while CLIENT_TURN_TIMING_ENABLED is off
 app.include_router(mcp_apps_router)  # MCP Apps app-initiated tools/call proxy (PR #5; inert until host flag on)

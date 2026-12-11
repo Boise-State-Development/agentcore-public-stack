@@ -29,6 +29,9 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
+from apis.shared.middleware.proxied_redirect import forwarded_prefix
+from apis.shared.oauth.native_consent import NATIVE_CALLBACK_PATH, native_callback_scheme
+
 logger = logging.getLogger(__name__)
 
 HEADER_WORKLOAD_ACCESS_TOKEN = "WorkloadAccessToken"
@@ -55,25 +58,38 @@ def _allowed_callback_origins() -> frozenset[str]:
     return frozenset(o.strip().rstrip("/") for o in raw.split(",") if o.strip())
 
 
-def _is_safe_callback_url(url: str) -> bool:
-    """Return True iff `url` is an allowlisted `/oauth-complete` URL.
+def _is_safe_callback_url(url: str, prefix: str = "") -> bool:
+    """Return True iff `url` is a callback app-api lets AgentCore return to.
 
     The header is client-supplied (see `user-connectors.service.ts`), so an
-    authenticated user can otherwise pivot the OAuth redirect to an
-    attacker-controlled origin and capture the authorization code on consent.
+    authenticated user could otherwise pivot the OAuth redirect to an
+    attacker-controlled origin and capture what it carries. Two shapes are
+    allowed, both on an allowlisted origin with no query or fragment:
+
+    - the web app's `/oauth-complete`;
+    - the native app's forward, `<prefix>/connectors/native-callback/<scheme>`
+      for a scheme in `NATIVE_AUTH_REDIRECT_URIS`
+      (`apis.shared.oauth.native_consent`). `prefix` is the one the proxy
+      stripped from this request, so the app sends its own base URL's path.
+
+    An app's own scheme is never allowed: AgentCore refuses it.
     """
     try:
         parsed = urlparse(url)
     except ValueError:
         return False
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if parsed.scheme not in ("http", "https"):
         return False
-    if parsed.path != _ALLOWED_CALLBACK_PATH:
+    if not parsed.netloc:
         return False
-    if parsed.query or parsed.fragment:
+    if parsed.query or parsed.fragment or parsed.params:
         return False
     origin = f"{parsed.scheme}://{parsed.netloc}"
-    return origin in _allowed_callback_origins()
+    if origin not in _allowed_callback_origins():
+        return False
+    if parsed.path == _ALLOWED_CALLBACK_PATH:
+        return True
+    return native_callback_scheme(parsed.path, prefix) is not None
 
 
 class AgentCoreContextMiddleware(BaseHTTPMiddleware):
@@ -86,13 +102,14 @@ class AgentCoreContextMiddleware(BaseHTTPMiddleware):
 
         callback_url = request.headers.get(HEADER_OAUTH2_CALLBACK_URL)
         if callback_url:
-            if _is_safe_callback_url(callback_url):
+            if _is_safe_callback_url(callback_url, forwarded_prefix(request.headers)):
                 BedrockAgentCoreContext.set_oauth2_callback_url(callback_url)
             else:
                 logger.warning(
                     "Rejected OAuth2CallbackUrl header: not in CORS_ORIGINS "
-                    "allowlist or path != %s",
+                    "allowlist with path %s or %s/<native scheme>",
                     _ALLOWED_CALLBACK_PATH,
+                    NATIVE_CALLBACK_PATH,
                 )
 
         session_id = request.headers.get(HEADER_SESSION_ID)

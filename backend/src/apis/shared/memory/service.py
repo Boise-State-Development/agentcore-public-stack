@@ -57,7 +57,17 @@ from .models import (
     ShareRole,
     SpaceMember,
 )
-from .lint import LintFinding, block_message, lint_description, lint_index, lint_items, lint_mode_for, lint_settings, warning_messages
+from .lint import (
+    LintFinding,
+    block_message,
+    lint_description,
+    lint_for_read,
+    lint_index,
+    lint_items,
+    lint_mode_for,
+    lint_settings,
+    warning_messages,
+)
 from .maintenance.ops import CompactionResult, NewFile, apply_ops
 from .repository import ManifestTooLargeError, MemorySpaceRepository, OptimisticLockError
 from .store import (
@@ -454,6 +464,22 @@ def _check_pins_kept(current_ref: Optional[MemoryEntryRef], validated: Canonical
         )
 
 
+
+def _copy_names_space(space: MemorySpace) -> bool:
+    """Whether the personal assistant copy that made ``space`` still names it.
+
+    One consistent read of the copy. Fails closed: a read that errors counts as
+    named, so the space stays undeletable rather than being removed under a live
+    assistant.
+    """
+    from apis.shared.personal_assistants.copies import copy_names_space
+
+    try:
+        return copy_names_space(str(space.assistant_id), space.space_id)
+    except Exception:  # noqa: BLE001 — unknown is "named"
+        logger.warning("memory-spaces: couldn't read the copy for space=%s", space.space_id, exc_info=True)
+        return True
+
 class MemorySpaceService:
     """Lifecycle + permission + I/O for Memory Spaces."""
 
@@ -533,18 +559,32 @@ class MemorySpaceService:
         user_id: str,
         user_email: Optional[str],
         min_role: Role,
+        *,
+        allow_orphaned_assistant: bool = False,
     ) -> Tuple[MemorySpace, Role]:
         """:meth:`_require` for actions a project space never allows directly.
 
         Sharing, leaving and deleting a project's space go through the project
         (its members and its purge), so a member who can see the space is told
-        where to go instead of getting a bare 403.
+        where to go instead of getting a bare 403. An assistant's space is the
+        same, except that its owner may delete it once no copy names it
+        (``allow_orphaned_assistant``): a setup or delete that failed halfway
+        must not leave a space nobody can remove.
         """
         space, _ = self.resolve_permission(space_id, user_id, user_email)
         if space is not None and space.is_project_space:
             raise MemorySpaceError(
                 "This memory belongs to a project. Its access follows the project's "
                 "members, and it is deleted with the project."
+            )
+        if space is not None and space.is_assistant_space and not (
+            allow_orphaned_assistant and space.owner_id == user_id and not _copy_names_space(space)
+        ):
+            # Only its owner reads it, and their assistant writes it (§6.1); a share
+            # would let someone else write what every turn and headless run reads.
+            raise MemorySpaceError(
+                "This memory belongs to your personal assistant. It can't be shared, "
+                "and it is deleted with the assistant."
             )
         return self._require(space_id, user_id, user_email, min_role)
 
@@ -625,6 +665,36 @@ class MemorySpaceService:
             user_id=user_id if scope == "personal_in_project" else None,
         )
 
+    def create_assistant_space(
+        self,
+        *,
+        assistant_id: str,
+        owner_id: str,
+        owner_email: str,
+        name: str,
+        template: str,
+    ) -> MemorySpace:
+        """Create a personal assistant's space (personal-assistants §6.1). No permission check.
+
+        Called by ``/assistant`` setup only, for the caller's own copy. The space is
+        the owner's ``personal`` space, ``canonical`` like a project's (its tools are
+        the project harness's ``mine`` tools), and marked with the copy, so its saves
+        are linted and it can't be shared or deleted on its own. An unknown template
+        (a blueprint published before a template was removed) starts blank.
+        """
+        if not assistant_id or not owner_id:
+            raise MemorySpaceError("assistant_id and owner_id are required for an assistant's space")
+        if not name or not name.strip():
+            raise MemorySpaceError("a memory space name is required")
+        return self._create(
+            owner_id,
+            owner_email,
+            name,
+            template if is_valid_template(template) else DEFAULT_TEMPLATE_ID,
+            "canonical",
+            assistant_id=assistant_id,
+        )
+
     def _create(
         self,
         owner_id: str,
@@ -636,6 +706,7 @@ class MemorySpaceService:
         scope: MemoryScope = "personal",
         project_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        assistant_id: Optional[str] = None,
     ) -> MemorySpace:
         tmpl = get_template(template)
         space_id = _new_space_id()
@@ -661,9 +732,20 @@ class MemorySpaceService:
             scope=scope,
             project_id=project_id,
             user_id=user_id,
+            assistant_id=assistant_id,
         )
         self.repository.put_space(space)
-        self.repository.put_index(MemoryIndex(space_id=space_id, entries=[], version=0))
+        try:
+            self.repository.put_index(MemoryIndex(space_id=space_id, entries=[], version=0))
+        except Exception:
+            # A space row with no index is one nobody asked for. An assistant's
+            # can't be deleted from the Memory page while its copy names it, so
+            # never leave one behind.
+            try:
+                self._purge(space_id)
+            except Exception:  # noqa: BLE001 — the create's own error is the one to raise
+                logger.warning("memory-spaces: couldn't remove half-created space=%s", space_id, exc_info=True)
+            raise
         logger.info(
             "memory-spaces: created space=%s owner=%s template=%s scope=%s project=%s",
             space_id,
@@ -752,7 +834,7 @@ class MemorySpaceService:
         listing of the space's prefix, so neither old versions nor orphans
         from interrupted writes survive the space.
         """
-        self._require_own_space(space_id, user_id, user_email, "owner")
+        self._require_own_space(space_id, user_id, user_email, "owner", allow_orphaned_assistant=True)
         self._purge(space_id)
         logger.info("memory-spaces: deleted space=%s by user=%s", space_id, user_id)
 
@@ -770,6 +852,20 @@ class MemorySpaceService:
             raise MemorySpaceError(f"memory space '{space_id}' does not belong to a project")
         self._purge(space_id)
         logger.info("memory-spaces: purged project space=%s project=%s", space_id, space.project_id)
+
+    def purge_assistant_space(self, space_id: str, *, assistant_id: str, owner_id: str) -> bool:
+        """Delete a personal assistant's space with its copy (``DELETE /assistant``).
+
+        No role check beyond the match: the caller has just deleted their own copy,
+        and the space must be that copy's and theirs. ``False`` when it is not (or is
+        already gone), and nothing is deleted.
+        """
+        space = self.repository.get_space(space_id)
+        if space is None or space.assistant_id != assistant_id or space.owner_id != owner_id:
+            return False
+        self._purge(space_id)
+        logger.info("memory-spaces: purged assistant space=%s assistant=%s", space_id, assistant_id)
+        return True
 
     def rename_project_space(self, space_id: str, name: str) -> None:
         """Give a project's shared space the project's new name (no permission check)."""
@@ -1009,6 +1105,27 @@ class MemorySpaceService:
             return ""
         return self.store.get(space.index_s3_key).decode("utf-8")
 
+    def read_assistant_space_index(self, space_id: str, *, assistant_id: str, user_id: str) -> str:
+        """A personal assistant's ``MEMORY.md`` for its owner's turn (personal-assistants §6.1).
+
+        The turn path, which has already resolved the caller as the copy's owner
+        (only its owner can run it). Like :meth:`read_project_space_index` it skips
+        :meth:`resolve_permission` and checks the space instead: it must be marked
+        with this copy and owned by ``user_id``. Anything else reads as not found.
+        One ``GetItem`` and one ``GetObject``.
+        """
+        space = self.repository.get_space(space_id)
+        if (
+            space is None
+            or space.assistant_id != assistant_id
+            or space.owner_id != user_id
+            or space.is_project_space
+        ):
+            raise MemorySpaceNotFoundError(f"Memory space '{space_id}' not found")
+        if not space.index_s3_key:
+            return ""
+        return self.store.get(space.index_s3_key).decode("utf-8")
+
     def update_index(
         self,
         space_id: str,
@@ -1050,7 +1167,7 @@ class MemorySpaceService:
                 raise moved
         lint: List[LintFinding] = []
         settings = lint_settings()
-        mode = lint_mode_for(space.scope, settings)
+        mode = lint_mode_for(space.scope, settings, assistant=space.is_assistant_space)
         if space.file_format == "canonical" or mode != "off":
             previous = self.store.get(space.index_s3_key).decode("utf-8") if space.index_s3_key else ""
             if space.file_format == "canonical":
@@ -1333,6 +1450,34 @@ class MemorySpaceService:
                 f"entry '{slug}' not found in space '{space_id}'"
             )
         return self.store.get(ref.s3_key).decode("utf-8")
+
+    def read_entry_for_page(
+        self,
+        space_id: str,
+        user_id: str,
+        user_email: Optional[str],
+        slug: str,
+    ) -> Tuple[str, List[LintFinding]]:
+        """:meth:`read_entry` for the Memory page, with the content check of an assistant's space.
+
+        A personal assistant's headless runs save what they read in mail and issues,
+        and nobody reviews those saves, so the page its owner reads is where the
+        check's findings are shown (personal-assistants §6.1). Other spaces get none.
+        """
+        space, _ = self._require(space_id, user_id, user_email, "viewer")
+        ref = self._find_ref(space_id, slug)
+        if ref is None:
+            raise MemoryEntryNotFoundError(
+                f"entry '{slug}' not found in space '{space_id}'"
+            )
+        content = self.store.get(ref.s3_key).decode("utf-8")
+        if not space.is_assistant_space:
+            return content, []
+        try:
+            items = parse_file(content).items
+        except MemoryFormatError:
+            items = []
+        return content, lint_for_read(space.scope, items, ref.description or "", assistant=True)
 
     def write_entry(
         self,
@@ -1741,7 +1886,7 @@ class MemorySpaceService:
     ) -> List[LintFinding]:
         """Step 6: the content check over what this save adds or changes. Raises in ``block`` mode."""
         settings = lint_settings()
-        mode = lint_mode_for(space.scope, settings)
+        mode = lint_mode_for(space.scope, settings, assistant=space.is_assistant_space)
         if mode == "off":
             return []
         previous = {i.anchor: i.text for i in (current.items if current else ()) if i.anchor}
@@ -2653,3 +2798,20 @@ class MemorySpaceService:
         if space is not None:
             space.updated_at = _now_iso()
             self.repository.put_space(space)
+
+
+def turn_path_memory_service() -> MemorySpaceService:
+    """A service for the chat turn's memory load, on the process-cached DynamoDB resource.
+
+    A bare ``MemorySpaceService()`` builds its own ``boto3.resource("dynamodb")``, so
+    every turn that loaded memory opened a new connection pool and paid a fresh TLS
+    handshake before its ``GetItem``: about 115 ms on dev for a warm personal
+    assistant turn, most of which the turn waited for. Sharing the resource the rest
+    of the turn path uses (``apis.shared.aws_clients``, which tests reset per test)
+    keeps that connection warm. Building the service is a ``Table`` handle, so it is
+    not cached itself. Callers that keep a repository on a thread of their own (the
+    stats writer, the maintenance runner) still build their own.
+    """
+    from apis.shared.aws_clients import get_resource
+
+    return MemorySpaceService(repository=MemorySpaceRepository(dynamodb=get_resource("dynamodb")))

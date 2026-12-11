@@ -39,6 +39,7 @@ from apis.shared.observability.emf import emit_model_read_timeout
 from apis.shared.sessions.ledger_rollups import TURN_OUTCOMES
 from agents.main_agent.session.hooks.declined_answer import DECLINED_NOTICE
 from agents.main_agent.session.hooks.declined_answer import needs_notice as needs_declined_notice
+from agents.main_agent.session.hooks.tool_loop_guard import ToolLoopStop
 
 from .history_count import HistoryCount, count_created_before
 from .stream_processor import process_agent_stream
@@ -256,6 +257,11 @@ def reset_cancellation_state(agent: Any, session_manager: Any) -> None:
     if session_manager is not None and getattr(session_manager, "cancelled", False):
         logger.info("Clearing a stale cancel flag left by a previous turn")
         session_manager.cancelled = False
+    # Messages a late cancel refused with no stop arm left to take them back
+    # out describe a turn that is over; never let this turn act on them.
+    take_refused = getattr(session_manager, "take_unpersisted_while_cancelled", None)
+    if callable(take_refused):
+        take_refused()
 
 
 def _is_interrupt_resume_prompt(prompt: Any) -> bool:
@@ -388,8 +394,12 @@ def reset_stale_interrupt_state(agent: Any, prompt: Any) -> None:
 
 
 def _mark_audited(event: Dict[str, Any], invocation_state: Dict[str, Any]) -> None:
-    """Add ``audited`` to an audited call's ``tool_result`` event data, in place. No I/O."""
-    from agents.main_agent.core.action_audit import audited_class
+    """Add ``audited`` and ``source`` to an unattended call's ``tool_result`` event data, in place. No I/O.
+
+    ``source`` is the catalog tool id behind the call, which the scheduled-runs worker checks a
+    run's open-loop updates against (personal-assistants.md §6.4).
+    """
+    from agents.main_agent.core.action_audit import audited_class, call_source
 
     data = event.get("data")
     if not isinstance(data, dict):
@@ -399,6 +409,9 @@ def _mark_audited(event: Dict[str, Any], invocation_state: Dict[str, Any]) -> No
     call_class = audited_class(invocation_state, str(tool_use_id or ""))
     if call_class:
         data["audited"] = call_class
+    source = call_source(invocation_state, str(tool_use_id or ""))
+    if source:
+        data["source"] = source
 
 
 class StreamCoordinator:
@@ -543,9 +556,16 @@ class StreamCoordinator:
         # model|agent key. Best-effort: never blocks the turn.
         if session_manager is not None and hasattr(session_manager, "apply_pending_compaction"):
             try:
-                _model_for_key = getattr(getattr(main_agent_wrapper, "model_config", None), "model_id", None)
+                _model_config = getattr(main_agent_wrapper, "model_config", None)
+                _model_for_key = getattr(_model_config, "model_id", None)
+                # The model's provider picks its cache window (an OpenAI
+                # Responses entry outlives Bedrock's 5 minutes); read off the
+                # config the agent was built from, no I/O.
                 session_manager.apply_pending_compaction(
-                    agent, prefix_key=f"{_model_for_key}|{turn_agent_id or 'default'}"
+                    agent,
+                    prefix_key=f"{_model_for_key}|{turn_agent_id or 'default'}",
+                    model_id=_model_for_key,
+                    model_provider=_model_provider_value(_model_config),
                 )
             except Exception as e:  # noqa: BLE001
                 logger.warning(f"apply_pending_compaction failed, continuing: {e}")
@@ -1055,6 +1075,17 @@ class StreamCoordinator:
                 # interrupt flavor, so any extractor's resume path can rebuild
                 # the agent shape after a refresh / cache eviction.
                 if event.get("type") == "done":
+                    # The tool-loop guard ended this turn. Strands appended its
+                    # notice as the final assistant message without streaming
+                    # it, so stream it here as that message, then say why
+                    # (tool_loop_guard.py). The model calls before it are
+                    # metered on the normal success path below.
+                    tool_loop_stop = self._tool_loop_stop(main_agent_wrapper, agent)
+                    if tool_loop_stop is not None:
+                        if per_message_metadata:
+                            per_message_metadata[-1]["tool_loop_stop"] = tool_loop_stop.reason
+                        for sse in self._tool_loop_stop_events(tool_loop_stop, session_id):
+                            yield sse
                     # Last chance for a summary still in flight to reach the
                     # live view. Bounded wait; a straggler past it is left to
                     # its own persistence and shows up on reload instead.
@@ -1654,9 +1685,10 @@ class StreamCoordinator:
                     yield extraction_sse
 
                 # The action audit (proactive-trust §7.3): an audited call's
-                # `tool_result` frame says so, for the harness's write count. The
-                # SPA, the TUI and the iOS app ignore the field. A dictionary
-                # lookup, and only on an unattended run's frames.
+                # `tool_result` frame says so, for the harness's write count, and
+                # every call's frame names its catalog tool (`source`), for the
+                # worker's open-loop check. The SPA, the TUI and the iOS app
+                # ignore both. A dictionary lookup, and only on an unattended run's frames.
                 if event.get("type") == "tool_result" and invocation_state:
                     _mark_audited(event, invocation_state)
 
@@ -2004,6 +2036,7 @@ class StreamCoordinator:
                 turn_pasted_chars=turn_pasted_chars,
                 meter_usage=meter_usage,
                 model_retries=model_retries_seen,
+                session_manager=session_manager,
             )
             # Terminal frames so any still-connected client ends cleanly; the
             # SPA already stopped rendering on Stop, so this is belt-and-braces.
@@ -2057,6 +2090,7 @@ class StreamCoordinator:
                 turn_pasted_chars=turn_pasted_chars,
                 meter_usage=meter_usage,
                 model_retries=model_retries_seen,
+                session_manager=session_manager,
             )
             raise
         except Exception as e:
@@ -2206,10 +2240,61 @@ class StreamCoordinator:
         if interrupt_state is not None and getattr(interrupt_state, "activated", False) is True:
             return "paused", False
         final_call = per_message_metadata[-1] if per_message_metadata else None
+        # The tool-loop guard ended it: a turn that never converged is an
+        # error, not an empty answer (its final call asked for tools).
+        if final_call is not None and final_call.get("tool_loop_stop"):
+            return "error", False
         # A call the provider declined is not the empty-answer defect: the
         # user saw the declined notice, and the model chose not to answer.
         empty = final_call is not None and not final_call.get("has_text") and not final_call.get("declined")
         return "completed", empty
+
+    @staticmethod
+    def _tool_loop_stop(main_agent_wrapper: Any, agent: Any) -> Optional[ToolLoopStop]:
+        """The guard's stop for this turn, if it ended it.
+
+        Only when the notice is really the conversation's last message: the
+        guard can also set ``end_turn`` on a batch that then paused on an
+        interrupt, where Strands returns before reading it.
+        """
+        hook = getattr(main_agent_wrapper, "tool_loop_guard_hook", None)
+        stop = getattr(hook, "stopped", None)
+        if not isinstance(stop, ToolLoopStop):
+            return None
+        messages = getattr(agent, "messages", None) or []
+        last = messages[-1] if messages else None
+        if not isinstance(last, dict) or last.get("role") != "assistant":
+            return None
+        texts = [b.get("text") for b in last.get("content") or () if isinstance(b, dict)]
+        if texts != [stop.notice]:
+            return None
+        return stop
+
+    @staticmethod
+    def _tool_loop_stop_events(stop: ToolLoopStop, session_id: Optional[str]) -> List[str]:
+        """The notice as an assistant message, then a ``tool_loop_limit`` stream_error.
+
+        The same frames as the conversational error arm, with the stop reason
+        Strands recorded (``end_turn``), because the notice is persisted as an
+        ordinary message and a reload shows it as one.
+        """
+        metadata: Dict[str, Any] = stop.metadata()
+        if session_id:
+            metadata["session_id"] = session_id
+        error_event = ConversationalErrorEvent(
+            code=ErrorCode.TOOL_LOOP_LIMIT,
+            message=stop.notice,
+            recoverable=True,
+            metadata=metadata,
+        )
+        return [
+            'event: message_start\ndata: {"role": "assistant"}\n\n',
+            'event: content_block_start\ndata: {"contentBlockIndex": 0, "type": "text"}\n\n',
+            f"event: content_block_delta\ndata: {json.dumps({'contentBlockIndex': 0, 'type': 'text', 'text': stop.notice})}\n\n",
+            'event: content_block_stop\ndata: {"contentBlockIndex": 0}\n\n',
+            'event: message_stop\ndata: {"stopReason": "end_turn"}\n\n',
+            error_event.to_sse_format(),
+        ]
 
     @staticmethod
     def _new_call_slot(call_index: int) -> Dict[str, Any]:
@@ -2339,6 +2424,55 @@ class StreamCoordinator:
             )
             return False
 
+    @staticmethod
+    def _drop_unpersisted_tail(agent: Any, session_manager: Any, session_id: str) -> int:
+        """Take back out of ``agent.messages`` what Memory refused after the cancel.
+
+        A Stop sets ``session_manager.cancelled`` and the turn's
+        ``cancel_signal`` together. Strands checks the signal before each
+        model chunk, so a cut generation ends inside Strands: it appends its
+        own ``"Cancelled by user"`` assistant message (and a cancelled tool
+        batch its tool results) before any event reaches the stop check in
+        ``stream_response``. ``append_message`` refuses each one because the
+        turn is cancelled, so they sit in the live list and nowhere else.
+
+        Left there, the alternation decision below reads an assistant tail
+        that Memory does not have and persists nothing: the partial is lost,
+        Memory ends on the user turn, and the next turn stores user → user
+        under an ``<interruption_note>`` pointing at a partial that is not
+        there. The next model call on the cached agent would also be sent
+        Strands' stand-in, which no restore reproduces.
+
+        Pops, in place (the list is aliased across agents), only messages at
+        the tail that are the very objects refused, so nothing Memory holds is
+        touched. Returns how many it removed.
+        """
+        take_refused = getattr(session_manager, "take_unpersisted_while_cancelled", None)
+        if not callable(take_refused):
+            return 0
+        try:
+            refused = take_refused()
+            messages = getattr(agent, "messages", None)
+            if not refused or not isinstance(messages, list):
+                return 0
+            removed = 0
+            while messages and any(messages[-1] is message for message in refused):
+                messages.pop()
+                removed += 1
+            if removed:
+                logger.info(
+                    "Session %s: took %d message(s) Memory refused after the cancel "
+                    "out of the live conversation",
+                    session_id, removed,
+                )
+            return removed
+        except Exception:  # noqa: BLE001 - best-effort, like the rest of the teardown
+            logger.error(
+                "Could not reconcile the live conversation with Memory after a cancel for session %s",
+                session_id, exc_info=True,
+            )
+            return 0
+
     async def _persist_interruption(
         self,
         agent: Any,
@@ -2364,6 +2498,7 @@ class StreamCoordinator:
         model_retries: int = 0,
         original_message: Optional[str] = None,
         archive_appended_count: Optional[int] = None,
+        session_manager: Any = None,
     ) -> None:
         """Persist the in-flight partial assistant turn + an interrupted
         marker when a turn is torn down mid-stream, meter the model calls
@@ -2424,7 +2559,22 @@ class StreamCoordinator:
         the "interrupted before any content" placeholder), so a stopped turn
         is searchable and survives Memory expiry like any other
         (docs/specs/conversation-search.md §4).
+
+        ``session_manager`` is the turn's own (it defaults to the wrapper's):
+        whatever it refused to persist after the cancel is first taken back
+        out of the live list (``_drop_unpersisted_tail``), so every decision
+        below reads the tail Memory actually holds.
         """
+        turn_session_manager = (
+            session_manager
+            if session_manager is not None
+            else getattr(main_agent_wrapper, "session_manager", None)
+        )
+        # Synchronous, before anything can yield: the live list must mirror
+        # Memory before the alternation decision, the in-flight estimate
+        # (keyed to the request's message count) and the archive read it.
+        refused_removed = self._drop_unpersisted_tail(agent, turn_session_manager, session_id)
+
         async def _do() -> None:
             base_index = initial_message_count
             if history_count is not None:
@@ -2490,7 +2640,8 @@ class StreamCoordinator:
                 try:
                     from apis.shared.conversation_archive.live import schedule_turn_archive
 
-                    appended = archive_appended_count
+                    # The caller counted before the refused tail came out.
+                    appended = max(0, archive_appended_count - refused_removed)
                     if partial_persisted and text:
                         archive_messages.append({"role": "assistant", "content": [{"text": text}]})
                         appended += 1
@@ -4495,6 +4646,11 @@ class StreamCoordinator:
                     turn_pasted_chars=turn_pasted_chars if is_last else None,
                     turn_outcome=outcome,
                     empty_answer=empty_answer and is_last,
+                    tool_loop_stop=(
+                        per_message_metadata[idx].get("tool_loop_stop")
+                        if is_last and idx < len(per_message_metadata)
+                        else None
+                    ),
                     tool_calls=(
                         tool_census_hook.tally_for_call(hook_index)
                         if tool_census_hook is not None else None
@@ -4689,6 +4845,7 @@ class StreamCoordinator:
         turn_outcome: Optional[str] = None,
         empty_answer: bool = False,
         call_attributes: Optional[Dict[str, Any]] = None,
+        tool_loop_stop: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         Store message-level metadata (token usage, latency, model info, citations)
@@ -4721,6 +4878,9 @@ class StreamCoordinator:
             empty_answer: Recorded as ``emptyAnswer: true`` — the turn
                 completed and its final call streamed no text. Set by the
                 caller on the turn's last row only.
+            tool_loop_stop: Recorded as ``toolLoopStop`` (``tool_rounds`` or
+                ``repeated_call``) when the tool-loop guard ended the turn. Set
+                by the caller on the turn's last row only.
 
         Returns the row's derived cache observability (``cacheStatus`` …), or None
         when no row was written.
@@ -4927,6 +5087,8 @@ class StreamCoordinator:
                     metadata_kwargs["outcome"] = turn_outcome
                 if empty_answer:
                     metadata_kwargs["emptyAnswer"] = True
+                if tool_loop_stop:
+                    metadata_kwargs["toolLoopStop"] = tool_loop_stop
 
                 # Which Agent ran this turn (#756), as another extra field. An
                 # `@`-mention swaps the Agent for one turn, which genuinely re-writes

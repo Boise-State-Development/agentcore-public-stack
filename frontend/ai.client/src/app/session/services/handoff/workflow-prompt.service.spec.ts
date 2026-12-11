@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionService as BffSessionService } from '../../../auth/session.service';
 import { ConfigService } from '../../../services/config.service';
+import { ChatStateService } from '../chat/chat-state.service';
 import { SessionAffinityService } from '../session/session-affinity.service';
 import { PromptStepFrame, WORKFLOW_PROMPT_SSE, WorkflowPromptService, workflowPromptBody } from './workflow-prompt.service';
 
@@ -100,6 +101,42 @@ describe('WorkflowPromptService', () => {
       { stepId: 's3', status: 'skipped', reason: 'not_prompt', kind: 'checklist' },
       { stepId: 's4', status: 'done' },
     ]);
+  });
+
+  it('adds each settled step’s cost to the source conversation’s meter as its frame arrives (#2788)', async () => {
+    const chatState = TestBed.inject(ChatStateService);
+    chatState.setViewedSession('src');
+    // A run started from a new conversation: nothing on the meter yet.
+    chatState.seedSessionAggregates('src', { totalCost: 0 });
+    const seen: number[] = [];
+    script = async (options) => {
+      options.onmessage?.(message('workflow_prompt_step', { runId: 'run1', stepId: 's1', status: 'done', kind: 'prompt', cost: 0.0125 }));
+      seen.push(chatState.costDollars());
+      options.onmessage?.(message('workflow_prompt_step', { runId: 'run1', stepId: 's2', status: 'stopped', stoppedReason: 'timeout', cost: 0.0075 }));
+      seen.push(chatState.costDollars());
+      // Counted once per step, never for another run's frame, and never for a step that did not run.
+      options.onmessage?.(message('workflow_prompt_step', { runId: 'run1', stepId: 's1', status: 'done', cost: 0.0125 }));
+      options.onmessage?.(message('workflow_prompt_step', { runId: 'other', stepId: 's9', status: 'done', cost: 5 }));
+      options.onmessage?.(message('workflow_prompt_step', { runId: 'run1', stepId: 's3', status: 'skipped', reason: 'not_open', cost: 1 }));
+      // A frame from before `cost` (or a step with no priced row) leaves the meter as it was.
+      options.onmessage?.(message('workflow_prompt_step', { runId: 'run1', stepId: 's4', status: 'done' }));
+      options.onmessage?.(message('done', { runId: 'run1' }));
+    };
+    const frames: PromptStepFrame[] = [];
+    await service.run('src', 'run1', ['s1', 's2', 's3', 's4'], { onStep: (f) => frames.push(f), onRefused: () => undefined });
+
+    // The frame type carries the cost; a skip never does.
+    expect(frames).toEqual([
+      { stepId: 's1', status: 'done', kind: 'prompt', cost: 0.0125 },
+      { stepId: 's2', status: 'stopped', stoppedReason: 'timeout', cost: 0.0075 },
+      { stepId: 's3', status: 'skipped', reason: 'not_open' },
+      { stepId: 's4', status: 'done' },
+    ]);
+    expect(seen[0]).toBeCloseTo(0.0125);
+    expect(seen[1]).toBeCloseTo(0.02);
+    // The sum of the steps' rows, which is what the server added to the session's totalCost.
+    expect(chatState.costDollarsFor('src')).toBeCloseTo(0.0125 + 0.0075);
+    expect(chatState.costDollarsFor('other')).toBe(0);
   });
 
   it('reports a refused request and nothing after it', async () => {

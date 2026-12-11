@@ -6,7 +6,15 @@
     class="chat-topnav-wrapper"
     [class.sidenav-expanded]="!isSidenavCollapsed()"
     [class.artifact-pane-open]="artifactPanelOpen()">
-    <app-topnav [crumbName]="hasMessages() && !isLoadingAssistant() && assistant() ? indicatorName() : null">
+    <app-topnav [crumbName]="threadView()?.title || (hasMessages() && !isLoadingAssistant() && assistant() ? indicatorName() : null)">
+      <!-- A standing thread names itself like a contact, with its Notes (chief-of-staff-thread.md
+           §5.5, §7.4), in place of the Agent's chip and its new-conversation menu. -->
+      @if (threadView(); as view) {
+        <div topnavCrumb class="flex min-w-0 shrink-[4] items-center gap-x-1.5">
+          <app-thread-header [thread]="view" />
+          <span aria-hidden="true" class="text-gray-300 dark:text-gray-600">/</span>
+        </div>
+      } @else {
       <!-- The bound agent, as a breadcrumb before the conversation title: the
            conversation lives inside the agent. Only once there are messages —
            the empty state already introduces the agent with its launch card. -->
@@ -15,6 +23,7 @@
           <ng-container *ngTemplateOutlet="agentIndicator" />
           <span aria-hidden="true" class="text-gray-300 dark:text-gray-600">/</span>
         </div>
+      }
       }
     </app-topnav>
   </div>
@@ -184,6 +193,12 @@
         [class.sidenav-expanded]="!isSidenavCollapsed()"
       [class.artifact-pane-open]="artifactPanelOpen()">
         <div class="mx-auto px-4 max-w-[720px]">
+          <!-- A saved workflow started from an Agent's conversation with no turns yet opens its
+               run sheet here, above the composer, as the thread's footer does. Renders only while
+               one is open. Without it the run was created and nothing showed. -->
+          @if (sessionId(); as sid) {
+            <app-workflow-run-sheet [sessionId]="sid" [fitAbove]="true" />
+          }
           <app-chat-input
             [showAnnouncements]="showAnnouncements()"
           [announcementPlacement]="announcementPlacement()"
@@ -343,7 +358,7 @@
       </div>
     }
 
-    <div class="chat-messages-container full-page">
+    <div class="chat-messages-container full-page" [style.padding-bottom.px]="threadBottomReserve()">
       <div class="min-w-0">
         <app-message-list
           [messages]="messages()"
@@ -352,13 +367,16 @@
           [feedbackAgent]="feedbackAgent()"
           [sessionId]="sessionId()"
           [allowDownload]="citationsDownloadAllowed()"
+          [thread]="threadView()"
           (continueRequested)="continueRequested.emit()"
           (outageRetryRequested)="outageRetryRequested.emit()" />
       </div>
     </div>
 
-    <!-- Chat input footer -->
+    <!-- Chat input footer. Measured (#threadFooter) so the thread above leaves room for all of
+         it, cards included. -->
     <div
+      #threadFooter
       class="chat-input-footer full-page compact"
       [class.sidenav-expanded]="!isSidenavCollapsed()"
       [class.artifact-pane-open]="artifactPanelOpen()">
@@ -379,6 +397,10 @@
                  only while it has something to show. -->
             <app-send-back-sheet [sessionId]="sid" />
             <app-delivery-cards [sessionId]="sid" />
+            <!-- A standing thread's task card's Run sheet (chief-of-staff-thread.md §9.4). -->
+            @if (threadView()) {
+              <app-task-run-sheet [sessionId]="sid" />
+            }
           }
           <app-chat-input
             [showAnnouncements]="showAnnouncements()"
@@ -387,15 +409,18 @@
             [allowFolderAttachments]="allowFolderAttachments()"
             [draftKey]="draftKey()"
             [isChatLoading]="isChatLoading()"
-            [showFileControls]="resolvedConfig().showFileControls"
-            [showVoiceControl]="showVoiceControl()"
+            [showFileControls]="resolvedConfig().showFileControls && !threadView()"
+            [showVoiceControl]="showVoiceControl() && !threadView()"
           [voiceAgentId]="voiceAgentId()"
             (messageSubmitted)="onMessageSubmitted($event)"
             (messageCancelled)="onMessageCancelled()"
             (fileAttached)="onFileAttached($event)"
             [compact]="true"
             [project]="project()"
-            [offerMultipleMentions]="true"
+            [offerMultipleMentions]="!threadView()"
+            [showAgentMentions]="!threadView()"
+            [showSkillCommands]="!threadView()"
+            [plain]="!!threadView()"
           >
             <!-- Context meter (cost lives in its panel), beside the model
                  picker; unpinned so it follows the viewed session. -->

@@ -306,6 +306,17 @@ export interface ReadoutCallKind {
   firstTokenN: LedgerPair<number>;
 }
 
+/**
+ * One line of where a readout's waste went: `wastedUsd`, an explained subset of
+ * it (`agentSwitchUsd`, `modelSwitchUsd`, `compactionRewriteUsd`,
+ * `documentRewriteUsd`) or `unexplainedUsd`. `null` where a side predates the
+ * split (`predates_rewrite_split`), never zero.
+ */
+export interface ReadoutWasteLine {
+  usd: LedgerPair<number | null>;
+  shareOfCost: LedgerPair<number | null>;
+}
+
 export interface ReadoutGroup {
   id: string;
   calls: LedgerPair<number>;
@@ -408,6 +419,8 @@ export interface LedgerReadout {
   kpis: Record<string, ReadoutKpi>;
   /** Absent from a readout saved before the chat split. */
   callKinds?: ReadoutCallKind[];
+  /** Absent from a readout saved before the rewrite split. */
+  waste?: Record<string, ReadoutWasteLine>;
   tools: ReadoutTool[];
   agents: ReadoutGroup[];
   projects: ReadoutGroup[];

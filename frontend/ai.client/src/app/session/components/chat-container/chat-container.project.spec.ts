@@ -96,6 +96,18 @@ describe('ChatContainerComponent — a project conversation', () => {
     expect(html.querySelector('[data-testid="greeting-message"]')).toBeNull();
   });
 
+  it('never offers Pin on a personal assistant, whose pin the server refuses', () => {
+    const copy = { ...HARNESS, kind: 'personal', projectId: undefined, assistantId: 'pa-1' } as unknown as Assistant;
+    const agent = { agentId: 'pa-1', name: 'My assistant', description: '', ownerName: 'Pat', starters: [] };
+    render({ assistant: copy, agent });
+    const view = (fixture.componentInstance as unknown as { launchCardView: () => { pinnable: boolean } | null }).launchCardView();
+    expect(view?.pinnable).toBe(false);
+    // The control: an ordinary Agent's card still offers it.
+    render({ assistant: { ...copy, kind: undefined } });
+    const plain = (fixture.componentInstance as unknown as { launchCardView: () => { pinnable: boolean } | null }).launchCardView();
+    expect(plain?.pinnable).toBe(true);
+  });
+
   it('shows the greeting and no launch card for a project', () => {
     const html = render({ assistant: HARNESS, project: PROJECT });
     expect(html.querySelector('app-agent-launch-card')).toBeNull();

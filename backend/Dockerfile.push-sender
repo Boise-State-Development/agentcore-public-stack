@@ -1,0 +1,67 @@
+# push-sender Lambda image: sends inbox rows to the recipient's phones through
+# APNs (docs/specs/push-notifications.md §3.4). One function, fed by the
+# projects table's stream, filtered to inserted INBOX# rows. The handler is a
+# plain top-level module, like Dockerfile.large-document-prepare, since
+# standalone Lambda code stays out of apis/ (CLAUDE.md).
+#
+# CDK (infrastructure/lib/constructs/push/push-sender-construct.ts) ships the
+# bootstrap stub from infrastructure/bootstrap-assets/push-sender/, and only
+# while CDK_PUSH_NOTIFICATIONS_ENABLED is on; the backend workflow swaps this
+# image in with `update-function-code`, and skips the swap where the function
+# does not exist.
+#
+# Keep the COPY surface minimal but COMPLETE: it must cover the handler's whole
+# import closure, function-local imports included.
+# backend/tests/supply_chain/test_lambda_image_imports.py enforces it. When
+# adding a COPY here, add the path to the push-sender SOURCE_DIRS / MANIFESTS
+# in scripts/build/build-one.sh as well, or the content-hash tag will not
+# notice the change and the deploy becomes a silent no-op.
+#
+# Base image digest-pinned to the same digest as the other Lambda images; the
+# supply-chain dockerfile-pinning test asserts they agree.
+
+FROM public.ecr.aws/lambda/python:3.12@sha256:745b0eb8a9787e9c4bfd4fc4cae942399a2225831c96394ae70c0c2a7c7c6168
+
+# Dependencies (exact pins). h2, hpack and hyperframe are pure Python;
+# cryptography has a manylinux aarch64 wheel.
+COPY backend/src/lambdas/push_sender/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
+
+# Application code: the namespace-package layout mirrors backend/src.
+COPY backend/src/apis/shared/__init__.py ${LAMBDA_TASK_ROOT}/apis/shared/__init__.py
+COPY backend/src/apis/shared/feature_flags.py ${LAMBDA_TASK_ROOT}/apis/shared/feature_flags.py
+COPY backend/src/apis/shared/timestamps.py ${LAMBDA_TASK_ROOT}/apis/shared/timestamps.py
+COPY backend/src/apis/shared/push/ ${LAMBDA_TASK_ROOT}/apis/shared/push/
+# The recipient's quiet hours and channels (P.3). Stdlib and pydantic only.
+COPY backend/src/apis/shared/notification_prefs/ ${LAMBDA_TASK_ROOT}/apis/shared/notification_prefs/
+# The inbox row and the badge's unread count.
+COPY backend/src/apis/shared/notifications/ ${LAMBDA_TASK_ROOT}/apis/shared/notifications/
+# The User the inbox service types its actor with. Only the module: without
+# auth/__init__.py, apis.shared.auth is a namespace package, so its FastAPI-only
+# re-exports never load here.
+COPY backend/src/apis/shared/auth/models.py ${LAMBDA_TASK_ROOT}/apis/shared/auth/models.py
+# The device pointers and session rows. Only these two modules, for the same
+# reason: sessions_bff/__init__.py pulls in the cookie codec and the refresh lock.
+COPY backend/src/apis/shared/sessions_bff/models.py ${LAMBDA_TASK_ROOT}/apis/shared/sessions_bff/models.py
+COPY backend/src/apis/shared/sessions_bff/repository.py ${LAMBDA_TASK_ROOT}/apis/shared/sessions_bff/repository.py
+# The recipient's user id, from their email. Only these two modules:
+# users/__init__.py pulls in the sign-in sync service.
+COPY backend/src/apis/shared/users/models.py ${LAMBDA_TASK_ROOT}/apis/shared/users/models.py
+COPY backend/src/apis/shared/users/repository.py ${LAMBDA_TASK_ROOT}/apis/shared/users/repository.py
+
+# The handler itself, as a plain top-level module.
+COPY backend/src/lambdas/push_sender/handler.py ${LAMBDA_TASK_ROOT}/handler.py
+
+# Precompile the copied source: /var/task is read-only at runtime, so a cold
+# start could never cache the .pyc it produces (see Dockerfile.scheduled-runs).
+RUN python -m compileall -q ${LAMBDA_TASK_ROOT}
+
+# Version injection (defaults to "unknown" if not provided via --build-arg).
+# APP_BUILD is the image's own content-hash tag; scripts/build/build-one.sh
+# passes both to every image. docs/specs/release-ledger.md D2.
+ARG APP_VERSION=unknown
+ARG APP_BUILD=unknown
+ENV APP_VERSION=${APP_VERSION}
+ENV APP_BUILD=${APP_BUILD}
+
+CMD ["handler.lambda_handler"]

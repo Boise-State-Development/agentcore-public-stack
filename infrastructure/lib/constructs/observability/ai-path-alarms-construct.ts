@@ -274,8 +274,11 @@ export class AiPathAlarmsConstruct extends Construct {
     alarms.expressionAlarm('MemoryThrottleAlarm', {
       name: 'agentcore-memory-throttles',
       alarmDescription:
-        'AgentCore Memory is throttling hot-path requests — turns are failing to persist '
-        + 'or to retrieve context. Needs a quota review.',
+        'AgentCore Memory is throttling hot-path requests; boto retries usually absorb a few. '
+        + 'Check the Operation first: CreateEvent throttles from one conversation are the '
+        + 'non-adjustable 5/s per actor per session (look for a share export or fork copy in '
+        + 'app-api at the same minute), which no quota increase fixes. Sustained throttles '
+        + 'across many sessions need a quota review.',
       expression: sumAcrossOperations('Throttles', memoryArn, MEMORY_HOT_PATH),
       threshold: 0,
       evaluationPeriods: 2,

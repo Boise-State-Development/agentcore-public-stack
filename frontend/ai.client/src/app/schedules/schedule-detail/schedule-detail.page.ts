@@ -19,6 +19,9 @@ import { NotificationsService } from '../../services/notifications/notifications
 import { AppNotification, NEEDS_USER_NOTIFICATION_KINDS } from '../../services/notifications/notification.model';
 import { needsUserReviewable, needsUserWaiting } from '../../services/notifications/needs-user';
 import { InboxAnswerService } from '../services/inbox-answer.service';
+import { InstructionSuggestionService } from '../services/instruction-suggestion.service';
+import { budgetHold, formatBudget, spendLine } from '../schedule-budget';
+import { ScheduleActionsComponent } from './schedule-actions.component';
 
 /** "950", "12.3k", "1.2M". */
 export function compactTokens(count: number): string {
@@ -124,7 +127,7 @@ export function watchHold(
 @Component({
   selector: 'app-schedule-detail-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, NgIcon],
+  imports: [RouterLink, NgIcon, ScheduleActionsComponent],
   providers: [provideIcons({ heroArrowLeft })],
   templateUrl: './schedule-detail.page.html',
 })
@@ -136,6 +139,7 @@ export class ScheduleDetailPage {
   private readonly toast = inject(ToastService);
   private readonly inbox = inject(NotificationsService);
   private readonly inboxAnswer = inject(InboxAnswerService);
+  private readonly suggestions = inject(InstructionSuggestionService);
 
   /** From the route (component input binding). */
   readonly scheduleId = input.required<string>();
@@ -176,6 +180,19 @@ export class ScheduleDetailPage {
     loader: ({ params }) => firstValueFrom(this.api.watchState(params.id)),
   });
 
+  /** What the user taught a watcher, and the suggestion waiting on them (proactive-trust §3.2–§3.3). */
+  readonly feedback = resource({
+    params: () => {
+      const schedule = this.personal();
+      return schedule && schedule.mode === 'watch' ? { id: schedule.scheduleId } : undefined;
+    },
+    loader: ({ params }) => firstValueFrom(this.api.feedback(params.id)),
+  });
+
+  readonly pendingSuggestion = computed(() =>
+    this.feedback.hasValue() ? (this.feedback.value().pendingSuggestion ?? null) : null,
+  );
+
   readonly clearing = signal(false);
 
   readonly notFound = computed(() => !!this.schedule.error() && statusOf(this.schedule.error()) === 404);
@@ -189,6 +206,26 @@ export class ScheduleDetailPage {
   readonly modeLabel = computed(() =>
     this.watching() ? 'Watches, and only tells you when something is new' : 'Runs and delivers every time',
   );
+
+  /** "$0.50 a day", or "None" for a schedule with no budget. */
+  readonly budgetLabel = computed(() => {
+    const budget = this.personal()?.maxCostPerDay;
+    return budget === null || budget === undefined ? 'None' : `${formatBudget(budget)} a day`;
+  });
+
+  /** "$0.04 of $0.25 today", beside the 24-hour summary (§4.3); null with no budget. */
+  readonly spendToday = computed(() => {
+    const schedule = this.personal();
+    return schedule ? spendLine(schedule) : null;
+  });
+
+  /** "Paused until midnight" while the day's budget is spent (§4.2). */
+  readonly budgetHold = computed(() => {
+    const schedule = this.personal();
+    return schedule ? budgetHold(schedule) : null;
+  });
+
+  readonly instructions = computed(() => (this.watching() ? this.personal()?.standingInstructions?.trim() || '' : ''));
 
   readonly modelLabel = computed(() => {
     const id = this.schedule.hasValue() ? this.schedule.value().modelId : null;
@@ -254,6 +291,31 @@ export class ScheduleDetailPage {
         if (this.runs.hasValue()) this.runs.reload();
         if (this.watchState.hasValue()) this.watchState.reload();
       });
+    });
+    // A suggestion answered from here or the bell: the instructions and the pending one changed.
+    let firstAnswer = true;
+    effect(() => {
+      this.suggestions.answeredCount();
+      if (firstAnswer) {
+        firstAnswer = false;
+        return;
+      }
+      untracked(() => {
+        if (this.feedback.hasValue()) this.feedback.reload();
+        if (this.schedule.hasValue()) this.schedule.reload();
+      });
+    });
+  }
+
+  /** Review the watcher's pending suggestion, as from the bell. */
+  reviewSuggestion(): void {
+    const schedule = this.personal();
+    const pending = this.pendingSuggestion();
+    if (!schedule || !pending) return;
+    void this.suggestions.review({
+      scheduleId: schedule.scheduleId,
+      label: schedule.label,
+      suggestionId: pending.suggestionId,
     });
   }
 

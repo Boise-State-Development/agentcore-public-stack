@@ -257,3 +257,53 @@ async def test_forced_text_docx_rides_the_projection_where_it_renders(flag_on, r
     assert [f.filename for f in attachments.files_to_send] == ["memo.docx"] and not attachments.extracted_documents
     await _prerender_documents_as_text(attachments, _model())
     assert [(fmt, data) for fmt, data, _ in rendered] == [("docx", raw)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("token_profile", [False, True])
+async def test_a_pdf_for_a_model_that_refuses_pdfs_becomes_its_text(monkeypatch, token_profile):
+    """The GPT-6.2 family 400s on a native PDF ("does not support PDF input");
+    the PDF goes as its extracted text and the image beside it stays native."""
+    from apis.inference_api.chat.routes import ExtractedDocument, _build_extracted_documents_section
+    from apis.shared.files.attachment_plan import legacy_profile, no_native_pdf_text_limit, token_profile as tp
+
+    calls = []
+
+    def extract(f, fmt, limit):
+        calls.append((f.filename, fmt, limit))
+        return ExtractedDocument(filename=f.filename, text="TOKEN-ZX9", truncated=False, unit="page", count=1)
+
+    monkeypatch.setattr(routes, "_extract_document_text", extract)
+    profile = tp() if token_profile else legacy_profile()
+    pdf = _File("smoke.pdf", "application/pdf", b"%PDF-1.4 tiny")
+    image = _File("p.png", "image/png", b"\x89PNG")
+    attachments = _attachments(pdf, image, profile=profile)
+    model = _model(provider="bedrock-responses", model_id="us.openai.gpt-6.2-sol")
+
+    await routes._adapt_attachments_for_model(attachments, model)
+    routes._carry_out_token_plan(attachments, model)
+    await routes._carry_out_forced_modes(attachments, model)
+
+    assert [f.filename for f in attachments.files_to_send] == ["p.png"]
+    assert [e.reason for e in attachments.plan.entries][0] == "no_native_pdf"
+    [(name, fmt, limit)] = calls
+    assert (name, fmt) == ("smoke.pdf", "pdf")
+    assert limit == no_native_pdf_text_limit(attachments.model_facts, profile)
+    [doc] = attachments.extracted_documents
+    assert doc.pdf_as_text and not doc.forced
+    section = _build_extracted_documents_section(attachments.extracted_documents, document_read_available=True)
+    assert section.startswith("_The selected model can't read PDF files")
+    assert "TOKEN-ZX9" in section
+
+
+@pytest.mark.asyncio
+async def test_a_model_that_reads_pdfs_keeps_them_native(monkeypatch):
+    monkeypatch.setattr(routes, "_extract_document_text", lambda *a: pytest.fail("no extraction"))
+    pdf = _File("smoke.pdf", "application/pdf", b"%PDF-1.4 tiny")
+    attachments = _attachments(pdf)
+    model = _model(provider="bedrock-responses", model_id="us.openai.gpt-6.1-sol")
+
+    await routes._carry_out_forced_modes(attachments, model)
+
+    assert [f.filename for f in attachments.files_to_send] == ["smoke.pdf"]
+    assert attachments.model_facts.native_pdf is True

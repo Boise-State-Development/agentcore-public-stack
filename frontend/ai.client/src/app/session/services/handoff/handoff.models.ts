@@ -103,6 +103,27 @@ export interface HandoffView {
   /** A done prompt step's answer, as stored (capped at write, with the cut-off marker when cut). */
   outputText?: string;
   outputTokens?: number;
+  /**
+   * A standing thread's task card (chief-of-staff-thread.md §9.6), a `suggested` row the worker
+   * wrote from a watch run's item. `origin` names that run and item; an open card past `expiresAt`
+   * reads as expired; `runClaimedAt` is set by Run until the task's first turn accepts the card;
+   * `promptEdited` says the user changed the prompt before Run.
+   */
+  origin?: { scheduleId?: string; runId?: string; itemKey?: string };
+  expiresAt?: string;
+  runClaimedAt?: string;
+  promptEdited?: boolean;
+  /**
+   * What kind of work a task card offers: `reply`, `calendar` or `other`. Absent or unknown reads
+   * as `other` (`taskKind` in `threads/task-card.ts`).
+   */
+  taskKind?: string;
+  /**
+   * What the card proposes, as the user should read it: a reply's full text, or each event and
+   * what happens to it. At most 1,000 characters, newlines meaningful. Model-written from content
+   * a watcher read, so it is shown as plain text only. Unlike `request`, the replay carries it.
+   */
+  proposal?: string;
 }
 
 /** Why a prompt step stopped (`stoppedReason` on its row, workflow-designer §21.3). */

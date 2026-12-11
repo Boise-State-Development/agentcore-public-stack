@@ -261,14 +261,32 @@ immediately as PR-1/2 did; legacy mode is always immediate):
   second over-ceiling turn while a cut is parked is a no-op
   (`compaction_pending_waiting`); it never cuts deeper.
 - **Head of turn decides.** The stream coordinator calls
-  `apply_pending_compaction(agent, prefix_key="<model>|<agent>")` before the
-  first model call of every turn, on cached and freshly restored agents
-  alike. It applies when, in this order: `cache_expired` (more than
-  `cache_ttl_seconds` since the previous turn's save — the entry is gone and
-  the next call re-writes the prefix regardless), `prefix_changed` (the
+  `apply_pending_compaction(agent, prefix_key="<model>|<agent>", model_id=…,
+  model_provider=…)` before the first model call of every turn, on cached and
+  freshly restored agents alike. It applies when, in this order:
+  `cache_expired` (more than the turn's model's cache TTL since the previous
+  turn's save — the entry is gone and the next call re-writes the prefix
+  regardless), `prefix_changed` (the
   model|agent key differs from the persisted `lastPrefixKey` — the cached
   prefix is already invalid), or `hard_ceiling` (the previous turn's input
   reached the hard ceiling the cut was computed under). Otherwise it waits.
+  The TTL is `cache_ttl_seconds_for` the turn's provider
+  (`apis/shared/observability/prompt_cache.py`): an OpenAI Responses
+  (`bedrock-responses`) entry lasts ~600 s in implicit mode and 1,800 s in
+  explicit mode, and every other model keeps the configured
+  `cache_ttl_seconds` (Bedrock's 300 s). The document offload reads the same
+  TTL (`_cache_ttl_seconds`), so the two never disagree about a live cache
+  (issue 2559). The restore's truncation-anchor advance
+  (`_maybe_advance_truncation_anchor`, run when the agent is built, before
+  any head of turn) reads it too: `BaseAgent` passes its `ModelConfig`'s id
+  and provider to `SessionFactory.create_session_manager`, and the manager
+  records that model's window at construction. Before this, prod slid the
+  anchor on nine `bedrock-responses` restores at 311–564 s gaps
+  (2026-09-20 to 2026-11-28), each one re-writing a live cache.
+  At the head of the turn, document offload runs right after the cut and
+  waits for the same threshold (`_offload_ceiling`, #2547), so between the ceiling and the hard ceiling
+  neither re-writes a warm prefix, and at the hard ceiling both land on one
+  re-write.
 - **Applied in place.** `messages[:] = [first_with_summary] + messages[k+1:]`
   where `k = pendingCheckpoint − _live_offset`; then `_live_offset` moves to
   the checkpoint and the state is promoted (`checkpoint`, `truncation_anchor`,
@@ -349,7 +367,7 @@ The original design sketch, kept for the record:
   `to_bedrock_config` (a valid `BedrockConfig` key in 1.55), so Strands'
   own `estimate_utilization` and our policy agree on the window, and the
   eventual v2 engine swap inherits it.
-- **Per-section cache TTL** (PR-5) — BUILT, **default off**. `AGENTCORE_PROMPT_CACHE_STATIC_PREFIX_TTL=1h`
+- **Per-section cache TTL** (PR-5) — BUILT, **default off** deployment-wide; since 2026-11-30 also applied per agent to quiet watchers whose next run lands inside the hour (`ModelConfig.static_prefix_ttl`, `quiet-watcher.md` §6.2, with the six-model probe). `AGENTCORE_PROMPT_CACHE_STATIC_PREFIX_TTL=1h`
   makes `ModelConfig.to_bedrock_config` emit
   `CacheConfig(system_prompt_ttl="1h", tools_ttl="1h")`; upstream rewrites
   the hand-placed TTL-less system point and gives the tools point its own,

@@ -8,10 +8,21 @@ public struct Transcript: Sendable, Equatable {
     /// The archive's text-only copy: older than Memory keeps, so no tool calls
     /// or attachments, and the web app offers it read-only.
     public let isArchived: Bool
+    /// A standing thread's posts, oldest first. Display rows, not messages: a
+    /// post reaches the model inside the user's next message, which the
+    /// bubble shows without it (`UserText.withoutThreadBlocks`).
+    public let threadPosts: [ThreadPost]
+    /// A standing thread's task cards (§9), named by their posts' `taskIds`.
+    public let taskCards: [TaskCard]
 
-    public init(messages: [TranscriptMessage], isArchived: Bool = false) {
+    public init(
+        messages: [TranscriptMessage], isArchived: Bool = false, threadPosts: [ThreadPost] = [],
+        taskCards: [TaskCard] = []
+    ) {
         self.messages = messages
         self.isArchived = isArchived
+        self.threadPosts = threadPosts
+        self.taskCards = taskCards
     }
 
     /// Every prompt still waiting on an answer, in transcript order.
@@ -66,6 +77,8 @@ public enum TranscriptItem: Sendable, Equatable {
 }
 
 public enum ToolOutcome: Sendable, Equatable {
+    /// Still running, in a turn that is streaming now.
+    case running
     case succeeded
     case failed
     /// Paused on a prompt that is still waiting on the user.
@@ -120,6 +133,32 @@ public struct PendingPrompt: Sendable, Equatable, Identifiable {
     }
 }
 
+// MARK: - Showing
+
+extension TranscriptMessage {
+    /// This message as a conversation shows it: its text, attachments and the
+    /// prompts it raised, without its tool calls. A tool call is the agent's
+    /// working, not its answer, and on a phone a row per call buries the answer
+    /// (a watcher's run makes a dozen). While a call runs, the loading line
+    /// names it instead (`LiveTurn.runningTool`). `nil` when nothing is left,
+    /// so a message that only called tools takes no space.
+    public var shown: TranscriptMessage? {
+        let items = items.filter {
+            if case .tool = $0 { return false }
+            return true
+        }
+        guard !items.isEmpty || !prompts.isEmpty else { return nil }
+        return TranscriptMessage(id: id, role: role, createdAt: createdAt, items: items, prompts: prompts)
+    }
+}
+
+extension Transcript {
+    /// The messages as a conversation shows them (`TranscriptMessage.shown`).
+    public var shownMessages: [TranscriptMessage] {
+        messages.compactMap(\.shown)
+    }
+}
+
 // MARK: - Building
 
 extension Transcript {
@@ -148,7 +187,9 @@ extension Transcript {
 
         self.init(
             messages: Self.placing(interrupts.map(PendingPrompt.init), from: interrupts, in: messages),
-            isArchived: isArchived)
+            isArchived: isArchived,
+            threadPosts: pages.flatMap(\.threadPosts),
+            taskCards: pages.flatMap(\.taskCards))
     }
 
     private static func message(
@@ -167,6 +208,10 @@ extension Transcript {
         if role == .user && wire.continuation {
             return nil
         }
+        // A quiet watcher's run prompt: the model reads it, the person reads the answer.
+        if role == .user, UserText.isWatchRunPrompt(sent: wire.displayText, stored: wire.content) {
+            return nil
+        }
 
         let carriesToolResults = wire.content.contains {
             if case .toolResult = $0 { return true }
@@ -174,7 +219,6 @@ extension Transcript {
         }
         var items: [TranscriptItem] = []
         var usedDisplayText = false
-        var isFirstText = true
 
         for block in wire.content {
             switch block {
@@ -186,12 +230,11 @@ extension Transcript {
                         guard !usedDisplayText else { continue }
                         usedDisplayText = true
                         text = display
-                    } else {
-                        if isFirstText { text = UserText.withoutWatchState(text) }
-                        if carriesToolResults { text = UserText.withoutSteeringTags(text) }
+                    } else if carriesToolResults {
+                        text = UserText.withoutSteeringTags(text)
                     }
+                    text = UserText.withoutThreadBlocks(text)
                 }
-                isFirstText = false
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
                     items.append(.text(trimmed))
@@ -259,15 +302,59 @@ extension Transcript {
 
 /// What the server adds to a stored user message that the user didn't type.
 enum UserText {
-    /// A quiet watcher's run puts its state ahead of the schedule's prompt
-    /// (`build_watch_prompt`); the web app strips it the same way (`watch-state.ts`).
-    static func withoutWatchState(_ text: String) -> String {
-        let trimmed = text.drop(while: \.isWhitespace)
-        guard trimmed.hasPrefix("<watch_state>"), let end = trimmed.range(of: "</watch_state>") else {
-            return text
+    /// A quiet watcher's run starts its user message with a `<watch_state>`
+    /// block (`build_watch_prompt`), then its standing instructions, a morning
+    /// brief's held items, and the schedule's prompt. The worker writes that
+    /// message and nobody typed it, so the conversation opens on the run's
+    /// answer instead. The server escapes every `<` inside the block, so a
+    /// closing tag in the text is the block's own; a person can't type the
+    /// pair by accident.
+    ///
+    /// `sent` is the message's `displayText`, the text the turn was sent with.
+    /// The server stores one whenever it added to the prompt before the model
+    /// read it (an Agent's or a project's context, for one), and then it is the
+    /// worker's whole message. Without one the stored text is what was sent.
+    static func isWatchRunPrompt(sent displayText: String?, stored content: [WireBlock]) -> Bool {
+        if let displayText, !displayText.isEmpty {
+            return startsWithWatchState(displayText)
         }
-        return String(trimmed[end.upperBound...])
+        let firstText = content.lazy.compactMap { block -> String? in
+            if case .text(let text) = block { return text }
+            return nil
+        }.first
+        return firstText.map(startsWithWatchState) ?? false
     }
+
+    private static func startsWithWatchState(_ text: String) -> Bool {
+        let text = text.drop(while: \.isWhitespace)
+        return text.hasPrefix("<watch_state>") && text.contains("</watch_state>")
+    }
+
+    /// A standing thread's turn carries what the model needs ahead of the
+    /// user's words: `<thread_context>` (the day's seed, first message only)
+    /// and `<check_ins>` (the posts since the user's last message), in
+    /// `apis/shared/threads/turn.py`. The bubble shows the user's words; the
+    /// posts are shown once, from their own rows. The server escapes every `<`
+    /// inside a block, so a closing tag is the block's own.
+    static func withoutThreadBlocks(_ text: String) -> String {
+        var text = text
+        var removed = false
+        for tag in threadBlockTags {
+            while let open = text.range(of: "<\(tag)>"),
+                let close = text.range(of: "</\(tag)>", range: open.upperBound..<text.endIndex)
+            {
+                var end = close.upperBound
+                while end < text.endIndex, text[end].isWhitespace {
+                    end = text.index(after: end)
+                }
+                text.removeSubrange(open.lowerBound..<end)
+                removed = true
+            }
+        }
+        return removed ? text.trimmingCharacters(in: .whitespacesAndNewlines) : text
+    }
+
+    static let threadBlockTags = ["thread_context", "check_ins"]
 
     /// A message typed mid-turn rides on the tool results, wrapped for the
     /// model (`STEER_OPEN_TAG` in `session/hooks/steering.py`).

@@ -5,7 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import { ConfigService } from '../../../services/config.service';
 import { FileUploadService } from '../../../services/file-upload/file-upload.service';
 import { FEATURES } from '../../../services/features';
-import { STEP_BLOCKER_CODES, WorkflowFilesRule, WorkflowSheetBlocker } from '../../../services/workflows/workflow.models';
+import { STEP_BLOCKER_CODES, WorkflowFilesRule, WorkflowSheetBlocker, canEditWorkflow } from '../../../services/workflows/workflow.models';
 import { WorkflowsApiService, definitionOf } from '../../../services/workflows/workflows-api.service';
 import { ToastService } from '../../../services/toast/toast.service';
 import { ChatHttpService } from '../chat/chat-http.service';
@@ -176,6 +176,9 @@ export class WorkflowRunService {
             removed: false,
             modelId: step.modelId,
             inputPricePerMillionTokens: step.inputPricePerMillionTokens,
+            cachesDocuments: step.cachesDocuments,
+            cacheWritePricePerMillionTokens: step.cacheWritePricePerMillionTokens,
+            cacheReadPricePerMillionTokens: step.cacheReadPricePerMillionTokens,
             ...(step.kind === 'checklist' ? { fieldSets: step.fieldSets ?? [] } : {}),
             workflowStep: workflowStepFor(current.workflow, created.run.steps[index]?.stepName, created.run.steps[index]?.reads, pins),
           }),
@@ -194,12 +197,13 @@ export class WorkflowRunService {
   /**
    * Mark as reviewed (§10): the workflow's owner records the step Agent's current published
    * version in the file, so the sheet stops saying it changed. One `PUT /workflows/…`; the run
-   * already opened is unchanged. Only offered to the owner, and the server refuses anyone else.
+   * already opened is unchanged. Only offered to the owner and Can edit (§11.1), and the server
+   * refuses anyone else.
    */
   async markReviewed(sourceSessionId: string, stepName: string): Promise<void> {
     const review = this.state.reviewFor(sourceSessionId);
     const workflow = review?.workflow;
-    if (!review || !workflow?.document.workflow.isOwned || review.reviewingStep) return;
+    if (!review || !workflow || !canEditWorkflow(workflow.document.workflow) || review.reviewingStep) return;
     const view = workflow.document.workflow;
     const step = view.steps.find((candidate) => candidate.name === stepName);
     const version = step?.agent.publishedVersion;
@@ -246,7 +250,7 @@ export class WorkflowRunService {
     const step = view.steps.find((candidate) => candidate.name === stepName);
     const offer = step?.pin?.offerVersion;
     if (!step || offer === undefined || review.useVersions?.[stepName] === offer) return;
-    if (!view.isOwned) {
+    if (!canEditWorkflow(view)) {
       this.state.updateReview(sourceSessionId, { useVersions: { ...review.useVersions, [stepName]: offer } });
       await this.afterVersionChange(sourceSessionId);
       return;
@@ -306,6 +310,14 @@ export class WorkflowRunService {
   /** List the conversation's files again, e.g. after attaching one for a workflow that needs one. */
   refreshFiles(sourceSessionId: string): void {
     void this.loadShareableFiles(sourceSessionId);
+  }
+
+  /**
+   * Files the sheet's own drop zone just uploaded (#2786): list the conversation's files again and
+   * tick these. A workflow that takes one file swaps to the new one; any other keeps what was ticked.
+   */
+  async attachFiles(sourceSessionId: string, uploadIds: readonly string[]): Promise<void> {
+    await this.loadShareableFiles(sourceSessionId, uploadIds);
   }
 
   setRequest(sourceSessionId: string, request: string): void {
@@ -424,11 +436,17 @@ export class WorkflowRunService {
     return this.handoff.previewPrompt(single);
   }
 
-  /** Close the sheet without starting: dismiss the run and give the request back to the composer. */
+  /**
+   * Close the sheet without starting: dismiss the run. A run of mentions gives its request back to
+   * the composer, which gave it up when the sheet opened. A saved workflow's request is the
+   * workflow's own text: the composer never held it, and handing it over would replace whatever
+   * the user has typed there and hold back a later run's merge, which waits for an empty composer.
+   */
   cancel(sourceSessionId: string): void {
     const review = this.state.reviewFor(sourceSessionId);
     if (!review) return;
     this.discard(sourceSessionId, review);
+    if (review.workflow) return;
     const text = review.request.trim();
     if (text) this.composerDraft.request(sourceSessionId, text);
   }
@@ -661,7 +679,7 @@ export class WorkflowRunService {
    * List the source's files for the sheet's checkboxes, as the single sheet does (§4.9), with
    * each one's token count for the estimate. A failed listing leaves the sheet without files.
    */
-  private async loadShareableFiles(sourceSessionId: string): Promise<void> {
+  private async loadShareableFiles(sourceSessionId: string, attached: readonly string[] = []): Promise<void> {
     const review = this.state.reviewFor(sourceSessionId);
     let files: RunShareableFile[];
     try {
@@ -675,6 +693,8 @@ export class WorkflowRunService {
           sizeBytes: f.sizeBytes,
           linkedFrom: f.linkedFrom ?? null,
           estimatedTokens: f.estimatedTokens ?? null,
+          textTokens: f.textTokens ?? null,
+          pageImageTokens: f.pageImageTokens ?? null,
           pages: f.pages ?? null,
         }));
     } catch {
@@ -683,12 +703,16 @@ export class WorkflowRunService {
     const current = this.state.reviewFor(sourceSessionId);
     if (!current || current.draft !== review?.draft) return;
     const recent = recentlyAttachedIds(untracked(this.messageMap.getMessagesForSession(sourceSessionId)));
+    // A file waiting on the composer was attached for what comes next, so it counts as recent too.
+    for (const id of untracked(this.fileUpload.readyUploadIds)) recent.add(id);
     const ticked = files.filter((f) => recent.has(f.uploadId)).slice(0, MAX_SHARED_FILES).map((f) => f.uploadId);
     const listed = new Set(files.map((f) => f.uploadId));
-    // A second listing (Look again) keeps what the user already ticked.
-    const kept = current.fileIds.filter((id) => listed.has(id));
+    // A second listing (Look again, or a file attached while the sheet is open) keeps what the user already ticked.
     const rule = current.workflow?.document.workflow.files;
-    this.state.updateReview(sourceSessionId, { files, fileIds: withinFileRule(kept.length ? kept : ticked, rule) });
+    const added = attached.filter((id) => listed.has(id));
+    const before = current.fileIds.filter((id) => listed.has(id) && !added.includes(id));
+    const kept = (rule === 'one' && added.length ? added : [...before, ...added]).slice(0, MAX_SHARED_FILES);
+    this.state.updateReview(sourceSessionId, { files, fileIds: withinFileRule(initialFileIds(kept, ticked, files, rule), rule) });
   }
 
   private async dismiss(sourceSessionId: string, runId: string): Promise<void> {
@@ -769,6 +793,23 @@ export function meetsFileRule(review: RunReview): boolean {
   if (rule === 'none') return review.fileIds.length === 0;
   if (rule === 'one') return review.fileIds.length === 1;
   return true;
+}
+
+/**
+ * Which files a listing ticks: what the user already ticked, else the recently attached ones, else,
+ * for a workflow that takes exactly one file, the conversation's only file. There is no choice to
+ * make there, and leaving it unticked only held Start back.
+ */
+export function initialFileIds(
+  kept: string[],
+  recent: string[],
+  files: readonly RunShareableFile[],
+  rule: WorkflowFilesRule | undefined,
+): string[] {
+  if (kept.length) return kept;
+  if (recent.length) return recent;
+  if (rule === 'one' && files.length === 1) return [files[0].uploadId];
+  return [];
 }
 
 /** The ticked files cut to what a workflow's rule allows. */

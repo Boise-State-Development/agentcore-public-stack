@@ -168,6 +168,10 @@ CALL_ROW_PROJECTION: Tuple[str, ...] = (
     "usageEstimated",
     "agentSwitched",
     "modelSwitched",
+    # The session manager re-wrote this call's prefix on purpose (a compaction
+    # cut; a document offload, rehydrate or image restore). Booleans.
+    "compactionRewrite",
+    "documentRewrite",
     "rewound",
     "rewindEpoch",
     "forkedFrom",
@@ -189,6 +193,10 @@ CALL_ROW_PROJECTION: Tuple[str, ...] = (
     # A task-model side call on its slot's uncataloged default, which carries no
     # cost by design (side_call_metering): a boolean.
     "unpricedDefault",
+    # Which API-key route served the call ("api-converse" for scripts,
+    # "v1-messages", "v1-chat-completions" or "v1-responses" for coding
+    # tools): a closed vocabulary, no content.
+    "apiSurface",
     "prefixFingerprints",
     "contextWindow",
     # The call billed on its model's long-context row: a boolean, and the

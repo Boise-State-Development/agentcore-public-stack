@@ -7,15 +7,16 @@ about access and storage.
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Annotated, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from apis.shared.workflows.format import (
     FILES_ANY,
     INPUT_READS,
     KIND_AGENT,
     MAX_CHECKLIST_FIELD_SETS,
+    MAX_DESCRIPTION_CHARS,
     MAX_REQUEST_CHARS,
     MAX_STEPS,
     RESULT_CARD,
@@ -26,6 +27,8 @@ from apis.shared.workflows.format import (
 
 # The document every read and write answers with lives beside the sheet logic it carries, in
 # ``apis.shared``, because run create (``app_api/handoffs``) builds the same one (PR-D.2).
+from .agent_shares import WorkflowAgentShare
+
 from apis.shared.workflows.sheet import (  # noqa: F401 - re-exported for the routes and tests
     AgentView,
     ModelView,
@@ -89,10 +92,21 @@ class WorkflowDefinitionModel(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     title: str = Field(..., min_length=1, max_length=200)
+    # Trimmed before the limit is checked, so 600 characters with spaces around them is 600 characters.
+    description: Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_DESCRIPTION_CHARS)]] = Field(
+        None,
+        description="What a starter reads about the workflow: plain text, one line; null or empty for none",
+    )
     files: str = FILES_ANY
     request: Optional[str] = Field(None, max_length=MAX_REQUEST_CHARS)
     steps: List[WorkflowStepModel] = Field(default_factory=list, max_length=MAX_STEPS)
     result: WorkflowResultModel = Field(default_factory=WorkflowResultModel)
+    agent_id: Optional[str] = Field(
+        None,
+        alias="agentId",
+        max_length=256,
+        description="The Agent the run's conversation uses (§11.2); null or empty for none",
+    )
     expected_version: Optional[int] = Field(
         None,
         alias="expectedVersion",
@@ -129,6 +143,8 @@ class WorkflowDefinitionModel(BaseModel):
                 reads=tuple(self.result.reads) if self.result.reads is not None else None,
                 instruction=self.result.instruction,
             ),
+            agent_id=(self.agent_id or "").strip() or None,
+            description=(self.description or "").strip() or None,
         )
 
 
@@ -155,9 +171,16 @@ class WorkflowSummary(BaseModel):
     skill_name: str = Field(..., alias="skillName")
     name: str
     title: Optional[str] = None
+    description: Optional[str] = Field(None, description="What a starter reads about it; absent for none")
     version: Optional[int] = None
     step_count: Optional[int] = Field(None, alias="stepCount")
     is_owned: bool = Field(..., alias="isOwned")
+    permission: Literal["owner", "editor", "viewer"] = Field(
+        "owner", description="owner; editor (shared, Can edit); viewer (shared Can use, or a role grant)"
+    )
+    shared_by: Optional[str] = Field(
+        None, alias="sharedBy", description="The owner's name, on a workflow shared with the caller by a person"
+    )
     designer_made: bool = Field(..., alias="designerMade", description="The skill is a workflow's carrier")
     problem: Optional[str] = Field(None, description="Why the stored file does not parse; the rest is then absent")
 
@@ -166,3 +189,78 @@ class WorkflowListResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     workflows: List[WorkflowSummary]
+
+
+# --- Sharing (workflow-designer §11.1) ---------------------------------------------------------------
+
+#: How many people one request may add, as an Agent's share dialog sends them.
+MAX_SHARE_EMAILS_PER_REQUEST = 50
+
+
+class ShareWorkflowRequest(BaseModel):
+    """``POST …/shares``: share with these people at one permission (an existing share takes it)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    emails: List[str] = Field(..., min_length=1, max_length=MAX_SHARE_EMAILS_PER_REQUEST)
+    permission: Literal["viewer", "editor"] = Field(
+        "viewer", description="viewer: Can use (open, preview, start). editor: Can edit (also save it)"
+    )
+    agent_ids: List[str] = Field(
+        default_factory=list,
+        alias="agentIds",
+        max_length=MAX_STEPS + 1,
+        description=(
+            "The workflow's own Agents (yours) to share at Can use with everyone the workflow is shared "
+            "with, these people included, in the same action (§11.2)"
+        ),
+    )
+
+
+class ShareWorkflowAgentsRequest(BaseModel):
+    """``POST …/shares/agents``: share these Agents with everyone the workflow is shared with (§11.2)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    agent_ids: List[str] = Field(..., alias="agentIds", min_length=1, max_length=MAX_STEPS + 1)
+
+
+class UpdateWorkflowShareRequest(BaseModel):
+    """``PATCH …/shares``: change one existing share's permission."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    email: str = Field(..., min_length=3, max_length=320)
+    permission: Literal["viewer", "editor"]
+
+
+class UnshareWorkflowRequest(BaseModel):
+    """``DELETE …/shares``: stop sharing with these people."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    emails: List[str] = Field(..., min_length=1, max_length=MAX_SHARE_EMAILS_PER_REQUEST)
+
+
+class WorkflowShareEntry(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    email: str
+    permission: Literal["viewer", "editor"]
+
+
+class WorkflowSharesResponse(BaseModel):
+    """Who a workflow's carrying skill is shared with. Every workflow in that skill shares alike."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    skill_id: str = Field(..., alias="skillId")
+    name: str
+    shared_with: List[WorkflowShareEntry] = Field(..., alias="sharedWith")
+    can_manage: bool = Field(
+        ..., alias="canManage", description="The caller owns it, so may add, change and remove shares"
+    )
+    agents: List[WorkflowAgentShare] = Field(
+        default_factory=list,
+        description="Owner only: every Agent the workflow uses, and who it is shared with can't use each yet (§11.2)",
+    )

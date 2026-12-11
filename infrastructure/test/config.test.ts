@@ -1241,6 +1241,36 @@ describe('RAG Ingestion Configuration', () => {
   });
 
   // ============================================================
+  // Coding-tool gateway feature flag — opt-in while in development
+  // ============================================================
+
+  describe('Coding-tool gateway feature flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_API_KEY_GATEWAY_ENABLED;
+    });
+
+    test('defaults to disabled when CDK_API_KEY_GATEWAY_ENABLED is unset', () => {
+      delete process.env.CDK_API_KEY_GATEWAY_ENABLED;
+      expect(loadConfig(app).apiKeyGateway.enabled).toBe(false);
+    });
+
+    test('treats empty string (unset GitHub Actions variable) as disabled', () => {
+      process.env.CDK_API_KEY_GATEWAY_ENABLED = '';
+      expect(loadConfig(app).apiKeyGateway.enabled).toBe(false);
+    });
+
+    test('CDK_API_KEY_GATEWAY_ENABLED="true" turns it on', () => {
+      process.env.CDK_API_KEY_GATEWAY_ENABLED = ' TRUE ';
+      expect(loadConfig(app).apiKeyGateway.enabled).toBe(true);
+    });
+
+    test('anything but "true" leaves it off', () => {
+      process.env.CDK_API_KEY_GATEWAY_ENABLED = 'yes';
+      expect(loadConfig(app).apiKeyGateway.enabled).toBe(false);
+    });
+  });
+
+  // ============================================================
   // Field-set authoring feature flag — default on with a kill switch
   // ============================================================
 
@@ -1335,6 +1365,29 @@ describe('RAG Ingestion Configuration', () => {
     test('anything but "true" leaves it off', () => {
       process.env.CDK_AWS_LIMITS_ENABLED = 'yes';
       expect(loadConfig(app).awsLimits.enabled).toBe(false);
+    });
+  });
+
+  describe('Eval world (test infrastructure)', () => {
+    afterEach(() => {
+      delete process.env.CDK_EVAL_WORLD_ENABLED;
+    });
+
+    test('defaults to off when CDK_EVAL_WORLD_ENABLED is unset', () => {
+      delete process.env.CDK_EVAL_WORLD_ENABLED;
+      expect(loadConfig(app).evalWorld.enabled).toBe(false);
+    });
+
+    test('treats empty string (unset GitHub Actions variable) as off', () => {
+      process.env.CDK_EVAL_WORLD_ENABLED = '';
+      expect(loadConfig(app).evalWorld.enabled).toBe(false);
+    });
+
+    test('only "true" turns it on', () => {
+      process.env.CDK_EVAL_WORLD_ENABLED = ' True ';
+      expect(loadConfig(app).evalWorld.enabled).toBe(true);
+      process.env.CDK_EVAL_WORLD_ENABLED = '1';
+      expect(loadConfig(app).evalWorld.enabled).toBe(false);
     });
   });
 

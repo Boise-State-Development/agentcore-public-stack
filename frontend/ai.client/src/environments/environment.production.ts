@@ -57,6 +57,7 @@ export const environment = {
         // default; #1798).
         projectFileReadiness: true,
         awsLimits: false,
+        personalAssistants: false,
         organizeLists: true,
         knowledgeBaseMode: true,
         releaseLedger: true,
@@ -64,5 +65,8 @@ export const environment = {
         attachmentCards: true,
         mcpElicitation: false,
         proactiveRuns: false,
+        standingThreads: false,
+        pushNotifications: false,
+        apiKeyGateway: false,
     } satisfies FeatureFlags,
 };

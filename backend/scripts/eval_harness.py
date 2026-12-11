@@ -301,6 +301,28 @@ def _eval_credentials(prefix: str, region: str, account: Any = None) -> Tuple[st
     return creds["username"], creds["password"]
 
 
+#: The eval user's world for the ``personal_assistant`` family (``evals/fixtures/personal_assistant``).
+WATCH_WORLD_FILE = Path(__file__).resolve().parent.parent / "evals" / "fixtures" / "personal_assistant" / "world.json"
+
+
+def seed_watch_world(prefix: str, user_id: str, *, now: Optional[datetime] = None) -> int:
+    """Replace the eval user's eval world with ``WATCH_WORLD_FILE``, its days counted from today.
+
+    Run before every run that has a watch case, so ``@D0`` is always the run's own day and
+    anything an earlier run wrote into the world (a reply, a completed task) is gone. Returns
+    the number of items written.
+    """
+    from zoneinfo import ZoneInfo
+
+    import eval_world
+
+    from apis.shared.evals.watch import WATCH_TIMEZONE
+
+    world = json.loads(WATCH_WORLD_FILE.read_text(encoding="utf-8"))
+    today = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo(WATCH_TIMEZONE)).date()
+    return eval_world.seed_world(prefix, user_id, eval_world.world_items(world, user_id, today, WATCH_TIMEZONE))
+
+
 async def sign_in_eval_user(
     base_url: str, prefix: str, region: str, *, resolve_fixtures: bool = False
 ) -> Tuple[str, Dict[str, str]]:
@@ -542,7 +564,8 @@ async def cmd_run(args: argparse.Namespace) -> int:
         print("signed in as the eval users; headless grants renewed")
         missing = [key for key in needed if key not in fixture_ids]
         if missing:
-            print(f"fixtures not seeded: {', '.join(missing)}; run scripts/seed_eval_fixtures.py first",
+            print(f"fixtures not seeded: {', '.join(missing)}; run scripts/seed_eval_fixtures.py "
+                  "(and scripts/seed_eval_personal_assistant.py for agent:personal_assistant) first",
                   file=sys.stderr)
             await accounts.close()
             return 2
@@ -557,7 +580,8 @@ async def cmd_run(args: argparse.Namespace) -> int:
         print("signed in as the eval user; headless grant renewed")
         missing = [key for key in needed if key not in fixture_ids]
         if missing:
-            print(f"fixtures not seeded: {', '.join(missing)}; run scripts/seed_eval_fixtures.py first",
+            print(f"fixtures not seeded: {', '.join(missing)}; run scripts/seed_eval_fixtures.py "
+                  "(and scripts/seed_eval_personal_assistant.py for agent:personal_assistant) first",
                   file=sys.stderr)
             return 2
     uploader = None
@@ -588,6 +612,16 @@ async def cmd_run(args: argparse.Namespace) -> int:
 
     auth = CachedBearerAuth(CognitoRefreshBearerAuth())
     fixtures_dir = Path(args.fixtures_dir)
+    if any(case.run.watch is not None for case, _ in todo):
+        if not args.prefix:
+            print("a personal_assistant case reads the eval world: pass --prefix", file=sys.stderr)
+            return 2
+        try:
+            seeded = seed_watch_world(args.prefix, args.user_id)
+        except Exception as exc:  # noqa: BLE001 — a run with no world measures nothing
+            print(f"could not seed the eval world: {exc}", file=sys.stderr)
+            return 2
+        print(f"eval world reseeded for today: {seeded} item(s)")
 
     async def run_turn(as_user: str = "eval", **kwargs: Any) -> Any:
         return await run_agent_headless(
@@ -951,6 +985,7 @@ async def _sweep_orphans(args: argparse.Namespace) -> int:
     from apis.app_api.sessions.services.session_service import SessionService
     from apis.shared.evals.execute import EVAL_SESSION_PREFIX
     from apis.shared.evals.fixtures import delete_objects_under, delete_upload, stale_uploads
+    from apis.shared.evals.watch import WATCH_SESSION_PREFIX
     from apis.shared.sessions.metadata import list_user_sessions
 
     if not args.prefix:
@@ -984,7 +1019,8 @@ async def _sweep_orphans(args: argparse.Namespace) -> int:
         page, token = await list_user_sessions(user_id, limit=100, next_token=token)
         sessions.extend(
             m.session_id for m in page
-            if m.session_id.startswith(EVAL_SESSION_PREFIX) and _parse_iso(m.last_message_at) < cutoff
+            if m.session_id.startswith((EVAL_SESSION_PREFIX, WATCH_SESSION_PREFIX))
+            and _parse_iso(m.last_message_at) < cutoff
         )
         if not token:
             break

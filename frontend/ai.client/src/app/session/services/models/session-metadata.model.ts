@@ -108,6 +108,11 @@ export interface SessionMetadata {
    *  drives the amber "needs your input" dot in the session list, which also
    *  reads the in-tab mark ChatStateService keeps from the live stream. */
   awaitingInput?: AwaitingInputKind | null;
+  /** Set on a standing thread's day session: the thread's scope (an assistant id, or `default`).
+   *  The conversation page shows it in its messages layout (chief-of-staff-thread.md §5.5). */
+  threadScope?: string;
+  /** Set on a day session rotation made: the day before's session, for scrolling back. */
+  previousSessionId?: string;
   /** When the user pinned this conversation. Present only on entries of the
    *  list response's `pinned` array (and on optimistic pins). */
   pinnedAt?: string;

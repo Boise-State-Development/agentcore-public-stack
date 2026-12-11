@@ -165,6 +165,76 @@
                 }
               </p>
             </div>
+
+            @if (modeValue() === 'watch') {
+              <!-- Standing instructions (proactive-trust §3.1): what matters, beside the prompt's what to check. -->
+              <div class="mt-6">
+                <label for="schedule-instructions" class="block text-sm/6 font-medium text-gray-900 dark:text-white">
+                  Standing instructions <span class="font-normal text-gray-500 dark:text-gray-400">(optional)</span>
+                </label>
+                <p id="schedule-instructions-help" class="mt-1 text-xs/5 text-gray-500 dark:text-gray-400">
+                  What it should always or never tell you about, such as “Always tell me about review requests; never about Dependabot.”
+                  They win when they disagree with the prompt. The watcher may suggest changes, and nothing changes until you accept one.
+                </p>
+                <textarea
+                  id="schedule-instructions"
+                  formControlName="standingInstructions"
+                  rows="4"
+                  [attr.maxlength]="maxStandingInstructions"
+                  aria-describedby="schedule-instructions-help schedule-instructions-count"
+                  class="mt-2 block w-full rounded-2xl border border-gray-300 bg-white px-3 py-2 text-sm/6 text-gray-900 placeholder:text-gray-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-900 dark:text-white dark:placeholder:text-gray-500"
+                ></textarea>
+                <p
+                  id="schedule-instructions-count"
+                  data-testid="instructions-count"
+                  class="mt-1.5 text-right text-xs/5 text-gray-500 tabular-nums dark:text-gray-400"
+                >
+                  {{ instructionsLength() }} of {{ maxStandingInstructions }} characters
+                </p>
+              </div>
+
+              <!-- A morning brief (hold-for-brief-and-daily-limit §3.3). -->
+              <div class="mt-6 flex gap-3">
+                <input
+                  id="schedule-include-held"
+                  type="checkbox"
+                  formControlName="includeHeld"
+                  aria-describedby="schedule-include-held-help"
+                  class="mt-1 size-4 shrink-0 rounded accent-primary-accessible dark:accent-primary-500"
+                />
+                <div>
+                  <label for="schedule-include-held" class="text-sm/6 font-medium text-gray-900 dark:text-white">
+                    Include what I haven’t opened since the last run
+                  </label>
+                  <p id="schedule-include-held-help" class="text-xs/5 text-gray-500 dark:text-gray-400">
+                    For a morning brief. Each run also reads the findings your other watchers raised that you haven’t opened,
+                    and once it sends you something, those are marked read.
+                  </p>
+                </div>
+              </div>
+
+              @if (features.standingThreads) {
+                <!-- A standing thread (chief-of-staff-thread.md §5.1, §11). -->
+                <div class="mt-4 flex gap-3">
+                  <input
+                    id="schedule-post-to-thread"
+                    type="checkbox"
+                    formControlName="postToThread"
+                    aria-describedby="schedule-post-to-thread-help"
+                    class="mt-1 size-4 shrink-0 rounded accent-primary-accessible dark:accent-primary-500"
+                  />
+                  <div>
+                    <label for="schedule-post-to-thread" class="text-sm/6 font-medium text-gray-900 dark:text-white">
+                      Post to my thread
+                    </label>
+                    <p id="schedule-post-to-thread-help" class="text-xs/5 text-gray-500 dark:text-gray-400">
+                      What it finds arrives as a message in one ongoing conversation with this agent, where you can reply,
+                      instead of a new conversation each time.
+                    </p>
+                  </div>
+                </div>
+              }
+            }
           </section>
         }
 
@@ -264,6 +334,70 @@
               Runs on a fixed interval from the previous run — no fixed clock time. Minimum
               {{ minIntervalMinutes }} minutes between runs.
             </p>
+            @if (offersRunWindow()) {
+              <!-- The run window (activeHours): closed hours are skipped, so they cost nothing. -->
+              <div class="mt-4 flex gap-3">
+                <input
+                  id="schedule-only-between"
+                  type="checkbox"
+                  formControlName="onlyBetween"
+                  aria-describedby="schedule-only-between-help"
+                  class="mt-1 size-4 shrink-0 rounded accent-primary-accessible dark:accent-primary-500"
+                />
+                <div>
+                  <label for="schedule-only-between" class="text-sm/6 font-medium text-gray-900 dark:text-white">
+                    Only run between
+                  </label>
+                  <p id="schedule-only-between-help" class="text-xs/5 text-gray-500 dark:text-gray-400">
+                    Outside these hours it doesn’t run at all, so they cost nothing. The first run after is at the start time.
+                    An end before the start runs overnight.
+                  </p>
+                </div>
+              </div>
+              @if (onlyBetweenValue()) {
+                <div class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3" data-testid="run-window">
+                  <div>
+                    <label for="activeStart" class="block text-sm/6 font-medium text-gray-900 dark:text-white">From</label>
+                    <input
+                      id="activeStart"
+                      type="time"
+                      formControlName="activeStart"
+                      class="mt-2 block w-full rounded-2xl border border-gray-300 bg-white px-3 py-2 text-sm/6 text-gray-900 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label for="activeEnd" class="block text-sm/6 font-medium text-gray-900 dark:text-white">To</label>
+                    <input
+                      id="activeEnd"
+                      type="time"
+                      formControlName="activeEnd"
+                      [attr.aria-invalid]="windowError() ? 'true' : null"
+                      [attr.aria-describedby]="windowError() ? 'schedule-window-error' : null"
+                      class="mt-2 block w-full rounded-2xl border border-gray-300 bg-white px-3 py-2 text-sm/6 text-gray-900 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label for="windowTimezone" class="block text-sm/6 font-medium text-gray-900 dark:text-white">
+                      Timezone
+                    </label>
+                    <select
+                      id="windowTimezone"
+                      formControlName="timezone"
+                      class="mt-2 block w-full rounded-2xl border border-gray-300 bg-white px-3 py-2 text-sm/6 text-gray-900 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                    >
+                      @for (tz of timezoneOptions; track tz) {
+                        <option [value]="tz">{{ tz }}</option>
+                      }
+                    </select>
+                  </div>
+                </div>
+                @if (windowError(); as error) {
+                  <p id="schedule-window-error" class="mt-2 text-xs/5 text-state-danger-600 dark:text-state-danger-400">
+                    {{ error }}
+                  </p>
+                }
+              }
+            }
           } @else {
             <div class="mt-4">
               <label for="timezone" class="block text-sm/6 font-medium text-gray-900 dark:text-white">
@@ -295,6 +429,60 @@
             </div>
           }
         </section>
+
+        @if (offersWatchFields()) {
+          <!-- The daily budget (proactive-trust §4.2–§4.4): any personal schedule; required under 60 minutes. -->
+          <section class="rounded-2xl border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-800">
+            <h2 class="text-sm/6 font-semibold text-gray-900 dark:text-white">Daily budget</h2>
+            <div class="mt-4">
+              <label for="schedule-budget" class="block text-sm/6 font-medium text-gray-900 dark:text-white">
+                Most it may spend in a day
+                @if (budgetIsRequired()) {
+                  <span class="font-normal text-gray-500 dark:text-gray-400">(required)</span>
+                } @else {
+                  <span class="font-normal text-gray-500 dark:text-gray-400">(optional)</span>
+                }
+              </label>
+              <div class="relative mt-2 max-w-48">
+                <span class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-sm/6 text-gray-500 dark:text-gray-400" aria-hidden="true">$</span>
+                <input
+                  id="schedule-budget"
+                  type="number"
+                  inputmode="decimal"
+                  step="0.01"
+                  formControlName="maxCostPerDay"
+                  placeholder="0.50"
+                  [attr.aria-invalid]="budgetError() ? true : null"
+                  aria-describedby="schedule-budget-help schedule-budget-projection schedule-budget-error"
+                  class="block w-full rounded-2xl border bg-white py-2 pr-3 pl-7 text-sm/6 text-gray-900 placeholder:text-gray-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:bg-gray-900 dark:text-white dark:placeholder:text-gray-500"
+                  [class]="budgetError() ? 'border-state-danger-500 dark:border-state-danger-400' : 'border-gray-300 dark:border-gray-600'"
+                />
+              </div>
+              <p id="schedule-budget-help" class="mt-1.5 text-xs/5 text-gray-500 dark:text-gray-400">{{ budgetHelp() }}</p>
+              <div id="schedule-budget-error" aria-live="polite">
+                @if (budgetError(); as error) {
+                  <p data-testid="budget-error" class="mt-1.5 text-xs/5 text-state-danger-600 dark:text-state-danger-400">{{ error }}</p>
+                }
+              </div>
+              <div id="schedule-budget-projection" aria-live="polite">
+                @if (projection(); as projected) {
+                  <p
+                    data-testid="budget-projection"
+                    class="mt-3 rounded-2xl px-3 py-2 text-xs/5"
+                    [class]="projectionOverBudget()
+                      ? 'bg-state-warning-50 text-state-warning-800 dark:bg-state-warning-900/20 dark:text-state-warning-300'
+                      : 'bg-state-info-50 text-state-info-800 dark:bg-state-info-900/10 dark:text-state-info-300'"
+                  >
+                    {{ projected.sentence }}
+                    @if (projectionOverBudget()) {
+                      That’s more than this budget, so it may stop before the day ends.
+                    }
+                  </p>
+                }
+              </div>
+            </div>
+          </section>
+        }
 
         @if (isProject()) {
         <!-- Delivery (project mode): the project's assistant and tools decide what runs. -->

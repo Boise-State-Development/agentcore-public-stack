@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentcore-stack"
-version = "1.41.0"
+version = "1.42.0"
 requires-python = ">=3.12"
 description = "Multi-agent conversational AI system with AWS Bedrock AgentCore"
 readme = "README.md"
@@ -22,6 +22,10 @@ dependencies = [
     # Utilities
     "python-dotenv==1.2.2",
     "httpx==0.28.1",
+    # HTTP/2 for httpx, which APNs requires (apis/shared/push/apns.py,
+    # docs/specs/push-notifications.md §2). Pure Python; brings hpack and
+    # hyperframe, both locked.
+    "h2==4.4.1",
     "aiofiles==25.1.0",
 
     # Authentication (for shared auth module)
@@ -123,6 +127,10 @@ dev = [
     # rich>=15, which moves rich for every extra since the lock is shared;
     # strands-agents-tools allows rich>=14,<16.
     "strands-agents-evals==1.7.0",
+    # The contract test for the coding-tool gateway: the official Anthropic SDK
+    # parses /v1/messages responses (tests/routes/v1/). Tests only; the route
+    # forwards bytes and needs no SDK.
+    "anthropic==2.15.0",
 ]
 
 # All dependencies (convenience)

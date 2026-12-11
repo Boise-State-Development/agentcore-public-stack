@@ -37,6 +37,7 @@ import {
   resultSteps,
   sameDraft,
   setResult,
+  setWorkflowAgent,
   stagesOf,
   stepReads,
   templateDraft,
@@ -51,6 +52,7 @@ import {
   WorkflowFieldSetView,
   WorkflowFiles,
   WorkflowModelView,
+  WorkflowPermission,
   WorkflowRef,
   WorkflowResultMode,
   WorkflowStepPin,
@@ -101,7 +103,12 @@ export class WorkflowDesignerStore {
   readonly ref = signal<WorkflowRef | null>(null);
   readonly load = signal<DesignerLoad>('loading');
   readonly loadMessage = signal<string | null>(null);
+  /** The caller owns the workflow's skill: sharing, deleting and its field-set files are theirs alone. */
   readonly isOwned = signal(true);
+  /** What the caller may do (§11.1): `owner`, `editor` (Can edit) or `viewer` (Can use). */
+  readonly permission = signal<WorkflowPermission>('owner');
+  /** Owner or Can edit: may change the definition and save it. */
+  readonly canEdit = computed(() => this.permission() !== 'viewer');
 
   readonly draft = signal<WorkflowDraft>(blankDraft());
   /** The draft as last saved; null for a workflow never saved. */
@@ -133,11 +140,11 @@ export class WorkflowDesignerStore {
   });
 
   readonly complete = computed(() => isComplete(this.draft()));
-  readonly canSave = computed(() => this.isOwned() && this.complete() && this.dirty() && !this.saving());
+  readonly canSave = computed(() => this.canEdit() && this.complete() && this.dirty() && !this.saving());
 
   /** Why Save is off, in words, or null when it isn't. */
   readonly saveBlockedReason = computed(() => {
-    if (!this.isOwned()) return 'Only the workflow’s owner can save it.';
+    if (!this.canEdit()) return 'You can use this workflow, not change it. Ask its owner for Can edit to save changes.';
     const missing = this.draft().steps.filter((step) => !hasWorker(step));
     const agents = missing.filter((step) => !isModelDraftStep(step)).length;
     const models = missing.filter((step) => step.kind === 'prompt').length;
@@ -208,10 +215,13 @@ export class WorkflowDesignerStore {
 
     // The sheet follows the draft. It needs a saved workflow to validate against, and an Agent
     // on every step, because the body names one per step.
-    // The skill's field sets, once per workflow, for the checklist step's picker.
+    // The skill's field sets, once per workflow, for the checklist step's picker. Only once the
+    // document is in: `open` sets the ref before it, while `isOwned` still holds the last value,
+    // and `/skills/mine/{id}` 404s for anyone the workflow is shared with.
     effect(() => {
       const skillId = this.ref()?.skillId ?? null;
       const owned = this.isOwned();
+      if (this.load() !== 'ready') return;
       if (!this.checklistStepsOn || !skillId || !owned || skillId === this.skillFieldSetsFor) return;
       untracked(() => void this.loadSkillFieldSets(skillId));
     });
@@ -220,7 +230,7 @@ export class WorkflowDesignerStore {
       const draft = this.draft();
       const ref = this.ref();
       // A save in flight describes the draft itself; the preview waits for it.
-      if (!ref || this.load() !== 'ready' || this.saving() || !isComplete(draft) || !this.isOwned()) return;
+      if (!ref || this.load() !== 'ready' || this.saving() || !isComplete(draft) || !this.canEdit()) return;
       untracked(() => this.schedulePreview(ref, draft));
     });
   }
@@ -256,6 +266,7 @@ export class WorkflowDesignerStore {
     this.document.set(null);
     this.documentDraft.set(null);
     this.isOwned.set(true);
+    this.permission.set('owner');
     this.draft.set((template && templateDraft(template)) || blankDraft());
     this.selected.set(START_NODE);
     this.load.set('ready');
@@ -270,6 +281,7 @@ export class WorkflowDesignerStore {
     this.draft.set(draft);
     this.version.set(document.workflow.version);
     this.isOwned.set(document.workflow.isOwned);
+    this.permission.set(document.workflow.permission ?? (document.workflow.isOwned ? 'owner' : 'viewer'));
     this.ref.set({ skillId: document.workflow.skillId, name: document.workflow.name });
   }
 
@@ -482,6 +494,10 @@ export class WorkflowDesignerStore {
     this.draft.update((d) => ({ ...d, title }));
   }
 
+  setDescription(description: string): void {
+    this.draft.update((d) => ({ ...d, description }));
+  }
+
   setFiles(files: WorkflowFiles): void {
     this.draft.update((d) => ({ ...d, files }));
   }
@@ -492,9 +508,10 @@ export class WorkflowDesignerStore {
 
   /**
    * Add an Agent step to `stage` (0-based; one past the last starts a new stage) and select it.
-   * Returns its key, or null at the cap.
+   * Returns its key, or null at the cap or for someone who can't edit the workflow.
    */
   add(stage = 0): string | null {
+    if (!this.canEdit()) return null;
     const added = addStep(this.draft(), stage);
     if (!added) return null;
     this.draft.set(added.draft);
@@ -614,6 +631,26 @@ export class WorkflowDesignerStore {
     this.draft.set(setResult(this.draft(), { mode }));
   }
 
+  /** The Agent the run's conversation uses (§11.2), or none. */
+  setWorkflowAgent(agentId: string | null): void {
+    if (!this.canEdit()) return;
+    this.draft.set(setWorkflowAgent(this.draft(), agentId));
+  }
+
+  /**
+   * The Agents the workflow can run in: the ones this user can @-mention, plus the saved one when
+   * it isn't among them (an editor may not have it pinned), named as the server last read it.
+   */
+  readonly workflowAgentChoices = computed(() => {
+    const choices = this.agents().map((agent) => ({ agentId: agent.agentId, name: agent.name, emoji: agent.emoji }));
+    const current = this.draft().agentId;
+    if (current && !choices.some((choice) => choice.agentId === current)) {
+      const seen = this.document()?.workflow.agentId === current ? this.document()?.workflow.agent : undefined;
+      choices.unshift({ agentId: current, name: seen?.name || 'An Agent you can’t open', emoji: seen?.emoji });
+    }
+    return choices;
+  });
+
   setResultInstruction(instruction: string): void {
     this.draft.set(setResult(this.draft(), { instruction }));
   }
@@ -634,7 +671,7 @@ export class WorkflowDesignerStore {
 
   /** Use version: the step records the Agent's current published version, saved with the rest (§23.2). */
   useVersion(key: string, version: number): void {
-    if (!this.isOwned()) return;
+    if (!this.canEdit()) return;
     this.draft.set(setAgentVersion(this.draft(), key, version));
     this.announcer.announce(`The step now uses version ${version}. Save to keep it.`, 'polite');
   }

@@ -769,6 +769,16 @@ class FileResponse(BaseModel):
     # until the file is prepared, for a non-document, and for a reference row
     # (its facts are on the original).
     estimated_tokens: Optional[int] = Field(None, alias="estimatedTokens")
+    # The same document as a model is billed for it, in the two parts a price
+    # needs (``document_estimate.facts_token_parts``): its text (characters / 4,
+    # billed at each model's tokenizer factor) and, for a PDF, its page images
+    # (``PDF_PAGE_IMAGE_TOKENS`` a page on every model; 0 for any other
+    # format). ``estimatedTokens`` is the model-neutral count, whose PDF image
+    # part is floored by bytes / 4 and ran 2.5x over what a 32-page, 509 KB PDF
+    # was billed on dev (2026-12-01), so a price is made from these instead.
+    # ``None`` wherever ``estimatedTokens`` is.
+    text_tokens: Optional[int] = Field(None, alias="textTokens")
+    page_image_tokens: Optional[int] = Field(None, alias="pageImageTokens")
     # A document's pages: the facts' ``pages``, else the PDF page count read at
     # admission. ``None`` when neither is known.
     pages: Optional[int] = None
@@ -778,9 +788,10 @@ class FileResponse(BaseModel):
     @classmethod
     def from_metadata(cls, meta: FileMetadata) -> "FileResponse":
         """Create from FileMetadata."""
-        from apis.shared.files.document_estimate import facts_tokens, token_facts
+        from apis.shared.files.document_estimate import facts_token_parts, facts_tokens, token_facts
 
         facts = token_facts(meta)
+        text_tokens, page_image_tokens = facts_token_parts(facts) if facts is not None else (None, None)
         return cls(
             upload_id=meta.upload_id,
             filename=meta.filename,
@@ -791,6 +802,8 @@ class FileResponse(BaseModel):
             created_at=to_iso(meta.created_at),
             linked_from=meta.linked_from,
             estimated_tokens=facts_tokens(facts) if facts is not None else None,
+            text_tokens=text_tokens,
+            page_image_tokens=page_image_tokens,
             pages=(facts.pages if facts is not None and facts.pages else None) or meta.page_count,
         )
 

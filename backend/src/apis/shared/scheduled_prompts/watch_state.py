@@ -14,8 +14,16 @@ While ``WATCH_TRIAGE_ENABLED`` is on, a completed full run also writes what the
 triage stage needs (docs/specs/quiet-watcher-triage.md §3.4): ``probe`` (the
 run's read-only calls, each ``{name, input, fingerprint}`` with ``input`` as
 canonical JSON text), ``fingerprintVersion``, ``probeRunId``,
-``lastFullRunAt`` and ``wakeAt``. They are worker bookkeeping, so they are
+``lastFullRunAt``, ``wakeAt`` and ``instructionsHash`` (proactive-trust §3.1: the
+hash of the prompt and standing instructions the probe was built under). They are worker bookkeeping, so they are
 excluded from the model's dump and never reach ``GET /schedules/{id}/state``.
+
+A watcher with ``includeHeld`` (docs/specs/hold-for-brief-and-daily-limit.md §3.3)
+also keeps ``heldThrough``: when the last run that notified read the user's held
+items. The next run lists unread items created after it. A quiet or failed run
+leaves it alone, so what it was given is listed again. Worker bookkeeping like
+the triage fields: excluded from the dump, written only through
+``save_watch_state(held_through=…)``.
 
 ``pausedSessionId`` and ``pausedUntil`` are set while a run of the watcher
 waits on the user (docs/specs/answer-from-inbox.md §3.2): the watcher **holds**,
@@ -101,6 +109,8 @@ class WatchState(BaseModel):
     probe_run_id: Optional[str] = Field(None, alias="probeRunId", exclude=True)
     last_full_run_at: Optional[str] = Field(None, alias="lastFullRunAt", exclude=True)
     wake_at: Optional[str] = Field(None, alias="wakeAt", exclude=True)
+    instructions_hash: Optional[str] = Field(None, alias="instructionsHash", exclude=True)
+    held_through: Optional[str] = Field(None, alias="heldThrough", exclude=True)
     paused_session_id: Optional[str] = Field(
         None, alias="pausedSessionId", description="The run's conversation that waits on the user"
     )
@@ -197,6 +207,7 @@ def save_watch_state(
     expected_version: Optional[int],
     triage: Optional[FullRunTriage] = None,
     clear_pause: bool = False,
+    held_through: Optional[str] = None,
 ) -> bool:
     """Write ``state`` if nobody else has since the caller read it. Returns whether it wrote.
 
@@ -212,6 +223,9 @@ def save_watch_state(
 
     ``clear_pause`` removes the hold in the same write: a run resumed from the inbox
     (answer-from-inbox §3.6) saves its cursors and ends the wait together.
+
+    ``held_through`` sets ``heldThrough`` (a notifying run that listed held items); ``None``
+    leaves it as it is.
     """
     from botocore.exceptions import ClientError
 
@@ -236,6 +250,10 @@ def save_watch_state(
         set_parts.append("lastRunAt = :last_run_at")
         values[":last_run_at"] = clamped.last_run_at
 
+    if held_through:
+        set_parts.append("heldThrough = :held_through")
+        values[":held_through"] = held_through
+
     remove_parts: List[str] = []
     if triage is not None:
         fields = {
@@ -244,10 +262,11 @@ def save_watch_state(
             "probeRunId": triage.probe_run_id,
             "lastFullRunAt": triage.last_full_run_at,
             "wakeAt": triage.wake_at,
+            "instructionsHash": triage.instructions_hash,
         }
         if fields["probe"] is None:
-            # One unit: a probe without its version or run id can't be compared.
-            fields["fingerprintVersion"] = fields["probeRunId"] = None
+            # One unit: a probe without its version, run id or instructions can't be compared.
+            fields["fingerprintVersion"] = fields["probeRunId"] = fields["instructionsHash"] = None
         for attribute, value in fields.items():
             if value is None:
                 remove_parts.append(attribute)

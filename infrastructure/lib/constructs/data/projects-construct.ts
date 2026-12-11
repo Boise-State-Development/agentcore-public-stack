@@ -45,6 +45,9 @@ export class ProjectsConstruct extends Construct {
       pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
       removalPolicy: getRemovalPolicy(config),
       encryption: dynamodb.TableEncryption.AWS_MANAGED,
+      // The push sender reads inserted inbox rows off the stream, which exists only
+      // while push notifications are on (docs/specs/push-notifications.md §3.4).
+      ...(config.pushNotifications.enabled ? { stream: dynamodb.StreamViewType.NEW_IMAGE } : {}),
     });
 
     this.projectsTable.addGlobalSecondaryIndex({

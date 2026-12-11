@@ -56,7 +56,7 @@ REASONS = (
 )
 
 #: Why the worker sent no triage at all (§2.4), recorded in shadow so the readout can count them.
-SKIP_REASONS = ("no_probe", "version_mismatch", "wake_due", "stale")
+SKIP_REASONS = ("held_items", "no_probe", "version_mismatch", "instructions_changed", "wake_due", "stale")
 
 #: The worker could not invoke the triage or read its result (§2.5's last row).
 TRIAGE_FAILED = "triage_failed"
@@ -122,17 +122,36 @@ class WatchTriageRequest(BaseModel):
         return self
 
 
-def skip_reason(state: Any, now: datetime, *, staleness_hours: Optional[int] = None) -> Optional[str]:
+def skip_reason(
+    state: Any,
+    now: datetime,
+    *,
+    staleness_hours: Optional[int] = None,
+    instructions_hash: Optional[str] = None,
+    include_held: bool = False,
+) -> Optional[str]:
     """Why this run goes straight to the full run with no triage (§2.4), or ``None`` to triage.
 
     ``state`` is the watcher's ``WatchState`` (or ``None``: never run, or started over). The
     flag rows of §2.4 are the caller's: the worker checks its own copy, and the Runtime answers
     ``flag_off`` for its.
+
+    ``instructions_hash`` is the schedule's current hash of its prompt and standing instructions
+    (proactive-trust §3.1). When given, a probe stored under a different one, or under none (a
+    probe from before the hash was stored), is ``instructions_changed``: an edit can make an
+    unchanged source newly relevant, which no fingerprint would show.
+
+    ``include_held`` is the schedule's ``includeHeld``: such a run reads the user's inbox
+    (hold-for-brief-and-daily-limit.md §3.3), which no probe replays, so it is ``held_items``.
     """
+    if include_held:
+        return "held_items"
     if state is None or not getattr(state, "probe", None):
         return "no_probe"
     if getattr(state, "fingerprint_version", None) != FINGERPRINT_VERSION:
         return "version_mismatch"
+    if instructions_hash is not None and getattr(state, "instructions_hash", None) != instructions_hash:
+        return "instructions_changed"
     wake_at = _parse_iso(getattr(state, "wake_at", None))
     if wake_at is not None and now >= wake_at:
         return "wake_due"

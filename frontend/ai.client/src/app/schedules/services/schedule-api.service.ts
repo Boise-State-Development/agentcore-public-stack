@@ -1,13 +1,16 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpContext } from '@angular/common/http';
 import { Injectable, computed, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { ConfigService } from '../../services/config.service';
+import { SUPPRESS_ERROR_TOAST } from '../../auth/error.interceptor';
 import {
   CreateScheduleRequest,
+  ScheduleActionsResponse,
   ScheduledPrompt,
   ScheduleRunsResponse,
   ScheduledPromptsListResponse,
   UpdateScheduleRequest,
+  WatchFeedbackResponse,
   WatchStateResponse,
 } from '../models/schedule.model';
 
@@ -69,4 +72,40 @@ export class ScheduleApiService {
   clearWatchState(scheduleId: string): Observable<void> {
     return this.http.delete<void>(`${this.baseUrl()}/${scheduleId}/state`);
   }
+
+  /**
+   * What a schedule's unattended runs did that isn't known to be read-only, newest first
+   * (proactive-trust §7.4). Behind the same flag as `runs`.
+   */
+  actions(scheduleId: string): Observable<ScheduleActionsResponse> {
+    return this.http.get<ScheduleActionsResponse>(`${this.baseUrl()}/${scheduleId}/actions`);
+  }
+
+  /** A watcher's feedback counts and the suggestion waiting on them (§3.2–§3.3). Behind the same flag. */
+  feedback(scheduleId: string): Observable<WatchFeedbackResponse> {
+    return this.http.get<WatchFeedbackResponse>(`${this.baseUrl()}/${scheduleId}/feedback`);
+  }
+
+  /**
+   * Make the suggestion the watcher's standing instructions. 409 when `suggestionId` is no longer
+   * the pending one; the caller says so itself, so the global error toast is suppressed.
+   */
+  acceptSuggestion(scheduleId: string, suggestionId: string): Observable<ScheduledPrompt> {
+    return this.http.post<ScheduledPrompt>(
+      `${this.baseUrl()}/${scheduleId}/instruction-suggestion/accept`,
+      { suggestionId },
+      this.quiet,
+    );
+  }
+
+  /** Drop the pending suggestion; the instructions stay. 409 as for accept. */
+  dismissSuggestion(scheduleId: string, suggestionId: string): Observable<void> {
+    return this.http.post<void>(
+      `${this.baseUrl()}/${scheduleId}/instruction-suggestion/dismiss`,
+      { suggestionId },
+      this.quiet,
+    );
+  }
+
+  private readonly quiet = { context: new HttpContext().set(SUPPRESS_ERROR_TOAST, true) };
 }

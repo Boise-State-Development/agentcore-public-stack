@@ -1,26 +1,44 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
-import { heroChevronRight, heroExclamationTriangle, heroPlus, heroRectangleGroup, heroSquare2Stack } from '@ng-icons/heroicons/outline';
+import { heroChevronRight, heroExclamationTriangle, heroPlay, heroPlus, heroRectangleGroup, heroSquare2Stack } from '@ng-icons/heroicons/outline';
 
 import { PROPOSAL_REVIEW_TEMPLATE } from './workflow-draft';
 import { WorkflowSummary, designerLink } from './workflow.models';
+import { permissionLabel, permissionOf } from '../services/workflows/workflow.models';
+import { WorkflowStartService } from '../services/workflows/workflow-start.service';
 import { WorkflowsApiService } from '../services/workflows/workflows-api.service';
 
 interface ListRow {
   summary: WorkflowSummary;
+  /** `skillId/name`: tracks the row, and which one is starting. */
+  key: string;
   title: string;
+  /** What a starter reads about it (#2787), under the title; empty for none. */
+  description: string;
   meta: string;
+  /**
+   * The workflow's page. Owner and Can edit get the designer; Can use gets the same route, which
+   * the designer opens read-only from the permission the server returns (§11.1).
+   */
   link: string[];
+  /** "Open" for owner and Can edit, "View" for Can use. */
+  openLabel: string;
+  /** "Can use" or "Can edit" on a workflow that isn't the caller's; null on their own. */
+  access: string | null;
 }
 
 /**
- * The Workflows page (docs/specs/workflow-designer.md §8.1, D5): your workflows first, then any
- * you can use that aren't yours. Today the second list comes only from role grants: a workflow is
- * a skill, and a skill isn't shared person to person, so this page has no Share.
+ * The Workflows page (docs/specs/workflow-designer.md §8.1, D5): your workflows first, then the ones
+ * shared with you, by a person (Can use or Can edit, §11.1) or through a role you have. Share lives
+ * in the designer's header.
  *
  * New starts a blank draft or the one template; nothing is stored until the designer saves.
+ *
+ * Every row's Start (§8.3) begins a run through `WorkflowStartService`, the composer's `+` menu's
+ * path: a new conversation, in the workflow's own Agent when it names one, with the sheet up.
+ * Nothing runs until the person presses Start on the sheet.
  *
  * The list is the service's, kept for the tab: coming back shows it at once and refreshes it
  * behind the copy shown, so only the first visit has a "Loading" line.
@@ -29,7 +47,7 @@ interface ListRow {
   selector: 'app-workflows-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [NgIcon, NgTemplateOutlet, RouterLink],
-  providers: [provideIcons({ heroChevronRight, heroExclamationTriangle, heroPlus, heroRectangleGroup, heroSquare2Stack })],
+  providers: [provideIcons({ heroChevronRight, heroExclamationTriangle, heroPlay, heroPlus, heroRectangleGroup, heroSquare2Stack })],
   template: `
     <div class="min-h-dvh">
       <div class="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
@@ -99,7 +117,7 @@ interface ListRow {
                 <span class="font-mono text-xs/5 font-normal text-gray-600 tabular-nums dark:text-gray-400">{{ yours().length }}</span>
               </h2>
               <ul role="list" class="mt-1">
-                @for (row of yours(); track row.summary.skillId + '/' + row.summary.name) {
+                @for (row of yours(); track row.key) {
                   <ng-container *ngTemplateOutlet="rowTpl; context: { $implicit: row }" />
                 }
               </ul>
@@ -108,12 +126,14 @@ interface ListRow {
           @if (others().length) {
             <section aria-labelledby="wf-others" [class.mt-10]="yours().length > 0">
               <h2 id="wf-others" class="flex items-baseline gap-2 text-base/7 font-semibold text-gray-900 dark:text-white">
-                You can use
+                Shared with you
                 <span class="font-mono text-xs/5 font-normal text-gray-600 tabular-nums dark:text-gray-400">{{ others().length }}</span>
               </h2>
-              <p class="mt-0.5 text-sm/6 text-gray-600 dark:text-gray-400">Granted to a role you have. You can open and start these, not change them.</p>
+              <p class="mt-0.5 text-sm/6 text-gray-600 dark:text-gray-400">
+                Shared by a person or granted to a role you have. Can use views and starts one; Can edit also changes it.
+              </p>
               <ul role="list" class="mt-1">
-                @for (row of others(); track row.summary.skillId + '/' + row.summary.name) {
+                @for (row of others(); track row.key) {
                   <ng-container *ngTemplateOutlet="rowTpl; context: { $implicit: row }" />
                 }
               </ul>
@@ -132,6 +152,10 @@ interface ListRow {
           <h3 class="truncate text-sm/6 font-semibold text-gray-900 dark:text-white">
             <a [routerLink]="row.link" class="after:absolute after:inset-0 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:focus-visible:outline-primary-accessible-dark">{{ row.title }}</a>
           </h3>
+          @if (row.description) {
+            <!-- Plain text, never HTML. Two lines here; the sheet shows all of it before Start. -->
+            <p class="line-clamp-2 max-w-3xl text-sm/6 break-words text-gray-700 dark:text-gray-300" data-testid="wf-row-description">{{ row.description }}</p>
+          }
           @if (row.summary.problem) {
             <p class="flex items-center gap-1 text-xs/5 font-medium text-state-warning-700 dark:text-state-warning-300">
               <ng-icon name="heroExclamationTriangle" class="size-3.5 shrink-0" aria-hidden="true" />
@@ -141,8 +165,25 @@ interface ListRow {
             <p class="truncate text-xs/5 text-gray-600 dark:text-gray-400">{{ row.meta }}</p>
           }
         </div>
-        <span class="relative z-10 hidden shrink-0 items-center gap-1 text-sm/6 font-medium text-primary-accessible sm:flex dark:text-primary-accessible-dark" aria-hidden="true">
-          Open
+        @if (row.access) {
+          <span class="relative z-10 shrink-0 rounded-2xl bg-gray-100 px-2.5 py-0.5 text-xs/5 font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-200">
+            {{ row.access }}
+          </span>
+        }
+        @if (!row.summary.problem) {
+          <button
+            type="button"
+            (click)="start(row)"
+            [disabled]="starting() !== null"
+            data-testid="wf-row-start"
+            class="relative z-10 inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-2xl bg-primary-accessible px-3 py-1.5 text-sm/6 font-semibold text-white shadow-xs transition hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:outline-primary-accessible-dark"
+          >
+            <ng-icon name="heroPlay" class="size-4" aria-hidden="true" />
+            {{ starting() === row.key ? 'Opening…' : 'Start' }}<span class="sr-only"> {{ row.title }}</span>
+          </button>
+        }
+        <span class="hidden shrink-0 items-center gap-1 text-sm/6 font-medium text-primary-accessible sm:flex dark:text-primary-accessible-dark" aria-hidden="true" data-testid="wf-row-open">
+          {{ row.openLabel }}
           <ng-icon name="heroChevronRight" class="size-4" />
         </span>
       </li>
@@ -151,6 +192,10 @@ interface ListRow {
 })
 export class WorkflowsPage {
   private readonly workflows = inject(WorkflowsApiService);
+  private readonly starter = inject(WorkflowStartService);
+
+  /** The key of the row whose Start is opening its conversation, or null. */
+  protected readonly starting = signal<string | null>(null);
 
   protected readonly template = PROPOSAL_REVIEW_TEMPLATE;
 
@@ -169,9 +214,31 @@ export class WorkflowsPage {
       const parts = [`${steps} ${steps === 1 ? 'step' : 'steps'}`];
       if (summary.version) parts.push(`version ${summary.version}`);
       if (!summary.designerMade) parts.push(`in the skill ${summary.skillName}`);
-      return { summary, title: summary.title || summary.name, meta: parts.join(' · '), link: designerLink(summary) };
+      if (summary.sharedBy) parts.push(`shared by ${summary.sharedBy}`);
+      const permission = permissionOf(summary);
+      return {
+        summary,
+        key: `${summary.skillId}/${summary.name}`,
+        title: summary.title || summary.name,
+        description: summary.problem ? '' : (summary.description ?? '').trim(),
+        meta: parts.join(' · '),
+        link: designerLink(summary),
+        openLabel: permission === 'viewer' ? 'View' : 'Open',
+        access: permission === 'owner' ? null : permissionLabel(permission),
+      };
     }),
   );
+
+  /** Start (§8.3): a new conversation with the sheet up. The service toasts when it can't. */
+  protected async start(row: ListRow): Promise<void> {
+    if (this.starting()) return;
+    this.starting.set(row.key);
+    try {
+      await this.starter.start({ skillId: row.summary.skillId, name: row.summary.name });
+    } finally {
+      this.starting.set(null);
+    }
+  }
 
   protected readonly yours = computed(() => this.rows().filter((row) => row.summary.isOwned));
   protected readonly others = computed(() => this.rows().filter((row) => !row.summary.isOwned));

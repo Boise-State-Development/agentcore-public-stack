@@ -8,6 +8,8 @@ import json
 import logging
 import os
 import re
+import threading
+import time
 import uuid
 from decimal import Decimal
 from datetime import datetime, timezone
@@ -54,6 +56,14 @@ _ATTACHED_FILES_MARKER = re.compile(r"\n*\[Attached files: ([^\]]+)\]\s*$")
 # Strands' default agent id — the runtime never passes one, so every session's
 # messages and its AGENT record live under it.
 _FORK_AGENT_ID = "default"
+
+# AgentCore Memory takes at most 5 CreateEvent calls a second per actor per
+# session ("Rate of CreateEvent requests per actor per session including
+# conversational payloads"), and that quota is not adjustable. A copy writes
+# every event under one actor and one session in a tight loop, so unpaced it
+# runs at ~6-8 a second and throttles. 0.25 s between calls (4 a second)
+# leaves room for the service measuring the window differently from us.
+_COPY_MIN_EVENT_INTERVAL_SECONDS = 0.25
 
 
 def _attachments_not_copied_note(names: List[str]) -> str:
@@ -111,6 +121,49 @@ def _skip_long_term_extraction(mgr: Any) -> None:
         return original(**kwargs)
 
     gmdp.create_event = create_event
+
+
+def _pace_create_events(
+    mgr: Any,
+    min_interval: Optional[float] = None,
+    clock: Optional[Callable[[], float]] = None,
+    sleep: Optional[Callable[[float], None]] = None,
+) -> None:
+    """Start ``mgr``'s ``create_event`` calls at least ``min_interval`` seconds apart.
+
+    Wraps the same data-plane call as ``_skip_long_term_extraction``, which
+    every write the manager makes ends in (the AGENT record, conversational
+    events and blob events), so the pace holds however the SDK fans a message
+    out. Blocking: callers already run these writes in a worker thread.
+    """
+    interval = _COPY_MIN_EVENT_INTERVAL_SECONDS if min_interval is None else min_interval
+    now = clock or time.monotonic
+    wait_for = sleep or time.sleep
+    gmdp = mgr.memory_client.gmdp_client
+    original = gmdp.create_event
+    lock = threading.Lock()
+    next_start = 0.0
+
+    def create_event(**kwargs: Any) -> Any:
+        nonlocal next_start
+        with lock:
+            wait = next_start - now()
+            if wait > 0:
+                wait_for(wait)
+            next_start = now() + interval
+        return original(**kwargs)
+
+    gmdp.create_event = create_event
+
+
+def configure_copy_writes(mgr: Any) -> None:
+    """Set up a manager that copies a conversation into a new Memory session.
+
+    Every copy (a share export, a fork) needs both: its events skip long-term
+    extraction, and they are paced under the per-session CreateEvent quota.
+    """
+    _skip_long_term_extraction(mgr)
+    _pace_create_events(mgr)
 
 
 def _run_now(fn: Callable[..., Any], *args: Any) -> None:
@@ -549,13 +602,20 @@ class ShareService:
         new-agent branch and ran on an empty history ("Restore @init: 0
         messages") even though the copied conversation was on screen.
 
+        Writes are paced under the per-session CreateEvent quota
+        (``configure_copy_writes``), so a long conversation takes about a
+        quarter of a second a message.
+
         ``written``, when given, receives each Converse message that landed, in
         order, so its position in the list is its message index in the new
-        session (a message that failed to convert or write is absent, exactly
-        as ``list_messages`` will not return it).
+        session (a message that failed to convert is absent, exactly as
+        ``list_messages`` will not return it).
+
+        Raises the write's error when any message fails to write, so a partial
+        copy never gets a session row pointing at it (as a fork does).
 
         Returns:
-            Number of messages successfully written.
+            Number of messages written.
         """
         if not snapshot_messages:
             return 0
@@ -590,7 +650,7 @@ class ShareService:
         mgr = AgentCoreMemorySessionManager(
             agentcore_memory_config=config, region_name=aws_region
         )
-        _skip_long_term_extraction(mgr)
+        configure_copy_writes(mgr)
 
         # What ``SessionAgent.from_agent`` records for a fresh agent. The
         # conversation-manager state must name the class the runtime builds
@@ -609,15 +669,19 @@ class ShareService:
             converse_msg = self._snapshot_msg_to_converse(msg_dict)
             if converse_msg is None:
                 continue
+            # Create SessionMessage with proper index for ordering
+            session_msg = SessionMessage.from_message(converse_msg, index=idx)
             try:
-                # Create SessionMessage with proper index for ordering
-                session_msg = SessionMessage.from_message(converse_msg, index=idx)
                 await asyncio.to_thread(mgr.create_message, session_id, _FORK_AGENT_ID, session_msg)
-                count += 1
-                if written is not None:
-                    written.append(converse_msg)
-            except Exception as e:
-                logger.warning(f"Failed to copy message {idx}: {e}")
+            except Exception:
+                logger.error(
+                    f"Failed to copy message {idx} after {count}/{len(snapshot_messages)}; abandoning the export",
+                    exc_info=True,
+                )
+                raise
+            count += 1
+            if written is not None:
+                written.append(converse_msg)
 
         logger.info(f"Copied {count}/{len(snapshot_messages)} messages to AgentCore Memory")
         return count

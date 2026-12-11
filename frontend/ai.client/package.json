@@ -1,11 +1,11 @@
 {
   "name": "ai.client",
-  "version": "1.41.0",
+  "version": "1.42.0",
   "scripts": {
     "ng": "ng",
-    "prestart": "tsx scripts/branding/generate-brand-theme.ts && tsx scripts/branding/generate-surface-theme.ts && tsx scripts/branding/generate-surface-colors.ts && tsx scripts/branding/generate-favicons.ts",
+    "prestart": "tsx scripts/branding/generate-brand-theme.ts && tsx scripts/branding/generate-surface-theme.ts && tsx scripts/branding/generate-surface-colors.ts && tsx scripts/branding/generate-favicons.ts && tsx scripts/branding/generate-ios-assets.ts",
     "start": "ng serve",
-    "prebuild": "node scripts/gen-version.js && tsx scripts/branding/generate-brand-theme.ts && tsx scripts/branding/generate-surface-theme.ts && tsx scripts/branding/generate-surface-colors.ts && tsx scripts/branding/generate-favicons.ts",
+    "prebuild": "node scripts/gen-version.js && tsx scripts/branding/generate-brand-theme.ts && tsx scripts/branding/generate-surface-theme.ts && tsx scripts/branding/generate-surface-colors.ts && tsx scripts/branding/generate-favicons.ts && tsx scripts/branding/generate-ios-assets.ts",
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
@@ -80,7 +80,7 @@
     "picomatch": ">=4.0.4",
     "vite": ">=8.3.5 <8.4.0",
     "esbuild": ">=0.28.1",
-    "dompurify": ">=3.4.16",
+    "dompurify": ">=3.5.0",
     "lodash-es": ">=4.18.0",
     "hono": ">=4.13.7",
     "@hono/node-server": ">=2.1.3",

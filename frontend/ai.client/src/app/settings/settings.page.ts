@@ -13,7 +13,10 @@ import {
   heroKey,
   heroChartBar,
   heroCog6Tooth,
+  heroBell,
+  heroSparkles,
 } from '@ng-icons/heroicons/outline';
+import { FEATURES } from '../services/features';
 
 interface NavItem {
   label: string;
@@ -35,6 +38,8 @@ interface NavItem {
       heroKey,
       heroChartBar,
       heroCog6Tooth,
+      heroBell,
+      heroSparkles,
     }),
   ],
   host: { class: 'block' },
@@ -107,11 +112,15 @@ interface NavItem {
 })
 export class SettingsPage {
   private router = inject(Router);
+  private features = inject(FEATURES);
 
   readonly navItems: NavItem[] = [
     { label: 'Profile', icon: 'heroUser', route: '/settings/profile', description: 'Your personal information' },
     { label: 'Appearance', icon: 'heroPaintBrush', route: '/settings/appearance', description: 'Theme and display' },
     { label: 'Chat', icon: 'heroChatBubbleLeftRight', route: '/settings/chat', description: 'Chat preferences' },
+    ...(this.features.proactiveRuns || this.features.pushNotifications
+      ? [{ label: 'Notifications', icon: 'heroBell', route: '/settings/notifications', description: 'Badge, phone and quiet hours' }]
+      : []),
     { label: 'API Keys', icon: 'heroKey', route: '/settings/api-keys', description: 'API key management' },
     { label: 'Usage', icon: 'heroChartBar', route: '/settings/usage', description: 'Usage and billing' },
   ];

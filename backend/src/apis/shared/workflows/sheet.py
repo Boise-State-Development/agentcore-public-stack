@@ -5,11 +5,14 @@ Shared by ``/workflows`` (PR-D.1), which answers every read and write with this 
 and refuses while the sheet has a blocker. Both judge it the same way, so a workflow the
 Workflows page calls startable is one run create accepts.
 
-- **Access is the skill's** (:func:`readable_workflow_skill`): its owner, or anyone
+- **Access is the skill's** (:func:`readable_workflow_skill`): its owner, anyone it is shared
+  with (``apis.shared.workflows.sharing``: Can use or Can edit), or anyone
   ``resolve_accessible_skill_ids`` lets reach it. A skill nobody shared with the caller and one
   that does not exist read the same.
 - **Each Agent step is judged as the caller** (:func:`agent_views`), as a mention is, so sharing a
-  workflow shares none of its Agents.
+  workflow shares none of its Agents by itself; the share dialog offers them (§11.2).
+- **The workflow's own Agent** (``agent:``, §11.2) is judged the same way: a starter who can't use
+  it is blocked (``workflow_agent_unavailable``), since the run would open in its conversation.
 - **Each prompt step's model is judged as the caller** (:func:`model_views`, workflow-designer
   §21.3): it needs a catalog row and the shared model-access rule, after retirement.
 - **The sheet's blockers** are step 1's engine limits (:func:`sheet_for`), plus a prompt step
@@ -47,12 +50,14 @@ from apis.shared.feature_flags import (
     prompt_steps_enabled,
 )
 from apis.shared.handoff.runs import WORKFLOW_RUN_MIN_STEPS
+from apis.shared.models.cache_points import bedrock_cache_points_supported
 from apis.shared.models.retirement import resolve_effective_model
 from apis.shared.skills.access import resolve_accessible_skill_ids
 from apis.shared.skills.models import SkillDefinition, SkillResourceRef, SkillStatus
 from apis.shared.skills.repository import get_skill_catalog_repository
 from apis.shared.skills.user_service import get_user_skill_service
 from apis.shared.workflows.field_set_refs import FieldSetLookup, read_skill_field_sets
+from apis.shared.workflows.sharing import WorkflowPermission, workflow_skill_permission
 from apis.shared.workflows.format import (
     RESULT_MERGE,
     Workflow,
@@ -129,6 +134,12 @@ class ModelView(BaseModel):
         exclude=True,
         description="Whether the model takes the run's documents; never serialized (see model_for_step)",
     )
+    # For the run sheet's estimate, carried to the run-create response only (never serialized
+    # here): whether the Runtime puts a cachePoint after the documents for this model
+    # (``bedrock_cache_points_supported``, its own rule), and the row's cache rates.
+    caches_documents: bool = Field(False, exclude=True)
+    cache_write_price_per_million_tokens: Optional[float] = Field(None, exclude=True)
+    cache_read_price_per_million_tokens: Optional[float] = Field(None, exclude=True)
 
 
 def model_for_step(model: "ModelView", step: Any) -> "ModelView":
@@ -243,13 +254,27 @@ class WorkflowView(BaseModel):
     skill_id: str = Field(..., alias="skillId")
     name: str
     title: str
+    description: Optional[str] = Field(
+        None, description="What a starter reads about the workflow (#2787); absent for none. Plain text"
+    )
     version: int
     files: str
     request: Optional[str] = None
     steps: List[StepView]
     result: ResultView
+    agent_id: Optional[str] = Field(
+        None, alias="agentId", description="The Agent the run's conversation uses (§11.2); absent for none"
+    )
+    agent: Optional[AgentView] = Field(None, description="That Agent as the caller sees it")
     fingerprint: str
     is_owned: bool = Field(..., alias="isOwned")
+    permission: WorkflowPermission = Field(
+        "owner",
+        description=(
+            "What the caller may do: owner (everything), editor (Can edit: save the definition) or "
+            "viewer (Can use: open, preview and start). Sharing and deleting are the owner's"
+        ),
+    )
 
 
 SheetBlockerCode = Literal[
@@ -261,6 +286,7 @@ SheetBlockerCode = Literal[
     "checklist_steps_off",
     "field_set_unavailable",
     "agent_version_unavailable",
+    "workflow_agent_unavailable",
 ]
 
 
@@ -312,18 +338,26 @@ def is_active_skill(skill: SkillDefinition) -> bool:
     return str(getattr(skill.status, "value", skill.status)) == SkillStatus.ACTIVE.value
 
 
-async def readable_workflow_skill(skill_id: str, user: User) -> SkillDefinition:
-    """A skill the caller owns, or one they can use (``resolve_accessible_skill_ids``).
+async def readable_workflow_skill_with_permission(
+    skill_id: str, user: User
+) -> Tuple[SkillDefinition, WorkflowPermission]:
+    """A skill the caller owns, one shared with them (Can use / Can edit), or one a role grants.
 
-    Raises :class:`WorkflowNotFound` otherwise. The skill's own ownership, visibility and grants
-    decide, so another user's private workflow and one that does not exist read the same.
+    Raises :class:`WorkflowNotFound` otherwise. The skill's own ownership, its person shares
+    (``apis.shared.workflows.sharing``) and role grants decide, so another user's private workflow
+    and one that does not exist read the same.
     """
     skill = await get_skill_catalog_repository().get_skill(skill_id)
-    if skill is not None and skill.owner_id == user.user_id:
-        return skill
-    if skill is not None and is_active_skill(skill) and skill_id in set(await resolve_accessible_skill_ids(user)):
-        return skill
-    raise WorkflowNotFound("Workflow not found")
+    permission = await workflow_skill_permission(skill, user, accessible=resolve_accessible_skill_ids)
+    if skill is None or permission is None:
+        raise WorkflowNotFound("Workflow not found")
+    return skill, permission
+
+
+async def readable_workflow_skill(skill_id: str, user: User) -> SkillDefinition:
+    """:func:`readable_workflow_skill_with_permission`, the skill alone."""
+    skill, _permission = await readable_workflow_skill_with_permission(skill_id, user)
+    return skill
 
 
 async def read_stored_workflow_text(skill: SkillDefinition, name: str) -> Tuple[SkillResourceRef, str]:
@@ -383,8 +417,9 @@ async def agent_views(workflow: Workflow, user: User) -> Dict[str, AgentView]:
     """Each Agent step's Agent, looked up **as the caller** (one read each, issued together).
 
     A prompt step has no Agent, so its model id is never looked up as one (:func:`model_views`).
+    The workflow's own Agent (``agent:``) is looked up with them, once, even when it is also a step's.
     """
-    agent_ids = sorted({step.agent_id for step in workflow.steps if not step.is_model_step})
+    agent_ids = sorted(set(workflow.agent_ids))
 
     async def one(agent_id: str) -> Tuple[str, Optional[Any]]:
         try:
@@ -423,6 +458,12 @@ async def agent_views(workflow: Workflow, user: User) -> Dict[str, AgentView]:
     return views
 
 
+def _rate(record: Any, name: str) -> Optional[float]:
+    """A catalog row's optional rate as a float; ``None`` when the row has none."""
+    value = getattr(record, name, None) if record is not None else None
+    return float(value) if value is not None else None
+
+
 async def prompt_model_view(model_id: str, user: User) -> ModelView:
     """A prompt step's model **as the caller**: retirement first, then the shared access rule.
 
@@ -448,6 +489,9 @@ async def prompt_model_view(model_id: str, user: User) -> ModelView:
             input_price_per_million_tokens=(
                 float(record.input_price_per_million_tokens) if record is not None else None
             ),
+            caches_documents=bedrock_cache_points_supported(effective.model_id),
+            cache_write_price_per_million_tokens=_rate(record, "cache_write_price_per_million_tokens"),
+            cache_read_price_per_million_tokens=_rate(record, "cache_read_price_per_million_tokens"),
         )
         if effective.denied:
             return view.model_copy(update={"reason": "retired"})
@@ -641,8 +685,20 @@ def sheet_for(
 
     A pinned Agent step (§23) blocks while its pin (``pins``, by step name, from :func:`pin_views`)
     is refused, with ``agent_version_unavailable``. ``pins`` is empty while pinning is off.
+
+    The workflow's own Agent (§11.2) blocks first, with ``workflow_agent_unavailable``, while the
+    caller can't use it: the run opens in that Agent's conversation, and a merged result is its turn.
     """
     blockers: List[SheetBlocker] = []
+    if workflow.agent_id:
+        home = agents.get(workflow.agent_id)
+        if home is None or not home.can_run:
+            blockers.append(
+                SheetBlocker(
+                    code="workflow_agent_unavailable",
+                    message="You can't use the Agent this workflow runs in. Ask its owner to share it with you",
+                )
+            )
     seen: Dict[str, str] = {}
     prompts_on = prompt_steps_enabled() if prompt_steps is None else prompt_steps
     checklists_on = checklist_steps_enabled() if checklist_steps is None else checklist_steps
@@ -773,14 +829,21 @@ def without_steps(workflow: Workflow, removed: Iterable[str]) -> Tuple[Workflow,
 
 
 async def workflow_document(
-    skill: SkillDefinition, workflow: Workflow, user: User, *, written: Optional[bool] = None
+    skill: SkillDefinition,
+    workflow: Workflow,
+    user: User,
+    *,
+    written: Optional[bool] = None,
+    permission: Optional[WorkflowPermission] = None,
 ) -> WorkflowDocument:
     """The workflow with each step's worker as the caller sees it, and the sheet it would open."""
     agents, models, sets = await asyncio.gather(
         agent_views(workflow, user), model_views(workflow, user), field_set_views(skill, workflow)
     )
     pins = await pin_views(workflow, agents)
-    return document_from(skill, workflow, user, agents, models, sets, pins=pins, written=written)
+    return document_from(
+        skill, workflow, user, agents, models, sets, pins=pins, written=written, permission=permission
+    )
 
 
 def document_from(
@@ -793,11 +856,19 @@ def document_from(
     *,
     pins: Optional[Dict[str, PinView]] = None,
     written: Optional[bool] = None,
+    permission: Optional[WorkflowPermission] = None,
 ) -> WorkflowDocument:
     """:func:`workflow_document` from worker views already looked up.
 
     A pinned step runs its version for everyone, its owner included, so its ``runsDraft`` is false.
+    ``permission`` is the caller's, as :func:`readable_workflow_skill_with_permission` resolved it;
+    absent, the owner reads ``owner`` and anyone else ``viewer``, the narrowest grant that can read.
     """
+    owned = skill.owner_id == user.user_id
+    if owned:
+        permission = "owner"
+    elif permission is None or permission == "owner":
+        permission = "viewer"
     steps = []
     for step in workflow.steps:
         model: Optional[ModelView] = None
@@ -840,6 +911,7 @@ def document_from(
         skill_id=skill.skill_id,
         name=workflow.name,
         title=workflow.title,
+        description=workflow.description,
         version=workflow.version,
         files=workflow.files,
         request=workflow.request,
@@ -850,8 +922,11 @@ def document_from(
             steps=list(workflow.result_steps),
             instruction=workflow.result.instruction,
         ),
+        agent_id=workflow.agent_id,
+        agent=agents.get(workflow.agent_id) if workflow.agent_id else None,
         fingerprint=workflow_fingerprint(workflow),
-        is_owned=skill.owner_id == user.user_id,
+        is_owned=owned,
+        permission=permission,
     )
     return WorkflowDocument(
         workflow=view, sheet=sheet_for(workflow, agents, models, field_sets, pins=pins), written=written
@@ -890,6 +965,7 @@ __all__ = [
     "prompt_model_view",
     "read_stored_workflow_text",
     "readable_workflow_skill",
+    "readable_workflow_skill_with_permission",
     "sheet_for",
     "step_calls",
     "step_changed",

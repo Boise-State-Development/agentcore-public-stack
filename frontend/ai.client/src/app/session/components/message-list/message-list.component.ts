@@ -1,5 +1,6 @@
 import { Component, computed, effect, input, output, inject, signal, untracked, PLATFORM_ID, ChangeDetectionStrategy } from '@angular/core';
 import { isPlatformBrowser, NgTemplateOutlet } from '@angular/common';
+import { RouterLink } from '@angular/router';
 import { Message, ToolUseData, isToolUseContentBlock } from '../../services/models/message.model';
 import { isToolResultMessage } from '../../services/session/tool-results';
 import type { Artifact } from '../../services/artifacts/artifact.model';
@@ -63,6 +64,12 @@ import { ChatStateService } from '../../services/chat/chat-state.service';
 import { OutageOffer, outageLabel } from '../../services/chat/provider-outage';
 import { ToolInsightService } from '../../services/chat/tool-insight.service';
 import { StreamParserService } from '../../services/chat/stream-parser.service';
+import { ComposerDraftService } from '../../services/session/composer-draft.service';
+import { ThreadPostComponent } from '../../../threads/components/thread-post.component';
+import { TaskCardComponent } from '../../../threads/components/task-card.component';
+import { ThreadPostsStateService } from '../../../threads/thread-posts-state.service';
+import { ThreadPost, ThreadView } from '../../../threads/thread.models';
+import { TimelineMark, burstLabels, dayLabel, placePosts, placeTaskCards, quoteLine } from '../../../threads/thread-timeline';
 
 /**
  * One renderable unit inside a turn: the user's message, or an uninterrupted
@@ -164,6 +171,9 @@ function segmentTurn(messages: readonly Message[]): TurnSegment[] {
     HandoffRowComponent,
     WorkflowRunRowComponent,
     HandoffSuggestionChipComponent,
+    ThreadPostComponent,
+    TaskCardComponent,
+    RouterLink,
   ],
   templateUrl: './message-list.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -266,6 +276,84 @@ export class MessageListComponent {
   /** #111: whether the active agent permits source-document download from citations.
    *  Passed straight to the citation card to hide its download button. Default true. */
   allowDownload = input<boolean>(true);
+
+  /**
+   * Set when this conversation is a standing thread's day session (chief-of-staff-thread.md
+   * §5.5): the list renders as a messages app, with the thread's posts placed among the turns.
+   * Null, the default, renders every other conversation exactly as before.
+   */
+  thread = input<ThreadView | null>(null);
+  private readonly threadPostsState = inject(ThreadPostsStateService);
+  private readonly composerDraft = inject(ComposerDraftService);
+
+  protected readonly messagesLayout = computed(() => this.thread() !== null);
+
+  /** The day session's posts, oldest first; none outside a thread. */
+  protected readonly threadPosts = computed<readonly ThreadPost[]>(() =>
+    this.thread() ? this.threadPostsState.postsFor(this.sessionId()) : [],
+  );
+
+  /** Each post among the turns, by `postedAt` against each turn's first message. */
+  protected readonly placedPosts = computed(() =>
+    placePosts(
+      this.threadPosts(),
+      this.turns().map(turn => ({ key: turn.key, at: turn.messages[0]?.createdAt })),
+      this.nowMs(),
+    ),
+  );
+
+  /** One timestamp per burst, keyed by a segment's first message id or a post's id. */
+  protected readonly burstLabels = computed<ReadonlyMap<string, string>>(() => {
+    if (!this.messagesLayout()) return new Map();
+    const marks: TimelineMark[] = [];
+    for (const turn of this.turns()) {
+      for (const segment of turn.segments) {
+        marks.push({ key: segment.messages[0].id, at: segment.messages[0].createdAt });
+      }
+    }
+    for (const post of this.threadPosts()) marks.push({ key: post.postId, at: post.postedAt });
+    return burstLabels(marks, undefined, this.nowMs());
+  });
+
+  /** "Today", "Yesterday"… for the day this session holds, from its first message or post. */
+  protected readonly threadDayLabel = computed(() => {
+    const first = this.threadPosts()[0]?.postedAt;
+    const firstMessage = this.messages().find(m => m.createdAt)?.createdAt;
+    const at = [first, firstMessage].filter((v): v is string => !!v).sort()[0];
+    return at ? dayLabel(at, this.nowMs()) : 'Today';
+  });
+
+  /**
+   * Task cards (chief-of-staff-thread.md §9.6): the handoff rows a post lists in `taskIds`, drawn
+   * under the post that offered them and nowhere else (`placeTaskCards`). Every listed row,
+   * whichever post names it, stays out of the suggestion chips and the handoff rows.
+   */
+  private readonly taskCardIds = computed<ReadonlySet<string>>(
+    () => new Set(this.threadPosts().flatMap(post => post.taskIds ?? [])),
+  );
+
+  private readonly taskCardsByPost = computed<ReadonlyMap<string, HandoffView[]>>(() => {
+    if (this.taskCardIds().size === 0) return new Map();
+    return placeTaskCards(this.threadPosts(), this.handoffState.rowsFor(this.sessionId()));
+  });
+
+  protected taskCardsFor(postId: string): readonly HandoffView[] {
+    return this.taskCardsByPost().get(postId) ?? [];
+  }
+
+  protected postsAfter(turnKey: string): readonly ThreadPost[] {
+    return this.placedPosts().after.get(turnKey) ?? [];
+  }
+
+  protected burstLabel(key: string): string | null {
+    return this.burstLabels().get(key) ?? null;
+  }
+
+  /** Reply to a post: its first line, quoted, goes ahead of the user's draft. */
+  protected replyToPost(post: ThreadPost): void {
+    const sessionId = this.sessionId();
+    if (sessionId) this.composerDraft.requestQuote(sessionId, quoteLine(post));
+  }
   /** Bubbled up when the user clicks "Continue" on a max_tokens-truncated
    *  assistant message. The page reuses the normal submit path with a
    *  canned prompt. */
@@ -889,7 +977,9 @@ export class MessageListComponent {
     return this.handoffState
       .rowsFor(this.sessionId())
       // A prompt step (§21.3) has no conversation to open: it only ever draws in its run's row.
-      .filter((row) => !isSuggestionChip(row) && !isModelStep(row) && !inRuns.has(row.handoffId));
+      .filter((row) => !isSuggestionChip(row) && !isModelStep(row) && !inRuns.has(row.handoffId))
+      // A standing thread's task card draws under its post, run or not (§9.6).
+      .filter((row) => !this.taskCardIds().has(row.handoffId));
   });
 
   // Workflow runs (workflow-runs spec §20.2): one row per approved run, anchored like a handoff row
@@ -953,7 +1043,7 @@ export class MessageListComponent {
   private readonly suggestionChips = computed<readonly HandoffView[]>(() =>
     this.handoffState
       .rowsFor(this.sessionId())
-      .filter((row) => isSuggestionChip(row) && row.status === 'open'),
+      .filter((row) => isSuggestionChip(row) && row.status === 'open' && !this.taskCardIds().has(row.handoffId)),
   );
 
   private readonly suggestionChipsByMessageId = computed<ReadonlyMap<string, HandoffView[]>>(() => {

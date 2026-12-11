@@ -15,6 +15,24 @@
        or remounts when the next turn starts. -->
   <!-- A run started before the conversation had any turns (a saved workflow's new conversation)
        comes before them all. -->
+  <!-- A standing thread's day (chief-of-staff-thread.md §5.5): the way back to yesterday, the
+       day's name, and the posts from before the user's first message today. -->
+  @if (thread(); as current) {
+    <div class="flex flex-col items-center gap-1 pt-2">
+      @if (current.previousSessionId) {
+        <a
+          [routerLink]="['/s', current.previousSessionId]"
+          queryParamsHandling="preserve"
+          class="rounded-md px-2 py-0.5 text-xs/5 font-medium text-primary-700 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-300"
+        >Earlier messages</a>
+      }
+      <p class="text-xs/5 font-medium text-gray-600 dark:text-gray-400">{{ threadDayLabel() }}</p>
+    </div>
+    @for (post of placedPosts().before; track post.postId) {
+      <ng-container *ngTemplateOutlet="threadPostTemplate; context: { $implicit: post }" />
+    }
+  }
+
   @if (leadingRunRows().length > 0) {
     <div class="flex flex-col gap-2">
       @for (run of leadingRunRows(); track run.runId) {
@@ -30,6 +48,9 @@
        copy buttons and five metadata rows — and kept consecutive tool calls in
        separate messages where no rail could group them. See segmentTurn(). -->
   @for (segment of turn.segments; track segment.key) {
+    @if (messagesLayout() && burstLabel(segment.messages[0].id); as label) {
+      <p class="text-center text-xs/5 text-gray-600 dark:text-gray-400">{{ label }}</p>
+    }
     @if (segment.kind === 'user') {
       <!-- scroll-mt matches the fixed-header offset (4rem) + gap (1rem) so
            scrollIntoView pins the message just below the frosted top nav in
@@ -42,6 +63,16 @@
           class="group relative min-w-0"
           role="group"
           aria-label="Assistant message with metadata">
+            @if (messagesLayout()) {
+              <!-- A thread's answer: an incoming bubble on the left, like a post. -->
+              <div class="w-fit max-w-[85%] min-w-0 overflow-hidden rounded-2xl rounded-bl-md bg-gray-100 px-4 py-2.5 text-base/6 text-gray-900 sm:max-w-[75%] dark:bg-gray-800 dark:text-gray-100">
+                <app-assistant-message
+                  class="min-w-0 block"
+                  [messages]="segment.messages"
+                  [streamingMessageId]="streamingMessageId()"
+                  [insightSessionId]="insightSessionId()"></app-assistant-message>
+              </div>
+            } @else {
             <div class="rounded-2xl bg-gray-50 px-0 sm:px-4 py-3 text-base/6 text-gray-800 dark:bg-gray-900 dark:text-gray-200 overflow-hidden">
                 <app-assistant-message
                   class="min-w-0 block"
@@ -49,6 +80,7 @@
                   [streamingMessageId]="streamingMessageId()"
                   [insightSessionId]="insightSessionId()"></app-assistant-message>
             </div>
+            }
             <!-- Per-response affordances anchor to the run's LAST message:
                  that is the one a Continue resumes and the one whose cost
                  metadata describes the finished answer. -->
@@ -151,6 +183,11 @@
 
   }
 
+
+  <!-- A thread's posts from after this turn began, until the next one. -->
+  @for (post of postsAfter(turn.key); track post.postId) {
+    <ng-container *ngTemplateOutlet="threadPostTemplate; context: { $implicit: post }" />
+  }
 
   <!-- End-of-conversation sections render INSIDE the last turn's reserved
        space so they stay adjacent to the response instead of landing a
@@ -305,7 +342,19 @@
 
        Only the last turn has either, which is why both live here in the tail
        rather than in the `@for` over turns. -->
-  @if (isChatLoading()) {
+  @if (messagesLayout() && isChatLoading()) {
+    <!-- A thread is a messages app: the reply shows as typing, not as a status line. -->
+    <div class="flex justify-start" role="status">
+      <span class="sr-only">Typing</span>
+      <span class="inline-flex items-center gap-1 rounded-2xl rounded-bl-md bg-gray-100 px-4 py-3 dark:bg-gray-800" aria-hidden="true">
+        <span class="thread-typing-dot"></span>
+        <span class="thread-typing-dot"></span>
+        <span class="thread-typing-dot"></span>
+      </span>
+    </div>
+  } @else if (messagesLayout()) {
+    <!-- No turn recap in a thread. -->
+  } @else if (isChatLoading()) {
     <div class="py-4">
       <app-pulsating-loader
       [notice]="loaderNotice()"
@@ -346,11 +395,28 @@
   }
 
   <!-- Not under a run's row: a conversation a saved workflow started has something to show. -->
-  @if (messages().length === 0 && !hasThreadRuns()) {
+  @if (messages().length === 0 && !hasThreadRuns() && !messagesLayout()) {
     <div class="py-12 text-center text-gray-500 dark:text-gray-400">
       <p class="text-lg">No messages yet</p>
       <p class="text-sm">Start a conversation to see messages here</p>
     </div>
+  }
+
+  <!-- One post of a standing thread, with its burst's timestamp. -->
+  <ng-template #threadPostTemplate let-post>
+    @if (burstLabel(post.postId); as label) {
+      <p class="text-center text-xs/5 text-gray-600 dark:text-gray-400">{{ label }}</p>
+    }
+    <app-thread-post [post]="post" (replyTo)="replyToPost($event)" />
+    @if (thread(); as current) {
+      @for (card of taskCardsFor(post.postId); track card.handoffId) {
+        <app-task-card [card]="card" [thread]="current" />
+      }
+    }
+  </ng-template>
+
+  @if (messagesLayout() && messages().length === 0 && threadPosts().length === 0) {
+    <p class="py-12 text-center text-sm/6 text-gray-600 dark:text-gray-400">Nothing yet today. New check-ins show up here.</p>
   }
 
   <!-- Fixed-position slide-over; renders only when an artifact is open. -->

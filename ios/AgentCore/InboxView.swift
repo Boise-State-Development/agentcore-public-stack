@@ -4,8 +4,12 @@ import SwiftUI
 /// The inbox: waiting runs to answer, and everything else the web app's bell shows.
 struct InboxView: View {
     let inbox: InboxModel
+    let pushModel: PushModel
+    let push: PushCenter
     let session: SessionModel
     let user: SessionUser
+    /// Opens a finding's post in the Today tab; `false` when there is no thread to open.
+    var openThread: (InboxItem) -> Bool = { _ in false }
     @State private var path: [String] = []
     @State private var reviewing: InboxItem?
     @State private var showingAccount = false
@@ -13,6 +17,9 @@ struct InboxView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                if pushModel.offersTurnOn {
+                    TurnOnNotificationsSection(push: push)
+                }
                 if let problem = inbox.problem, !inbox.items.isEmpty {
                     Section {
                         LoadProblemText(problem: problem)
@@ -45,13 +52,21 @@ struct InboxView: View {
                     }
                     .disabled(inbox.unreadCount == 0)
                 }
-                AccountButton(showingAccount: $showingAccount)
+                AccountButton(showingAccount: $showingAccount, user: user)
             }
         }
         .task {
             if !inbox.hasLoaded {
                 await inbox.refresh()
             }
+        }
+        .onAppear { push.inboxOnScreen = true }
+        .onDisappear { push.inboxOnScreen = false }
+        // A tapped notification lands here (the tabs switch to the Inbox first).
+        .onChange(of: push.inboxRoute, initial: true) { _, route in
+            guard let route else { return }
+            push.inboxRoute = nil
+            Task { await follow(route) }
         }
         .sheet(item: $reviewing, onDismiss: { Task { await inbox.refresh() } }) { item in
             InboxReviewView(model: inbox.review(item)) {
@@ -62,13 +77,31 @@ struct InboxView: View {
             }
         }
         .sheet(isPresented: $showingAccount) {
-            AccountView(session: session, user: user, showsDone: true)
+            AccountView(
+                session: session, user: user, showsDone: true,
+                notifications: AccountNotifications(model: pushModel, center: push))
         }
     }
 
-    /// Answer a waiting run here when the inbox can; otherwise open what the row is about.
+    /// Open what a tapped notification is about: its row, read fresh from the server.
+    private func follow(_ route: PushRoute) async {
+        reviewing = nil
+        path.removeAll()
+        await inbox.refresh()
+        if let item = inbox.item(id: route.notificationId) {
+            open(item)
+        } else if case .conversation(let conversationId, _) = route {
+            path.append(conversationId)
+        }
+    }
+
+    /// Answer a waiting run here when the inbox can, show a finding in its thread,
+    /// otherwise open what the row is about.
     private func open(_ item: InboxItem) {
         Task { await inbox.markRead(item) }
+        if item.thread != nil, openThread(item) {
+            return
+        }
         if let needsUser = item.needsUser, needsUser.canAnswerHere() {
             reviewing = item
         } else if let conversationId = item.conversationId {
@@ -109,6 +142,7 @@ struct InboxView: View {
                     Task { await inbox.refresh() }
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(.accentFill)
                 .disabled(inbox.isRefreshing)
             }
         } else {
@@ -133,7 +167,9 @@ struct InboxRow: View {
                 .accessibilityHidden(true)
 
             Image(systemName: symbol)
-                .foregroundStyle(item.needsUser?.isOpen() == true ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                .foregroundStyle(
+                    item.needsUser?.isOpen() == true ? AnyShapeStyle(.statusWarning) : AnyShapeStyle(.secondary)
+                )
                 .frame(width: 22)
                 .accessibilityHidden(true)
 
@@ -253,12 +289,12 @@ struct NeedsUserDetail: View {
             if !needsUser.isOpen() {
                 Text("Expired")
             } else if needsUser.state == .retry {
-                Text("Couldn't continue last time. Answer again.").foregroundStyle(.orange)
+                Text("Couldn't continue last time. Answer again.").foregroundStyle(.statusWarning)
             } else if let expiresAt = needsUser.expiresAt {
                 Text("Waiting for your answer · expires \(expiresAt, format: .relative(presentation: .named))")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.statusWarning)
             } else {
-                Text("Waiting for your answer").foregroundStyle(.orange)
+                Text("Waiting for your answer").foregroundStyle(.statusWarning)
             }
         case .applying:
             Text("Answer sent. The run is continuing.")
@@ -307,8 +343,61 @@ extension Optional where Wrapped == String {
     }
 }
 
+/// The one place the app asks for notification permission (push-notifications.md §5.1).
+struct TurnOnNotificationsSection: View {
+    let push: PushCenter
+    @State private var asking = false
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Get notified when a run needs you", systemImage: "bell.badge")
+                    .font(.headline)
+                Text(
+                    "A scheduled run that's waiting for an answer, or a watcher that found something, can reach you here even when the app is closed."
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                Button("Turn on notifications") {
+                    asking = true
+                    Task {
+                        await push.requestAuthorization()
+                        asking = false
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.accentFill)
+                .disabled(asking)
+                .padding(.top, 4)
+            }
+            .padding(.vertical, 4)
+        }
+    }
+}
+
+/// Today's time, this week's weekday, or the date.
+enum RowDate {
+    static func text(for date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        if calendar.isDate(date, inSameDayAs: now) {
+            return date.formatted(date: .omitted, time: .shortened)
+        }
+        if let days = calendar.dateComponents([.day], from: date, to: now).day, days < 7 {
+            return date.formatted(.dateTime.weekday(.abbreviated))
+        }
+        return date.formatted(date: .abbreviated, time: .omitted)
+    }
+}
+
 #Preview("Inbox") {
-    InboxView(inbox: PreviewData.inbox(), session: PreviewData.session(), user: PreviewData.user)
+    InboxView(
+        inbox: PreviewData.inbox(), pushModel: PreviewData.pushModel(), push: PushCenter(),
+        session: PreviewData.session(), user: PreviewData.user)
+}
+
+#Preview("Turn on notifications") {
+    List {
+        TurnOnNotificationsSection(push: PushCenter())
+    }
 }
 
 #Preview("Rows") {

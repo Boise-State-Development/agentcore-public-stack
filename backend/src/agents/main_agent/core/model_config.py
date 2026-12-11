@@ -436,6 +436,19 @@ def static_prefix_cache_ttl() -> Optional[str]:
     return LONG_CACHE_TTL if raw == LONG_CACHE_TTL else None
 
 
+def normalize_static_prefix_ttl(value: Optional[str]) -> Optional[str]:
+    """``"1h"`` for the literal long TTL, ``None`` for anything else.
+
+    The per-agent counterpart of :func:`static_prefix_cache_ttl`: a quiet
+    watcher whose next run lands inside the hour asks for it on its own agent
+    (``docs/specs/quiet-watcher.md`` §6.2), so it never touches an interactive
+    turn's bytes.
+    """
+    if isinstance(value, str) and value.strip().lower() == LONG_CACHE_TTL:
+        return LONG_CACHE_TTL
+    return None
+
+
 @dataclass
 class ModelConfig:
     """Configuration for multi-provider LLM models.
@@ -471,6 +484,12 @@ class ModelConfig:
     # document and video blocks with text. Not a cache-key element: it is a
     # function of `model_id`, which already is.
     text_only: bool = False
+    # A 1h TTL on the tools + system cachePoints for THIS agent only, whatever
+    # the deployment-wide AGENTCORE_PROMPT_CACHE_STATIC_PREFIX_TTL says. Set
+    # only for a quiet watcher whose cadence returns inside the hour
+    # (quiet-watcher spec §6.2); every other agent leaves it None and sends
+    # exactly the bytes it always has.
+    static_prefix_ttl: Optional[str] = None
 
     def get_provider(self) -> ModelProvider:
         """
@@ -505,7 +524,16 @@ class ModelConfig:
         Bedrock's 1h premium (2x base) instead of the 5m one (1.25x) — the
         correction that keeps the experiment arm's own cost rows honest.
         """
-        return bool(self.caching_enabled and self.bedrock_cache_points_supported() and static_prefix_cache_ttl())
+        return bool(self.caching_enabled and self.bedrock_cache_points_supported() and self.effective_static_prefix_ttl())
+
+    def effective_static_prefix_ttl(self) -> Optional[str]:
+        """The long TTL this agent's static cachePoints carry, or ``None``.
+
+        This agent's own ``static_prefix_ttl`` first, then the deployment-wide
+        experiment arm. Says nothing about whether the model takes cache points;
+        callers combine it with :meth:`bedrock_cache_points_supported`.
+        """
+        return normalize_static_prefix_ttl(self.static_prefix_ttl) or static_prefix_cache_ttl()
 
     def bedrock_cache_points_supported(self) -> bool:
         """Whether a hand-placed Bedrock system cachePoint may be sent.
@@ -686,7 +714,7 @@ class ModelConfig:
             # is the non-increasing order Bedrock requires. Off (the default)
             # emits exactly today's bytes.
             supported = self.bedrock_cache_points_supported()
-            long_ttl = static_prefix_cache_ttl() if supported else None
+            long_ttl = self.effective_static_prefix_ttl() if supported else None
             config["cache_config"] = CacheConfig(
                 strategy="auto",
                 system_prompt_ttl=long_ttl or True,
@@ -821,6 +849,7 @@ class ModelConfig:
         mantle_api_mode: Optional[str] = None,
         mantle_region: Optional[str] = None,
         text_only: bool = False,
+        static_prefix_ttl: Optional[str] = None,
     ) -> "ModelConfig":
         """Create ModelConfig from optional parameters.
 
@@ -838,6 +867,8 @@ class ModelConfig:
             mantle_region: Bedrock Mantle region override. Only consulted on the
                 MANTLE provider path; ``None`` falls back to the agent's region.
             text_only: The model's catalog row declares TEXT input only.
+            static_prefix_ttl: ``"1h"`` puts the long TTL on this agent's tools
+                and system cachePoints; anything else leaves them as they are.
         """
         provider_enum = ModelProvider.BEDROCK
         if provider:
@@ -861,4 +892,5 @@ class ModelConfig:
             mantle_api_mode=api_mode,
             mantle_region=mantle_region,
             text_only=text_only,
+            static_prefix_ttl=normalize_static_prefix_ttl(static_prefix_ttl),
         )

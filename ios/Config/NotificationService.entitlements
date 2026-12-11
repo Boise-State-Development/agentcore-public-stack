@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The notification service extension's entitlements: only the Keychain group it
+  shares with the app (docs/specs/push-notifications.md §5.5), the same value as
+  AgentCore.entitlements. No ids: the team prefix comes from signing.
+-->
+<plist version="1.0">
+<dict>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(AGENTCORE_KEYCHAIN_GROUP)</string>
+	</array>
+</dict>
+</plist>

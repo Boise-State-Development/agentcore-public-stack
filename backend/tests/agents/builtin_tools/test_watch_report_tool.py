@@ -33,7 +33,7 @@ def test_the_spec_is_pinned():
     spec = make_watch_report_tool().tool_spec
     digest = hashlib.sha256(json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     assert spec["name"] == "report"
-    assert digest == "bd5dee301a4175b9b9c5bc6b3c31c37394152cb126ede342fdae6f054eac471c"
+    assert digest == "fd949c3928560876171b10cbb7d5db569064b2722e2a9db6723cff20b593f6d7"
 
 
 def test_every_instance_has_the_same_spec():
@@ -71,10 +71,34 @@ def test_not_while_the_runtime_flag_is_off(monkeypatch, value):
     assert _names(session_id=HEADLESS, run_mode="watch") == []
 
 
-def test_run_mode_accepts_only_watch():
+def test_run_mode_accepts_only_watch_and_task():
     assert InvocationRequest(session_id="s").run_mode is None
+    assert InvocationRequest(session_id="s", run_mode="task").run_mode == "task"
     with pytest.raises(ValueError):
         InvocationRequest(session_id="s", run_mode="standard")
+
+
+def test_not_on_a_task_run(on, monkeypatch):
+    # A task card's run is a normal turn: whatever it ends with is its result (chief-of-staff-thread §9.4).
+    monkeypatch.setenv("HANDOFFS_ENABLED", "true")
+    assert _names(session_id=HEADLESS, run_mode="task") == []
+
+
+def test_an_item_may_offer_a_task():
+    item = make_watch_report_tool().tool_spec["inputSchema"]["json"]["properties"]["items"]["items"]
+    task = item["properties"]["task"]
+    assert task["required"] == ["title", "prompt"]
+    assert task["properties"]["prompt"]["maxLength"] == 1500
+    assert item["required"] == ["key", "title"]
+
+
+def test_a_task_may_carry_its_kind_and_proposal():
+    # §9.9: the solution itself, for the card. Optional, so a run that names neither is unchanged.
+    item = make_watch_report_tool().tool_spec["inputSchema"]["json"]["properties"]["items"]["items"]
+    task = item["properties"]["task"]
+    assert task["properties"]["kind"]["enum"] == ["reply", "calendar", "other"]
+    assert task["properties"]["proposal"]["maxLength"] == 1000
+    assert task["required"] == ["title", "prompt"]
 
 
 def test_the_tool_is_in_no_catalog_set():
@@ -219,3 +243,29 @@ async def test_the_coordinator_persists_run_mode():
         with patch("apis.shared.sessions.metadata.set_paused_turn", new=AsyncMock()) as write:
             await StreamCoordinator()._persist_paused_turn_snapshot(agent, HEADLESS, "user-1", wrapper)
         assert write.await_args.args[2].run_mode == expected
+
+
+def test_a_watch_run_asks_for_the_1h_static_prefix_ttl_only_where_report_is_built(on, monkeypatch):
+    """Quiet-watcher §6.2: the field changes a request's bytes only on a watch run."""
+    ask = dict(static_prefix_ttl="1h")
+    assert routes._watch_static_prefix_ttl(InvocationRequest(session_id=HEADLESS, run_mode="watch", **ask)) == "1h"
+    # Not asked for: today's bytes.
+    assert routes._watch_static_prefix_ttl(InvocationRequest(session_id=HEADLESS, run_mode="watch")) is None
+    # Asked for on anything that is not a watch run: ignored.
+    assert routes._watch_static_prefix_ttl(InvocationRequest(session_id=HEADLESS, **ask)) is None
+    assert routes._watch_static_prefix_ttl(InvocationRequest(session_id="sess-1", run_mode="watch", **ask)) is None
+    monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "false")
+    assert routes._watch_static_prefix_ttl(InvocationRequest(session_id=HEADLESS, run_mode="watch", **ask)) is None
+
+
+def test_static_prefix_ttl_accepts_only_1h():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        InvocationRequest(session_id=HEADLESS, run_mode="watch", static_prefix_ttl="2h")
+
+
+def test_the_main_agent_build_carries_the_watch_ttl():
+    import inspect
+
+    assert "static_prefix_ttl=_watch_static_prefix_ttl(input_data)," in inspect.getsource(routes)

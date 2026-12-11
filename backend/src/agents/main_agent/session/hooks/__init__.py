@@ -13,6 +13,7 @@ from agents.main_agent.session.hooks.steering import SteeringHook
 from agents.main_agent.session.hooks.stop import StopHook
 from agents.main_agent.session.hooks.tool_approval import MCPExternalApprovalHook
 from agents.main_agent.session.hooks.tool_census import ToolCensusHook
+from agents.main_agent.session.hooks.tool_loop_guard import ToolLoopGuardHook
 from agents.main_agent.session.hooks.web_search_defaults import WebSearchDefaultsHook
 
 __all__ = [
@@ -29,5 +30,6 @@ __all__ = [
     "StopHook",
     "MCPExternalApprovalHook",
     "ToolCensusHook",
+    "ToolLoopGuardHook",
     "WebSearchDefaultsHook",
 ]

@@ -250,6 +250,30 @@ class Handoff(BaseModel):
     tool_use_id: Optional[str] = Field(
         None, alias="toolUseId", description="The suggest_handoff call, which places the chip under its message"
     )
+    # A standing thread's task card (chief-of-staff-thread.md §9): a suggestion written by the
+    # scheduled-runs worker from a watch run's ``report``, on the thread's day session.
+    origin: Optional[Dict[str, str]] = Field(
+        None, description="{scheduleId, runId, itemKey}: the watch run and item a task card came from"
+    )
+    expires_at: Optional[str] = Field(
+        None, alias="expiresAt", description="A task card left open reads as expired after this time"
+    )
+    run_claimed_at: Optional[str] = Field(
+        None, alias="runClaimedAt", description="When the user pressed Run on a task card; a second Run is refused"
+    )
+    prompt_edited: Optional[bool] = Field(
+        None, alias="promptEdited", description="Whether the user edited a task card's prompt before Run"
+    )
+    task_kind: Optional[str] = Field(
+        None, alias="taskKind", description="What a task card proposes: reply, calendar or other (§9.9)"
+    )
+    proposal: Optional[str] = Field(
+        None,
+        description=(
+            "A task card's solution as the user reads it (§9.9): a reply's text, the calendar changes. "
+            "Plain text written by a watch run from what it read; display only, never the instructions"
+        ),
+    )
     # A step of a workflow run (docs/specs/workflow-runs.md §3.1, §9). A row with no ``runId`` is
     # a handoff of its own, exactly as before; a step row is a ``mention`` accepted the same way.
     run_id: Optional[str] = Field(None, alias="runId", description="The WFRUN# run this row is a step of")
@@ -304,6 +328,15 @@ class Handoff(BaseModel):
     def is_model_step(self) -> bool:
         """A prompt or checklist step: model calls on the Runtime, with no Agent and no conversation."""
         return self.kind in MODEL_STEP_KINDS
+
+    @property
+    def is_task_run(self) -> bool:
+        """A standing thread's task card the user ran (chief-of-staff-thread.md §9.4).
+
+        Its target runs headlessly in the scheduled-runs worker, which writes a paused task's
+        answerable ``agent_needs_*`` row, so the Runtime writes no ``handoff_needs_input`` of its own.
+        """
+        return self.kind == "suggested" and bool(self.run_claimed_at)
 
     def effective_status(self, now: Optional[datetime] = None) -> EffectiveHandoffStatus:
         """The status as read: an ``open`` row past ``ABANDON_AFTER`` is ``abandoned``.
@@ -367,6 +400,22 @@ class HandoffView(BaseModel):
     output_text: Optional[str] = Field(None, alias="outputText", description="A done prompt step's answer")
     output_tokens: Optional[int] = Field(None, alias="outputTokens")
     field_sets: Optional[List[str]] = Field(None, alias="fieldSets", description="A checklist step's field sets")
+    # A standing thread's task card (chief-of-staff-thread.md §9.6): what a client needs to draw
+    # its state. Absent on every other row.
+    origin: Optional[Dict[str, str]] = Field(
+        None, description="{scheduleId, runId, itemKey}: the watch run and item a task card came from"
+    )
+    expires_at: Optional[str] = Field(None, alias="expiresAt", description="An open task card reads as expired after this")
+    run_claimed_at: Optional[str] = Field(
+        None, alias="runClaimedAt", description="Run was pressed; the card is starting until its target turn accepts it"
+    )
+    prompt_edited: Optional[bool] = Field(None, alias="promptEdited", description="The prompt was edited before Run")
+    task_kind: Optional[str] = Field(
+        None, alias="taskKind", description="What the card proposes: reply, calendar or other; absent reads as other"
+    )
+    proposal: Optional[str] = Field(
+        None, description="The card's solution as the user reads it, plain text; clients never render it as markup"
+    )
 
     @classmethod
     def from_row(cls, row: Handoff) -> "HandoffView":
@@ -397,6 +446,12 @@ class HandoffView(BaseModel):
             output_text=row.output_text,
             output_tokens=row.output_tokens,
             field_sets=row.field_sets,
+            origin=row.origin,
+            expires_at=row.expires_at,
+            run_claimed_at=row.run_claimed_at,
+            prompt_edited=row.prompt_edited,
+            task_kind=row.task_kind,
+            proposal=row.proposal,
         )
 
 

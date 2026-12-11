@@ -8,7 +8,9 @@ sidebar:
 An API key lets a script call the models you can already use in the web app,
 without a browser session. Each user manages their own key under
 **Settings → API Keys** (`/settings/api-keys`). Requests send it in the
-`X-API-Key` header to one endpoint, `POST /chat/api-converse`.
+`X-API-Key` header to `POST /chat/api-converse`. A deployment that turns on
+the coding-tool gateway also accepts the same key on its `/v1` routes (see
+[Coding tools](#coding-tools)).
 
 This is a plain model call, not the agent. There are no tools, no skills, no
 memory and no saved conversations: you send the messages, the model answers.
@@ -117,6 +119,51 @@ With `"stream": true` the response is `text/event-stream`. Each frame is an
 Join the `text` of the `content_block_delta` frames to get the answer. With
 cURL, add `--no-buffer` to see tokens as they arrive.
 
+## Coding tools
+
+When a deployment turns on the coding-tool gateway (`CDK_API_KEY_GATEWAY_ENABLED`),
+the same key also works in coding tools, and the API Keys page gains a
+**Use with coding tools** tab with setup for each one. The tab walks through
+three steps:
+
+1. **Save the key in one file**, `~/.ai-gateway-key`. Every setup reads it from
+   there, so a new key means updating one file.
+2. **Check which models a tool can use.** Each tool speaks one of three formats:
+
+   | Format | Path | Models | Used by |
+   |---|---|---|---|
+   | Anthropic Messages | `/v1/messages` | Claude only | Claude Code, OpenCode (Claude), Anthropic SDK, Cline, Continue |
+   | OpenAI Chat Completions | `/v1/chat/completions` | Claude, GPT and open models | OpenCode, Cursor, Cline, OpenAI SDK |
+   | OpenAI Responses | `/v1/responses` | GPT and Kimi K3, no Claude | Codex (0.134 or later) |
+
+   `GET /v1/models` lists the model IDs your role allows on the gateway. A
+   model on the wrong route gets `400 model_not_served`, with a message naming
+   the route that serves it. The **Available Models** list on the API tab can
+   include models no `/v1` route serves.
+3. **Set up the tool.** Each tab gives the settings file, a snippet, a way to
+   check it works, the common snags, and links to the tool's own docs. Claude
+   Code, OpenCode, Codex and both Python SDKs were tested against the gateway;
+   Cursor, Cline and Continue are marked as not tested.
+
+Usage from coding tools counts against the same quota, and coding tools use it
+quickly: a heavy model such as Opus can spend a day's quota in one session.
+
+How the gateway differs from `/chat/api-converse`:
+
+- **Base URL.** Anthropic-format tools use your deployment's address with
+  `/api` appended; OpenAI-format tools add `/v1` to that. The tab shows both
+  with copy buttons.
+- **Key header.** `x-api-key` or `Authorization: Bearer <key>`, whichever the
+  tool sends. Both at once with different values is a `401`.
+- **Limits.** 120 requests a minute per key, on a counter separate from
+  api-converse's, and at most 8 open calls per key. Over either limit the
+  answer is `429` with `Retry-After`.
+- **Long calls.** The gateway sends a keepalive every 15 seconds while the
+  model is silent (thinking, or a non-streamed answer being built), so a long
+  call is not cut at 60 seconds.
+- **No tier, no gateway.** A user with no quota tier gets `403`. The `/v1`
+  routes answer `404` while the gateway or quota enforcement is off.
+
 ## Same models, roles and quotas
 
 A key carries no permissions of its own. On every request the platform reads
@@ -154,7 +201,7 @@ is not cached and costs the normal rate.
 |---|---|
 | `400` | Empty `messages`, or Bedrock rejected the request (model id, message format or content policy) |
 | `401` | Missing, unknown or expired key |
-| `403` | Your roles do not grant the model, or the model is not available |
+| `403` | Your roles do not grant the model, the model is not available, or you have no quota tier |
 | `410` | The model is retired and has no successor |
 | `429` | Rate limit, in-flight cap, quota exceeded, or the model is throttling (see below) |
 | `502` | The model call failed |
@@ -165,11 +212,11 @@ Two limits apply to `POST /chat/api-converse`, and they measure different things
 
 | Limit | Scope | When it trips | Response |
 |---|---|---|---|
-| Rate | 60 requests a minute, per key | A script sends faster than that, whatever the calls' duration | `429`, `Retry-After: 60` |
+| Rate | 60 requests a minute, per key | A script sends faster than that, whatever the calls' duration | `429`, `Retry-After` set to the seconds left in the minute (1 to 60) |
 | In flight | `API_CONVERSE_MAX_IN_FLIGHT` concurrent Bedrock calls, per app-api task (default 16) | Enough calls are still running at once, however slowly they were sent | `429`, `Retry-After: 5` |
 
 The in-flight cap exists because a model call on this surface can take tens of seconds, so a script that stays under the rate limit can still hold a dozen calls open at once. Past the cap a call is refused immediately rather than queued, because a queued call would sit against the load balancer's 60-second idle timeout and fail anyway. Treat both `429`s the same way: wait for `Retry-After`, then resend.
 
 A deployment sets the cap with the `CDK_APP_API_CONVERSE_MAX_IN_FLIGHT` GitHub environment variable (see `appApi.apiConverseMaxInFlight` in `infrastructure/lib/config.ts`). Raise it together with the task's CPU: each in-flight call holds a worker thread for the life of the model call.
 
-Long completions should set `stream: true`. A non-streaming response has to finish inside the load balancer's 60-second idle timeout; a streamed one keeps the connection alive with each token.
+Long completions should set `stream: true`. A non-streaming response has to finish inside the load balancer's 60-second idle timeout; a streamed one keeps the connection alive with each token. This endpoint sends no keepalive of its own, so a stream that stays silent for 60 seconds (for example while a Claude model thinks before it answers) is cut as well. Where the coding-tool gateway is on, its `/v1` routes send keepalives and do not have this limit.

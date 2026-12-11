@@ -175,8 +175,9 @@ jobs:
   # test-frontend costs no extra wall-clock on the PR.
   #
   # Coverage artifacts are deliberately NOT uploaded here: the nightly owns
-  # coverage *reporting* (analyze-coverage compares runs over time). This job
-  # only cares that the suite passes under the instrumented build.
+  # coverage *reporting* (the uploaded reports and the percentage in its run
+  # summary). This job only cares that the suite passes under the
+  # instrumented build.
   test-frontend-coverage:
     if: ${{ inputs.run_frontend_coverage }}
     name: Test frontend (coverage build)
@@ -260,7 +261,7 @@ jobs:
           xcodebuild -version
           swift --version
       - name: Lint (swift format, ships with Xcode)
-        run: swift format lint --strict --recursive --parallel AgentCore AgentCoreKit
+        run: swift format lint --strict --recursive --parallel AgentCore AgentCoreKit NotificationService
       - name: Pick the newest iPhone simulator on the image
         id: sim
         # Numbered models only ("iPhone 17 Pro Max"), sorted by the model
@@ -376,8 +377,8 @@ jobs:
   # This job deliberately ignores inputs.ref and checks out the ref of the
   # event that triggered the caller. It runs a script from the checkout
   # (build.sh). A caller-chosen ref, reachable from a workflow_dispatch in the
-  # default branch's context (nightly.yml -> nightly-deploy-pipeline.yml), would
-  # let that script write to main's Actions cache. CodeQL reports that as
+  # default branch's context (a scheduled or dispatched workflow calling this
+  # one with `ref`), would let that script write to main's Actions cache. CodeQL reports that as
   # actions/cache-poisoning/poisonable-step (high). Only ci.yml, the PR gate,
   # sets run_tui, and it passes no ref, so this changes nothing today. A caller
   # that needs another ref must not get it here.

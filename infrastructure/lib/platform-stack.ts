@@ -30,6 +30,7 @@ import { AuthProvidersConstruct } from './constructs/identity/auth-providers-con
 import { AuthSecretConstruct } from './constructs/identity/auth-secret-construct';
 import { BffCookieKeyConstruct } from './constructs/identity/bff-cookie-key-construct';
 import { CognitoConstruct } from './constructs/identity/cognito-construct';
+import { EvalWorldConstruct } from './constructs/evals/eval-world-construct';
 import { OAuthTablesConstruct } from './constructs/identity/oauth-tables-construct';
 import { PlatformIdentityConstruct } from './constructs/identity/platform-identity-construct';
 import { TokenEnrichmentConstruct } from './constructs/identity/token-enrichment-construct';
@@ -69,6 +70,7 @@ import { SkillResourcesConstruct } from './constructs/skills/skill-resources-con
 import { MemorySpacesConstruct } from './constructs/memory/memory-spaces-construct';
 import { MemoryMaintenanceConstruct } from './constructs/memory/memory-maintenance-construct';
 import { LargeDocumentPrepareConstruct } from './constructs/large-document/large-document-prepare-construct';
+import { PushSenderConstruct } from './constructs/push/push-sender-construct';
 
 // AgentCore (Memory, Code Interpreter, Browser, Gateway).
 // Pure infrastructure — no code, no out-of-band updates needed.
@@ -458,6 +460,15 @@ export class PlatformStack extends cdk.Stack {
       );
     }
 
+    // Eval world (personal-assistants.md §14): test infrastructure, zero resources while off.
+    if (config.evalWorld.enabled) {
+      new EvalWorldConstruct(this, 'EvalWorld', {
+        config,
+        userPool: this.userPool,
+        bffAppClient: this.bffAppClient,
+      });
+    }
+
     const adminTables = new AdminTablesConstruct(this, 'AdminTables', {
       config,
     });
@@ -720,6 +731,22 @@ export class PlatformStack extends cdk.Stack {
     this.projectsTable = new ProjectsConstruct(this, 'Projects', {
       config,
     }).projectsTable;
+
+    // ============================================================
+    // Push notifications (docs/specs/push-notifications.md §3.4). Not
+    // synthesized unless the deployment opts in: no stream on the projects
+    // table, no sender Lambda, no signing-key secret.
+    // ============================================================
+    if (config.pushNotifications.enabled) {
+      new PushSenderConstruct(this, 'PushSender', {
+        config,
+        projectsTable: this.projectsTable,
+        bffSessionsTable: this.bffSessionsTable,
+        usersTable: this.usersTable,
+        userSettingsTable: this.userSettingsTable,
+        alarmTopic: this.alarmTopic,
+      });
+    }
 
     // ============================================================
     // Memory maintenance (Shared Projects 2.6) — the worker app-api
@@ -1163,6 +1190,8 @@ export class PlatformStack extends cdk.Stack {
       workloadIdentityName: this.platformWorkloadIdentity.name,
       inferenceApiRuntimeEndpointUrl: inferenceApi.runtimeEndpointUrl,
       cognitoRegion: this._config.awsRegion,
+      assistantsTable: this.ragAssistantsTable,
+      agentTemplatesTable: this.agentTemplatesTable,
     });
 
     // Answering a scheduled run's pause from the inbox (docs/specs/answer-from-inbox.md §3.5):

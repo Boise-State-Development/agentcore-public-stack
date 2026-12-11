@@ -28,6 +28,11 @@ def _generate_assistant_id() -> str:
     return f"ast-{uuid.uuid4().hex[:12]}"
 
 
+def new_assistant_id() -> str:
+    """A new Agent id, for writers that build the record themselves (``apis.shared.personal_assistants``)."""
+    return _generate_assistant_id()
+
+
 def _get_current_timestamp() -> str:
     """Get current timestamp in ISO 8601 format"""
     return utc_now_iso()
@@ -168,6 +173,29 @@ async def create_assistant(
     return assistant
 
 
+def assistant_item(assistant: Assistant) -> dict:
+    """The DynamoDB item for a new Agent record, with its index keys.
+
+    Shared with ``apis.shared.personal_assistants``, which writes a personal copy in a
+    transaction with its pointer rather than through ``create_assistant``.
+    """
+    # to_ddb_safe: modelConfig.params / binding config may carry floats, which
+    # DynamoDB rejects — convert to Decimal on the whole item (strings pass through).
+    item = to_ddb_safe(assistant.model_dump(by_alias=True, exclude_none=True))
+    item["PK"] = f"AST#{assistant.assistant_id}"
+    item["SK"] = "METADATA"
+
+    # Add GSI keys for owner listings
+    item["GSI_PK"] = f"OWNER#{assistant.owner_id}"
+    item["GSI_SK"] = f"STATUS#{assistant.status}#CREATED#{assistant.created_at}"
+
+    # Add GSI2 keys for visibility-based listings (VisibilityStatusIndex)
+    # Reuse GSI_SK since both indexes use the same sort key pattern
+    item["GSI2_PK"] = f"VISIBILITY#{assistant.visibility}"
+    item["GSI2_SK"] = item["GSI_SK"]  # Reuse the same sort key value
+    return item
+
+
 async def _create_assistant_cloud(assistant: Assistant, table_name: str) -> None:
     """
     Store assistant in DynamoDB
@@ -183,22 +211,7 @@ async def _create_assistant_cloud(assistant: Assistant, table_name: str) -> None
         dynamodb = boto3.resource("dynamodb")
         table = dynamodb.Table(table_name)
 
-        # to_ddb_safe: modelConfig.params / binding config may carry floats, which
-        # DynamoDB rejects — convert to Decimal on the whole item (strings pass through).
-        item = to_ddb_safe(assistant.model_dump(by_alias=True, exclude_none=True))
-        item["PK"] = f"AST#{assistant.assistant_id}"
-        item["SK"] = "METADATA"
-
-        # Add GSI keys for owner listings
-        item["GSI_PK"] = f"OWNER#{assistant.owner_id}"
-        item["GSI_SK"] = f"STATUS#{assistant.status}#CREATED#{assistant.created_at}"
-
-        # Add GSI2 keys for visibility-based listings (VisibilityStatusIndex)
-        # Reuse GSI_SK since both indexes use the same sort key pattern
-        item["GSI2_PK"] = f"VISIBILITY#{assistant.visibility}"
-        item["GSI2_SK"] = item["GSI_SK"]  # Reuse the same sort key value
-
-        table.put_item(Item=item)
+        table.put_item(Item=assistant_item(assistant))
 
         logger.info(f"💾 Stored assistant {assistant.assistant_id} in DynamoDB table {table_name}")
 
@@ -230,8 +243,42 @@ async def get_assistant(assistant_id: str, owner_id: str) -> Optional[Assistant]
 
 
 def is_project_harness(assistant: Optional[Assistant]) -> bool:
-    """True for a Shared Project's hidden harness Agent."""
+    """True for a Shared Project's hidden harness Agent.
+
+    Means "access resolves through project membership" as well as "hidden". Where a
+    call site means only "hidden from Agent surfaces", it asks ``is_hidden_agent``
+    instead, so a personal assistant is hidden there too (personal-assistants §4.1).
+    """
     return bool(assistant) and getattr(assistant, "kind", None) == "project"
+
+
+def is_personal_assistant(assistant: Optional[Assistant]) -> bool:
+    """True for a user's personal assistant: a copy of an admin blueprint (personal-assistants §4.1).
+
+    Its owner is the only person who can reach it, and only ``/assistant`` writes it.
+    """
+    return bool(assistant) and getattr(assistant, "kind", None) == "personal"
+
+
+def is_hidden_agent(assistant: Optional[Assistant]) -> bool:
+    """True for an Agent that no Agent surface shows or edits: a harness or a personal copy.
+
+    Hidden means not listed, pinned, shared, published, duplicated, or edited or deleted
+    through the Agent routes. It says nothing about who may *run* it: a harness answers
+    to project membership (``is_project_harness``), a personal copy to its owner alone.
+    """
+    return is_project_harness(assistant) or is_personal_assistant(assistant)
+
+
+def _personal_assistant_permission(assistant: Assistant, user_id: str) -> Optional[str]:
+    """The caller's permission on a personal copy: ``viewer`` for its owner, nothing for anyone else.
+
+    ``viewer``, not ``owner``: the owner runs their copy, but every generic Agent write
+    route (edit, documents, sync policies, shares, skill pins) gates on owner or editor,
+    so each refuses the copy without needing its own check. Only ``/assistant`` writes
+    it, from the blueprint and the user's own fields (personal-assistants §4.1).
+    """
+    return "viewer" if assistant.owner_id == user_id else None
 
 
 def _project_harness_role(assistant: Assistant, user_id: str, user_email: Optional[str]) -> Optional[str]:
@@ -305,6 +352,11 @@ async def get_assistant_with_access_check(
         role = await run_blocking(_project_harness_role, assistant, user_id, user_email)
         return (assistant, role) if role else (None, None)
 
+    # A personal copy is its owner's alone: no share record, editor or visibility reaches it.
+    if is_personal_assistant(assistant):
+        permission = _personal_assistant_permission(assistant, user_id)
+        return (assistant, permission) if permission else (None, None)
+
     # Owner always has full access regardless of visibility
     if assistant.owner_id == user_id:
         return assistant, "owner"
@@ -369,6 +421,9 @@ async def resolve_assistant_permission(
 
     if is_project_harness(assistant):
         return assistant, await run_blocking(_project_harness_role, assistant, user_id, user_email)
+
+    if is_personal_assistant(assistant):
+        return assistant, _personal_assistant_permission(assistant, user_id)
 
     if assistant.owner_id == user_id:
         return assistant, "owner"
@@ -920,7 +975,8 @@ async def _list_user_assistants_cloud(
             expression_attribute_names["#status"] = "status"
 
         # A project's harness is owned by whoever created the project but belongs to the
-        # project; it is reached through /projects, never through an agent list.
+        # project; it is reached through /projects, never through an agent list. A personal
+        # assistant is reached through /assistant. Any ``kind`` is a hidden Agent.
         filter_parts.append("attribute_not_exists(#kind)")
         expression_attribute_names["#kind"] = "kind"
 
@@ -1020,6 +1076,13 @@ class ProjectHarnessError(AssistantListedError):
     """
 
 
+class PersonalAssistantError(ProjectHarnessError):
+    """An agent-level operation refused because the Agent is a user's personal assistant.
+
+    A subclass so every route that maps ``ProjectHarnessError`` to a 409 maps this too.
+    """
+
+
 PROJECT_HARNESS_DELETE_MESSAGE = (
     "This agent belongs to a project. Delete or archive the project instead."
 )
@@ -1030,6 +1093,24 @@ PROJECT_HARNESS_DELETE_MESSAGE = (
 PROJECT_HARNESS_EDIT_MESSAGE = (
     "This agent belongs to a project. Edit its instructions, model, tools and skills from the project."
 )
+
+# A personal assistant's instructions are its blueprint's, materialized (personal-assistants
+# §4.2), and only ``/assistant`` writes it, so the Agent routes refuse it.
+PERSONAL_ASSISTANT_EDIT_MESSAGE = "This is your personal assistant. Change it from your assistant's settings."
+PERSONAL_ASSISTANT_DELETE_MESSAGE = "This is your personal assistant. Delete it from your assistant's settings."
+
+
+def hidden_agent_edit_message(assistant: Optional[Assistant]) -> str:
+    """Why an Agent route refuses to edit a hidden Agent, naming where it is edited instead."""
+    return PERSONAL_ASSISTANT_EDIT_MESSAGE if is_personal_assistant(assistant) else PROJECT_HARNESS_EDIT_MESSAGE
+
+
+def _refuse_hidden_delete(assistant: Optional[Assistant]) -> None:
+    """Refuse an Agent-route delete of a harness or a personal copy, naming where it is deleted."""
+    if is_personal_assistant(assistant):
+        raise PersonalAssistantError(PERSONAL_ASSISTANT_DELETE_MESSAGE)
+    if is_project_harness(assistant):
+        raise ProjectHarnessError(PROJECT_HARNESS_DELETE_MESSAGE)
 
 
 async def assert_deletable(assistant_id: str, owner_id: str) -> Optional[Assistant]:
@@ -1050,8 +1131,7 @@ async def assert_deletable(assistant_id: str, owner_id: str) -> Optional[Assista
     """
     existing = await get_assistant(assistant_id, owner_id)
     if existing:
-        if is_project_harness(existing):
-            raise ProjectHarnessError(PROJECT_HARNESS_DELETE_MESSAGE)
+        _refuse_hidden_delete(existing)
         _assert_listing_allows_delete(existing)
     return existing
 
@@ -1119,8 +1199,7 @@ async def delete_assistant(assistant_id: str, owner_id: str) -> bool:
     if not existing:
         return False
 
-    if is_project_harness(existing):
-        raise ProjectHarnessError(PROJECT_HARNESS_DELETE_MESSAGE)
+    _refuse_hidden_delete(existing)
 
     _assert_listing_allows_delete(existing)
 
@@ -1316,7 +1395,7 @@ async def share_assistant(
     # Verify ownership first
     assistant = await get_assistant(assistant_id, owner_id)
     # A project's harness has no shares: who can use it is the project's membership.
-    if not assistant or is_project_harness(assistant):
+    if not assistant or is_hidden_agent(assistant):
         logger.warning(f"Cannot share assistant {assistant_id}: not found or not owned by {owner_id}")
         return False
 
@@ -1391,7 +1470,7 @@ async def update_share_permission(
 
     assistant = await get_assistant(assistant_id, owner_id)
     # A project's harness has no shares: who can use it is the project's membership.
-    if not assistant or is_project_harness(assistant):
+    if not assistant or is_hidden_agent(assistant):
         logger.warning(
             f"Cannot update share permission on {assistant_id}: not found or not owned by {owner_id}"
         )
@@ -1455,7 +1534,7 @@ async def unshare_assistant(assistant_id: str, owner_id: str, emails: List[str])
     # Verify ownership first
     assistant = await get_assistant(assistant_id, owner_id)
     # A project's harness has no shares: who can use it is the project's membership.
-    if not assistant or is_project_harness(assistant):
+    if not assistant or is_hidden_agent(assistant):
         logger.warning(f"Cannot unshare assistant {assistant_id}: not found or not owned by {owner_id}")
         return False
 
@@ -1699,8 +1778,8 @@ async def list_shared_with_user(user_email: str) -> List[Assistant]:
             if assistant_id:
                 # Get the full assistant metadata
                 assistant = await _get_assistant_cloud_without_ownership_check(assistant_id, assistants_table)
-                # A harness never has SHARE# rows; skipping it here keeps a stray one inert.
-                if assistant and not is_project_harness(assistant):
+                # A harness or a personal copy never has SHARE# rows; skipping it keeps a stray one inert.
+                if assistant and not is_hidden_agent(assistant):
                     # Attach share metadata as dynamic attributes
                     assistant.first_interacted = first_interacted
                     assistant.user_permission = share_permission

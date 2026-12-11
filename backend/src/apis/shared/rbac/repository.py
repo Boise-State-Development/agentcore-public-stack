@@ -1,5 +1,6 @@
 """AppRole repository for DynamoDB operations."""
 
+import asyncio
 import os
 import logging
 from typing import List, Optional, Dict, Any
@@ -205,6 +206,46 @@ class AppRoleRepository:
         except ClientError as e:
             logger.error(f"Error deleting role {role_id}: {e}")
             raise
+
+    # =========================================================================
+    # Role-change counter (apis/shared/rbac/role_changes.py)
+    # =========================================================================
+    #
+    # One item whose ``version`` goes up by one on every authorization write.
+    # Every app-api task polls it and clears its RBAC caches when it moves. Its
+    # sort key is neither ``DEFINITION`` nor ``METADATA``, so the role, tool
+    # and skill scans of this table never see it.
+
+    ROLE_CHANGE_KEY = {"PK": "RBAC_CHANGES", "SK": "VERSION"}
+
+    async def publish_role_change(self) -> int:
+        """Advance the shared counter and return its new value."""
+
+        def _write() -> int:
+            response = self._table.update_item(
+                Key=self.ROLE_CHANGE_KEY,
+                UpdateExpression="ADD #v :one SET changedAt = :now",
+                ExpressionAttributeNames={"#v": "version"},
+                ExpressionAttributeValues={":one": 1, ":now": utc_now_iso()},
+                ReturnValues="UPDATED_NEW",
+            )
+            return int(response["Attributes"]["version"])
+
+        return await asyncio.to_thread(_write)
+
+    async def read_role_change_version(self) -> int:
+        """The shared counter's current value, 0 before the first change."""
+
+        def _read() -> int:
+            item = self._table.get_item(
+                Key=self.ROLE_CHANGE_KEY,
+                ConsistentRead=True,
+                ProjectionExpression="#v",
+                ExpressionAttributeNames={"#v": "version"},
+            ).get("Item")
+            return int(item["version"]) if item else 0
+
+        return await asyncio.to_thread(_read)
 
     # =========================================================================
     # GSI Query Operations

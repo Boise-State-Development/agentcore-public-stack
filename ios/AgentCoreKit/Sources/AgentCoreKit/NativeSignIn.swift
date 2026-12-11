@@ -54,6 +54,19 @@ public struct NativeSignIn: Sendable, Equatable {
         return url
     }
 
+    /// Which cookie jar the sign-in sheet opens with.
+    ///
+    /// A provider's button shares Safari's, so the organisation's single
+    /// sign-on carries over (docs/specs/native-app-auth.md, D2b). The button
+    /// with no provider is the way in as someone else: it opens Cognito's own
+    /// sign-in page, and a shared jar would still hold the Cognito session of
+    /// whoever signed in last, so Cognito would sign them straight back in
+    /// without showing the page. Signing out of the app ends the server's
+    /// session, not that one.
+    public var browserSession: SignInBrowserSession {
+        provider == nil ? .ephemeral : .shared
+    }
+
     /// Reads the redirect the sign-in sheet handed back.
     public func handoff(from callback: URL) throws(NativeSignInError) -> String {
         guard
@@ -85,6 +98,16 @@ public struct WebAuthenticationCancelled: Error, Equatable, Sendable {
     public init() {}
 }
 
+/// The cookie jar a sign-in sheet opens with.
+public enum SignInBrowserSession: Sendable, Equatable {
+    /// Safari's cookies: an existing sign-in, the Enterprise SSO plug-in and
+    /// passkeys all work.
+    case shared
+    /// A private jar that starts empty and is thrown away when the sheet closes.
+    case ephemeral
+}
+
 /// Opens a URL in the system's web authentication sheet and returns the
 /// redirect it ends on. The app provides it, since only a view can present one.
-public typealias WebAuthenticator = @MainActor (_ url: URL, _ callbackScheme: String) async throws -> URL
+public typealias WebAuthenticator =
+    @MainActor (_ url: URL, _ callbackScheme: String, _ browserSession: SignInBrowserSession) async throws -> URL

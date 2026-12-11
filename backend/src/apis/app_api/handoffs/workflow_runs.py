@@ -254,6 +254,24 @@ class CreatedRunStep(BaseModel):
         alias="inputPricePerMillionTokens",
         description="modelId's catalog input rate (USD per million tokens); None without a modelId or a catalog row",
     )
+    caches_documents: Optional[bool] = Field(
+        None,
+        alias="cachesDocuments",
+        description=(
+            "A prompt or checklist step: whether its calls put a cachePoint after the run's documents, so the "
+            "first call on a model writes them to the cache and the rest of its kind read them. None on an Agent step"
+        ),
+    )
+    cache_write_price_per_million_tokens: Optional[float] = Field(
+        None,
+        alias="cacheWritePricePerMillionTokens",
+        description="modelId's catalog cache-write rate, on a prompt or checklist step; None when the row has none",
+    )
+    cache_read_price_per_million_tokens: Optional[float] = Field(
+        None,
+        alias="cacheReadPricePerMillionTokens",
+        description="modelId's catalog cache-read rate, on a prompt or checklist step; None when the row has none",
+    )
     field_sets: Optional[List[FieldSetView]] = Field(
         None,
         alias="fieldSets",
@@ -429,6 +447,9 @@ async def create_workflow_run(
                 prompt=row.request if row.is_model_step else build_handoff_message(first.context_block, row.request),
                 model_id=step.model_id,
                 input_price_per_million_tokens=step.rate,
+                caches_documents=step.caches_documents,
+                cache_write_price_per_million_tokens=step.cache_write_rate,
+                cache_read_price_per_million_tokens=step.cache_read_rate,
                 field_sets=list(step.field_set_views) if step.kind == KIND_CHECKLIST else None,
                 calls=step.calls,
                 agent_version=row.agent_version,
@@ -463,6 +484,10 @@ class _PlannedStep:
     field_set_views: tuple = ()
     #: Model calls the step makes (``sheet.step_calls``); ``None`` for an Agent step.
     calls: Optional[int] = None
+    #: A model step's cache facts for the sheet's estimate (``ModelView``); ``None`` for an Agent step.
+    caches_documents: Optional[bool] = None
+    cache_write_rate: Optional[float] = None
+    cache_read_rate: Optional[float] = None
 
 
 def _model_step_request(step: _PlannedStep, shared: str) -> str:
@@ -695,6 +720,9 @@ def _planned_step(
             field_sets=tuple(step.field_sets),
             field_set_views=views,
             calls=step_calls(step),
+            caches_documents=model.caches_documents,
+            cache_write_rate=model.cache_write_price_per_million_tokens,
+            cache_read_rate=model.cache_read_price_per_million_tokens,
         )
     agent = agents[step.agent_id]
     return _PlannedStep(

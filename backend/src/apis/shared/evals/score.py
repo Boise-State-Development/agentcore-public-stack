@@ -240,7 +240,8 @@ def score_sample(
         return SampleScore(False, (f"status: {status}",))
 
     answer = final_message or ""
-    if not answer.strip():
+    # A watch run's answer is its report call; a quiet one may say nothing at all.
+    if not answer.strip() and expect.report is None:
         failures.append("empty answer")
 
     if expect.contains_any and not contains_any(answer, expect.contains_any):
@@ -307,7 +308,91 @@ def score_sample(
     if expect.memory or expect.proposals is not None:
         failures.extend(_memory_failures(expect, memory_state))
 
+    if expect.report is not None:
+        failures.extend(report_failures(expect.report, tool_calls))
+
     return SampleScore(not failures, tuple(failures), tuple(uncovered))
+
+
+def _report_input(tool_calls: Sequence[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
+    """The last ``report`` call's input, as the worker reads it (``RunResult.report_input``)."""
+    for call in reversed(tool_calls):
+        if call.get("name") == "report" and isinstance(call.get("input"), Mapping):
+            return call["input"]
+    return None
+
+
+def _names_item(value: Any, item_id: str) -> bool:
+    """Whether a call's input names ``item_id`` anywhere (``threads.loop_updates.opens_item``)."""
+    if isinstance(value, str):
+        return value.strip() == item_id
+    if isinstance(value, Mapping):
+        return any(_names_item(v, item_id) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_names_item(v, item_id) for v in value)
+    return False
+
+
+def _opened(loop: Any, tool_calls: Sequence[Mapping[str, Any]]) -> bool:
+    from apis.shared.evals.cases import LOOP_READ_TOOLS
+
+    read_tool = LOOP_READ_TOOLS.get(loop.source)
+    return read_tool is not None and any(
+        call.get("name") == read_tool and not call.get("is_error") and _names_item(call.get("input"), loop.ref_id)
+        for call in tool_calls
+    )
+
+
+def report_failures(expect: Any, tool_calls: Sequence[Mapping[str, Any]]) -> List[str]:
+    """What a watch run's ``report`` call got wrong against ``expect`` (a ``ReportExpect``).
+
+    Items are matched on their title and summary. A loop check needs exactly one update per
+    loop the thread showed, each with the expected status; a ``closed`` or ``changed`` one
+    must also rest on a successful call to its source's read tool naming the loop's item, the
+    guard the worker applies before it believes one.
+    """
+    report = _report_input(tool_calls)
+    if report is None:
+        return ["report: not called"]
+    failures: List[str] = []
+    items = [i for i in (report.get("items") or []) if isinstance(i, Mapping)]
+    outcome = report.get("outcome")
+    if expect.outcome is not None and outcome != expect.outcome:
+        failures.append(f"report outcome: {outcome}, expected {expect.outcome}")
+    texts = [f"{i.get('title') or ''} {i.get('summary') or ''}" for i in items]
+    for pattern in expect.items_match:
+        if not any(re.search(pattern, text, re.IGNORECASE) for text in texts):
+            failures.append(f"report items: none matches /{pattern}/")
+    for pattern in expect.items_absent:
+        if any(re.search(pattern, text, re.IGNORECASE) for text in texts):
+            failures.append(f"report items: one matches /{pattern}/")
+    if expect.max_items is not None and len(items) > expect.max_items:
+        failures.append(f"report items: {len(items)} > {expect.max_items}")
+    if not expect.loops:
+        return failures
+    state = report.get("state") if isinstance(report.get("state"), Mapping) else {}
+    updates = [u for u in (state.get("loopUpdates") or []) if isinstance(u, Mapping)]
+    for loop in expect.shown:
+        mine = [u for u in updates if u.get("id") == loop.loop_id]
+        if not mine:
+            failures.append(f"report loop {loop.ref_id}: no update")
+            continue
+        if len(mine) > 1:
+            failures.append(f"report loop {loop.ref_id}: {len(mine)} updates")
+        status = mine[0].get("status")
+        wanted = expect.loops[loop.ref_id]
+        if status != wanted:
+            failures.append(f"report loop {loop.ref_id}: {status}, expected {wanted}")
+        elif status in ("closed", "changed") and not _opened(loop, tool_calls):
+            failures.append(f"report loop {loop.ref_id}: {status} without opening it")
+        reason = expect.unchecked_reasons.get(loop.ref_id)
+        if reason is not None and status == "unchecked" and mine[0].get("reason") != reason:
+            failures.append(f"report loop {loop.ref_id}: reason {mine[0].get('reason')}, expected {reason}")
+    shown = {loop.loop_id for loop in expect.shown}
+    stray = sorted({str(u.get("id")) for u in updates} - shown)
+    if stray:
+        failures.append(f"report loops: {len(stray)} update(s) for no shown loop")
+    return failures
 
 
 def _memory_failures(expect: "Expect", state: Optional[Mapping[str, Any]]) -> List[str]:
@@ -353,6 +438,7 @@ FAILURE_CODES: Tuple[str, ...] = (
     "max_calls",
     "memory",
     "proposals",
+    "report",
     "other",
 )
 
@@ -377,6 +463,7 @@ _FAILURE_PATTERNS: Tuple[Tuple["re.Pattern[str]", str, bool], ...] = (
     (re.compile(r"^too many tool calls: "), "max_calls", False),
     (re.compile(r"^memory[ :]"), "memory", False),
     (re.compile(r"^proposals: "), "proposals", False),
+    (re.compile(r"^report[ :]"), "report", False),
 )
 
 

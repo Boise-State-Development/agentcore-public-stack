@@ -247,6 +247,17 @@ class ReadoutTool(_Model):
     spec_tokens: Optional[int] = Field(None, alias="specTokens")
 
 
+class ReadoutWasteLine(_Model):
+    """One line of where the waste went: ``[baseline, candidate]`` dollars and share of cost.
+
+    ``None`` for a side the line does not cover (the compaction and document
+    lines on a side ledgered before the ``predates_rewrite_split`` caveat), never ``0``.
+    """
+
+    usd: List[Optional[float]]
+    share_of_cost: List[Optional[float]] = Field(..., alias="shareOfCost")
+
+
 class ReadoutCallKind(_Model):
     """One call kind's calls, cost and mean model first byte (``chat`` is what the turn KPIs read).
 
@@ -382,6 +393,9 @@ class LedgerReadout(_Model):
     mix_shift: ReadoutMixShift = Field(..., alias="mixShift")
     kpis: Dict[str, ReadoutKpi] = Field(default_factory=dict)
     call_kinds: List[ReadoutCallKind] = Field(default_factory=list, alias="callKinds")
+    # `wastedUsd`, its explained subsets (agent and model switches, compaction and
+    # document re-writes) and the unexplained remainder, keyed by counter name.
+    waste: Dict[str, ReadoutWasteLine] = Field(default_factory=dict)
     tools: List[ReadoutTool] = Field(default_factory=list)
     agents: List[ReadoutGroup] = Field(default_factory=list)
     projects: List[ReadoutGroup] = Field(default_factory=list)
