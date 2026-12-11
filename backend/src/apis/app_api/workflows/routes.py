@@ -49,6 +49,7 @@ from apis.shared.extraction.field_sets import FIELD_SET_PREFIX, FIELD_SET_SUFFIX
 from apis.shared.feature_flags import workflows_enabled
 from apis.shared.handoff import HandoffStoreUnavailable
 from apis.shared.handoff.runs import WorkflowRun, get_workflow_run_store
+from apis.shared.security.log_sanitize import scrub_log
 from apis.shared.skills.access import resolve_accessible_skill_ids
 from apis.shared.skills.models import SkillDefinition, SkillResourceRef
 from apis.shared.skills.repository import get_skill_catalog_repository
@@ -684,7 +685,7 @@ async def write_workflow(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     logger.info(
         "Wrote a saved workflow",
-        extra={"event": "workflow_written", "skill_id": skill_id, "as_editor": permission != "owner"},
+        extra={"event": "workflow_written", "skill_id": scrub_log(skill_id), "as_editor": permission != "owner"},
     )
     return await _document(skill, target, user, written=True, permission=permission)
 
@@ -736,7 +737,7 @@ async def delete_workflow(
             await service.delete_my_skill(skill_id, user)
     except UserSkillError as e:
         raise _skill_error(e)
-    logger.info("Deleted a saved workflow", extra={"event": "workflow_deleted", "skill_id": skill_id})
+    logger.info("Deleted a saved workflow", extra={"event": "workflow_deleted", "skill_id": scrub_log(skill_id)})
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

@@ -53,7 +53,6 @@ from apis.shared.files.attachment_plan import (
 from .sheet_preview import (
     MAX_WORKBOOK_BYTES,
     WorkbookTooLargeError,
-    WorkbookUnreadableError,
     read_workbook_preview,
 )
 from .thumbnails import (

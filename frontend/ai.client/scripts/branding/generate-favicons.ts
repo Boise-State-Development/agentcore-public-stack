@@ -78,22 +78,6 @@ function generateWebmanifest(config: BrandConfig): string {
 }
 
 /**
- * Generate a favicon.ico file from PNG data.
- * ICO format can contain multiple resolutions in one file.
- */
-async function generateIco(pngBuffer: Buffer): Promise<Buffer> {
-  // Sharp can convert to ICO, but we need to handle the conversion properly.
-  // For simplicity, we'll create the ICO from the 32x32 PNG
-  const icon32 = await sharp(pngBuffer).resize(32, 32, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).toBuffer();
-
-  // Unfortunately, Sharp doesn't have built-in ICO support, so we'll use a simple approach:
-  // Generate from the 32x32 and let the browser fall back to it, or keep the existing ICO if available.
-  // For production use, you'd want a dedicated ICO library like 'icojs' or 'to-ico'.
-  // For now, we'll just return a warning and skip ICO generation, keeping existing one.
-  return null as any; // Will be handled specially below
-}
-
-/**
  * Generate all favicon sizes from the source PNG.
  * Returns a map of filename -> buffer.
  */

@@ -313,9 +313,11 @@ def render_batch_markdown(
             lines.append(f"| {_cell(field.title)} | " + " | ".join(cells) + " |")
         lines += [
             "",
-            "⚠ = the value is **not** in the passage cited for it. "
-            "? = no source passage was found for it. "
-            "Neither is safe to rely on without checking the document.",
+            (
+                "⚠ = the value is **not** in the passage cited for it. "
+                "? = no source passage was found for it. "
+                "Neither is safe to rely on without checking the document."
+            ),
         ]
 
     for outcome, rows in per_document:

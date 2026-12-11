@@ -346,7 +346,7 @@ def extract_results(content: List[Dict[str, Any]], structured: Any) -> Tuple[Lis
             try:
                 payloads.append(json.loads(block["text"]))
             except (ValueError, TypeError):
-                pass
+                pass  # a non-JSON text block carries no result; skip it
     # One result per block (`{"url": ...}` each), as Brave's MCP server returns them.
     block_rows = [p for p in payloads if isinstance(p, dict) and _first(p, URL_KEYS)]
     if len(block_rows) > 1:

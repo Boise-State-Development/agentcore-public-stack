@@ -134,7 +134,7 @@ async def restore_my_skill_version(
         raise _user_skill_error(e)
     if not body.confirm_reach:
         await require_reach_confirmed(skill_id, user)
-    logger.info(f"User {scrub_log(user.email)} restoring version {number} of {scrub_log(skill_id)}")
+    logger.info(f"User {scrub_log(user.email)} restoring version {scrub_log(number)} of {scrub_log(skill_id)}")
     try:
         result = await service.restore_version(
             skill_id, number, user, expected_updated_at=body.expected_updated_at

@@ -25,11 +25,6 @@ import os
 import shutil
 import zipfile
 
-try:  # package context: unit tests and the app-api container
-    from .. import task_types
-except ImportError:  # pragma: no cover - flat sourcedir inside the SageMaker DLC
-    import task_types  # type: ignore
-
 try:
     from transformers import TrainerCallback
 except ImportError:  # pragma: no cover - local dev/test without transformers

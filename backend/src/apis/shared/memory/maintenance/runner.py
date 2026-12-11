@@ -125,7 +125,7 @@ class MaintenanceRunner:
         self._memory = memory
         self._projects = projects
         self._notifications = notifications
-        self._planner_factory = planner_factory or (lambda model_id: Planner(model_id))
+        self._planner_factory = planner_factory or Planner
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._concurrency = concurrency or _env_int("MEMORY_MAINTENANCE_CONCURRENCY", _DEFAULT_CONCURRENCY)
 

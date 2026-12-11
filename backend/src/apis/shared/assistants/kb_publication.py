@@ -43,12 +43,9 @@ Requirements: 25.8, 25.9, 25.10, 25.11
 
 from __future__ import annotations
 
-import logging
 from typing import Any, Mapping, Optional
 
 from apis.shared.assistants.listing import is_on_shelf
-
-logger = logging.getLogger(__name__)
 
 
 def migration_requires_review(from_engine: Optional[str], to_engine: Optional[str]) -> bool:

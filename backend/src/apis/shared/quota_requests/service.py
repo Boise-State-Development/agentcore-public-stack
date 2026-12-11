@@ -35,11 +35,10 @@ from apis.shared.audit.models import (
 from apis.shared.audit.service import get_audit_service
 from apis.shared.auth.models import User
 from apis.shared.notifications import NotificationService
-from apis.shared.timestamps import from_iso, to_iso, utc_now_iso
+from apis.shared.timestamps import to_iso, utc_now_iso
 
 from .models import (
     ADMIN_AMOUNT_CEILING,
-    OPEN_STATUSES,
     ApproveRequestBody,
     ExtensionCreate,
     QuotaRequest,

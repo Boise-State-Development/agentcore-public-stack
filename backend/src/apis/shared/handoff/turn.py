@@ -657,7 +657,7 @@ def _frames(chunk: str, wanted: frozenset) -> Iterator[Tuple[str, Dict[str, Any]
                 if isinstance(parsed, dict):
                     data = parsed
             except ValueError:
-                pass
+                pass  # not JSON: yield the event with empty data
         yield event, data
 
 

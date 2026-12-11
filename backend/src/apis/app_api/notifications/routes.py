@@ -51,6 +51,7 @@ from apis.shared.notifications import Notification, NotificationService
 from apis.shared.notifications.models import NotificationResolution
 from apis.shared.push.rules import NOW, urgency_for
 from apis.shared.scheduled_prompts import inbox_answer
+from apis.shared.security.log_sanitize import scrub_log
 
 logger = logging.getLogger(__name__)
 
@@ -425,7 +426,7 @@ async def respond_to_inbox_item(
         )
         raise _refused(status.HTTP_503_SERVICE_UNAVAILABLE, "unavailable", "Couldn't send the answer. Try again.")
 
-    logger.info("Inbox answer %s started for notification %s", resume_run_id, notification_id)
+    logger.info("Inbox answer %s started for notification %s", resume_run_id, scrub_log(notification_id))
     return RespondResponse(resume_run_id=resume_run_id, resolution=claim)
 
 

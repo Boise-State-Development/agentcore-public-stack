@@ -63,7 +63,6 @@ _NS = {
 _DOCX = {"docx"}
 _XLSX = {"xlsx", "xlsm"}
 _CSV = {"csv"}
-_PPTX = {"pptx"}
 
 
 class PreviewUnavailable(Exception):

@@ -55,7 +55,7 @@ Baseline, us-west-2, 2026-09-11, strands-agents 1.55.0:
 import argparse
 import sys
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 import boto3
 import botocore.exceptions

@@ -9,7 +9,7 @@ import { HandoffStateService } from './handoff-state.service';
 import { MAX_PROMPT_STEPS_PER_CALL, PromptRefusedReason, PromptStepFrame, WorkflowPromptService } from './workflow-prompt.service';
 import { WorkflowRunStateService } from './workflow-run-state.service';
 import { DEFAULT_RUN_CONCURRENCY, RunEnvelope, RunStepLaunch, WorkflowRunView } from './workflow-run.models';
-import { isVersionNumber, pinnedVersionOf, readStepsOf } from './workflow-run-progress';
+import { pinnedVersionOf, readStepsOf } from './workflow-run-progress';
 
 /** A step stops holding a slot once its row reads one of these (spec §19 PR-W.4a). */
 const SETTLED: ReadonlySet<HandoffStatus> = new Set(['done', 'needs_input', 'stopped', 'dismissed', 'abandoned']);

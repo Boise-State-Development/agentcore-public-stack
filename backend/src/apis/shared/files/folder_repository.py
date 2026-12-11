@@ -28,7 +28,6 @@ from apis.shared.timestamps import utc_now_iso
 
 logger = logging.getLogger(__name__)
 
-_KEYS = {"PK", "SK", "GSI1PK", "GSI1SK"}
 
 
 class FolderAttachmentRepository:

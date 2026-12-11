@@ -2,7 +2,6 @@
 
 from typing import Optional
 from apis.shared.timestamps import utc_now_iso
-from datetime import datetime, timezone
 import uuid
 import logging
 from apis.shared.auth.models import User
