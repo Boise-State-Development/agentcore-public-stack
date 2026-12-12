@@ -65,8 +65,9 @@ base's record, and a missing or unreadable record means classic.
 its managed knowledge base, and a file is refused rather than added to a
 classic one. That requires `CDK_MANAGED_KB_NEW_DEFAULT` to be on.
 
-**New agents** get a managed knowledge base only while
-`CDK_MANAGED_KB_NEW_DEFAULT` is on (off by default). Provisioning starts at the
+**New agents** get a managed knowledge base while
+`CDK_MANAGED_KB_NEW_DEFAULT` is on (on by default; `false` keeps creating
+classic ones, which are being retired). Provisioning starts at the
 agent's first document, not at creation, so prompt-only agents and abandoned
 drafts never spend one of the account's Bedrock knowledge bases. Creating one
 takes a few minutes; the first document shows `provisioning` until it exists.
@@ -77,7 +78,9 @@ An agent that already holds classic documents stays classic.
 section then offers its owner and editors **Upgrade knowledge base**. The
 knowledge base keeps working normally while the upgrade runs.
 
-Both flags are off unless set, and both carry real storage cost. See
+`CDK_MANAGED_KB_NEW_DEFAULT` is on unless set to `false`;
+`CDK_MANAGED_KB_MIGRATION_ENABLED` is off unless set. Both carry real storage
+cost. See
 [Feature Flags](/agentcore-public-stack/configuration/feature-flags/) for the
 managed reconcilers, caps and cost alarms.
 

@@ -657,16 +657,18 @@ jobs:
       CDK_MCP_TOKEN_ENRICHMENT_ENABLED: ${{ vars.CDK_MCP_TOKEN_ENRICHMENT_ENABLED }}
       CDK_MCP_TOKEN_ENRICHMENT_CLAIMS: ${{ vars.CDK_MCP_TOKEN_ENRICHMENT_CLAIMS }}
       # Managed knowledge bases (.kiro/specs/managed-kb-migration). FOUR
-      # INDEPENDENT OPT-IN flags, all defaulting to OFF — the inverse of the
+      # INDEPENDENT flags. NEW_DEFAULT defaults ON (`false` opts out, so new
+      # KBs are created on the legacy pipeline that is being retired); the
+      # other three are OPT-IN, defaulting to OFF — the inverse of the
       # kill-switch flags above, and the difference matters here. An unset
       # GitHub Actions variable renders as an EMPTY STRING, not as absent, so
       # a `!== 'false'` reading of an unset variable would resolve to TRUE and
       # arm the feature on every fork. config.ts reads these with
       # parseBooleanEnv, which maps both unset and empty to undefined and falls
-      # through to `false` (Requirement 19.8). Leave all four unset to deploy
-      # the managed backend without starting a fleet migration.
+      # through to each flag's default (Requirement 19.8). Leave all four unset
+      # to have new KBs born managed without starting a fleet migration.
       #
-      #   CDK_MANAGED_KB_NEW_DEFAULT           new KBs are created managed
+      #   CDK_MANAGED_KB_NEW_DEFAULT           new KBs are created managed (default on)
       #   CDK_MANAGED_KB_MIGRATION_ENABLED     the background migrator runs at all
       #   CDK_MANAGED_KB_RECONCILER_ARMED      the daily reconciler DELETES orphans
       #                                        rather than only reporting them
