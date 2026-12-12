@@ -29,7 +29,9 @@ from apis.shared.skills.bundle_files import MAX_RESOURCE_BYTES, MAX_RESOURCES_PE
 from apis.shared.skills.bundle_import import (
     BundleImportError,
     diff_files,
+    is_archive_path,
     load_bundle,
+    load_nested_bundle,
     normalize_bundle_path,
     parse_skill_md,
 )
@@ -442,6 +444,8 @@ class TestGitHubUrls:
             ("https://www.github.com/a/b/blob/v1.2/x/SKILL.md", ("a", "b", "v1.2", "x")),
             ("https://raw.githubusercontent.com/a/b/e4bb5d9/x/y/SKILL.md", ("a", "b", "e4bb5d9", "x/y")),
             ("https://github.com/a/b/tree/main/My%20Skill", ("a", "b", "main", "My Skill")),
+            ("https://github.com/a/b/blob/main/SA-1/my-skill.zip", ("a", "b", "main", "SA-1/my-skill.zip")),
+            ("https://github.com/a/b/blob/main/SA-1/my-skill.skill", ("a", "b", "main", "SA-1/my-skill.skill")),
         ],
     )
     def test_accepted_shapes(self, url, expected):
@@ -474,6 +478,71 @@ class TestGitHubUrls:
     def test_the_fetch_url_is_built_on_codeload(self):
         assert GitHubLocation("a", "b", None, "").archive_url == "https://codeload.github.com/a/b/zip/HEAD"
         assert GitHubLocation("a", "b", "v1.0", "x").archive_url == "https://codeload.github.com/a/b/zip/v1.0"
+
+
+    def test_a_linked_zip_shows_as_a_file_view(self):
+        assert (
+            GitHubLocation("a", "b", "main", "x/s.zip").display_url
+            == "https://github.com/a/b/blob/main/x/s.zip"
+        )
+        assert GitHubLocation("a", "b", "main", "x/s").display_url == "https://github.com/a/b/tree/main/x/s"
+
+
+class TestNestedArchive:
+    """A GitHub URL that links a zipped skill in the repository."""
+
+    SHA = b"e4bb5d960d87126ff3b3a8af1a104b7db67560ba"
+
+    def repo(self, inner: bytes, *, name: str = "SA-1006/my-skill.zip") -> bytes:
+        return make_zip(
+            {
+                f"repo-main/{name}": inner,
+                "repo-main/SA-1006/About.md": "about",
+                "repo-main/README.md": "readme",
+            },
+            comment=self.SHA,
+        )
+
+    @pytest.mark.parametrize("path,expected", [("a/b.zip", True), ("a/b.SKILL", True), ("a/b", False), ("", False), (None, False)])
+    def test_is_archive_path(self, path, expected):
+        assert is_archive_path(path) is expected
+
+    def test_the_linked_zip_is_imported_with_the_repository_sha(self):
+        inner = make_zip({"my-skill/SKILL.md": SKILL_MD, "my-skill/references/nda.md": "NDA", "my-skill/data/x.json": "{}"})
+        load = load_nested_bundle(self.repo(inner), member="SA-1006/my-skill.zip")
+        assert load.bundle is not None
+        assert load.commit_sha == self.SHA.decode()
+        assert load.bundle.commit_sha == self.SHA.decode()
+        assert {"references/nda.md", "data/x.json"} <= set(by_path(load.bundle))
+
+    def test_a_skill_file_is_a_zip_too(self):
+        inner = make_zip({"SKILL.md": SKILL_MD})
+        load = load_nested_bundle(self.repo(inner, name="s/x.skill"), member="s/x.skill")
+        assert load.bundle is not None and load.bundle.root == ""
+
+    def test_a_path_picks_inside_the_linked_zip(self):
+        inner = make_zip({"a/SKILL.md": SKILL_MD, "b/SKILL.md": SKILL_MD})
+        data = self.repo(inner)
+        assert load_nested_bundle(data, member="SA-1006/my-skill.zip").candidates == ["a", "b"]
+        assert load_nested_bundle(data, member="SA-1006/my-skill.zip", path="b").bundle.root == "b"
+
+    def test_a_missing_file_is_named(self):
+        with pytest.raises(BundleImportError, match="No file at 'SA-1006/other.zip'"):
+            load_nested_bundle(self.repo(make_zip({"SKILL.md": SKILL_MD})), member="SA-1006/other.zip")
+
+    def test_a_linked_file_that_is_not_a_zip_says_so(self):
+        with pytest.raises(BundleImportError, match="my-skill.zip: That file is not a valid .zip"):
+            load_nested_bundle(self.repo(b"not a zip"), member="SA-1006/my-skill.zip")
+
+    def test_the_linked_zip_is_held_to_the_upload_cap(self, monkeypatch):
+        monkeypatch.setattr(bundle_import, "MAX_UPLOAD_ARCHIVE_BYTES", 10)
+        with pytest.raises(BundleImportError, match="is larger than"):
+            load_nested_bundle(self.repo(make_zip({"SKILL.md": SKILL_MD})), member="SA-1006/my-skill.zip")
+
+    def test_the_linked_zip_keeps_every_bound(self):
+        inner = make_zip({"../evil/SKILL.md": SKILL_MD})
+        with pytest.raises(BundleImportError, match="unsafe path"):
+            load_nested_bundle(self.repo(inner), member="SA-1006/my-skill.zip")
 
 
 class TestFetch:
