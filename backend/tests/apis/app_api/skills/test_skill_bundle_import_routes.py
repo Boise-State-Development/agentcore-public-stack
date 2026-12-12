@@ -317,6 +317,30 @@ class TestGitHub:
         }
         assert fetched[0].archive_url == "https://codeload.github.com/anthropics/skills/zip/main"
 
+    def test_a_linked_zip_in_the_repository_is_imported(self, client, monkeypatch):
+        inner = make_zip({"my-skill/SKILL.md": SKILL_MD, "my-skill/references/a.md": "a"})
+
+        async def fake_fetch(location):
+            return make_zip(
+                {
+                    "repo-main/SA-1006/my-skill.zip": inner,
+                    "repo-main/SA-1006/my-skill.skill": inner,
+                    "repo-main/SA-1006/About.md": "about",
+                }
+            )
+
+        monkeypatch.setattr(bundle_import_core, "fetch_archive", fake_fetch)
+        url = "https://github.com/someone/tools/blob/main/SA-1006/my-skill.zip"
+        resp = client.post("/skills/mine/import", data={"url": url})
+        assert resp.status_code == 200, resp.text
+        source = resp.json()["skill"]["importSource"]
+        assert source["url"] == url
+        assert source["path"] == ""
+        # A refresh sends the stored url and path back and reads the same zip.
+        resp = client.post("/skills/mine/import/preview", data={"url": source["url"], "path": source["path"]})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["skill"] is not None
+
     def test_a_non_github_url_is_400_and_never_fetched(self, client, monkeypatch):
         async def boom(location):  # pragma: no cover - must not run
             raise AssertionError("fetched")
