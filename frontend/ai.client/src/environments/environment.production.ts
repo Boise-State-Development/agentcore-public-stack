@@ -51,7 +51,9 @@ export const environment = {
         agentVersionPinning: false,
         sessionRewind: true,
         sessionFork: true,
-        quotaRequests: false,
+        // The `production` GitHub environment sets CDK_QUOTA_REQUESTS_ENABLED=true
+        // from 1.43.0 (in development, off by default; #1798).
+        quotaRequests: true,
         // The `production` GitHub environment sets CDK_PROJECT_FILE_READINESS_ENABLED=true
         // and CDK_RELEASE_LEDGER_ENABLED=true from 1.39.0 (in development, off by
         // default; #1798).
