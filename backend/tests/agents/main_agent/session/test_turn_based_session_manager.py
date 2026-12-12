@@ -1420,6 +1420,44 @@ class TestReasoningContentRoundTrip:
         tu_block = next(b for b in msg["content"] if "toolUse" in b)
         assert tu_block["toolUse"]["toolUseId"] == "t1"
 
+    @pytest.mark.parametrize(
+        "provider_data",
+        [
+            # strands-agents 1.68.0 (#6608) tags Claude's signed reasoning.
+            {"provider": "anthropic", "modelId": "us.anthropic.claude-opus-5-5", "data": {}},
+            # #6604: a GPT row's reasoning item, replayed on the next stateless turn.
+            {
+                "provider": "openai_responses",
+                "modelId": "us.openai.gpt-6-sol",
+                "data": {"id": "rs_1", "encrypted_content": "gAAAAB-opaque"},
+            },
+        ],
+        ids=["claude", "openai_responses"],
+    )
+    def test_provider_data_survives_memory_and_restore(self, make_session_manager, provider_data):
+        """``providerData`` decides which model a reasoning block is replayed to.
+
+        Lost on restore, a GPT conversation would stop replaying its reasoning
+        after a cold start, and the first restored turn would re-write the
+        prefix: what the warm agent sent carried the item, what the cold one
+        sends does not.
+        """
+        from strands.types.session import SessionMessage
+        from bedrock_agentcore.memory.integrations.strands.bedrock_converter import (
+            AgentCoreMemoryConverter,
+        )
+
+        message = self._thinking_tool_use_message()
+        message["content"][0]["reasoningContent"]["providerData"] = copy.deepcopy(provider_data)
+        payload = AgentCoreMemoryConverter.message_to_payload(SessionMessage.from_message(message, index=0))
+        text, role = payload[0]
+        event = {"payload": [{"conversational": {"content": {"text": text}, "role": role}}]}
+        restored = [m.to_message() for m in AgentCoreMemoryConverter.events_to_messages([event])]
+        sanitized = make_session_manager()._sanitize_restored_content_blocks(restored)
+
+        rc_block = next(b for b in sanitized[0]["content"] if "reasoningContent" in b)
+        assert rc_block["reasoningContent"]["providerData"] == provider_data
+
     def test_append_message_forwards_reasoning_to_super(self, make_session_manager):
         """append_message must hand the reasoningContent block to the SDK
         super(); the legacy filter silently stripped it."""

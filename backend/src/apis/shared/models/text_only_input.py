@@ -98,6 +98,38 @@ def project_text_only_messages(messages: List[Any]) -> List[Any]:
     return messages if replaced is None else replaced
 
 
+# Every MIME type, by its ``type/*``: what we tell Strands a text-only model
+# accepts, so Strands leaves every media block for our projections.
+ACCEPTS_EVERY_MEDIA_TYPE = ("image/*", "application/*", "text/*", "video/*", "audio/*")
+
+
+def _leave_media_to_our_projections(model: Any) -> None:
+    """Keep Strands' own media filter from running ahead of ours.
+
+    Since strands-agents 1.68.0 (#6585), ``ModelProxy`` replaces a media block
+    whose MIME type the model's ``accepted_mime_types`` leaves out with an
+    "omitted" note, *before* it calls ``model.stream``. Our projections wrap
+    ``model.stream``, so they run after it. For Ergo 1.0 (``[]``: text only)
+    that turned a .docx the documents-as-text projection would have rendered
+    into "[document omitted]". Our catalog row decides what a model reads, as
+    it does for access, and these projections carry that out, so we tell
+    Strands the model accepts everything.
+
+    It has to be a list of wildcards. ``ModelInfo.merge`` skips ``None``, so
+    an override of ``accepted_mime_types=None`` changes nothing. The override
+    sets only this field; every other fact still comes from Strands.
+    """
+    update_config = getattr(model, "update_config", None)
+    if update_config is None:  # not a Strands model (a test double): no filter to turn off
+        return
+    from strands.models import ModelCapabilities, ModelInfo
+
+    update_config(
+        model_info=ModelInfo(capabilities=ModelCapabilities(accepted_mime_types=ACCEPTS_EVERY_MEDIA_TYPE))
+    )
+
+
 def text_only_input(model: Any) -> Any:
     """Make ``model`` see its message history through the text-only projection."""
+    _leave_media_to_our_projections(model)
     return project_model_history(model, project_text_only_messages)

@@ -141,7 +141,7 @@ def test_agent_factory_installs_it_only_for_a_model_that_refuses_pdfs():
 
     from agents.main_agent.core.agent_factory import AgentFactory
 
-    source = inspect.getsource(AgentFactory.create_agent)
+    source = inspect.getsource(AgentFactory._project_model_history)
     text_only = source.index("text_only_input(model)")
     pdf = source.index("no_native_pdf_input(model)")
     assert text_only < pdf
