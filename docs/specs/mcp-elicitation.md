@@ -1,6 +1,6 @@
 # MCP elicitation: a server asking the user for structured input during a tool call
 
-**Status:** In development, behind `MCP_ELICITATION_ENABLED` (off by default; only the literal `"true"` enables). Approved 2026-11-09 with every §9 recommendation accepted. PR-1 (backend, dark) implemented; §11 lists where it differs from this draft.
+**Status:** In development, behind `MCP_ELICITATION_ENABLED` (off by default; only the literal `"true"` enables). On in the `development` GitHub environment and `environment.development.ts` since 2026-11-25; off in prod. Approved 2026-11-09 with every §9 recommendation accepted. PR-1 (backend), PR-2 (SPA) and the dev run (PR-3) done; §11–§14 record where the build differs from this draft.
 **Author:** Phil Merrell (with Claude Code)
 **Date:** 2026-11-09
 **Targets:** `develop`
@@ -238,7 +238,7 @@ App-api's admin discovery advertises form elicitation to an opted-in server too,
 - **An answer that does not fit is sent as `cancel`**, not re-asked. The interrupt name is fixed once answered, so the same name cannot pause again, and the SPA validates before it posts; a misfit is a broken or hostile client.
 - **`serverName` is the catalog row's display name** (`MCPClient.context_label`), not the server's own `serverInfo`. A server cannot then claim to be someone else in the header. The icon is left to PR-2.
 - **`AwaitingInputKind` gains `mcp_elicitation` in PR-2**, with the SPA that renders it (done, §12).
-- **The middleware rides a Strands `Plugin`** (`McpElicitationPlugin`, whose `init_agent` calls `add_middleware`), appended to `ChatAgent`'s plugin list only while the flag is on. It is a deployment constant, so it adds no agent-cache key element.
+- **The middleware rides a Strands `Plugin`** (`McpElicitationPlugin` in `agents/main_agent/integrations/mcp_elicitation.py`, whose `init_agent` calls `add_middleware`), appended to `ChatAgent`'s plugin list only while the flag is on. It is a deployment constant, so it adds no agent-cache key element.
 - **Strands logs `tool execution failed` with a traceback for any exception from a call**, the pause included. A logging filter on `strands.tools.mcp.mcp_client` drops that one record (`ElicitationPending`, also inside an `ExceptionGroup`) and passes every other.
 - **Unattended runs** (scheduled prompts, `run_agent_headless`) invoke the same Runtime turn path, so they get the middleware too. A run that reaches a server's form pauses exactly as it does today on an approval card or an `ask_user_question` prompt: the harness knows none of those events and reports the run `completed` with the turn left paused. That is existing behaviour for every interrupt kind, not new here; a headless status for paused turns is its own change.
 

@@ -39,8 +39,18 @@ as an anyio ``CancelledError`` escaping an MCP client, is swallowed by
 ``asyncio.gather(..., return_exceptions=True)``. The call then has no tool result,
 and the next model call fails on a ``toolUse`` with no matching ``toolResult``.
 The middleware turns such an error into an ordinary error result instead. It
-re-raises a real cancellation of the task (``Task.cancelling()``), which is how
-the executor stops its tasks when the stream is abandoned on a Stop.
+re-raises a real cancellation of the task (``Task.cancelling()``), and any error
+raised after the call already produced its result.
+
+Abandoning the stream does not cancel the batch, under either executor: Strands
+runs it out (the sum of the calls sequentially, about the longest one here).
+Interrupting an in-flight call is the per-turn ``cancel_signal``'s job, not this
+plugin's (``test_abandoning_the_stream_behaves_as_it_does_today``).
+
+Status: ``CONCURRENT_TOOL_EXECUTION_ENABLED``, AgentCore Runtime only, off by
+default, on in dev since 2026-11-14 and in prod from 1.39.0. A rollout switch
+once promoted; its retirement condition is in the reader's docstring
+(``concurrent_tool_execution_enabled``) and the docs-site flag row.
 """
 
 from __future__ import annotations

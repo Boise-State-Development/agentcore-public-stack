@@ -1,6 +1,6 @@
 # Shared Projects — implementation plan
 
-**Status:** Accepted for planning (§9.3 and §9.6 decided 2026-09-22)
+**Status:** Accepted for planning (§9.3 and §9.6 decided 2026-09-22). **Flag:** `PROJECTS_ENABLED` / `CDK_PROJECTS_ENABLED`, `features.projects`, set on app-api, the AgentCore Runtime and the scheduled-runs Lambdas. Opt-in while in development (§7); on in prod from 1.28.0; default on since 1.30.0 as a feature switch (`=false` opts out). Unlike the other promoted flags, the Runtime copy is written both ways (`true` or `false`), not only while off.
 **Author:** Claude Fable 5.1 (planner), from the "Feature Overview: Shared Projects" handoff (final draft, 2026-09)
 **Date:** 2026-09-22
 **Targets branch:** `develop`

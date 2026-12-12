@@ -456,8 +456,9 @@ worker. Nothing about the trigger changes: the dispatcher still reads
 `DueSyncIndex`, the policy is still inert data, and every guard in §7 applies.
 
 **Flag:** `FOLDER_SYNC_ENABLED` / `CDK_FOLDER_SYNC_ENABLED` (app-api and both
-kb-sync Lambdas), `features.folderSync` in the SPA. In development, default
-off. While off, app-api refuses to create a `drive_folder` policy (400) and the
+kb-sync Lambdas), `features.folderSync` in the SPA. Opt-in while in
+development; on in prod from 1.28.0, and a default-on feature switch since
+1.30.0 (`=false` opts out). While off, app-api refuses to create a `drive_folder` policy (400) and the
 dispatcher re-arms a due `drive_folder` policy one interval out without
 invoking the worker, so it neither runs nor sits at the head of the due index
 starving other policies (§11.7).
