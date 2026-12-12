@@ -50,7 +50,7 @@ from bedrock_agentcore.memory.integrations.strands.session_manager import AgentC
 from bedrock_agentcore.memory.integrations.strands.config import AgentCoreMemoryConfig
 
 from .compaction_models import CompactionState, CompactionConfig, CompactionResult
-from .compaction_policy import CompactionPolicy, choose_checkpoint
+from .compaction_policy import CompactionPolicy, choose_checkpoint, estimate_message_tokens
 from .compaction_summary import bound_summary
 from .skill_activations import cut_skills_reminder, with_skills_reminder
 
@@ -1694,6 +1694,7 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         history_tokens: Optional[int] = None,
         model_id: Optional[str] = None,
         available_skill_names: Optional[Collection[str]] = None,
+        prefix_tokens: Optional[int] = None,
     ) -> Optional[CompactionResult]:
         """
         Update compaction state after a turn completes.
@@ -1728,6 +1729,13 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
                 activate. A cut that retires a skill activation names it in
                 the summary only while it is still in this set; ``None``
                 (unknown) names every activation found.
+            prefix_tokens: a chars/4 estimate of the turn's system prompt +
+                tool schemas, the part of the prompt no cut can remove, for a
+                turn with no measured ``history_tokens`` (with one, the prefix
+                is ``input_tokens - history_tokens``). Raises the thresholds
+                when it leaves a cut no room to pay off
+                (``CompactionPolicy.over_fixed_prefix``). ``None`` with no
+                ``history_tokens`` keeps the window-only policy.
         """
         # In-process "when did the last turn end" for the document-offload
         # cache-gap decision when compaction (whose state stamps updated_at
@@ -1753,6 +1761,22 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             self._prefix_rewritten_at = None
 
         policy = CompactionPolicy.resolve(self.compaction_config, context_window)
+        documents = self.document_index(model_id)
+        fixed_prefix = self._fixed_prefix_tokens(
+            input_tokens, history_tokens, prefix_tokens, current_messages, documents,
+        )
+        policy = policy.over_fixed_prefix(fixed_prefix)
+        if policy.prefix_tokens is not None:
+            logger.info(
+                "compaction_prefix_bound: prefix≈%d leaves no room under ceiling=%s; "
+                "ceiling=%d hard=%s (input=%d)",
+                policy.prefix_tokens, policy.base_ceiling, policy.ceiling, policy.hard_ceiling, input_tokens,
+            )
+            if history_tokens is None:
+                # No measured split: calibrate the cut against the history
+                # the prefix leaves, not the whole input, or every message
+                # looks as large as the tool schemas.
+                history_tokens = max(0, input_tokens - policy.prefix_tokens)
         # The thresholds this turn ran under, every turn, so the next turn's
         # ceiling offload judges the model's own (hard) ceiling. Until a cut
         # wrote ``policy`` the offload fell back to the window-less fixed
@@ -1761,7 +1785,9 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         # ``retainedTokensEstimate``, ``tailBounded``, ``keptTurns``) survive
         # the turns that do not cut.
         state.policy = {**(state.policy or {}), **policy.to_dict()}
-        documents = self.document_index(model_id)
+        if policy.prefix_tokens is None:
+            for key in ("prefixTokens", "baseCeiling", "baseHardCeiling"):
+                state.policy.pop(key, None)
 
         if input_tokens <= policy.ceiling:
             if policy.hysteresis_enabled and not state.armed:
@@ -2061,6 +2087,37 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
     # =========================================================================
     # Paid-when-free application (spec §3.5)
     # =========================================================================
+
+    def _fixed_prefix_tokens(
+        self,
+        input_tokens: int,
+        history_tokens: Optional[int],
+        prefix_tokens: Optional[int],
+        current_messages: Optional[List[Dict]],
+        documents: "DocumentIndex",
+    ) -> Optional[int]:
+        """The part of this turn's prompt a cut cannot remove, or ``None``.
+
+        With a measured history (the context breakdown's ``messages``
+        partition) it is the rest of the input, exactly. Without one it is
+        the caller's prefix figure, capped by the input less a chars/4
+        estimate of the live history: each side can only read high when the
+        other reads low (a PDF the estimator under-counts inflates the
+        second, dense JSON deflates the first), and over-counting the prefix
+        is the direction that would wrongly hold a cut back. ``None`` when
+        the rollout switch is off or nothing was supplied.
+        """
+        if not getattr(self.compaction_config, "prefix_aware_enabled", False):
+            return None
+        if history_tokens is not None:
+            return max(0, int(input_tokens) - int(history_tokens))
+        if prefix_tokens is None:
+            return None
+        bound = int(prefix_tokens)
+        if current_messages:
+            estimate = sum(estimate_message_tokens(m, documents) for m in current_messages)
+            bound = min(bound, int(input_tokens) - estimate)
+        return max(0, bound)
 
     def _mark_prefix_rewritten(self, live_len: int) -> None:
         """Note that this turn's head changed the prefix ahead of the live list's

@@ -1345,6 +1345,13 @@ class StreamCoordinator:
                                 # See docs/specs/compaction-model-relative-thresholds.md.
                                 turn_context_window = await self._resolve_context_window(main_agent_wrapper)
                                 history_tokens = self._history_tokens_from_breakdown(agent)
+                                # Without a measured split, the policy needs
+                                # some figure for the system + tools prefix
+                                # no cut can remove (after the turn, memoized
+                                # per agent).
+                                prefix_tokens = (
+                                    self._prefix_tokens_estimate(agent) if history_tokens is None else None
+                                )
                                 compaction_result = await session_manager.update_after_turn(
                                     total_input_tokens,
                                     current_messages=current_messages,
@@ -1354,6 +1361,7 @@ class StreamCoordinator:
                                         getattr(main_agent_wrapper, "model_config", None), "model_id", None
                                     ),
                                     available_skill_names=_disclosed_skill_names(main_agent_wrapper),
+                                    prefix_tokens=prefix_tokens,
                                 )
                                 # The cut (and its forced / floor_unreachable
                                 # flags) belongs on the call that triggered it,
@@ -4297,6 +4305,31 @@ class StreamCoordinator:
         except Exception as e:  # noqa: BLE001
             logger.debug(f"Skipping history-token calibration: {e}")
         return None
+
+    @staticmethod
+    def _prefix_tokens_estimate(agent: Any) -> Optional[int]:
+        """chars/4 of the agent's system prompt and tool specs, or ``None``.
+
+        For compaction's fixed-prefix rule on a model with no measured split.
+        Memoized on the agent under the spec count and system prompt length,
+        so a cached agent serializes its tool specs once, not every turn.
+        Runs after the turn's last call, never before a first token.
+        """
+        try:
+            from agents.main_agent.session.compaction_policy import estimate_prefix_tokens
+
+            system = getattr(agent, "_system_prompt_content", None) or getattr(agent, "system_prompt", None)
+            specs = agent.tool_registry.get_all_tool_specs()
+            key = (len(specs), len(json.dumps(system, default=str)) if system is not None else 0)
+            memo = getattr(agent, "_compaction_prefix_estimate", None)
+            if isinstance(memo, tuple) and len(memo) == 2 and memo[0] == key:
+                return memo[1]
+            value = estimate_prefix_tokens(system, specs)
+            setattr(agent, "_compaction_prefix_estimate", (key, value))
+            return value
+        except Exception as e:  # noqa: BLE001 - compaction falls back to the window-only policy
+            logger.debug(f"Skipping prefix estimate: {e}")
+            return None
 
     def _log_cache_metrics(self, usage: Dict[str, Any], session_id: str) -> None:
         """
