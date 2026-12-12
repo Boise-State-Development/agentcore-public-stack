@@ -116,3 +116,15 @@ the new context would have to be to re-open it.
 - **Decision**: **Decline.**
 - **Reasoning**: Memory cost is accepted as unmeasured until a fleet cost readout needs it. AgentCore's per-session cost estimates (re:Invent, 2026-12-01) may answer it without our own model.
 - **Re-open only if**: a fleet cost readout needs the Memory line, or AgentCore's estimates show Memory above a few percent of spend.
+
+### [2026-12-11] Declined — drop `strands-agents-tools` by vendoring the calculator
+- **Origin**: review-queue.md ▸ [2026-11-06] "Drop `strands-agents-tools`: vendor a byte-identical calculator, delete the pillow override"; carried four cycles; reviews/2026-12-04.md ▸ Carried Over announced "vendor the calculator inside the Strands bump PR … otherwise the next prep logs a decline by default". **Logged by default in reviews/2026-12-11.md**: #2749 keeps `strands-agents-tools==0.8.8`.
+- **Decision**: **Decline.**
+- **Reasoning**: never picked across four reviews, and the bump PR that was its cheapest home didn't take it. The pinned 0.8.8 keeps working; only the pillow override and a deprecated dependency remain.
+- **Re-open only if**: a Dependabot alert or a pillow/rich conflict that the override can't absorb, a Strands release that breaks `strands_tools.calculator`, or someone wants to remove the dependency for another reason.
+
+### [2026-12-11] Declined — turn the V2 build warmup hook on in dev
+- **Origin**: review-queue.md ▸ [2026-11-13] "Spike the AgentCore Runtime V2 build-warmup hook"; reviews/2026-11-27.md ▸ #6 and reviews/2026-12-04.md ▸ #6 ("Ship, or decline it here. It won't be carried a third time"). **Logged by default in reviews/2026-12-11.md.**
+- **Decision**: **Decline turning it on now.** The hook stays built behind `CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED` (#2481), off everywhere.
+- **Reasoning**: three reviews without a pick. Prod is on V1, where the hook doesn't apply, and the hold-`/ping` warm-up still covers dev.
+- **Re-open only if**: a V2 readout for prod, or cold builds on a new snapshot show up on the TTFT map (`docs/specs/turn-path-ttft.md`).
