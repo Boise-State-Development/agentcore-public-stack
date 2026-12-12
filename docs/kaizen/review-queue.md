@@ -22,7 +22,7 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   - `searchResult` blocks with native citations (#6652)
   - GPT reasoning across tool rounds without server-side storage (#6604)
 - **Notes**: no Python release since 1.69.0, so the readout stands. Hold only the prod release on Gate 1's dev probe. 1.70.0 (unreleased) will need a check on #6959 (media-limit errors as context overflow → `reduce_context`, `agent_factory.py:474`), #6999 and #6962.
-- **Status**: open
+- **Status**: done 2026-12-12. #2749 merged to `develop`, and Gate 1's dev probe passed on GPT-6 Sol, GPT-5.6 Sol and Kimi K3.1: the request is accepted, the reasoning is replayed, and every later call was a cache hit (readout ▸ "Gate 1 dev probe"). The bump ships in 1.43.0 with no hold. Read the GPT rows' replay cost in that release's readout.
 
 ### [2026-12-11] Rebase and merge #2754 (one line per feature flag in `CLAUDE.md`)
 - **Source**: research/2026-12-11.md ▸ Top 5 #3; https://github.com/Boise-State-Development/agentcore-public-stack/pull/2754 (`CONFLICTING` since 12-08); `CLAUDE.MD` 147,612 bytes, 20 commits this week; carries [2026-12-04] "Move per-flag design prose out of `CLAUDE.md`"
