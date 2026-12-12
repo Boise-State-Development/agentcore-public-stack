@@ -96,7 +96,8 @@ logger = logging.getLogger(__name__)
 # calls it while preparing a Runtime version, before any session exists, and
 # polls `/ping` meanwhile. It is not a session's work, so `/ping` keeps
 # answering a plain `Healthy` through it and the idle origin does not move.
-_NON_ACTIVITY_PATHS = frozenset({"/ping", "/warmup"})
+# `/warmup/disk-noop` is the same hook's measurement arm.
+_NON_ACTIVITY_PATHS = frozenset({"/ping", "/warmup", "/warmup/disk-noop"})
 
 
 class RuntimeActivityTracker:
