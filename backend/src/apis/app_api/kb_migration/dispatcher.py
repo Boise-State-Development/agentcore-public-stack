@@ -95,7 +95,9 @@ def new_default_enabled() -> bool:
     Read at call time, same reason as :func:`migration_enabled`. Mirrors
     ``kb_upgrade.service.new_default_enabled`` — the flag is read on both sides of
     the handoff because each side is useless without the other: the trigger queues
-    the job, this dispatcher is the only thing that picks it up.
+    the job, this dispatcher is the only thing that picks it up. Default on in
+    CDK, which always writes the value explicitly; retires with the legacy
+    pipeline (see ``kb_upgrade.service.new_default_enabled``).
     """
     return (os.environ.get(FLAG_NEW_DEFAULT) or "").strip().lower() in _TRUTHY
 
