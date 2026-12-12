@@ -54,8 +54,20 @@ Every Claude and GPT curated id gains `acceptedMimeTypes` (Claude: the 13 Conver
 - [ ] Guard: restore keeps `providerData` on a Claude reasoning block.
 - [ ] CLAUDE.md: none of its lines are made stale by this delta.
 
+## Gate 1 dev probe (2026-12-12): passed
+
+The bump shipped in #2749 (merged to `develop` 2026-12-12) and reached dev at 19:59 UTC the same day. The probe ran on dev as the eval user, with no real user's data involved:
+
+- **The request is accepted.** On GPT-6 Sol, GPT-5.6 Sol and Kimi K3.1, `smoke_turns.py --only plain_first_turn,second_turn_cache,restore_after_reload,tool_turn` passed 12 of 12 rows. On each GPT model, a three-turn session also ran with no errors: a reasoning tool turn, a two-tool turn, then a plain turn.
+- **Reasoning is replayed.** The stored assistant messages in AgentCore Memory carry `reasoningContent` blocks with `providerData` (encrypted on both GPT models, `reasoningText` on Kimi). GPT-6 Sol produces no reasoning on a one-word prompt, so a probe of replay needs a prompt that makes the model think.
+- **The prefix holds.** Every call after a session's first was `cacheStatus: hit`, including the calls on later turns that restored encrypted reasoning from history. `cacheReadInputTokens` grew call by call, with cache writes of 24–199 tokens. Each tool round's write is about the previous call's output plus the tool result, so the reasoning is appended once and read from the cache after that.
+- **Cost.** Replay adds each round's reasoning tokens to history: one cache write at 1.25× the input rate, then a 0.1× read on each later call. This is reasoned from the rows: the eval user has no 1.65.0 rows on these models to compare. Read the GPT rows in the 1.43.0 release readout. The probe spent about $0.17.
+- **How it was read.** The eval user gets a 403 from `GET /admin/costs/sessions/{id}/calls`. The `C#` rows were therefore read from the sessions-metadata table (`SessionLookupIndex`, `GSI_PK = SESSION#<id>`), and the stored blocks from `bedrock-agentcore list_events`.
+
+No replay override is needed. Gate 1 no longer holds the prod release.
+
 ## Not checked
 
-- The golden-request test and the `ModelProxy` A/B benchmark: this run doesn't install into a venv. `ModelProxy._prepare` gained two passes (`_without_foreign_reasoning`, `_without_unaccepted_media`); both return early without reading `model_info` when no tagged reasoning or media is present, so the common turn adds two list scans. Benchmark owed.
+- The golden-request test and the `ModelProxy` A/B benchmark: this run doesn't install into a venv. `ModelProxy._prepare` gained two passes (`_without_foreign_reasoning`, `_without_unaccepted_media`); both return early without reading `model_info` when no tagged reasoning or media is present, so the common turn adds two list scans. Benchmark owed. (Both were done in #2749: the golden suite passed, and the TTFT cost of +48 µs per call was accepted on 12-08.)
 - Strands docs MCP: the `strands-docs` server timed out on connect this run.
-- Whether bedrock-runtime's Responses endpoint accepts `include: ["reasoning.encrypted_content"]`: Gate 1.
+- ~~Whether bedrock-runtime's Responses endpoint accepts `include: ["reasoning.encrypted_content"]`: Gate 1.~~ It does: see the Gate 1 dev probe above.
