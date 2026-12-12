@@ -123,6 +123,12 @@ the new context would have to be to re-open it.
 - **Reasoning**: never picked across four reviews, and the bump PR that was its cheapest home didn't take it. The pinned 0.8.8 keeps working; only the pillow override and a deprecated dependency remain.
 - **Re-open only if**: a Dependabot alert or a pillow/rich conflict that the override can't absorb, a Strands release that breaks `strands_tools.calculator`, or someone wants to remove the dependency for another reason.
 
+### [2026-12-12] Re-opened — turn the V2 build warmup hook on in dev
+- **Origin**: the [2026-12-11] decline below.
+- **Decision**: **Re-opened and done.** On the developer's request, `CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED=true` in the `development` environment from 2026-12-12, and §5b.8 items 1 and 2 were run (`docs/specs/agentcore-runtime-v2.md` §5b.9).
+- **New context**: the decline's premise "prod is on V1" no longer holds, because prod's Runtime is V2. The re-runs repeat the result (0/25 cold with the hook, 13/25 without), and the no-op arm shows the throwaway build is what does it.
+- **Next**: prod, per §5b.7 step 3, after a week on dev with no failed update.
+
 ### [2026-12-11] Declined — turn the V2 build warmup hook on in dev
 - **Origin**: review-queue.md ▸ [2026-11-13] "Spike the AgentCore Runtime V2 build-warmup hook"; reviews/2026-11-27.md ▸ #6 and reviews/2026-12-04.md ▸ #6 ("Ship, or decline it here. It won't be carried a third time"). **Logged by default in reviews/2026-12-11.md.**
 - **Decision**: **Decline turning it on now.** The hook stays built behind `CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED` (#2481), off everywhere.
