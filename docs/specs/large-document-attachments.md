@@ -3,7 +3,10 @@
 **Status:** Tier 1 shipped to dev (PR-0 #1560, PR-1 #1573, PR-2 #1577, dev-validated
 2026-10-13). Tier 2: PR-3 (the attachments KB, folded into the PR-1 pipeline, §4E′;
 #1580 + #1581) merged and dev-validated 2026-10-13, flag on in dev; PR-4 (`query`
-mode + chip, #1583) in review. Decisions recorded in §9 (size limit, ingest source,
+mode + chip, #1583) merged 2026-10-14. Both tiers reached prod in 1.28.0. Large
+document attachments has been default on since 1.30.0 (`=false` opts out). The
+attachments KB stays opt-in: on in dev since 2026-10-13 and, from 1.28.0, in prod.
+Decisions recorded in §9 (size limit, ingest source,
 page numbers, retention, per-user cap) and D7.
 **Motivating gap:** a user cannot attach a document over 4 MB to a conversation.
 The SPA rejects it on the client, so it never reaches the server and no metric
@@ -410,8 +413,8 @@ existing roles: the prepare role, and the managed-KB service role (read
 
 | Flag | Side | Kind | Default |
 |---|---|---|---|
-| `LARGE_DOCUMENT_ATTACHMENTS_ENABLED` / `CDK_LARGE_DOCUMENT_ATTACHMENTS_ENABLED`, `features.largeDocumentAttachments` | app-api + SPA | Feature switch (widens what users can do, costs Lambda and storage) | **Off** (in development) |
-| `ATTACHMENT_KB_ENABLED` / `CDK_ATTACHMENT_KB_ENABLED`, `features.attachmentKb` | Prepare Lambda and app-api (PR-3); Runtime and SPA from PR-4 | Feature switch (provisions a billed KB) | **Off** (in development) |
+| `LARGE_DOCUMENT_ATTACHMENTS_ENABLED` / `CDK_LARGE_DOCUMENT_ATTACHMENTS_ENABLED`, `features.largeDocumentAttachments` | app-api + SPA | Feature switch (widens what users can do, costs Lambda and storage) | **On** since 1.30.0 (`=false` opts out and synthesizes none of the prepare queue and Lambda, about 11 resources) |
+| `ATTACHMENT_KB_ENABLED` / `CDK_ATTACHMENT_KB_ENABLED`, `features.attachmentKb` | Prepare Lambda and app-api (PR-3); Runtime and SPA from PR-4 | Feature switch (provisions a billed KB) | **Off** by default; on in dev and, from 1.28.0, prod. The Runtime copy is written only while on |
 
 With the CDK flag off, none of the attachments-KB wiring is synthesized (the two
 rules, the grants, the bucket's EventBridge delivery), so a deployment that never

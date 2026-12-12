@@ -104,7 +104,7 @@ When `_finish_watch_run` decides **notify** for a schedule with `postToThread` (
    deliveredAt?  set when a user turn first carries it (§4.4)
    ```
 
-3. Appends a compact copy to `pendingPosts` on the thread session's **`META` row** (`{postId, postedAt, label, kind, text}`), conditional on the row's existing list. At most 8 pending; past that, the oldest keep their title line only. The cap bounds the row the turn path reads.
+3. Appends a compact copy to `pendingPosts` on the thread session's **`META` row** (`{postId, postedAt, label, kind, text}`), conditional on the row's existing list. At most 8 pending; past that, the oldest keep their title line only. The cap bounds the row the turn path reads. As built: the newest 8 keep their text, at most 20 are kept, and writes go under `pendingPostsRev` (ST.2 as built, §14).
 4. Sets the thread session's **unread** dot, not the run's.
 5. Marks the run session as a **thread run**: `threadRun: {scope, postId}` on its `META` row. The sidebar listing skips it, as it already skips preview sessions (`sessions/metadata.py:194-195`, `_item_to_session_metadata`). It stays readable by id.
 6. Writes the `agent_item` inbox rows as today, adding `threadSessionId` and `postId` to the payload. **`sessionId` stays the run's**, so a shipped iOS build or an older SPA still opens something sensible: the run, as today (§5.4).
@@ -135,7 +135,7 @@ At the user's next turn in the thread session:
   ```
 
   Escaped with `watch_run._escape`, so nothing in a post can close the block.
-- After the stream, gathered and never awaited before `done`, the Runtime removes the posts it rendered from `pendingPosts` (conditional on their ids) and stamps `deliveredAt` on their `TPOST#` rows. A post that lands mid-turn stays pending for the next turn.
+- After the stream, gathered and never awaited before `done`, the Runtime removes the posts it rendered from `pendingPosts` (as built: under `pendingPostsRev`, ST.3 as built, §14) and stamps `deliveredAt` on their `TPOST#` rows. A post that lands mid-turn stays pending for the next turn.
 
 **Why the next user message, not an assistant message of its own.** A post would have to be an assistant turn between the last answer and the user's reply. Converse requires alternating roles, so it would need a synthetic user turn before it, and the Runtime would have to write two messages into a session another process may hold warm (CLAUDE.md: per-session state must be re-read or aliased across agent instances). Carrying it in the next user message is the precedent deliveries set (`handoff/context.py:131`, `render_delivery_block`): append-only, byte-stable once persisted, and nothing touches the session between turns.
 
@@ -182,7 +182,7 @@ We already have two kinds; the thread only shows them:
 
 ### 5.4 Routes (app-api, behind the flag, session auth)
 
-- `GET /threads`: the caller's pointers, `{scope, title, currentSessionId, day, unread, lastPostAt}`.
+- `GET /threads`: the caller's pointers, `{scope, title, currentSessionId, day, unread, lastPostAt, lastLine}` (`lastLine` added in ST.6a as built, §14).
 - `GET /threads/{scope}/notes`, `PUT /threads/{scope}/notes` (conditional on `notesVersion`; 409 on a stale version).
 - `DELETE /threads/{scope}`: removes the pointer; schedules that post to it start a new one on their next post.
 
@@ -424,7 +424,7 @@ The sweep (§7) is not a source. It summarises; it doesn't propose work.
 
 `POST /sessions/{threadSessionId}/handoffs/{handoffId}/run {agentId?, prompt?}` on app-api, behind the flag, session auth:
 
-1. Checks the row is the caller's (under `(session, user)`), `kind: "suggested"` and `open`. A second Run answers 409 (a conditional claim, `open → accepted`, as answer-from-inbox claims a pause).
+1. Checks the row is the caller's (under `(session, user)`), `kind: "suggested"` and `open`. A second Run answers 409 (a conditional claim, as answer-from-inbox claims a pause). As built, the claim is `runClaimedAt` and the row stays `open`, since handoffs have no `accepted` status (ST.8 as built, §14).
 2. Resolves the Agent: `agentId` if given, else `agentName` matched against the caller's mentionable Agents, else the thread's scope. It checks access as the mention create does.
 3. Takes the prompt: the edited `prompt` if given (≤ 4,000 characters), else the row's.
 4. Creates the target conversation exactly as `…/start` does (`spawnedFrom` the thread session), renews the caller's headless grant (as Run now and respond do), writes the audit start row, and **async-invokes the scheduled-runs worker** with a `task_run` payload. It answers 202 with the target session id.

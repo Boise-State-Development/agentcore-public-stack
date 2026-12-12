@@ -274,12 +274,12 @@ While a watcher holds, its schedule page shows a banner from `SCHEDSTATE#`: "Wai
   - a resolution suffix: "Approved · finished", "Answered in the conversation", "Expired".
 
   Clicking an answerable, unresolved row opens the **review dialog**. Any other row opens the conversation. The descriptions are not flag-gated, like slice 1's; the Review action is, behind `features.proactiveRuns`.
-- **The review dialog** (CDK Dialog, focus-trapped).
+- **The review dialog** (`InboxReviewDialogComponent`, CDK Dialog, focus-trapped).
   - It fetches `GET /notifications/{id}/prompts` and renders each prompt with the conversation's own components: `ToolApprovalPromptComponent` (with Inspect for the full arguments), `UserQuestionPromptComponent` and `McpElicitationPromptComponent`. A form renders only where `features.mcpElicitation` is on, and otherwise offers Open conversation and Decline.
   - It collects one answer per prompt and posts them together. Send is enabled once every prompt is answered.
   - It names the run, its schedule and the expiry, and always offers Open conversation.
   - 409 and 410 close it onto the resolved row: "Already answered" or "Expired".
-- **Progress.** The 202's `resumeRunId` goes to the existing background-task tracker that Run now uses (`GET /runs/{runId}`), which toasts the outcome. The bell refreshes when the tracker settles.
+- **Progress.** The 202's `resumeRunId` goes to the existing background-task tracker that Run now uses (`pollRunUntilDone`, `GET /runs/{runId}`), which toasts the outcome. The outcome is never a bell row (§8 question 4). The bell refreshes when the tracker settles.
 - **The schedule page.** The banner (§3.8), the new labels, and the summary tail.
 - **Run now's toast** for `needs_user` (§3.1), unflagged.
 

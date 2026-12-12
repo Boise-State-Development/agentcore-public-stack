@@ -1,10 +1,11 @@
 # Organizing the Agents and Projects pages
 
-**Status:** PR-1 (backend storage and routes) merged in #2363; PR-2 (Hide, the Hidden filter, My agents filters) merged in #2369; PR-3 (sorts, Arrange, New badges, pin order) merged in #2372; PR-4 (reordering inside the sidebar's Pinned group) in review. Spec written 2026-11-23 against `develop` @ `b510150b1`.
+**Status:** PR-1 (backend storage and routes) merged in #2363; PR-2 (Hide, the Hidden filter, My agents filters) merged in #2369; PR-3 (sorts, Arrange, New badges, pin order) merged in #2372; PR-4 (reordering inside the sidebar's Pinned group) merged in #2373 and #2377. Spec written 2026-11-23 against `develop` @ `b510150b1`.
 
 **Flag:** `ORGANIZE_LISTS_ENABLED` / `CDK_ORGANIZE_LISTS_ENABLED`, app-api only, `features.organizeLists`.
-In development: off by default and in prod, on in the `development` GitHub environment and
-`environment.development.ts` once PR-1 and PR-2 have landed (§9).
+Off by default. On in the `development` GitHub environment and `environment.development.ts`
+since 2026-11-23 and, from 1.41.0, in `production` and `environment.production.ts`. A feature switch
+once finished (§9).
 
 ## 1. Problem
 
