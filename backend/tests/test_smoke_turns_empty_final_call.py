@@ -117,3 +117,16 @@ def test_a_model_that_always_writes_text_is_observed_not_failed() -> None:
     result = _run(transport)
     assert result.status == "OBSERVED"
     assert len(transport.sent) == len(smoke_turns.EMPTY_FINAL_PROMPTS)
+
+
+def test_side_call_rows_are_not_counted_against_the_turns_calls() -> None:
+    """Since #2381 the title and tool-summary side calls write their own C# rows."""
+    rows = [
+        {"callKind": "session_title", "inputTokens": 40, "outputTokens": 8},
+        _row(1, FIRST),
+        {"callKind": "tool_summary", "inputTokens": 90, "outputTokens": 12},
+        _row(3, EMPTY),
+    ]
+    result = _run(_FakeTransport([_frames()], rows))
+    assert result.status == "PASS"
+    assert result.data["messageIds"] == [1, 3]
