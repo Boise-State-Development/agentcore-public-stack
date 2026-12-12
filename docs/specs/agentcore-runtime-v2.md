@@ -394,7 +394,7 @@ If the hook does in prod what it did on dev, the saving is about 1.1 s of build 
 ### 5b.7 Recommendation: ship, behind the switch, dev first
 
 1. Merge this with the switch off. It is inert: a route nothing calls, a property that is not synthesized, and deploy-script checks that pass when the Runtime has no hooks.
-2. Turn the switch on in dev once the merged image is live, and run §5b.8 there.
+2. Turn the switch on in dev once the merged image is live, and run §5b.8 there. *Done 2026-12-12: on in dev, §5b.8 items 1 and 2 run, results in §5b.9.*
 3. Take it to prod with a release, switch on, only after dev has had it for a week with no failed update. Then read §5b.6's query again: the share of new microVMs that build cold is the number that says whether prod got what dev did.
 
 Keep the `disk` build. It costs half a second of a deploy and is the only part of the hook that does what AWS says the `disk` call is for. The 7.5 s source read is the part to question: it targets one first traceback per session, which was not measured here.
@@ -405,11 +405,52 @@ Do not replace the hold-`/ping` contract with the hook (§5b.3).
 
 Each needs the hook on in dev, which is safe once every `develop` image serves the route.
 
-1. **A second and third hook run**, one of them on the first snapshot of a new image through the image roll. That closes the "one after-run" gap in §5b.5 and proves the carry-forward on a real roll (only the fake-`aws` test has run it).
-2. **A hook run whose `disk` call does nothing.** If its sessions are as warm as B1's, the benefit comes from having a hook at all and the throwaway build is decoration; if they are cold, the build is what does it.
+1. ~~**A second and third hook run**, one of them on the first snapshot of a new image through the image roll.~~ Done 2026-12-12 (B2, B3 in §5b.9): 0 of 25 cold in both, and the real roll kept the hook.
+2. ~~**A hook run whose `disk` call does nothing.**~~ Done 2026-12-12 (C1 in §5b.9): 13 of 25 cold, the same as no hook. The throwaway build is what warms sessions.
 3. **A deliberate failed hook on dev** (an image whose route answers 500), to see the `UPDATE_FAILED` state and the fix-forward for real. The script's handling is tested only against the fake.
 4. **Extend the `disk` call past the build.** Finding 3 says most of a cold session's penalty is outside the stages the throwaway build names. A best-effort DynamoDB read and a signed request to the model endpoint would exercise the client paths the prelude and the model call use. They need the network, so each must be bounded and unable to fail the call.
 5. **The first-traceback stall**: measure it with and without the source read before keeping 7.5 s of deploy for it.
+
+### 5b.9 Dev follow-up runs (2026-12-12)
+
+Same method as §5b.5: 25 first turns in new conversations as the eval user, started as soon as a new Runtime version reported `READY` (a wave of 12 at once, then 13 one after another), each on its own microVM (25 of 25 in every run). "Cold" is still the four local build stages summed past 300 ms. The switch was turned on in dev for these runs and stays on.
+
+| Run | Runtime version | Image | Hook | How the version was made |
+|---|---|---|---|---|
+| B2 | 192 | `71029f09` | `/warmup` | a no-change `UpdateAgentRuntime` (191 was spent on a run the eval user's quota blocked, which measured nothing) |
+| B3 | 193 | `ca68caca` (new) | `/warmup` | the real image roll of `backend.yml` (PR 2837's merge) |
+| C1 | 194 | `ca68caca` | `/warmup/disk-noop` | a direct update pointing the hook at the no-op arm |
+| A4 | 195 | `ca68caca` | none | a direct update without `hooksConfiguration` (same-day control) |
+
+Afterwards a direct update put the hook back on `/warmup` (version 196), which is what the CloudFormation template says.
+
+All 25 sessions, p50 / p90, milliseconds:
+
+| Stage | B2 (hook) | B3 (hook, real roll) | **C1 (hook, `disk` no-op)** | **A4 (no hook)** |
+|---|---|---|---|---|
+| cold sessions | **0 / 25** | **0 / 25** | **13 / 25** | **13 / 25** |
+| `agent_build` | 388 / 418 | 407 / 462 | 948 / 1,215 | 897 / 1,129 |
+| `prompt` | 51 / 63 | 56 / 81 | 243 / 330 | 222 / 300 |
+| `hooks` | 8 / 9 | 9 / 11 | 63 / 103 | 65 / 120 |
+| `plugins` | 10 / 13 | 11 / 13 | 229 / 291 | 198 / 227 |
+| `strands_agent` | 14 / 20 | 15 / 19 | 62 / 80 | 60 / 78 |
+| whole prelude (`totalMs`) | 1,022 / 1,078 | 1,064 / 1,250 | 1,802 / 2,253 | 1,714 / 2,033 |
+| server first token | 1,895 / 1,996 | 1,908 / 2,186 | 2,735 / 3,211 | 2,696 / 2,972 |
+| client first token | 3,922 / 4,160 | 4,156 / 4,529 | 5,058 / 5,999 | 5,076 / 6,059 |
+
+As in §5b.5, the cold sessions were exactly the 12 wave sessions and the first sequential one, in both C1 and A4.
+
+**Finding 4: the hook's result repeats.** B1, B2 and B3 all built 0 of 25 cold, against 13 of 25 in each of the four no-hook runs on a new snapshot (A1, A2, A3, A4). With the hook, the slowest 10% of `agent_build` stayed at 418–462 ms; without it, 914–1,666 ms. That closes §5b.5's "one after-run" gap.
+
+**Finding 5: the real image roll keeps the hook.** B3's version came from `deploy-runtime-image-if-changed.sh` in `backend.yml`, not a hand-made update. The hook was still `/warmup` afterwards, and the new image's first snapshot was as warm as B2's. Until now only the fake-`aws` test had run this path.
+
+**Finding 6: having a hook does nothing by itself; the throwaway build is what warms.** C1 kept the hook and the `memory` call but answered `disk` without doing anything. AgentCore logged `warmup hook (disk) succeeded in 0.0 s`, and our log showed `outcome=skipped arm=disk-noop`. C1 is indistinguishable from A4, the no-hook control on the same image the same afternoon: the same 13 cold sessions and `agent_build` p90 within 90 ms. So §5b.5's Finding 3 is answered. The extra warmth outside the build stages comes from the `disk` call's work, not from the platform preparing the snapshot differently once a hook is configured. Keep the build in `disk`, and §5b.8 item 4 (warm more paths in `disk`) is the lever worth pulling next.
+
+A4 also gives a same-day baseline. Its `agent_build` p90 (1,129 ms) sits inside A1–A3's range (914–1,666 ms).
+
+**Cost.** About 100 short Haiku 5.5 turns. The eval user's December cost moved from $55.09 to $55.13. Most of each turn's prefix was read from a cache that other sessions had already written.
+
+**Hazard seen.** The eval user had run out of its December quota, and the quota check runs before the agent build. So version 191's run produced 25 `200` answers holding the limit message, and no `turn_prelude` build stages, while spending the one usable window on that snapshot. A driver for these runs should abort when no wave session answers, and the eval user's quota should be checked before the update that makes the version.
 
 ## 6. Open questions for AWS or the docs
 
