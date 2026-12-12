@@ -64,6 +64,13 @@ logger = logging.getLogger(__name__)
 # No port is configured, so AgentCore calls the serving port.
 WARMUP_HOOK_PATH = "/warmup"
 
+# A measurement arm, never configured by CDK (docs/specs/agentcore-runtime-v2.md
+# §5b.8 item 2). Pointing the hook here with a direct `UpdateAgentRuntime` on
+# dev runs the `memory` call as usual and answers the `disk` call without doing
+# anything, which separates "a hook is configured" from "the throwaway build
+# ran". The image label (`warmup-v1`) is unchanged: the route is additive.
+WARMUP_HOOK_DISK_NOOP_PATH = "/warmup/disk-noop"
+
 WARMUP_TYPE_HEADER = "X-Amzn-Bedrock-AgentCore-Runtime-Warmup-Type"
 WARMUP_TYPE_MEMORY = "memory"
 WARMUP_TYPE_DISK = "disk"
@@ -245,17 +252,21 @@ _PHASES: Dict[str, Tuple[Callable[[], None], float]] = {
 }
 
 
-async def run_phase(warmup_type: Optional[str]) -> Dict[str, Any]:
+async def run_phase(warmup_type: Optional[str], *, skip_disk: bool = False) -> Dict[str, Any]:
     """Run one warmup phase off the event loop and report how it went.
 
     Never raises. ``outcome`` is ``ok``, ``timeout`` (the phase is still
     running on its thread), ``error`` (the phase raised outside its own
-    steps) or ``ignored`` (no phase by that name).
+    steps), ``ignored`` (no phase by that name) or ``skipped`` (the ``disk``
+    phase on the no-op measurement arm).
     """
     phase = _PHASES.get((warmup_type or "").strip().lower())
     if phase is None:
         logger.warning("warmup_hook type=%r outcome=ignored", warmup_type)
         return {"warmupType": warmup_type, "outcome": "ignored", "ms": 0}
+    if skip_disk and (warmup_type or "").strip().lower() == WARMUP_TYPE_DISK:
+        logger.info("warmup_hook type=disk outcome=skipped arm=disk-noop")
+        return {"warmupType": WARMUP_TYPE_DISK, "outcome": "skipped", "ms": 0}
 
     fn, timeout = phase
     name = (warmup_type or "").strip().lower()
@@ -290,3 +301,16 @@ async def warmup_hook(request: Request) -> Dict[str, Any]:
     for why no failure here fails a deploy).
     """
     return await run_phase(request.headers.get(WARMUP_TYPE_HEADER))
+
+
+@router.post(WARMUP_HOOK_DISK_NOOP_PATH)
+async def warmup_hook_disk_noop(request: Request) -> Dict[str, Any]:
+    """The hook with a ``disk`` call that does nothing: a measurement arm.
+
+    Allowed under CLAUDE.md's *Inference API boundary* for the same reason as
+    ``POST /warmup``: AgentCore calls it inside the container while preparing
+    a Runtime version, and it is not reachable through the data plane. CDK
+    never configures it; it is selected only by pointing the hook here by hand
+    on dev, to measure whether the throwaway build is what warms new sessions.
+    """
+    return await run_phase(request.headers.get(WARMUP_TYPE_HEADER), skip_disk=True)
