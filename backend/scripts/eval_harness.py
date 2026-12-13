@@ -1167,7 +1167,7 @@ def _read_calls(out: Path) -> Dict[str, Dict[str, float]]:
 async def _record_calls(
     out: Path, meta: Dict[str, Any], rows: Sequence[Dict[str, Any]]
 ) -> Dict[str, Dict[str, float]]:
-    """Each sample session's totals over every model call, from its ``C#`` rows, kept in ``calls.json``.
+    """Each sample session's totals from its ``C#`` rows (turn calls; cost of every row), kept in ``calls.json``.
 
     The stream reports only a turn's last model call, so these are the only
     true token totals a run has (``apis.shared.evals.efficiency``). Sessions

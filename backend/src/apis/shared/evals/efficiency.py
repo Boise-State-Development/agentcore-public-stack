@@ -26,6 +26,14 @@ that rewrites a document through a tool and then says "done" reports the
 "done". ``run`` writes each sample's totals over every call to the run
 directory's ``calls.json`` (:func:`call_totals`); without that file the token
 measures are absent, never a guess.
+
+**Calls and tokens are the turns' own; cost is everything metered.** Since
+side-call metering (#2381) the title, tool-summary and compaction calls write
+their own ``C#`` rows, marked by a ``callKind`` a turn's row never carries.
+Counted as calls they read as a doubling against every baseline promoted
+before them, and they measure the platform's bookkeeping, not how the agent
+worked the case. They stay in ``costUsd``: that is what the sample cost to
+run, and the published "Cost per task" says so.
 """
 
 from __future__ import annotations
@@ -63,19 +71,31 @@ def _number(value: Any) -> Optional[float]:
     return float(value)
 
 
-def call_totals(rows: Sequence[Mapping[str, Any]]) -> Dict[str, float]:
-    """One session's totals over every model call, from its ``C#`` rows.
+def is_turn_call(row: Mapping[str, Any]) -> bool:
+    """A turn's own model call: its ``C#`` row carries no ``callKind``.
 
-    ``{modelCalls, outputTokens, inputTokens, costUsd}``; input is uncached,
-    cache-read and cache-written together, and ``costUsd`` is what the platform
-    metered for the calls at its catalog rates. Numbers only: this is what
-    ``calls.json`` holds.
+    Side calls (title, tool summary, compaction and any later kind) are metered
+    as their own rows with one; the same rule as ``scripts/smoke_turns.py``.
+    """
+    return not row.get("callKind")
+
+
+def call_totals(rows: Sequence[Mapping[str, Any]]) -> Dict[str, float]:
+    """One session's totals, from its ``C#`` rows.
+
+    ``{modelCalls, outputTokens, inputTokens, costUsd}``. The calls and tokens
+    are the turns' own model calls (:func:`is_turn_call`); input is uncached,
+    cache-read and cache-written together. ``costUsd`` is what the platform
+    metered for **every** row, side calls included, at its catalog rates.
+    Numbers only: this is what ``calls.json`` holds.
     """
     totals = {"modelCalls": 0.0, "outputTokens": 0.0, "inputTokens": 0.0, "costUsd": 0.0}
     for row in rows:
         cost = row.get("cost")
         total = cost.get("total") if isinstance(cost, Mapping) else cost
         totals["costUsd"] = round(totals["costUsd"] + (_number(_plain_number(total)) or 0.0), 8)
+        if not is_turn_call(row):
+            continue
         usage = row.get("tokenUsage") if isinstance(row.get("tokenUsage"), Mapping) else {}
         totals["modelCalls"] += 1
         totals["outputTokens"] += _number(_plain_number(usage.get("outputTokens"))) or 0.0
@@ -107,7 +127,7 @@ def sample_efficiency(
     """One sample's measures. ``None`` where nothing can say.
 
     - ``modelCalls`` / ``outputTokens`` / ``inputTokens``: summed over every
-      model call of every session the sample ran in, from ``calls``
+      turn model call of every session the sample ran in, from ``calls``
       (``{session_id: call_totals}``, the run's ``calls.json``). Absent when
       any of the sample's sessions has no entry, never a partial sum.
     - ``toolCalls``: tool calls over every turn of the sample.

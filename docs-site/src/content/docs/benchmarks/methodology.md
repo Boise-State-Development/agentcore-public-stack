@@ -18,8 +18,8 @@ The benchmark is the platform's evaluation harness, `backend/scripts/eval_harnes
 | Measure | How it is taken |
 |---|---|
 | Cases passing | Each case runs `k` times (3 for a release). A case passes when a majority of its samples pass every check. |
-| Cost per task | The sum of what the platform metered for every model call of a sample, from its per-call cost records, averaged over all samples. Passing and failing samples both count: this is what running the workflow costs. |
-| Model calls, tokens | Totals over every model call of a sample, from the same cost records, then the median sample. Input counts uncached, cache-read and cache-written tokens together. |
+| Cost per task | The sum of what the platform metered for every model call of a sample, from its per-call cost records, averaged over all samples. That includes the platform's own side calls (the conversation title, tool-step summaries, compaction). Passing and failing samples both count: this is what running the workflow costs. |
+| Model calls, tokens | Totals over the agent's own model calls in a sample, from the same cost records, then the median sample. The side calls counted in cost are left out: they measure the platform's bookkeeping, not how the model worked the task. Input counts uncached, cache-read and cache-written tokens together. |
 | Task time | The runtime's own duration of each turn, summed over the sample's turns; median and 90th percentile. |
 | First token | The runtime's time to the first streamed token of the sample's first turn; median. |
 
