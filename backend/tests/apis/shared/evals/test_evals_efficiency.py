@@ -57,6 +57,34 @@ def test_call_totals_sum_every_call_however_input_was_billed():
     assert call_totals(rows) == {"modelCalls": 2.0, "outputTokens": 1230.0, "inputTokens": 955.0, "costUsd": 0.0021}
 
 
+def test_call_totals_count_turn_calls_only_and_keep_side_calls_in_cost():
+    """Side calls (#2381) are metered rows with a ``callKind``: real spend, not the agent's work.
+
+    Counted as calls they doubled ``modelCalls`` against every older baseline.
+    """
+    turn = {"tokenUsage": {"inputTokens": 10, "cacheReadInputTokens": 990, "outputTokens": 200},
+            "cost": {"total": Decimal("0.01")}}
+    rows = [
+        turn,
+        {**turn, "tokenUsage": {"inputTokens": 5, "outputTokens": 40}, "cost": {"total": Decimal("0.002")}},
+        {"callKind": "session_title", "tokenUsage": {"inputTokens": 300, "outputTokens": 8},
+         "cost": {"total": Decimal("0.0001")}},
+        {"callKind": "tool_summary", "tokenUsage": {"inputTokens": 700, "outputTokens": 20},
+         "cost": {"total": Decimal("0.0002")}},
+        {"callKind": "compaction_summary", "tokenUsage": {"inputTokens": 9000, "outputTokens": 600},
+         "cost": {"total": Decimal("0.003")}},
+    ]
+    assert call_totals(rows) == {"modelCalls": 2.0, "outputTokens": 240.0, "inputTokens": 1005.0, "costUsd": 0.0153}
+
+
+def test_a_session_with_only_side_calls_reads_as_unmeasured_not_zero():
+    CALLS["eval-side-only"] = call_totals([{"callKind": "session_title", "tokenUsage": {"outputTokens": 8}}])
+    row = _row("tool_selection.side_only")
+    row["session_id"] = "eval-side-only"
+    measured = sample_efficiency(row, CALLS)
+    assert measured["modelCalls"] is None and measured["outputTokens"] is None
+
+
 def _baseline(cases):
     return {"cases": {
         case_id: {"family": case_id.split(".", 1)[0], "passed": passed, **({"efficiency": eff} if eff else {})}
