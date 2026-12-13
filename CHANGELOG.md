@@ -4,6 +4,34 @@ All notable changes to this project are documented in this file. Format follows 
 
 For narrative release notes written for operators and product owners, see [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
+## [1.43.0] - 2026-12-12
+
+Quota requests and extensions turn on in our prod: users can ask for more quota, and admins grant, fund and report on extensions (`features.quotaRequests` in the production SPA build; `CDK_QUOTA_REQUESTS_ENABLED=true` is already set on the `production` environment). The skill import accepts a GitHub link to a `.zip` or `.skill` file. Compaction stops cutting every turn when the system prompt and tools alone fill most of the window (`AGENTCORE_MEMORY_COMPACTION_PREFIX_AWARE_ENABLED`, a new default-on Runtime rollout switch). `strands-agents` moves from 1.65.0 to 1.69.0. Saved workflows gain a locked request and a Workflows page laid out like Agents, in development. No new tables, GSIs, backfills, CDK resources or default changes.
+
+### 🚀 Added
+- **Quota requests and extensions on in our prod** (`features.quotaRequests: true` in `environment.production.ts`); still off by default for other deployments (#2833)
+- **Saved workflows, in development:** "Starters can change the request" setting, written as `request_locked: true`, enforced on run create and approve (#2822, #2823)
+- **Personal assistants, in development:** a brief reminds about an open loop that is overdue or due within two days (#2817)
+- `POST /warmup/disk-noop` on inference-api, a measurement arm for the Runtime V2 warmup hook; CDK never configures it (#2837)
+
+### ✨ Improved
+- **Skill import from GitHub accepts a link to a `.zip` or `.skill` file**, read from the repository archive it already fetches, held to the upload cap, and refreshable from the stored source (#2834, #2835)
+- **Saved workflows, in development:** the Workflows page uses the Agents page layout (grid/list, All / Mine / Shared with me) (#2821)
+- `CLAUDE.MD` lists one line per feature flag; design prose moved to the specs and the docs-site rows (#2753, #2754)
+
+### 🐛 Fixed
+- **Compaction no longer cuts every turn under a large fixed prefix.** The ceiling rises to at least `prefix + 2 × floor`, so a cut that cannot bring the prompt under it is declined (#2829, #2830, `AGENTCORE_MEMORY_COMPACTION_PREFIX_AWARE_ENABLED`, default on, Runtime only)
+- The Agent card's close button is hidden while a workflow run sheet is open in that conversation (#2824, #2831)
+- `eval_harness.py baseline --family X --match Y` keeps the family's other cases (#2819, #2820)
+- The smoke script's cost checks count only a turn's own `C#` rows, not side calls (#2825, #2826)
+
+### 📦 Dependencies
+- Backend: `strands-agents` and `strands-agents[bidi]` 1.65.0 → 1.69.0, with `text_only_input` accepting every media type so the catalog row decides (Ergo `.docx`), and our own GPT-6.2 system-prompt mover kept (#2748, #2749)
+
+### 📚 Docs
+- Runtime V2 warmup hook dev runs: the throwaway build is what warms sessions; the hook is on in dev (#2836, #2838)
+- Weekly kaizen research, review prep and efficiency review for 2026-12-11 (#2812, #2813, #2818)
+
 ## [1.42.0] - 2026-12-11
 
 A turn whose model keeps calling tools now stops at 200 tool rounds or 10 identical rounds. A Bedrock stream that fails before any text reaches the user is retried. Connecting a connector turns on its tools (`CONNECTOR_TOOL_AUTOENABLE_ENABLED`, a new default-on rollout switch). Role and grant changes reach every app-api server within about 5 seconds. Fewer avoidable prompt-cache re-writes: a document offload waits for the hard ceiling, OpenAI models use their own cache TTL, and GPT-6.2 reads PDFs as text and caches its system prompt. Standing threads, personal assistants, push notifications, the coding-tool gateway and more saved-workflow features land in development, all off by default. No new tables, GSIs, backfills or always-on resources, and no change to the AgentCore Runtime's environment.
