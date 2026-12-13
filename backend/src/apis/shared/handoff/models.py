@@ -314,6 +314,20 @@ class Handoff(BaseModel):
             "name the same version"
         ),
     )
+    # An Agent step of a run whose workflow locks its request (#2822); absent otherwise.
+    request_locked: Optional[bool] = Field(
+        None,
+        alias="requestLocked",
+        description=(
+            "The step's first turn must send exactly this row's request (after the read steps' blocks "
+            "when readsSteps), so a client can't give the Agent other words (HandoffTurn.request_refused)"
+        ),
+    )
+    reads_steps: Optional[bool] = Field(
+        None,
+        alias="readsSteps",
+        description="With requestLocked: the step reads other steps, so its first message opens with their blocks",
+    )
 
     @property
     def is_prompt_step(self) -> bool:

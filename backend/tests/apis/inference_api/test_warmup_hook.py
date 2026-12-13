@@ -81,6 +81,73 @@ class TestHookContract:
         assert "data plane" in doc
 
 
+class TestDiskNoopArm:
+    """`POST /warmup/disk-noop`: the hook with a `disk` call that does nothing (spec §5b.8 item 2)."""
+
+    def _phases(self, calls: list):
+        return patch.dict(
+            warmup_hook._PHASES,
+            {
+                warmup_hook.WARMUP_TYPE_MEMORY: (lambda: calls.append("memory"), 5.0),
+                warmup_hook.WARMUP_TYPE_DISK: (lambda: calls.append("disk"), 5.0),
+            },
+        )
+
+    def _post(self, warmup_type: str | None):
+        headers = {warmup_hook.WARMUP_TYPE_HEADER: warmup_type} if warmup_type is not None else {}
+        return _client().post(warmup_hook.WARMUP_HOOK_DISK_NOOP_PATH, headers=headers)
+
+    def test_the_path_meets_agentcores_rules(self):
+        path = warmup_hook.WARMUP_HOOK_DISK_NOOP_PATH
+        assert 1 <= len(path) <= 32
+        assert re.fullmatch(r"/[A-Za-z0-9._~/-]*", path)
+        assert not path.endswith("/") and "//" not in path
+
+    def test_memory_still_runs(self):
+        calls: list = []
+        with self._phases(calls):
+            response = self._post("memory")
+        assert response.status_code == 200
+        assert response.json()["outcome"] == "ok"
+        assert calls == ["memory"]
+
+    @pytest.mark.parametrize("value", ["disk", " Disk "])
+    def test_disk_answers_200_and_does_nothing(self, value):
+        calls: list = []
+        with self._phases(calls):
+            response = self._post(value)
+        assert response.status_code == 200
+        assert response.json() == {"warmupType": "disk", "outcome": "skipped", "ms": 0}
+        assert calls == []
+
+    def test_an_unknown_type_is_ignored_as_on_the_real_hook(self):
+        calls: list = []
+        with self._phases(calls):
+            assert self._post("network").json()["outcome"] == "ignored"
+        assert calls == []
+
+    def test_the_app_serves_it_as_a_post_route(self):
+        from apis.inference_api.main import app
+
+        methods = {
+            method
+            for route in app.routes
+            if getattr(route, "path", None) == warmup_hook.WARMUP_HOOK_DISK_NOOP_PATH
+            for method in route.methods
+        }
+        assert methods == {"POST"}
+
+    def test_it_is_not_activity(self):
+        from apis.inference_api.runtime_health import _NON_ACTIVITY_PATHS
+
+        assert warmup_hook.WARMUP_HOOK_DISK_NOOP_PATH in _NON_ACTIVITY_PATHS
+
+    def test_the_route_docstring_says_why_it_is_allowed(self):
+        doc = warmup_hook.warmup_hook_disk_noop.__doc__ or ""
+        assert "Inference API boundary" in doc
+        assert "data plane" in doc
+
+
 class TestDispatch:
     def _phases(self, calls: list, **overrides):
         phases = {

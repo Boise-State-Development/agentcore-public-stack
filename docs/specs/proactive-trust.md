@@ -140,7 +140,7 @@ The new instructions in full, and one line on why.
 
 ### 3.5 As built (PR 4.4)
 
-The design above, with these choices made while building it:
+The design above, with these choices made while building it. The instructions, the counts and the suggestion rules live in `apis/shared/scheduled_prompts/watch_feedback.py`.
 
 - **The counts are shown only while the watcher may suggest.** `feedback` appears in `<watch_state>`, with its sentence, only when no suggestion was kept in the last seven days. Shown during the cooldown, the counts could only teach the model to stop reporting a source, which is the silent failure §3.3 rules out. Outside it, the message carries neither the counts nor the sentence.
 - **A suggestion is kept only from a run that was offered one.** The worker ignores `state.instructionSuggestion` unless that run's prompt showed the counts, so the spec needs no sentence on when to use it. It is also ignored when it repeats the current instructions. The seven-day rule is the `UpdateItem`'s own condition on `lastSuggestionAt`, so two runs can't both keep one.

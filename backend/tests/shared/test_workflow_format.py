@@ -634,3 +634,43 @@ class TestTheDescription:
 
     def test_set_twice_is_refused(self):
         _refused(_file("| a | agent | AST-1 | request |\n", front="title: T\ndescription: a\ndescription: b\n"), "'description' is set twice")
+
+
+class TestTheLockedRequest:
+    """``request_locked: true``: starters run the workflow as written (#2822)."""
+
+    def test_it_reads_writes_and_reads_back(self):
+        text = FULL.replace("result: merge\n", "result: merge\nrequest_locked: true\n")
+        workflow, layout = read_workflow_file(text, name="proposal-review")
+
+        assert workflow.request_locked is True and workflow.locks_request is True
+        # It is a field, not a kept frontmatter line.
+        assert layout.frontmatter == ("owner-note: kept as written",)
+        written = serialize_workflow(workflow, layout=layout)
+        assert "result: merge\nrequest_locked: true\nowner-note: kept as written\n---" in written
+        assert read_workflow_file(written, name="proposal-review") == (workflow, layout)
+
+    @pytest.mark.parametrize("value", ["false", "", "False"])
+    def test_absent_or_false_is_off_and_writes_no_line(self, value):
+        assert parse_workflow(FULL, name="proposal-review").request_locked is False
+        off = parse_workflow(FULL.replace("version: 3\n", f"version: 3\nrequest_locked: {value}\n"), name="proposal-review")
+        assert off.request_locked is False
+        assert "request_locked" not in serialize_workflow(off)
+        # An explicit false keeps the digest develop pinned for this file.
+        assert workflow_fingerprint(off) == "2eba911c9973a3c9"
+
+    def test_anything_else_is_refused(self):
+        _refused(_file("| a | agent | AST-1 | request |\n", front="title: T\nrequest_locked: yes\n"), "request_locked is true or false")
+
+    def test_a_file_without_it_keeps_its_fingerprint(self):
+        workflow = parse_workflow(FULL, name="proposal-review")
+        assert workflow_fingerprint(workflow) == "2eba911c9973a3c9"
+        assert workflow_fingerprint(replace(workflow, request_locked=True)) != "2eba911c9973a3c9"
+        assert not same_definition(workflow, replace(workflow, request_locked=True))
+
+    def test_it_holds_a_run_only_while_there_is_a_request(self):
+        workflow = parse_workflow(_file("| a | agent | AST-1 | request |\n", front="title: T\nrequest_locked: true\n"), name="review")
+        assert workflow.request_locked is True and workflow.request is None
+        assert workflow.locks_request is False
+        assert replace(workflow, request="  ").locks_request is False
+        assert replace(workflow, request="Review it").locks_request is True

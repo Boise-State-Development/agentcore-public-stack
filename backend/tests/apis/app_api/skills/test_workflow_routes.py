@@ -1411,6 +1411,30 @@ class TestTheDescription:
         assert resp.status_code == 400 and "line break" in resp.json()["detail"]
 
 
+class TestTheLockedRequest:
+    """``requestLocked`` (#2822): saved, read back, cleared, and part of what a run uses."""
+
+    def test_it_is_saved_read_back_and_cleared(self, client):
+        path = _saved(client, dict(DEFINITION, requestLocked=True))
+        assert client.get(path).json()["workflow"]["requestLocked"] is True
+
+        cleared = client.put(path, json=dict(DEFINITION, requestLocked=False)).json()
+        assert "requestLocked" not in cleared["workflow"]
+
+    def test_only_a_lock_change_moves_the_version(self, client):
+        path = _saved(client, DEFINITION)
+        before = client.get(path).json()["workflow"]
+        after = client.put(path, json=dict(DEFINITION, requestLocked=True)).json()
+
+        assert after["written"] is True and after["workflow"]["version"] == before["version"] + 1
+        assert after["workflow"]["fingerprint"] != before["fingerprint"]
+
+    def test_it_is_kept_without_a_request(self, client):
+        path = _saved(client, dict(DEFINITION, request=None, requestLocked=True))
+        doc = client.get(path).json()["workflow"]
+        assert doc["requestLocked"] is True and "request" not in doc
+
+
 class TestSharingTheAgents:
     def _people(self, client, path, *emails, agent_ids=()):
         return client.post(f"{path}/shares", json={"emails": list(emails), "agentIds": list(agent_ids)})

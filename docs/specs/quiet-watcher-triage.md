@@ -120,10 +120,12 @@ The worker sends the full run directly, with no triage invocation, when any of t
 
 | Condition | Why |
 |---|---|
+| The schedule has `includeHeld` (a morning brief) | It reads the user's inbox (`hold-for-brief-and-daily-limit.md` §3.3), which no probe replays. Reason `held_items` |
 | The watcher has no probe | Nothing to replay: the first run, or the last full run wasn't probeable |
 | `now ≥ wakeAt` | The model said, on its last full run, that something comes due then (§3.3). A `wakeAt` inside the schedule's closed run window (`activeHours`, `quiet-watcher.md` §3.1) waits for the opening: nothing runs while it is closed, and the opening's run is the first to see `now ≥ wakeAt` |
 | `now − lastFullRunAt ≥ WATCH_TRIAGE_MAX_STALENESS_HOURS` (default **24**) | A floor that bounds any blind spot tier 1 or tier 2 might have. It costs one full run a day (§7) |
 | The probe's `fingerprintVersion` is not the current one | The normalization changed (§3.2), so the old baseline can't be compared |
+| The probe's `instructionsHash` is not the schedule's, or is absent | An edit to the prompt or standing instructions can make an unchanged source newly relevant (`proactive-trust.md` §3.1). Reason `instructions_changed` |
 | `WATCH_TRIAGE_ENABLED` is off, or the Runtime's copy is | As slice 1 runs today |
 
 ### 2.5 Failure rules: every one escalates
@@ -469,13 +471,13 @@ So the PR plan (§8) builds tier 1 and the shadow first. **Tier 2 is built only 
 
 ### 8.2 T.2 as built
 
-- **Where the tools come from.** The Runtime resolves them through the turn's own phases: `resolve_turn_agent` (with no use recorded) for an Agent watcher, then `_resolve_effective_tools`, then `_build_turn_tools`. A fresh headless session holds no files, so no attachment auto-enable or document tool applies, as on the run's first turn. An Agent the caller may no longer use, or a project harness, is `probe_refused`.
+- **Where the tools come from.** The Runtime side is `apis/inference_api/chat/watch_triage.py`. It resolves the tools through the turn's own phases: `resolve_turn_agent` (with no use recorded) for an Agent watcher, then `_resolve_effective_tools`, then `_build_turn_tools`. A fresh headless session holds no files, so no attachment auto-enable or document tool applies, as on the run's first turn. An Agent the caller may no longer use, or a project harness, is `probe_refused`.
 - **How the tools are loaded, with no agent.** The registry, Gateway and external MCP tools are assembled inside `BaseAgent` (`_register_external_mcp_tools`, `_build_filtered_tools`). `TurnToolSet` (`agents/main_agent/tool_set.py`) runs exactly those inherited methods and nothing else of `BaseAgent.__init__`. A Strands `ToolRegistry` then loads them as an `Agent` would (`process_tools`), and `cleanup()` releases the MCP clients. The turn path is unchanged, and a test pins every attribute those methods read, so the two can't drift.
 - **How a call is replayed.** It streams the tool the way Strands' executor does and keeps the last `ToolResultEvent`, with an empty invocation state. A tool that needs the agent's `ToolContext` raises, so its probe escalates. No such tool is in `PARALLEL_SAFE_TOOLS` today. The `ExecuteToolStage` middlewares and the `Before*` hooks don't run. That matters only for a hook that rewrites a read-only call's input: `WebSearchDefaultsHook` is the one today, and it is off everywhere. Such a hook would make the replay differ from the baseline, which escalates and is never a miss.
 - **An error result escalates, even when it matches.** A replay that raises, times out (10 s) or returns `status: "error"` is `probe_error`. §2.1 keeps an errored call in the probe, so one that errored in the full run escalates every time until a full run makes it succeed. That costs money, never recall.
 - **The worker's own outcomes.**
   - A triage the worker couldn't invoke or read is `triage_failed`, an escalation not in §4.1's list.
-  - A run §2.4 skips records `{verdict: "skipped", reason}`, with `reason` one of `no_probe`, `version_mismatch`, `wake_due` or `stale`, so the readout can count them.
+  - A run §2.4 skips records `{verdict: "skipped", reason}`, with `reason` one of `held_items`, `no_probe`, `version_mismatch`, `instructions_changed`, `wake_due` or `stale` (`skip_reason`, `apis/shared/scheduled_prompts/watch_triage.py`), so the readout can count them. `held_items` and `instructions_changed` came later, with the brief and standing instructions.
   - Every row the run writes carries the map as `triage`, enums and a duration only.
 - **One session id.** The worker mints the run's headless id before the triage and passes it to both the triage and the full run, so the two share a microVM (§4.1).
 - **A shadow miss is logged.** A notifying full run whose triage said `quiet` logs a warning that names the schedule and the run, and no content.

@@ -1,10 +1,10 @@
 # Source provenance verification: whether a cited passage exists, and whether it says what we claim
 
-**Status:** In development, behind `SOURCE_PROVENANCE_ENABLED` (off by default; only
-the literal `"true"` enables). Spec approved 2026-10-20. PR-1 (the pure module, its
-tests, the flag), PR-2 (`verify_sources`, the SSE event, the `SRCV#` store and its
-replay) and PR-3 (the SPA render, `SourceProvenanceComponent`) implemented, and on in
-dev on both sides. Off in prod. Decisions recorded in §9.
+**Status:** Shipped. `SOURCE_PROVENANCE_ENABLED` is default on since 1.41.0, after
+running in prod from 1.36.0; `=false` opts out (§10). Spec approved 2026-10-20. PR-1
+(the pure module, its tests, the flag), PR-2 (`verify_sources`, the SSE event, the
+`SRCV#` store and its replay) and PR-3 (the SPA render, `SourceProvenanceComponent`)
+implemented. Decisions recorded in §9.
 **Author:** Phil Merrell (with Claude Code)
 **Date:** 2026-10-20
 **Targets:** `develop`
@@ -471,11 +471,11 @@ same for new rows whose check does not apply.
 
 | | |
 |---|---|
-| Backend | `SOURCE_PROVENANCE_ENABLED`, read by `source_provenance_enabled()` in `apis/shared/feature_flags.py`. **In-development: only the literal `"true"` enables**; unset arrives as `""` |
+| Backend | `SOURCE_PROVENANCE_ENABLED`, read by `source_provenance_enabled()` in `apis/shared/feature_flags.py`. **Default on since 1.41.0**: anything but `"false"` enables (`!= "false"`), so unset (`""`) is on |
 | Set on | The AgentCore Runtime (builds the tool, verifies, emits the event) and app-api (replays `SRCV#` rows on `GET /messages`) |
-| CDK | `sourceProvenance.enabled` in `infrastructure/lib/config.ts` from `CDK_SOURCE_PROVENANCE_ENABLED`; forwarded in `.github/workflows/platform.yml`. Written to the Runtime's environment **only while on**, so the default costs nothing against the 2,560-byte V2 budget. A `config.test.ts` case pins both sides |
-| SPA | `features.sourceProvenance`, `false` in all three `environment*.ts`. Added in slice one so the two sides can land independently; the render is slice two (§11) |
-| Kind | **Feature switch** — permanent. It adds a tool to `toolConfig`, changes what the product asserts to a user about a document, and is a judgement a deployment may reasonably decline. It is configuration, not a rollout hedge, so it does not retire. When the feature is finished, flipping it to default-on with an `=false` kill switch is its own deliberate change (`!= "false"`, CDK default `true`, Runtime copy written only while off) |
+| CDK | `sourceProvenance.enabled` in `infrastructure/lib/config.ts` from `CDK_SOURCE_PROVENANCE_ENABLED`; forwarded in `.github/workflows/platform.yml`. CDK default `true`. Written to the Runtime's environment **only while off** (`SOURCE_PROVENANCE_ENABLED=false`), so the default costs nothing against the 2,560-byte V2 budget. A `config.test.ts` case pins both sides |
+| SPA | `features.sourceProvenance`, `true` in all three `environment*.ts`. Added in slice one so the two sides could land independently; the render is slice two (§11) |
+| Kind | **Feature switch** — permanent. It adds a tool to `toolConfig`, changes what the product asserts to a user about a document, and is a judgement a deployment may reasonably decline. It is configuration, not a rollout hedge, so it does not retire. It was promoted to default-on in 1.41.0, after running in prod from 1.36.0 |
 
 ## 11. PR sequence
 

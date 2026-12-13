@@ -21,7 +21,7 @@ from pydantic import ValidationError
 from apis.shared.memory.hydration import index_fragment
 from apis.shared.memory.templates import LEGACY_STARTER_INDEXES, TEMPLATES
 from apis.shared.threads import OpenLoop, StandingThread, ThreadNotes, ThreadRepository, open_loop_id
-from apis.shared.threads.models import NOTES_MAX_CHARS, OPEN_LOOPS_MAX, OPEN_LOOPS_MAX_CHARS
+from apis.shared.threads.models import NOTES_MAX_CHARS, OPEN_LOOPS_MAX, OPEN_LOOPS_MAX_CHARS, item_ref_id
 from apis.shared.threads.posting import SEED_MAX_CHARS, ThreadPost, ThreadPoster, build_seed
 from apis.shared.threads.run_block import render_thread_block
 from apis.shared.threads.sweep import (
@@ -274,6 +274,34 @@ def test_a_briefs_own_item_never_carries_a_loop():
         },
     ]
     assert [item.key for item in sweep_items(posts, TZ)] == ["18c2a"]
+
+
+def test_a_near_due_reminder_never_opens_a_second_loop_on_its_dated_key():
+    # A brief re-raises an open loop coming due under ``due:{ref.id}:{day}`` so ``seen`` passes it
+    # once a day. Brief posts never reach the sweep, but if one did, its key names the loop's own
+    # item: the held loop takes the update, and a loop on the dated key is refused, since no read
+    # tool could open that id and every later brief would report it unchecked.
+    reminder = {"key": "due:k-e-01:2026-12-11", "source": "eval_tasks", "title": "Final exam essay due Sunday"}
+    finding = [{"kind": "finding", "postedAt": "2026-12-11T15:00:00Z", "items": [reminder]}]
+    brief = [{"kind": "brief", "postedAt": "2026-12-11T15:00:00Z", "items": [reminder]}]
+    assert sweep_items(brief, TZ) == []
+    items = sweep_items(finding, TZ)
+    assert [(item.source, item.key) for item in items] == [("eval_tasks", "k-e-01")]
+
+    held = _loop(key="k-e-01", source="eval_tasks", text="Submit the final exam essay", since="2026-12-08")
+    loops = apply_loops(
+        [held],
+        [
+            _proposed(key="k-e-01", source="eval_tasks", text="Final exam essay due Sunday, not submitted"),
+            _proposed(key="due:k-e-01:2026-12-11", source="eval_tasks", text="Final exam essay due Sunday"),
+        ],
+        items,
+        "2026-12-11",
+    )
+    assert [(loop.id, loop.ref.id, loop.since) for loop in loops] == [(held.id, "k-e-01", "2026-12-08")]
+    # Any other key is its own item, colons and all.
+    assert item_ref_id("owner/repo#2703") == "owner/repo#2703"
+    assert item_ref_id("due:k-e-01:soon") == "due:k-e-01:soon"
 
 
 def test_date_words_never_make_a_loop_describe_an_item():

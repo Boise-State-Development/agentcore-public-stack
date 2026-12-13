@@ -659,7 +659,9 @@ From top to bottom:
    Continue, the Anthropic SDK and the OpenAI SDK. Each tab shows the route,
    whether we ran it live (and which version) or have not, where its settings
    go, the snippet(s), how to check it worked, the snags met in setup, and
-   links to the tool's own docs.
+   links to the tool's own docs. The live check is the snippet's `testedWith`
+   field: only a tool run live against the gateway carries one, and an untested
+   tool has `null`. No snippet carries a key or a host.
 
 Per-tool facts the tab carries, each from a live check or the tool's docs:
 
@@ -670,6 +672,9 @@ Per-tool facts the tab carries, each from a live check or the tool's docs:
 | Codex (0.173, r9) | Profile file `~/.codex/gateway.config.toml`, top-level `model` and `model_provider` before `[model_providers.gateway]` (`wire_api = "responses"`, `env_key`); run `codex --profile gateway` | `/status`, then "Reply with exactly: gateway-ok" | Needs 0.134+, which dropped `[profiles.x]` in `config.toml`. Top-level keys placed under a table are ignored and the ChatGPT sign-in shows. "Model metadata ... not found" is harmless. |
 | Cursor (not tested) | Settings > Models: OpenAI key, Override OpenAI Base URL `<base>/v1` | a chat message | Requests go through Cursor's servers first (data handling). Tab completion stays on Cursor's models. |
 | Cline, Continue (not tested) | Cline's settings panel (Anthropic `<base>`, OpenAI Compatible `<base>/v1`); `~/.continue/config.yaml` with `apiBase: <base>/v1/` | a chat message | |
+
+When a snippet or a doc link changes, re-check it against the tool's current
+docs, and update `testedWith` only after a live run.
 
 Nothing else was needed live for Codex: 0.173 made no websocket attempt and no
 `GET /models` call against a custom provider, and its auto-compaction is an

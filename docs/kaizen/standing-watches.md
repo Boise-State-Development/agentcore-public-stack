@@ -85,6 +85,11 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
      SDK half alone after a pin bump.
    - Movement on #3546 / #4617 / #4618, and whether #4193 has reached a release.
      All of them change what our cost math may assume.
+   - **Status 2026-12-11:** no Python release since 1.69.0, so no new bump gate; #4618 not re-checked beyond that.
+     GLM 5.4 (GA 12-04) publishes a cache write labelled **30m** ($1.75 Global / $1.925 US per MTok), which matches
+     neither our 5m nor 1h TTL in `cache_ttl_seconds_for()`: probe it before curating. Claude Code 2.1.339 fixed a side
+     call that used the subagent TTL instead of the main prompt's and re-wrote the whole conversation, the same class
+     as our side calls next to `watch_static_prefix_ttl`.
    - **Status 2026-12-04:** #4618 unchanged; no `Usage` change in python/v1.68.0 or v1.69.0, so still no bump
      gate. New in 1.68.0: #6548/#6607 place cache points for GPT-5.6+ **on Converse**, falling back to implicit
      caching (and remembering the refusal per region) when Converse refuses them. Inert for us, since every curated
@@ -133,6 +138,9 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
      composition model (§6), the sequence (§8)
    - `docs/specs/agent-handoffs-and-consults.md`: handoffs (Phase 0), deliveries
      (§4.8), consults (Phase 1), messages between conversations (Phase 2)
+   - Also read the header and Status of `docs/specs/chief-of-staff-thread.md` §9 (task
+     cards are the only headless handoffs) and `docs/specs/personal-assistants.md`
+     (a personal assistant's copy degrades like a project harness), added 2026-12-11
    - `docs/specs/workflow-runs.md` (added 2026-11-20): several Agents handed work
      under one approval, returned as one delivery with parts (step 1 built behind
      `WORKFLOW_RUNS_ENABLED`, off; step 2's saved workflows, prompt and checklist
@@ -145,9 +153,10 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
 
    Sources:
    - **Strands multi-agent.** In each harness-sdk release, look for changes to
-     `strands/multiagent/` (`swarm.py`, `graph.py`, `a2a/`, `_snapshot.py`) and to
-     `strands-agents-tools`' `workflow`, `swarm`, `agent_graph`, `use_agent` and
-     `a2a_client` tools. Shares source 2's web requests; no extra budget.
+     `strands-py/src/strands/multiagent/` (`swarm.py`, `graph.py`, `a2a/`, `_snapshot.py`,
+     `_agent_tool_streamer.py`) and to the vended tools in `strands.vended_tools`
+     (`subagent`, `graph`, `swarm`, `programmatic_tool_caller`). (`strands-agents-tools`
+     is deprecated; its multi-agent tools moved there.) Shares source 2's web requests; no extra budget.
    - **A2A protocol.** The spec and SDK releases (confirm the current repo; it moved
      to the `a2aproject` org), and AgentCore Runtime A2A support in source 1.
    - **Inter-agent patterns in shipped harnesses.** Claude Code's changelog (source
@@ -168,7 +177,7 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
    - **Did our own code move?** `git log origin/develop --since="7 days ago"` plus a grep for
      the names the specs promise: `HANDOFF#`, `DELIVERY#`, `apis.shared.handoff`,
      `resolve_turn_agent`, `send_to_conversation`, `consult-`, `strands.multiagent`,
-     `Binding.kind` `'agent'`, `WFRUN#`, `workflow_runs_enabled`, `suggest_handoff`. A landed PR means a spec's **Status** line, phase
+     `Binding.kind` `'agent'`, `WFRUN#`, `workflow_runs_enabled`, `suggest_handoff`, `run_agent_headless`, `handoff_context`, `runClaimedAt`, `task_run`, `is_personal_assistant` / `degrade=`, `is_read_only`. A landed PR means a spec's **Status** line, phase
      table or "what already exists" section is now stale.
    - **Does any claim in either spec no longer hold?** A pinned version, a parameter
      name, a "not used in `backend/src`", a cost figure, a gate assumption.
@@ -179,6 +188,17 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
    item with **Surface: docs**. This skill still never edits the specs; the sync lands
    in its own small PR after review, like every other idea. An empty week says
    "no drift found" explicitly, so silence is distinguishable from not checking.
+
+   **Upstream signals to track (2026-12-11):** no Python release in the window. Unreleased on main: #6922 makes
+   Graph fan-in input, ready batches, interrupt-resume order and saved state follow `add_node` order (was
+   `PYTHONHASHSEED`-dependent), and #6417 vends `programmatic_tool_caller`, the first `_agent_tool_streamer.py` change
+   since #6281, which refuses an inner call that needs approval (nested interrupts still not carried). #6483 rejects
+   `toolUse` in user-role messages (inert for steering, check at the 1.70.0 readout). Watch python/v1.70.0 for both,
+   and #7006/#6456 (per-agent context-manager archive isolation). a2a-python 1.4.1 fixes only; spec v1.0.1. Claude
+   Code 2.1.345 resumes stopped workflows without re-running finished agents (Top 5 #4 this week). Our code: a
+   personal assistant's copy degrades like a project harness (`routes.py:5966`), and `is_read_only` moved to
+   `apis/shared/tools/read_only.py`. 9 new Spec sync rows; 44 earlier rows open, 0 fixed for the fourth week, and
+   [2026-11-06]'s patterns-§4 row is already fixed in the doc.
 
    **Upstream signals to track (2026-12-04):** python/v1.68.0 and v1.69.0 left `strands/multiagent/`,
    `vended_tools/subagent`, interrupts and `PresetOptions` untouched (last changes still #6093 and #6281), so

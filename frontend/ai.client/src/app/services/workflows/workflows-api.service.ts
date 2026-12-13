@@ -86,7 +86,10 @@ export class WorkflowsApiService {
     return sortOwnedFirst(response.workflows ?? []);
   }
 
-  /** Read a workflow to start it. Quiet: its one caller, `WorkflowStartService`, says why it failed. */
+  /**
+   * Read a workflow to start or share it. Quiet: each caller (`WorkflowStartService`, the Workflows
+   * page's Share) handles a failure itself.
+   */
   get(ref: WorkflowRef): Promise<WorkflowDocument> {
     return firstValueFrom(this.http.get<WorkflowDocument>(this.url(ref), { context: quiet() }));
   }

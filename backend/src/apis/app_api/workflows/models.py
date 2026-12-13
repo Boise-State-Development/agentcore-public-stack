@@ -99,6 +99,14 @@ class WorkflowDefinitionModel(BaseModel):
     )
     files: str = FILES_ANY
     request: Optional[str] = Field(None, max_length=MAX_REQUEST_CHARS)
+    request_locked: bool = Field(
+        False,
+        alias="requestLocked",
+        description=(
+            "Starters can't change the request (#2822): the sheet shows none, and a run sends the file's "
+            "requests whatever the client sends. No effect while request is empty"
+        ),
+    )
     steps: List[WorkflowStepModel] = Field(default_factory=list, max_length=MAX_STEPS)
     result: WorkflowResultModel = Field(default_factory=WorkflowResultModel)
     agent_id: Optional[str] = Field(
@@ -145,6 +153,7 @@ class WorkflowDefinitionModel(BaseModel):
             ),
             agent_id=(self.agent_id or "").strip() or None,
             description=(self.description or "").strip() or None,
+            request_locked=self.request_locked,
         )
 
 

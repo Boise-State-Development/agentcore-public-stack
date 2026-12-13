@@ -209,7 +209,10 @@ class CreateWorkflowRunRequest(BaseModel):
     request: str = Field(
         "",
         max_length=HANDOFF_REQUEST_MAX_CHARS,
-        description="What the user typed, minus the mentions. With a workflow, overrides the file's request when not blank",
+        description=(
+            "What the user typed, minus the mentions. With a workflow, overrides the file's request when not "
+            "blank, unless the file locks its request (#2822): then it is ignored"
+        ),
     )
     steps: List[CreateRunStep] = Field(default_factory=list, max_length=WORKFLOW_RUN_MAX_STEPS)
     workflow: Optional[CreateRunWorkflow] = None
@@ -377,6 +380,9 @@ async def create_workflow_run(
                     run_id=run_id,
                     step_id=step_id,
                     agent_version=step.agent_version if plan.pinned else None,
+                    # The Agent reads the turn's own message, so its row holds the turn to the lock (#2822).
+                    request_locked=plan.workflow is not None and bool(plan.workflow.request_locked),
+                    reads_steps=bool(step.reads),
                 )
                 for step, step_id in zip(plan.steps, step_ids)
             )
@@ -628,7 +634,14 @@ async def _plan_from_workflow(ref: CreateRunWorkflow, request: str, user: User) 
                 "blockers": [b.model_dump(by_alias=True, exclude_none=True) for b in sheet.blockers],
             },
         )
-    shared = request.strip() or (workflow.request or "").strip()
+    # A workflow that holds its starters to its request (#2822) runs the file's, whatever was sent.
+    # With approve ignoring request edits and each Agent step's row binding its first turn's
+    # message (``HandoffTurn.request_refused``), the lock the sheet shows can't be got round from the API.
+    locked = workflow.locks_request
+    stored = (workflow.request or "").strip()
+    if locked and request.strip() and request.strip() != stored:
+        logger.warning("Workflow run: a request sent for a workflow whose request is locked was ignored")
+    shared = stored if locked else (request.strip() or stored)
     return _RunPlan(
         request=shared,
         steps=[_planned_step(step, agents, models, sets, pinned=pinned) for step in trimmed.steps],
@@ -640,6 +653,7 @@ async def _plan_from_workflow(ref: CreateRunWorkflow, request: str, user: User) 
             fingerprint=workflow_fingerprint(workflow),
             version=workflow.version,
             files=workflow.files,
+            request_locked=True if locked else None,
             removed_steps=list(removed) or None,
             result_reads=list(trimmed.result.reads) if trimmed.result.reads is not None else None,
             **_result_merge(trimmed),
@@ -859,6 +873,19 @@ async def approve_workflow_run(
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown or repeated step")
         changes[change.step_id] = change
 
+    # A locked request (#2822) keeps every request the run opened with: the shared one and each
+    # step's, whatever the client sends. Removing a step is still the starter's.
+    locked = run.workflow is not None and bool(run.workflow.request_locked)
+    if locked:
+        if _changes_a_request(body, run, by_id):
+            logger.warning("Workflow run: request edits sent for a run whose request is locked were ignored")
+        body = body.model_copy(
+            update={
+                "request": None,
+                "steps": [change.model_copy(update={"request": None}) for change in body.steps],
+            }
+        )
+        changes = {change.step_id: change for change in body.steps}
     shared_request = body.request.strip() if body.request is not None else run.request
     edits: List[WorkflowRunEdit] = []
     approved: List[WorkflowRunStep] = []
@@ -922,6 +949,17 @@ async def approve_workflow_run(
     for edit in edits:
         emit_workflow_run_metric("WorkflowRunEdited", session_id=session_id, run_id=run_id, detail=edit)
     return await _run_view(store, user, updated, relay=False)
+
+
+def _changes_a_request(body: ApproveWorkflowRunRequest, run: WorkflowRun, by_id: Dict[str, WorkflowRunStep]) -> bool:
+    """Whether the approval sends a request other than the one the run opened with, shared or a step's."""
+    if body.request is not None and body.request.strip() != run.request:
+        return True
+    for change in body.steps:
+        step = by_id[change.step_id]
+        if change.request is not None and change.request.strip() != step.request:
+            return True
+    return False
 
 
 def _check_readers_kept(steps: List[WorkflowRunStep]) -> None:

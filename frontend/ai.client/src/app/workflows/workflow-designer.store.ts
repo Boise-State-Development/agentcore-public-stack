@@ -506,6 +506,11 @@ export class WorkflowDesignerStore {
     this.draft.update((d) => ({ ...d, request }));
   }
 
+  /** "Starters can change the request" off (#2822): runs send the default request as written. */
+  setRequestLocked(requestLocked: boolean): void {
+    this.draft.update((d) => ({ ...d, requestLocked }));
+  }
+
   /**
    * Add an Agent step to `stage` (0-based; one past the last starts a new stage) and select it.
    * Returns its key, or null at the cap or for someone who can't edit the workflow.

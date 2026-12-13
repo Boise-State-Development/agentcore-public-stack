@@ -68,6 +68,14 @@ class EnvVars:
     # whole-tail protection. Retires after one prod release + 2 weeks unflipped
     # with the ``compaction_tail_bounded`` readout recorded.
     COMPACTION_TAIL_TOKEN_BOUND_ENABLED = "AGENTCORE_MEMORY_COMPACTION_TAIL_TOKEN_BOUND_ENABLED"
+    # Thresholds raised over the fixed prefix (thresholds spec §3.1a): when the
+    # system prompt + tool schemas leave less than two floors under the
+    # ceiling, the ceiling becomes prefix + 2 × floor and the hard ceiling
+    # keeps its distance, so a cut can bring the prompt back under it instead
+    # of firing every turn. Rollout switch: "false" judges the whole prompt
+    # against the window-only ceiling. Retires after one prod release + 2
+    # weeks unflipped with the ``compaction_prefix_bound`` readout recorded.
+    COMPACTION_PREFIX_AWARE_ENABLED = "AGENTCORE_MEMORY_COMPACTION_PREFIX_AWARE_ENABLED"
     # Tool-result offload at intake (thresholds spec §3.6 / PR-4): oversized
     # tool results are stored in S3 (user-files bucket, per-session prefix) and
     # replaced in context by a bounded preview + retrieval references before
@@ -209,6 +217,7 @@ class Defaults:
     COMPACTION_SUMMARY_MODEL_ID = task_model_defaults.COMPACTION_SUMMARY_DEFAULT_MODEL_ID
     COMPACTION_DEFERRED_APPLY_ENABLED = True
     COMPACTION_TAIL_TOKEN_BOUND_ENABLED = True
+    COMPACTION_PREFIX_AWARE_ENABLED = True
     # Tool-result offload gate. 4k is well under the 25k compaction floor, so a
     # protected tail of a few big results can no longer hold a session above
     # the ceiling on its own; the 1k preview keeps the part of a result models

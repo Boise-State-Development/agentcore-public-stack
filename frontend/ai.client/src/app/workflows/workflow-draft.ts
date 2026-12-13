@@ -64,6 +64,11 @@ export interface WorkflowDraft {
   description: string;
   files: WorkflowFiles;
   request: string;
+  /**
+   * Starters can't change the request (#2822): the inverse of the card's "Starters can change the
+   * request". Holds a run only while `request` is set (`locksRequest`).
+   */
+  requestLocked: boolean;
   steps: DraftStep[];
   result: { mode: WorkflowResultMode; reads: string[] | null; instruction: string | null };
   /** The Agent the run's conversation uses (§11.2); null for whatever conversation starts it. */
@@ -82,6 +87,7 @@ export function blankDraft(title = 'Untitled workflow'): WorkflowDraft {
     description: '',
     files: 'any',
     request: '',
+    requestLocked: false,
     steps: [],
     result: { mode: 'card', reads: null, instruction: null },
     agentId: null,
@@ -110,6 +116,7 @@ export function templateDraft(template: string): WorkflowDraft | null {
     description: '',
     files: 'one',
     request: 'Review this proposal against the solicitation.',
+    requestLocked: false,
     steps: [step('generalist'), step('colleague'), step('emotional_outsider'), step('fiscal_outsider')],
     result: { mode: 'card', reads: null, instruction: null },
     agentId: null,
@@ -122,6 +129,7 @@ export function draftFrom(view: WorkflowView): WorkflowDraft {
     description: view.description ?? '',
     files: view.files,
     request: view.request ?? '',
+    requestLocked: view.requestLocked === true,
     steps: view.steps.map((step) => {
       const kind: DraftStepKind = step.kind === 'prompt' || step.kind === 'checklist' ? step.kind : 'agent';
       const model = kind !== 'agent';
@@ -187,6 +195,7 @@ export function toWrite(
     description: oneLine(draft.description) || null,
     files: draft.files,
     request: draft.request.trim() ? draft.request : null,
+    requestLocked: draft.requestLocked,
     steps: draft.steps.map((step) => {
       const request = step.ownRequest !== null && step.ownRequest.trim() ? step.ownRequest : null;
       if (step.kind === 'prompt') {
@@ -241,6 +250,7 @@ export function sameDraft(a: WorkflowDraft, b: WorkflowDraft): boolean {
     description: oneLine(d.description),
     files: d.files,
     request: d.request.trim(),
+    requestLocked: d.requestLocked,
     steps: d.steps.map((s) => ({
       name: s.name,
       kind: s.kind,

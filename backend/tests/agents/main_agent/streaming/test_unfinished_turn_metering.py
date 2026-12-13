@@ -1124,3 +1124,39 @@ async def test_a_guard_stop_whose_notice_is_not_the_last_message_streams_nothing
     assert json.dumps(stop.notice) not in stream
     assert "tool_loop_limit" not in stream
     assert "toolLoopStop" not in recorded.cost_rows[-1]
+
+
+# strands-agents 1.66.0 (#6218): a reply that stops on `tool_use` with no
+# toolUse block is retried twice, and the third miss force-stops the turn with
+# a ValueError. Before, it ended as a completed turn with nothing in it. Each
+# attempt streams its own metadata, so each is billed and must be metered.
+_EMPTY_TOOL_USE_FORCE_STOP = {
+    "force_stop": True,
+    "force_stop_reason": (
+        'Model returned stop_reason "tool_use" but the response contains no toolUse block in 3 attempts. '
+        "The reply was discarded rather than reported as a completed turn."
+    ),
+}
+
+
+def _empty_tool_use_call() -> List[Dict[str, Any]]:
+    return [
+        {"event": {"messageStart": {"role": "assistant"}}},
+        {"event": {"messageStop": {"stopReason": "tool_use"}}},
+        {"event": {"metadata": {"usage": dict(CALL_USAGE), "metrics": {"latencyMs": 100}}}},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_empty_tool_use_stop_is_metered_and_ends_as_an_error(monkeypatch):
+    events = [*_empty_tool_use_call(), *_empty_tool_use_call(), *_empty_tool_use_call(), _EMPTY_TOOL_USE_FORCE_STOP]
+    recorded = await _run(events, monkeypatch)
+
+    # Every attempt the provider billed reaches the session and the quota.
+    assert sum(recorded.session_costs()) == pytest.approx(3 * CALL_COST)
+    assert sum(recorded.summary_costs()) == pytest.approx(3 * CALL_COST)
+    assert [row["outcome"] for row in recorded.cost_rows][-1] == "error"
+    # The turn ends with an error the user reads, persisted once; never a blank completed turn.
+    stream = "".join(recorded.sse)
+    assert "event: error" in stream or "event: stream_error" in stream
+    recorded.synthetic_writes.assert_called_once()

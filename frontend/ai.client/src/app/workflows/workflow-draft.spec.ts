@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { locksRequest } from '../services/workflows/workflow.models';
 import {
   DraftStep,
   PROPOSAL_REVIEW_TEMPLATE,
@@ -250,6 +251,25 @@ describe('the description (#2787)', () => {
     const d = draft([]);
     expect(sameDraft(d, { ...d, description: 'Reviews.' })).toBe(false);
     expect(sameDraft(d, { ...d, description: '  ' })).toBe(true);
+  });
+});
+
+describe('the locked request (#2822)', () => {
+  it('is read from the document, off when absent, sent as written, and is a change to the draft', () => {
+    const view = { skillId: 'S', name: 'n', title: 'T', version: 1, files: 'any' as const, steps: [], result: { mode: 'card', steps: [] }, fingerprint: 'f', isOwned: true };
+    expect(draftFrom({ ...view, requestLocked: true }).requestLocked).toBe(true);
+    expect(draftFrom(view).requestLocked).toBe(false);
+    const d = draft([]);
+    expect(toWrite(d)!.requestLocked).toBe(false);
+    expect(toWrite({ ...d, requestLocked: true })!.requestLocked).toBe(true);
+    expect(sameDraft(d, { ...d, requestLocked: true })).toBe(false);
+  });
+
+  it('holds a run only while there is a request', () => {
+    expect(locksRequest({ request: 'Review it', requestLocked: true })).toBe(true);
+    expect(locksRequest({ request: '  ', requestLocked: true })).toBe(false);
+    expect(locksRequest({ requestLocked: true })).toBe(false);
+    expect(locksRequest({ request: 'Review it' })).toBe(false);
   });
 });
 

@@ -231,9 +231,15 @@ Rules that hold across the ladder:
 - A non-PDF document is never sent as a native block. Text is what the Claude apps
   send, it removes the 4.5 MB and five-document constraints, and it makes behaviour
   the same on every provider. This promotes the existing text projection from an
-  option to the rule.
-- A Word table is rendered through `docx_markdown`, never `docx_paragraphs`
-  (the wrong-column finding recorded in `CLAUDE.md`).
+  option to the rule. The Converse projection asks `attachment_plan.documents_as_text()`,
+  the active profile's rule, so the projection and the plan always agree.
+- A Word table is rendered through `docx_markdown`, never `docx_paragraphs`, for any
+  reader whose text a model reads. `docx_paragraphs` is a search index: it puts each
+  cell in its own paragraph and drops blank cells, so a value loses its column.
+  Measured on dev on 2026-11-06, Haiku 4.5 and Opus 5.5 both read values from the
+  wrong column, giving wrong or no values for 13 of 18 table lookups, while a native
+  block and `docx_markdown` text answered them equally (`document_cap.py` docstring).
+  `CLAUDE.md` keeps this as a one-line rule.
 - A PDF in `text` mode keeps `page_range` available, so a figure can still be read
   natively on demand.
 - A scanned PDF over the visual page limit has no usable text layer and goes
@@ -411,7 +417,8 @@ text of the history, the system prompt and the tools.
   them out of the 16 MB (`ConversationFacts.held_native_bytes`). Without that, two
   warm turns at 16 MB each would send about 45 MB of base64, which Bedrock refuses as
   `Input is too long`. Strands then trims the front of the live history to recover,
-  dropping turn 1 and rewriting the cached prefix. A cold turn counts 0, because its
+  dropping turn 1 and rewriting the cached prefix. Only a turn with attachments counts
+  it (`_warm_history_native_bytes` returns 0 without them). A cold turn counts 0, because its
   restore replaces every document with its digest. The `C#` row's `attachmentPlan`
   carries `heldNativeBytes` when it is non-zero.
 - **What it bought.** On 2026-10-30 five image-heavy PDFs (5.7, 3.9, 0.17, 4.04 and
@@ -587,6 +594,10 @@ chat_ceiling    = CompactionPolicy.resolve(window).ceiling, compared with the wh
 - `text`, `on_demand`, `search` and `tool` content is plain text rendered once into
   the persisted user message and never rewritten, as reference attachments are today.
 - Rendering is a pure function of the file's bytes, so the prefix is byte-stable.
+- No parse runs on the event loop. After the model is known, the route renders the
+  turn's new attachments in worker threads (`_prerender_documents_as_text`), and the
+  projection reads the text from a memo keyed by the bytes' content
+  (`apis/shared/models/document_cap.py`). A miss renders in place and gives the same text.
 - Offload and rehydration are unchanged: a native PDF is replaced by its digest when
   the rewrite is free, and on every restore.
 - Nothing reaches the system prompt or `toolConfig`. `document_read`'s spec is already
@@ -698,7 +709,7 @@ model answered "I don't have access to the image contents").
 |---|---|---|
 | Phase 0 telemetry, phase 1 extraction, `GET /files/limits`, the fixes in §1.3, phase 6 removal | none | No behaviour change, or a fix |
 | Prepare every document at upload | `LARGE_DOCUMENT_ATTACHMENTS_ENABLED` (existing) | Same pipeline, same resources; more invocations |
-| Token-based selection, raised limits, handles in persisted messages | `ATTACHMENT_PLAN_ENABLED`, in development, default off; SPA `features.attachmentPlan` | Widens what users can do and what a turn can cost |
+| Token-based selection, raised limits, handles in persisted messages | `ATTACHMENT_PLAN_ENABLED`, default off, on in our dev and (from 1.36.0) prod; SPA `features.attachmentPlan` | Widens what users can do and what a turn can cost |
 
 Whether the last row is one flag or two is the driving developer's call. Either way
 the flag selects a limits profile and retires in phase 6 (§9.1).
@@ -855,11 +866,16 @@ the default: shipped in a production release, two weeks there never flipped, and
 readout recorded. It gets a line in #1798 when it is turned on in prod and in #1422
 when it is promoted.
 
+`CONVERSE_DOCUMENTS_AS_TEXT_ENABLED` is a **rollout switch** too. It has been on in our
+dev and prod since 1.34.0 and is off by default. It retires in phase 6 (the row above),
+when text becomes the `token` profile's rule for every deployment, not when its own
+default flips.
+
 **Phase 6 also updates:**
 
 - `CHANGELOG.md`, a `Removed` entry naming every variable above, with the profile
   value that replaces it.
-- The docs-site flag table, the flag paragraph in `CLAUDE.md` and `.env.example`.
+- The docs-site flag table, the flag line in `CLAUDE.md` and `.env.example`.
 - A superseded note at the top of `large-document-attachments.md`,
   `document-context-offload.md` and `drive-folder-attachments.md` for the sections
   this spec replaces, and `docs/feature-summaries/FILE_UPLOAD_IMPLEMENTATION.md`.

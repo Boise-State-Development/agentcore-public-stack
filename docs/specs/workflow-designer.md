@@ -213,7 +213,7 @@ Save workflow), the canvas on the left taking the spare width, and a panel on th
 
 | Card | Fields |
 |---|---|
-| Starts with | Description (#2787), Files (none, exactly one, any), whether a request is required, a default request |
+| Starts with | Description (#2787), Files (none, exactly one, any), whether a request is required, a default request, Starters can change the request (#2822) |
 | Agent step | Name, the Agent (picked from those the author can use, shown by name and icon), its model as read-only meta, the run's request or its own, Reads, Move up / Move down, Remove |
 | Prompt step | Name, the instruction (a textarea, the widest control, as `find` is on a field card), model, Reads, Move, Remove |
 | Checklist step | Name, the field sets it runs (from this workflow's skill), Reads, Move, Remove |
@@ -235,6 +235,26 @@ whole of it), and first in the Share dialog's body (not its header, which does n
 left a 320px phone no room for the form). The Preview tab's sheet shows it too. Every description paragraph
 wraps a long word or link. A line break of any kind `str.splitlines` reads (U+2028 included) is refused by name,
 and the designer turns each into a space. No step and no prompt reads it.
+
+*2026-12-11, #2822: **Starters can change the request**,* a checkbox under the default request, on by default
+(the behaviour before it). Off, the workflow runs as written, for a process whose runs must be alike (the NSF
+pre-review, #2763): the run sheet shows no request box and no step's Edit, only "This workflow runs with its
+built-in instructions." where the request would be, with the drop zone (for a workflow that takes files), the
+steps and Start. Removing a step stays the starter's, since a step they can't run must be removable. It is the
+`request_locked: true` frontmatter line (§9.1), written only when off, and it holds a run only while there is a
+default request (`Workflow.locks_request`; `locksRequest` in the SPA): with none, the card warns "Write a default
+request to lock it" and the sheet is unchanged, since a run still needs a request. The server is the guard: run
+create sends the file's request whatever the client sends and records `requestLocked` on the `WFRUN#` row's
+`workflow`, and approve then ignores every request edit, shared or a step's. An Agent step's Agent reads its first
+turn's own message, so create also stamps `requestLocked` on each Agent step's `HANDOFF#` row (`readsSteps` too
+when it reads other steps), and `HandoffTurn` acceptance refuses that turn before any model call
+(`HANDOFF_REQUEST_LOCKED_MESSAGE`, as a version mismatch is refused) unless its message is the row's request, or
+for a step that reads others the read steps' blocks, a blank line, then the request (`…/prepare`'s message; the
+blocks themselves are not re-rendered on the turn). Prompt and checklist steps read their words on the server. So
+the lock can't be got round from the API. When locked, the context card is sent as written and cannot be edited:
+the sheet hides its Edit, and acceptance refuses a card that is neither the excerpt nor the brief the run offered.
+Removing the card and choosing the files stay the starter's. Can use sees the checkbox read-only, and the Preview
+tab says the request is sent as written.
 
 **House style.** The canvas is the page's one bold surface: the graph-paper grid and two still blobs in the brand
 blue, with frosted cards on top. The panel is a dense form, so it stays plain. Tokens are
@@ -405,6 +425,8 @@ Merge the four reviews into inline notes. Keep each reviewer's strongest point a
   the *Built (PR-D.1)* note in §20.3.
 - *2026-12-10, #2787:* an optional `description: <one line>` follows `title` (§5). It joins the fingerprint only
   when set, as `agent:` does (§11.2).
+- *2026-12-11, #2822:* an optional `request_locked: true` follows `agent` (§5). It joins the fingerprint only when
+  on, by the same rule; `false` is read as absent and never written, and any other value is refused.
 - Ids appear only in the file. The designer shows names and icons.
 - `reads` is the whole graph. There is no `after` column and no stage column.
 - The parser enforces the envelope: at most 8 steps, no cycle, a step reads only steps that exist, a checklist
@@ -778,7 +800,7 @@ stages".
 
 - **The grammar.** Frontmatter holds `title` (required, one line), `version` (a positive integer), `files`
   (`none` / `one` / `any`, default `any`) and `result` (`card` / `merge`, default `card`). Any other frontmatter
-  line is kept and nothing reads it. (Since added: `agent`, §11.2, and `description`, §5 and #2787.) The step table is found by a header naming `step`, `kind` and `worker`, and
+  line is kept and nothing reads it. (Since added: `agent`, §11.2, `description`, §5 and #2787, and `request_locked`, §5 and #2822.) The step table is found by a header naming `step`, `kind` and `worker`, and
   `reads` is its fourth column. Any other column is kept cell by cell, and its cells follow their step by name
   through a structured save. A `worker` is an Agent id, optionally `@ <n>` for the `listing.published_version`
   recorded when the step was added. `reads` is a set, held and written in one order: `request`, `files`, then
@@ -1274,7 +1296,7 @@ on both models. Two trials per model, each cell cold (a nonce at the head of the
 Keeping the row means every reader that joins a step on `handoffId` keeps working: the run view, the replay, the
 SPA's handoff state and the run refresh.
 
-- **Fields:**
+- **Fields** (named once, as `PROMPT_STEP_FIELDS` in `apis/shared/handoff/models.py`):
   - `modelId`
   - `request`: the instruction, as an Agent step's today
   - `outputText`, capped by `cap_delivery_text` at write
@@ -1385,8 +1407,10 @@ reads work as they do for Agent steps. The envelope is unchanged: 8 steps.
   the instruction. The graph card names the model.
 
 **The flag.**
-- The backend flag is `PROMPT_STEPS_ENABLED` / `CDK_PROMPT_STEPS_ENABLED`, on app-api and on the Runtime. The
-  Runtime copy is written only while on, so the default spends none of the V2 environment budget.
+- The backend flag is `PROMPT_STEPS_ENABLED` / `CDK_PROMPT_STEPS_ENABLED`, on app-api and on the Runtime. CDK
+  writes it only while the whole chain is on (`promptStepsOn`: handoffs, workflow runs, saved workflows and this
+  switch), so the default spends none of the V2 environment budget. The Runtime has no copy of the other workflow
+  flags, so its copy alone carries the chain (`prompt_steps_enabled`).
 - The SPA flag is `features.promptSteps`.
 - It is in development: only `"true"` enables, and only with `WORKFLOWS_ENABLED`.
 - It is the first workflow flag on the Runtime.
@@ -1628,7 +1652,8 @@ hash in the key.
 
 - It is in development: only `"true"` enables.
 - It works only with prompt steps on, since it runs on their invocation.
-- The Runtime copy is written only while on, so the default spends none of the V2 environment budget.
+- The Runtime copy is written only while the whole chain is on (`checklistStepsOn`), so the default spends none
+  of the V2 environment budget.
 
 **Cost and TTFT.** Nothing new runs on a turn's path, and no turn's `toolConfig` or system prompt changes. The
 generic tool compiles one grammar per account and model, shared by every checklist call.
@@ -1970,7 +1995,8 @@ the author's draft today. Whether that should block too is a marketplace questio
 ### 23.3 The design
 
 **The flag.** `AGENT_VERSION_PINNING_ENABLED` / `CDK_AGENT_VERSION_PINNING_ENABLED` on app-api and the AgentCore
-Runtime (the Runtime copy written only while on), and `features.agentVersionPinning`. In development: only
+Runtime (the Runtime copy written only while the whole chain is on, `agentVersionPinningOn`), and
+`features.agentVersionPinning`. In development: only
 `"true"` enables, and only while `WORKFLOWS_ENABLED` is on. While off, everything is as today: a run records the
 current version, the sheet offers Mark as reviewed, and a pin on a request is ignored with a warning, never
 refused.
@@ -1997,6 +2023,8 @@ is a per-step override on create that may name only the current `P`.
   already read, re-check the rule (a takedown mid-conversation blocks the next turn), and ignore any version on
   the request.
 - **Nothing else moves:** no agent cache key element, no `toolConfig` or system-prompt change, no new SSE event.
+  The version needs no key element because it changes the prompt and the bindings, which already key. A version
+  number in the key would also orphan paused turns, which resume by key.
 
 ### 23.4 How we'll know it costs nothing
 

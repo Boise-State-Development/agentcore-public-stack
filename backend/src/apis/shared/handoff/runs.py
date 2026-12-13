@@ -187,6 +187,14 @@ class WorkflowRunSource(BaseModel):
     fingerprint: str = ""
     version: Optional[int] = None
     files: Optional[str] = Field(None, description="none | one | any, from the file")
+    request_locked: Optional[bool] = Field(
+        None,
+        alias="requestLocked",
+        description=(
+            "The file held its starters to its requests at create (#2822, ``Workflow.locks_request``), so "
+            "approve keeps every request the run opened with and ignores the client's. Absent when not"
+        ),
+    )
     removed_steps: Optional[List[str]] = Field(None, alias="removedSteps")
     result_reads: Optional[List[str]] = Field(
         None,

@@ -197,7 +197,7 @@ Sketched here so the registry and sender don't need to change for it:
 `PUSH_NOTIFICATIONS_ENABLED`, a **feature switch** once finished: it adds AWS resources and is a product choice. In development: only `"true"` enables.
 
 - **Backend:** app-api (the registration routes and `available`) and the sender. No Runtime copy, so none of the Runtime's environment budget.
-- **CDK:** while on, it synthesizes the stream on the projects table, the sender Lambda with its role, log group and event source mapping, and the signing-key secret. That's about 6 resources, against a platform budget of 432 of 500 on dev. While off, none of them exist and the table has no stream. A CDK test pins both states.
+- **CDK:** while on, it turns on the stream on the projects table (a property of the existing table) and synthesizes 8 resources: the sender Lambda with its role, policy, log group, event source mapping and error alarm, the function-name SSM parameter, and the signing-key secret. That is against a platform budget of 432 of 500 on dev. While off, none of them exist and the table has no stream. A CDK test pins both states.
 - **SPA:** `features.pushNotifications` shows the phone half of Settings → Notifications (P.3) and, later, the Web Push opt-in. The page itself, with its inbox-badge half, shows while that or `features.proactiveRuns` is on, as the preferences routes do (proactive-trust §6.3).
 - **iOS:** no flag. It asks the server (`available`).
 

@@ -616,8 +616,8 @@ the network half is unmeasured. Expected on dev: ≈0 on a follow-up (the `Query
 `tools` stage), and on a first turn at most the downloads less that same window. Read
 `agent_build.kb_full_context` on dev before turning it on anywhere else.
 
-*P3b″. Project file readiness (`PROJECT_FILE_READINESS_ENABLED`, default off).* A Shared
-Project harness turn (not a resume or continuation) also starts `load_file_status_note` at the
+*P3b″. Project file readiness (`PROJECT_FILE_READINESS_ENABLED`, default off; written to the Runtime only while on; on in dev and, from 1.39.0, prod).* A Shared
+Project harness turn (not a resume or continuation) also starts `load_file_status_note` (`apis/shared/assistants/kb_readiness.py`) at the
 project gate, beside the member note: one `Query` for the harness's `DOC#` rows, run in a
 thread. It is awaited only at message assembly in the stream, after the agent build, so its
 round trip overlaps the KB search and the build and adds nothing before the first token unless
@@ -873,7 +873,7 @@ In the order the V2 spec gives, with two additions from this map:
 
 ### P7 — Prepare the turn at intent (2026-11-26)
 
-**Status: built, behind `SESSION_PREWARM_PREPARE_ENABLED` / `features.sessionPrewarmPrepare` (in development, default off, app-api and SPA only; the Runtime has no flag, the request field is its trigger). Not yet read on dev. Everything below about its effect is a Hypothesis.**
+**Status: built, behind `SESSION_PREWARM_PREPARE_ENABLED` / `features.sessionPrewarmPrepare` (in development, default off, app-api and SPA only; the Runtime has no flag, the request field is its trigger). On in the `development` GitHub environment and `environment.development.ts` since 2026-11-26, with `CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT=50`; off in prod. Not yet read on dev. Everything below about its effect is a Hypothesis.**
 
 **Why now.** Before this change a prewarm returned right after auth and warmed only the microVM (**Read**, §5a). A prod read on 2026-11-26 shows what that leaves. Two samples, with their caveats: the percentiles are CloudWatch `AgentCoreStack/TurnLatency` over 14 days to 2026-11-26 (about 24k turns); the per-scenario splits are 731 turns on 2026-11-25..26, a holiday week.
 

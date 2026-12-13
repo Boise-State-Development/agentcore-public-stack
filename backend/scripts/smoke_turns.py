@@ -903,6 +903,16 @@ async def row_plain_first_turn(ctx: Context) -> RowResult:
     return RowResult("plain_first_turn", "PASS", f"{len(turn.frames)} frames, first token {data['firstTokenMs']}ms", warnings, data)
 
 
+def _turn_rows(body: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The session's turn ``C#`` rows, without side-call rows.
+
+    Side calls (title, tool summary, compaction and others) are metered as
+    their own ``C#`` rows since #2381 and carry a ``callKind``; a turn's own
+    model calls carry none.
+    """
+    return [r for r in (body or {}).get("calls") or [] if not r.get("callKind")]
+
+
 async def row_second_turn_cache(ctx: Context) -> RowResult:
     if not ctx.shared_session:
         raise RowSkip("first turn did not run")
@@ -922,7 +932,7 @@ async def row_second_turn_cache(ctx: Context) -> RowResult:
     code = 0
     for _ in range(6):
         code, calls_body = await ctx.transport.get_calls(sid)
-        if calls_body and len(calls_body.get("calls") or []) >= 2:
+        if len(_turn_rows(calls_body)) >= 2:
             break
         await asyncio.sleep(1.0)
     if code in (401, 403):
@@ -934,7 +944,7 @@ async def row_second_turn_cache(ctx: Context) -> RowResult:
         )
     if not calls_body:
         return RowResult("second_turn_cache", "PASS", f"frame contract ok; cost anatomy unavailable (HTTP {code})", warnings)
-    calls = calls_body.get("calls") or []
+    calls = _turn_rows(calls_body)
     if len(calls) < 2:
         raise RowFailure(f"expected >=2 call rows for two turns, found {len(calls)}")
     rows = sorted(calls, key=lambda c: c.get("timestamp") or "")
@@ -1055,7 +1065,7 @@ async def row_empty_final_call(ctx: Context) -> RowResult:
     code = 0
     for _ in range(8):
         code, body = await ctx.transport.get_calls(sid)
-        if body and len(body.get("calls") or []) >= len(calls):
+        if len(_turn_rows(body)) >= len(calls):
             break
         await asyncio.sleep(1.5)
     if code in (401, 403):
@@ -1063,7 +1073,8 @@ async def row_empty_final_call(ctx: Context) -> RowResult:
     if not body:
         raise RowSkip(f"cost anatomy unavailable (HTTP {code})")
 
-    rows = sorted(body.get("calls") or [], key=lambda r: r.get("messageId") or 0)
+    # Side calls are metered as their own C# rows since #2381 and carry a callKind.
+    rows = sorted(_turn_rows(body), key=lambda r: r.get("messageId") or 0)
     if len(rows) != len(calls):
         raise RowFailure(
             f"{len(calls)} model calls streamed (one with no message_start) but {len(rows)} C# rows: "
@@ -1721,7 +1732,7 @@ async def row_quota_exceeded(ctx: Context) -> RowResult:
     if reason != "quota_exceeded" and not turn.all("quota_exceeded"):
         raise RowFailure(f"expected a quota_exceeded refusal, got stopReason={reason!r}")
     code, calls = await ctx.transport.get_calls(sid)
-    if calls and (calls.get("calls") or []):
+    if _turn_rows(calls):
         raise RowFailure("a refused turn still produced a model call row")
     return RowResult("quota_exceeded", "PASS", "conversational refusal, no model call", warnings)
 

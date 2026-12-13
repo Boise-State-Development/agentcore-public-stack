@@ -67,6 +67,9 @@ MAX_IMPORT_TOTAL_BYTES = 20 * 1024 * 1024
 MAX_DISPLAY_NAME_LENGTH = 100
 
 SKILL_MD = "SKILL.md"
+# A zipped skill linked by URL (GitHub's file view). ``.skill`` is Claude's
+# packaged-skill extension, which is a zip.
+ARCHIVE_FILE_SUFFIXES = (".zip", ".skill")
 
 # First directory → kind. ``reference/`` (singular) is common in the wild
 # (anthropics/skills' mcp-builder uses it).
@@ -193,30 +196,8 @@ def load_bundle(data: bytes, *, path: Optional[str] = None) -> BundleLoad:
         BundleImportError: The archive is not a zip, breaks a security bound, has
             no ``SKILL.md`` where asked, or the bundle breaks a size bound.
     """
-    try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
-    except (zipfile.BadZipFile, ValueError):
-        raise BundleImportError("That file is not a valid .zip archive.") from None
-
+    archive, entries, commit_sha = _open_archive(data)
     with archive:
-        infos = archive.infolist()
-        if len(infos) > MAX_ARCHIVE_ENTRIES:
-            raise BundleImportError(
-                f"The archive has {len(infos):,} entries; the limit is "
-                f"{MAX_ARCHIVE_ENTRIES:,}. Import a smaller archive or a path "
-                "inside the repository."
-            )
-        for info in infos:
-            _check_entry(info)
-
-        comment = archive.comment.decode("ascii", errors="ignore").strip()
-        commit_sha = comment if _SHA_RE.match(comment) else None
-
-        entries = _strip_top_folder(
-            [(info.filename, info) for info in infos if not info.is_dir()]
-        )
-        entries = [(name, info) for name, info in entries if not _is_ignored(name)]
-
         skill_dirs = sorted(
             {posixpath.dirname(name) for name, _ in entries if posixpath.basename(name) == SKILL_MD}
         )
@@ -227,6 +208,81 @@ def load_bundle(data: bytes, *, path: Optional[str] = None) -> BundleLoad:
         bundle = _read_bundle(archive, entries, root)
         bundle.commit_sha = commit_sha
         return BundleLoad(bundle=bundle, commit_sha=commit_sha)
+
+
+def is_archive_path(path: Optional[str]) -> bool:
+    """True when ``path`` names a zipped skill (``….zip`` or ``….skill``), not a folder."""
+    return (path or "").lower().endswith(ARCHIVE_FILE_SUFFIXES)
+
+
+def load_nested_bundle(
+    data: bytes, *, member: str, path: Optional[str] = None
+) -> BundleLoad:
+    """Read the zipped skill at ``member`` inside ``data``, then its bundle at ``path``.
+
+    For a GitHub URL that links a ``.zip`` or ``.skill`` file in a repository:
+    ``data`` is the repository's archive and ``member`` the file's path in it
+    (after the top folder is stripped). The inner archive is held to the upload
+    cap, since it is what a user would otherwise upload, and goes through
+    :func:`load_bundle` with every bound. The commit SHA is the repository's.
+
+    Raises:
+        BundleImportError: No such file, it is too large, or :func:`load_bundle`
+            refuses it.
+    """
+    wanted = normalize_bundle_path(member)
+    archive, entries, commit_sha = _open_archive(data)
+    with archive:
+        info = next((i for name, i in entries if name == wanted), None)
+        if info is None:
+            raise BundleImportError(f"No file at '{wanted}'.")
+        inner = _read_bounded(archive, info, MAX_UPLOAD_ARCHIVE_BYTES)
+    if inner is None:
+        raise BundleImportError(
+            f"'{posixpath.basename(wanted)}' is larger than "
+            f"{MAX_UPLOAD_ARCHIVE_BYTES // (1024 * 1024)} MiB."
+        )
+    try:
+        load = load_bundle(inner, path=path)
+    except BundleImportError as exc:
+        raise BundleImportError(f"{posixpath.basename(wanted)}: {exc}") from None
+    load.commit_sha = commit_sha
+    if load.bundle is not None:
+        load.bundle.commit_sha = commit_sha
+    return load
+
+
+def _open_archive(
+    data: bytes,
+) -> Tuple[zipfile.ZipFile, List[Tuple[str, zipfile.ZipInfo]], Optional[str]]:
+    """Open ``data``, check every entry, and list its files below the top folder.
+
+    The caller closes the archive. Returns it, its non-ignored file entries with
+    the single wrapping folder stripped, and the commit SHA from its comment.
+    """
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except (zipfile.BadZipFile, ValueError):
+        raise BundleImportError("That file is not a valid .zip archive.") from None
+    try:
+        infos = archive.infolist()
+        if len(infos) > MAX_ARCHIVE_ENTRIES:
+            raise BundleImportError(
+                f"The archive has {len(infos):,} entries; the limit is "
+                f"{MAX_ARCHIVE_ENTRIES:,}. Import a smaller archive or a path "
+                "inside the repository."
+            )
+        for info in infos:
+            _check_entry(info)
+    except BaseException:
+        archive.close()
+        raise
+
+    comment = archive.comment.decode("ascii", errors="ignore").strip()
+    commit_sha = comment if _SHA_RE.match(comment) else None
+    entries = _strip_top_folder([(info.filename, info) for info in infos if not info.is_dir()])
+    entries = [(name, info) for name, info in entries if not _is_ignored(name)]
+    return archive, entries, commit_sha
 
 
 def normalize_bundle_path(path: Optional[str]) -> str:

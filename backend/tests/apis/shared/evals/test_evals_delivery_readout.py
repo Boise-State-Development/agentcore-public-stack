@@ -80,6 +80,42 @@ def test_merging_a_family_replaces_only_that_familys_cases():
     assert existing["cases"]["attachment_delivery.gone"]  # the input is not mutated
 
 
+def test_a_partial_merge_replaces_only_the_promoted_cases_of_the_family():
+    """``baseline --family X --match Y``: the family's unmatched cases keep their entries."""
+    existing = _baseline(["document_qa", "personal_assistant"], {
+        "document_qa.a": {"family": "document_qa", "passed": True},
+        "personal_assistant.loop_closed_reply": {"family": "personal_assistant", "passed": False},
+        "personal_assistant.loop_task_closed": {"family": "personal_assistant", "passed": False},
+        "personal_assistant.checkin_quiet": {"family": "personal_assistant", "passed": True},
+    }, judgeScores={"personal_assistant.loop_closed_reply": {"grounded": 0.0},
+                    "personal_assistant.checkin_quiet": {"grounded": 1.0}},
+        familyPromotions={"personal_assistant": {"promotedAt": "earlier", "source": {"gitCommit": "old"}}})
+    promoted = {**_baseline(["personal_assistant"], {
+        "personal_assistant.loop_closed_reply": {"family": "personal_assistant", "passed": True},
+        "personal_assistant.loop_task_closed": {"family": "personal_assistant", "passed": True},
+    }), "promotedAt": "now"}
+    merged = merge_family_baseline(existing, promoted, partial=True)
+    assert sorted(merged["cases"]) == ["document_qa.a", "personal_assistant.checkin_quiet",
+                                       "personal_assistant.loop_closed_reply", "personal_assistant.loop_task_closed"]
+    assert merged["cases"]["personal_assistant.loop_closed_reply"]["passed"]
+    assert merged["cases"]["personal_assistant.loop_task_closed"]["passed"]
+    assert merged["cases"]["personal_assistant.checkin_quiet"] == {"family": "personal_assistant", "passed": True}
+    # A replaced case's old judge score goes with it; the kept case keeps its own.
+    assert merged["judgeScores"] == {"personal_assistant.checkin_quiet": {"grounded": 1.0}}
+    # The family's record still describes the cases left alone; the replaced ones carry their own.
+    assert merged["familyPromotions"]["personal_assistant"]["promotedAt"] == "earlier"
+    assert sorted(merged["casePromotions"]) == ["personal_assistant.loop_closed_reply",
+                                                "personal_assistant.loop_task_closed"]
+    assert merged["casePromotions"]["personal_assistant.loop_task_closed"]["promotedAt"] == "now"
+
+    # A later whole-family promotion replaces the family and clears its case records.
+    whole = merge_family_baseline(merged, {**_baseline(["personal_assistant"], {
+        "personal_assistant.checkin_quiet": {"family": "personal_assistant", "passed": True}}), "promotedAt": "later"})
+    assert sorted(whole["cases"]) == ["document_qa.a", "personal_assistant.checkin_quiet"]
+    assert "casePromotions" not in whole and "judgeScores" not in whole
+    assert whole["familyPromotions"]["personal_assistant"]["promotedAt"] == "later"
+
+
 def test_merging_refuses_another_model_or_k():
     with pytest.raises(ReportError, match="the baseline is for"):
         merge_family_baseline(_baseline([], {}), {**_baseline([], {}), "modelId": "other"})

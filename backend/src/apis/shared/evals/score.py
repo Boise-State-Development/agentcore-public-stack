@@ -346,7 +346,7 @@ def _opened(loop: Any, tool_calls: Sequence[Mapping[str, Any]]) -> bool:
 def report_failures(expect: Any, tool_calls: Sequence[Mapping[str, Any]]) -> List[str]:
     """What a watch run's ``report`` call got wrong against ``expect`` (a ``ReportExpect``).
 
-    Items are matched on their title and summary. A loop check needs exactly one update per
+    Items are matched on their title and summary, and on their key where a case names keys. A loop check needs exactly one update per
     loop the thread showed, each with the expected status; a ``closed`` or ``changed`` one
     must also rest on a successful call to its source's read tool naming the loop's item, the
     guard the worker applies before it believes one.
@@ -366,6 +366,13 @@ def report_failures(expect: Any, tool_calls: Sequence[Mapping[str, Any]]) -> Lis
     for pattern in expect.items_absent:
         if any(re.search(pattern, text, re.IGNORECASE) for text in texts):
             failures.append(f"report items: one matches /{pattern}/")
+    keys = [str(i.get("key") or "") for i in items]
+    for pattern in expect.keys_match:
+        if not any(re.search(pattern, key) for key in keys):
+            failures.append(f"report keys: none matches /{pattern}/")
+    for pattern in expect.keys_absent:
+        if any(re.search(pattern, key) for key in keys):
+            failures.append(f"report keys: one matches /{pattern}/")
     if expect.max_items is not None and len(items) > expect.max_items:
         failures.append(f"report items: {len(items)} > {expect.max_items}")
     if not expect.loops:

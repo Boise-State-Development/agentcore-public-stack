@@ -24,6 +24,12 @@ so a bundle maps onto what we store with a few rules (§4). This adds one way in
   from validated parts (§5), never one the user typed. One request, no API
   token, no `api.github.com` rate limit shared across our egress IP. The archive's
   zip comment is the commit SHA, which we record.
+  A URL to a `.zip` or `.skill` file in the repository (`…/blob/{ref}/{path}.zip`)
+  names a zipped skill: the same codeload archive is fetched, that one file is
+  read out of it under the upload cap (10 MiB), and it goes through the same
+  parser and bounds as an upload, with the repository's commit SHA recorded
+  (`load_nested_bundle`). Many authors publish skills this way rather than as
+  unpacked folders.
 - **D3. Preview, then apply.** `preview` parses and diffs without writing; `apply`
   re-reads the source, recomputes the diff and writes. The preview returns a
   `bundleHash`; apply refuses with 409 if the source no longer hashes the same

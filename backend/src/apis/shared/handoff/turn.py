@@ -120,6 +120,26 @@ HANDOFF_VERSION_MISMATCH_MESSAGE = (
     "recorded. Start the run again from the conversation it came from."
 )
 
+HANDOFF_REQUEST_LOCKED_MESSAGE = (
+    "This workflow step couldn't start: its workflow runs with its built-in instructions, and this "
+    "step was sent different ones. Start the run again from the conversation it came from."
+)
+
+
+def sends_locked_request(message: Optional[str], request: str, *, reads_steps: bool) -> bool:
+    """Whether a locked step's first message is its request (#2822), as the SPA sends it.
+
+    Exactly the request, or, for a step that reads others, the read steps' blocks, a blank line,
+    then the request (``…/prepare``'s ``message``). shortcut: the blocks before the request are not
+    re-rendered here, since that would read the other steps' conversations before the first token;
+    re-derive them on the turn if a reader step's blocks ever need binding too.
+    """
+    sent = (message or "").strip()
+    wanted = request.strip()
+    if sent == wanted:
+        return True
+    return reads_steps and bool(wanted) and sent.endswith(f"\n\n{wanted}")
+
 
 def cap_context_text(text: str) -> str:
     """The card as the server will use it: normalized and clipped to ``HANDOFF_CONTEXT_MAX_CHARS``."""
@@ -211,6 +231,10 @@ class HandoffTurn:
     pinning: bool = False
     #: Set by acceptance when this turn's pin is not the run's (``version_refused``).
     _version_refused: bool = False
+    #: What the user sent this turn: a locked step's first turn must send its request (#2822).
+    message: Optional[str] = None
+    #: Set by acceptance when a locked step's message isn't its request (``request_refused``).
+    _request_refused: bool = False
 
     @classmethod
     def for_turn(
@@ -226,6 +250,7 @@ class HandoffTurn:
         is_preview: bool = False,
         user_email: Optional[str] = None,
         store: Optional[HandoffStore] = None,
+        message: Optional[str] = None,
     ) -> Optional["HandoffTurn"]:
         """Decide, with no IO, whether this turn takes a handoff or reports on one.
 
@@ -267,6 +292,7 @@ class HandoffTurn:
             user_email=user_email or None,
             target_is_project_task=bool(_project_of(session_row)),
             pinning=pinning,
+            message=message,
         )
         if store is not None:
             turn.store = store
@@ -305,6 +331,24 @@ class HandoffTurn:
         if self._version_refused:
             return True
         return accepted is None and self.request.agent_version is not None
+
+    async def request_refused(self) -> bool:
+        """Whether this turn must end before any model call: a locked step not sent as recorded (#2822).
+
+        A workflow that locks its request holds every run to the file's words (workflow-designer
+        §5), and an Agent step's Agent reads this turn's message and card, not the row, so acceptance
+        compares them with the row (``sends_locked_request``, and the card's hash with the one
+        offered) and refuses before the row is taken: the step stays ``open`` for a correct send.
+        Awaits acceptance, which the message assembly awaits anyway.
+        """
+        if self.request is None:
+            return False
+        self.start()
+        try:
+            await self._acceptance  # type: ignore[misc]
+        except Exception:  # noqa: BLE001 - logged where context_block awaited it
+            return False
+        return self._request_refused
 
     def _file_ids(self) -> List[str]:
         if self.request is None:
@@ -474,6 +518,16 @@ class HandoffTurn:
         # The card the SPA offered: the brief when one was written for this handoff, else the excerpt.
         offered_hash = row.brief_hash or row.excerpt_hash
         edited = not removed and context_hash(text) != offered_hash
+        # Either card the run offered counts: a brief can land after the sheet fell back to the excerpt.
+        written = not removed and context_hash(text) not in {row.brief_hash, row.excerpt_hash} - {None}
+        if row.request_locked and (
+            written or not sends_locked_request(self.message, row.request, reads_steps=bool(row.reads_steps))
+        ):
+            # A locked step (#2822) runs its request and the card as offered (removing it is still the
+            # starter's). Before the conditional accept too, so the step can still be started as recorded.
+            logger.warning("handoff_context refused: a locked step was sent another message or an edited card")
+            self._request_refused = True
+            return None, ""
         accepted = self.store.accept(
             self.user_id,
             request.handoff_id,
@@ -663,9 +717,11 @@ def _frames(chunk: str, wanted: frozenset) -> Iterator[Tuple[str, Dict[str, Any]
 
 __all__ = [
     "HANDOFF_CONTEXT_MAX_CHARS",
+    "HANDOFF_REQUEST_LOCKED_MESSAGE",
     "HandoffContextRequest",
     "HandoffTurn",
     "HandoffTurnObserver",
     "TurnOutcome",
     "cap_context_text",
+    "sends_locked_request",
 ]

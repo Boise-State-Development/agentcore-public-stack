@@ -1,6 +1,6 @@
 # Quiet Watcher — Slice 1 of the Proactive Agent Gaps
 
-**Status:** PR 1.1 and PR 1.2 built (see §5); PR 1.3 (the web app) and the dev readout to come.
+**Status:** PR 1.1, PR 1.2 and PR 1.3 built (see §5); dev readout in §6. On in the `development` GitHub environment and `environment.development.ts` since 2026-11-25; off by default and in prod.
 **Date:** 2026-11-25
 **Targets branch:** `develop`
 **Parent:** `docs/specs/proactive-agent-gaps.md` (slice 1: G1 job state, G2 silent outcome, G3 step 1 polling, G4 `agent_item`)
@@ -100,11 +100,11 @@ None of it goes in the system prompt, so the system prompt and `toolConfig` stay
 | `error`, `timeout`, `oauth_required` | As today: failure streak, pause, slice 0 notice |
 | Completed, but over quota (`quota_exceeded`) | A failure, never a finding: the text is the quota message. Failure streak, then the slice 0 notice |
 
-- **Quiet** means the run's session is **soft-deleted**: moved to `S#DELETED#`, its `C#` cost rows kept for quota, the ledger and audit. No unread dot, no inbox row, and `lastRunSessionId` is left unchanged. The run's messages stay in AgentCore Memory until its retention expires (app-api's memory cascade is not run for a quiet run); the run is incognito, so nothing reaches long-term memory. The soft delete moves from `SessionService.delete_session` (app-api) into `apis.shared.sessions` so the worker can call it, and app-api keeps calling the same function.
+- **Quiet** means the run's session is **soft-deleted**: moved to `S#DELETED#`, its `C#` cost rows kept for quota, the ledger and audit. No unread dot, no inbox row, and `lastRunSessionId` is left unchanged. The run's messages stay in AgentCore Memory until its retention expires (app-api's memory cascade is not run for a quiet run); the run is incognito, so nothing reaches long-term memory. The soft delete moves from `SessionService.delete_session` (app-api) into `apis.shared.sessions` (`apis/shared/sessions/soft_delete.py`) so the worker can call it, and app-api keeps calling the same function.
 - **Notify** keeps the session, sets the unread dot, and writes one `agent_item` inbox row per new item: `{scheduleId, runId, sessionId, label, title, urgency, key}`. The title is the model's short display line for the user's own inbox, held to the same standard as a conversation title. No summary text goes in the inbox.
 - **Either way**, the state is saved: the new cursors and tracking from `report`, plus the items' keys appended to `seen`.
 
-**Resume.** A watch run that pauses (OAuth consent) resumes without `report`, because a resume never rebuilds injected tools. It then ends by the "no `report`" rows above: notify if it wrote anything. Rebuilding `report` from the snapshot, as `client_tools` are, is a follow-up if this proves common.
+**Resume.** Superseded: a resume now rebuilds every injected family from the snapshot, and `report` from the snapshot's `run_mode`, so a resumed watch run keeps `report` and its paused `toolConfig` (`_build_resume_tools`, `answer-from-inbox.md` §3.7).
 
 ### 3.4 Run history
 

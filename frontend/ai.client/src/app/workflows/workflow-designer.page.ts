@@ -50,7 +50,7 @@ import { DraftStep, oneLine, stepReads } from './workflow-draft';
 import { RESULT_NODE, START_NODE, WorkflowDesignerStore } from './workflow-designer.store';
 import { WorkflowTestRunService, isStartedRun } from './workflow-test-run.service';
 import { WorkflowStartService } from '../services/workflows/workflow-start.service';
-import { MAX_WORKFLOW_STEPS, WorkflowFiles } from './workflow.models';
+import { MAX_WORKFLOW_STEPS, WorkflowFiles, agentNamesOf } from './workflow.models';
 
 type PanelTab = 'step' | 'preview' | 'test';
 
@@ -385,14 +385,7 @@ export class WorkflowDesignerPage {
     const ref = this.store.ref();
     const document = this.store.document();
     if (!ref || !document) return;
-    const agentNames = [
-      ...new Set(
-        document.workflow.steps
-          .filter((step) => step.kind !== 'prompt' && step.kind !== 'checklist')
-          .map((step) => step.agent.name)
-          .filter((name): name is string => !!name),
-      ),
-    ];
+    const agentNames = agentNamesOf(document.workflow.steps);
     const dialogRef = this.dialog.open<ShareWorkflowDialogResult>(ShareWorkflowDialogComponent, {
       data: {
         ref,

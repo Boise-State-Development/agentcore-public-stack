@@ -177,12 +177,16 @@ async def _open_mention(
     run_id: Optional[str] = None,
     step_id: Optional[str] = None,
     agent_version: Optional[int] = None,
+    request_locked: bool = False,
+    reads_steps: bool = False,
 ) -> Handoff:
     """Write one ``open`` ``mention`` row for ``card``: a handoff of its own, or a workflow run's step.
 
     The one place a mention row is built, so a run's step is accepted by ``HandoffTurn`` exactly as
     a single mention is. ``agent_version`` is a pinned workflow step's version (workflow-designer
-    §23), absent from the row when ``None``. 503 when the store isn't configured.
+    §23), absent from the row when ``None``. ``request_locked`` marks a step of a run whose workflow locks
+    its request (#2822), with ``reads_steps`` when it reads other steps; both absent when off. 503 when
+    the store isn't configured.
     """
     now = utc_now_iso()
     row = Handoff(
@@ -205,6 +209,8 @@ async def _open_mention(
         run_id=run_id,
         step_id=step_id,
         agent_version=agent_version,
+        request_locked=True if request_locked else None,
+        reads_steps=True if request_locked and reads_steps else None,
     )
     try:
         await asyncio.to_thread(store.create, row)

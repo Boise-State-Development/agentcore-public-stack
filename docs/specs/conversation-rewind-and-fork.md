@@ -2,7 +2,7 @@
 
 **Status:** Rewind (§4–§6) and fork (§7) built, delivery PRs 1–4, behind `SESSION_REWIND_ENABLED` /
 `features.sessionRewind` and `SESSION_FORK_ENABLED` / `features.sessionFork`, both default on since
-2026-11-17 (feature switches; `=false` opts out). Spec
+2026-11-17 (1.37.0, after running in prod from 1.32.0; feature switches; `=false` opts out). Spec
 written 2026-10-03 against `develop` @ `ac4212a7`.
 
 **As built (2026-10-29), where it differs from the text below:**

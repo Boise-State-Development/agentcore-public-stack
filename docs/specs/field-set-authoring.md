@@ -3,10 +3,10 @@
 **Status:** PRs 1–3 implemented (§8): `serialize_field_set` and the unconditional
 check on every skill-file write (PR 1); the app-api routes, the parser's
 `FieldSetLayout` and the `FIELD_SET_AUTHORING_ENABLED` flag (PR 2); the SPA editor
-(PR 3). On in dev since 2026-11-13 (the `development` GitHub variable and
-`environment.development.ts`); off by default and in prod.
+(PR 3). On in dev since 2026-11-13 and in prod from 1.36.0; default on since 1.41.0,
+`=false` opts out (§7).
 **Closes:** `docs/specs/structured-extraction.md` §4, "what is given up" #1.
-**Depends on:** structured extraction (`DOCUMENT_EXTRACT_ENABLED`), in development.
+**Depends on:** structured extraction (`DOCUMENT_EXTRACT_ENABLED`), default on since 1.41.0.
 
 ---
 
@@ -336,8 +336,9 @@ Two further rules follow and are enforced, not merely stated:
 
 **Decision (D8): its own switch, `FIELD_SET_AUTHORING_ENABLED` /
 `CDK_FIELD_SET_AUTHORING_ENABLED`, SPA `features.fieldSetAuthoring`. app-api and the SPA
-only — the Runtime has none, because resolution does not change.** In development, so
-`"true"` and only `"true"` enables, and it is off in all three environment files.
+only — the Runtime has none, because resolution does not change.** Default on since
+1.41.0, after running in prod from 1.36.0: anything but `"false"` enables (`!= "false"`),
+the CDK default is `true`, and it is `true` in all three environment files.
 
 Why not ride `DOCUMENT_EXTRACT_ENABLED`: "may this deployment run extractions" and "may
 users write their own extraction schemas" are different decisions, and structured

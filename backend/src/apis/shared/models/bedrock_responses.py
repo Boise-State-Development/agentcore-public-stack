@@ -462,6 +462,21 @@ def _bedrock_responses_model_cls() -> type:
             args["api_key"] = generate_bedrock_bearer_token(self._bedrock_region)
             return args
 
+        def _format_request_system_prompt(self, system_prompt: str, request: Dict[str, Any]) -> Dict[str, Any]:
+            """Always ``instructions``; :meth:`_format_request` decides where it goes.
+
+            strands-agents 1.66.0 (#6396) moves the system prompt into a leading
+            ``developer`` message itself for the ids its model info marks
+            ``systemPromptPlacement: message`` (GPT-6.2), as
+            ``{"role": "developer", ...}`` with no ``"type"``. We already move it
+            for the same ids, as the measured ``{"type": "message", ...}``, and the
+            opt-in explicit-cache path reads ``instructions`` to place its
+            breakpoint. Two movers would change the bytes of every live GPT-6.2
+            conversation and leave the explicit path nothing to mark, so ours
+            stays the only one.
+            """
+            return {"instructions": system_prompt}
+
         def _format_request(
             self,
             messages: Any,

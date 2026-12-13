@@ -562,6 +562,28 @@ def test_baseline_family_splices_into_the_existing_file(tmp_path, golden, capsys
     assert "tool_selection" in after["familyPromotions"]
 
 
+def test_baseline_family_with_match_keeps_the_familys_other_cases(tmp_path, golden, capsys):
+    """``--family X --match Y`` updates the matched cases of X and keeps X's other entries."""
+    flags, baselines = golden
+    run1 = tmp_path / "run1"
+    _write_run(run1)
+    assert eval_harness.main(flags + ["baseline", "--out", str(run1)]) == 0
+    path = baselines / eval_harness.baseline_filename(MODEL)
+    before = json.loads(path.read_text())
+
+    run2 = tmp_path / "run2"
+    _write_run(run2, failing="ab")
+    assert eval_harness.main(flags + ["baseline", "--out", str(run2), "--family", "tool_selection",
+                                      "--match", r"\.[ab]$"]) == 0
+    after = json.loads(path.read_text())
+    assert sorted(after["cases"]) == sorted(before["cases"])
+    assert not after["cases"]["tool_selection.a"]["passed"] and not after["cases"]["tool_selection.b"]["passed"]
+    for cid in "cdefgh":
+        assert after["cases"][f"tool_selection.{cid}"] == before["cases"][f"tool_selection.{cid}"]
+    assert sorted(after["casePromotions"]) == ["tool_selection.a", "tool_selection.b"]
+    assert "2 case outcome(s) change" in capsys.readouterr().out
+
+
 def test_match_narrows_the_run_to_matching_case_ids(tmp_path, capsys):
     code = eval_harness.main([
         "run", "--out", str(tmp_path / "r"), "--model-id", MODEL, "--user-id", "u", "--prefix", "dev-example",

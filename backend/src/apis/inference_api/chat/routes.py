@@ -35,7 +35,7 @@ from apis.inference_api.runtime_health import ping_payload
 from apis.shared.handoff.context import build_handoff_message
 from apis.shared.handoff.delivery_turn import DeliveryTurn, join_delivery_blocks
 from apis.shared.threads.turn import ThreadTurn, thread_surface
-from apis.shared.handoff.turn import HANDOFF_VERSION_MISMATCH_MESSAGE, HandoffTurn
+from apis.shared.handoff.turn import HANDOFF_REQUEST_LOCKED_MESSAGE, HANDOFF_VERSION_MISMATCH_MESSAGE, HandoffTurn
 from apis.shared.handoff.version_pin import turn_pinned_version
 from apis.shared.feature_flags import (
     agent_build_shared_session_enabled,
@@ -6932,6 +6932,7 @@ async def _run_invocation(
         is_continuation=is_continuation,
         is_preview=is_preview_session(input_data.session_id),
         user_email=current_user.email,
+        message=input_data.message,
     )
 
     # A watch run makes neither side call: its conversation is deleted when the
@@ -7897,6 +7898,14 @@ async def _run_invocation(
             if handoff_turn is not None and await handoff_turn.version_refused():
                 async for frame in _forbidden_stream(
                     input_data, user_id, HANDOFF_VERSION_MISMATCH_MESSAGE
+                ):
+                    yield frame
+                return
+            # A step of a run whose workflow locks its request (#2822) sent other words than the
+            # run recorded: the Agent reads this message, so it ends here too, before any model call.
+            if handoff_turn is not None and await handoff_turn.request_refused():
+                async for frame in _forbidden_stream(
+                    input_data, user_id, HANDOFF_REQUEST_LOCKED_MESSAGE
                 ):
                     yield frame
                 return

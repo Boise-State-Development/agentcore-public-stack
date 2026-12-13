@@ -25,7 +25,7 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 
 from apis.app_api.web_sources.public_transport import PublicOnlyTransport
-from apis.shared.skills.bundle_import import MAX_GITHUB_ARCHIVE_BYTES
+from apis.shared.skills.bundle_import import MAX_GITHUB_ARCHIVE_BYTES, is_archive_path
 
 CODELOAD_HOST = "codeload.github.com"
 _GITHUB_HOSTS = frozenset({"github.com", "www.github.com"})
@@ -67,7 +67,8 @@ class GitHubLocation:
     def display_url(self) -> str:
         base = f"https://github.com/{self.owner}/{self.repo}"
         if self.ref or self.path:
-            base += f"/tree/{self.ref or 'HEAD'}"
+            view = "blob" if is_archive_path(self.path) else "tree"
+            base += f"/{view}/{self.ref or 'HEAD'}"
             if self.path:
                 base += f"/{self.path}"
         return base
@@ -77,7 +78,8 @@ def parse_github_url(url: str) -> GitHubLocation:
     """Read an owner, repository, ref and path out of a GitHub URL.
 
     Accepts ``https://github.com/{owner}/{repo}[.git]``, ``…/tree/{ref}/{path}``,
-    ``…/blob/{ref}/{path}/SKILL.md`` and
+    ``…/blob/{ref}/{path}/SKILL.md``, ``…/blob/{ref}/{path}.zip`` (or ``.skill``:
+    a zipped skill in the repository, whose path is kept) and
     ``https://raw.githubusercontent.com/{owner}/{repo}/{ref}/{path}``.
 
     Raises:

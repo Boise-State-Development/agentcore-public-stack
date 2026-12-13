@@ -2,7 +2,8 @@
 
 **Status:** built and validated on dev (2026-11-24, issue #2352). Behind
 `SKILL_VERSION_HISTORY_ENABLED` / `features.skillVersionHistory`: on in the
-`development` environment and the dev build, off by default and in prod. §11 records
+`development` environment and the dev build since 2026-11-24, and in the `production`
+environment and `environment.production.ts` from 1.41.0; off by default. §11 records
 what each PR shipped and where the build differs from this design.
 **Extends:** `skills-as-agent-primitive.md`, shared-projects 3.1 (skill pins,
 `apis/shared/skills/versions.py`), `skill-bundle-import.md`.
@@ -260,7 +261,8 @@ methods move to it in the same PR.
 
 The capture hooks sit in the services, after each row write. That is the point where
 both tiers already converge (`SkillBundleFiles._persist_resources`, the two
-`import_bundle`s). A new architecture test lists every call to
+`import_bundle`s). An architecture test
+(`tests/architecture/test_skill_writes_capture_history.py`) lists every call to
 `SkillCatalogRepository.create_skill` / `update_skill` / `_persist_resources` and
 fails when one is not followed by a capture, so a future write path can't skip
 history quietly. Admin soft delete (status only) is not a content write and cuts
@@ -485,7 +487,7 @@ That is enough to tell whether D2's best-effort path is ever taken in practice.
 | **PR-2** | `version_history_core.py`, list, detail and restore routes for both tiers, `skill.restored`, and the repository's projected list Query. | #2366, plus `update_skill(clear_fields=…)` so a restore can clear `import_source` (D6) |
 | **PR-3** | SPA: `SkillVersionHistoryComponent`, both services' adapters, the admin form and Customize detail page, and specs. | #2368, with the SPA flag |
 | **PR-4** | D9: `uses` and `uses/update`, the Agent pin route and `pin_status` on the Agent form, `SkillUsesComponent` (section and post-save dialog), and the authoring tools' result line. Depends on PR-1 only, so it can land before PR-2 and PR-3. | Split in two so each could be reviewed: **PR-4a** #2370 (backend) and **PR-4b** #2375 (UI). See §6.3's "as built" |
-| **PR-5** | Dev validation (§10), then the release notes and #1798 entry if dev is turned on in prod. | Flag on in dev (#2376); validated 2026-11-24, below. Prod not yet |
+| **PR-5** | Dev validation (§10), then the release notes and #1798 entry if dev is turned on in prod. | Flag on in dev (#2376); validated 2026-11-24, below. On in prod from 1.41.0 |
 
 PR-1 can land well before the others, so dev has real history to show by the time
 the UI arrives.
@@ -506,10 +508,9 @@ are on issue #2352.
 - **Not exercised live:** a `my_skill_*` authoring write, which needs a chat turn and
   an approval. Its capture path is covered by tests.
 
-**Prod rollout** (not done):
-1. set `CDK_SKILL_VERSION_HISTORY_ENABLED=true` in the `production` environment;
-2. flip `skillVersionHistory` in `environment.production.ts`;
-3. add the flag to #1798, per CLAUDE.md "Feature Flags".
+**Prod rollout** (done in 1.41.0): `CDK_SKILL_VERSION_HISTORY_ENABLED=true` in the
+`production` environment, `skillVersionHistory: true` in `environment.production.ts`,
+and the flag listed in #1798.
 
 ## 12. Not in this change
 

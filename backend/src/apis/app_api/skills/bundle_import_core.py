@@ -25,7 +25,9 @@ from apis.shared.skills.bundle_import import (
     TextDiff,
     diff_fields,
     diff_files,
+    is_archive_path,
     load_bundle,
+    load_nested_bundle,
     text_diff,
 )
 from apis.shared.skills.models import SkillDefinition, SkillImportSource
@@ -115,6 +117,7 @@ async def load_source(
     if (file is None) == (not has_url):
         raise HTTPException(status_code=400, detail="Send a .zip file or a GitHub URL.")
 
+    load: Optional[BundleLoad] = None
     try:
         if file is not None:
             data = await file.read(MAX_UPLOAD_ARCHIVE_BYTES + 1)
@@ -128,8 +131,15 @@ async def load_source(
         else:
             location = parse_github_url(url or "")
             data = await fetch_archive(location)
-            # An explicit path (the SPA's candidate pick) wins over the URL's.
-            bundle_path = path if path is not None else (location.path or None)
+            if is_archive_path(location.path):
+                # A zipped skill in the repository: ``path`` is inside that zip.
+                bundle_path = path
+                load = await run_blocking(
+                    load_nested_bundle, data, member=location.path, path=bundle_path
+                )
+            else:
+                # An explicit path (the SPA's candidate pick) wins over the URL's.
+                bundle_path = path if path is not None else (location.path or None)
             source = {
                 "type": "github",
                 "url": location.display_url,
@@ -137,7 +147,8 @@ async def load_source(
                 "repo": location.repo,
                 "ref": location.ref,
             }
-        load = await run_blocking(load_bundle, data, path=bundle_path)
+        if load is None:
+            load = await run_blocking(load_bundle, data, path=bundle_path)
     except GitHubSourceError as e:
         raise HTTPException(status_code=e.status, detail=str(e))
     except BundleImportError as e:

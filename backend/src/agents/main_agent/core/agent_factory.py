@@ -35,6 +35,59 @@ class AgentFactory:
     """Factory for creating configured Strands Agent instances with multi-provider support"""
 
     @staticmethod
+    def _project_model_history(model: Any, model_config: ModelConfig, provider: ModelProvider) -> Any:
+        """Install the per-call history projections the model needs, in order.
+
+        The order is part of the contract: the documents-as-text projection is
+        installed last, so it runs first and renders a document as text before
+        the text-only projection would replace it with a note.
+        """
+        # A text-only model rejects the whole request over one image or
+        # document block, and history can carry them from a turn that ran on
+        # a vision model. Projected per call, never in place: the message list
+        # is shared with every other agent serving this session.
+        if model_config.text_only:
+            model = text_only_input(model)
+        elif not reads_native_pdf(model_config.model_id):
+            # A model that reads images but refuses PDFs (the GPT-6.2 family)
+            # rejects the whole request over one PDF block a warm session
+            # carried from another model. Same per-call projection: the PDF
+            # becomes a one-line note, images and other documents are kept.
+            model = no_native_pdf_input(model)
+
+        # Converse rejects a request with more than five non-PDF documents in
+        # it, history and tool results included. The composer caps a message
+        # at five, not a conversation, so a later turn's attachments can tip a
+        # warm session over. Same per-call projection: past the fifth, a
+        # document is sent as its text (apis/shared/models/document_cap.py).
+        # When the planner's profile says so (CONVERSE_DOCUMENTS_AS_TEXT_ENABLED
+        # in the legacy profile, always in the token profile) every non-PDF
+        # document it can render goes as text, not only the overflow.
+        if provider == ModelProvider.BEDROCK:
+            capped = converse_document_cap_enabled()
+            as_text = documents_as_text()
+            if capped or as_text:
+                model = converse_document_cap(
+                    model,
+                    limit=CONVERSE_MAX_NON_PDF_DOCUMENTS if capped else UNCAPPED,
+                    as_text=as_text,
+                )
+        else:
+            # Every other provider is an OpenAI-shaped or Gemini Strands model
+            # (OpenAIModel, OpenAIResponsesModel, GeminiModel). Strands formats
+            # a document block for them as a base64 file part whose MIME type
+            # comes from `mimetypes` on the format: docx has no entry there, so
+            # it goes as application/octet-stream, and Chat Completions' file
+            # part reads PDFs only. Text is the one shape all of them accept,
+            # so every non-PDF document they get is sent as its text, the
+            # projection's documents-as-text mode. There is no five-document
+            # limit off Converse, so nothing is capped. PDFs and images keep
+            # their native parts, which each of these formatters maps (Strands
+            # 1.63.0: `image_url`, `input_image`, `inline_data`).
+            model = converse_document_cap(model, limit=UNCAPPED, as_text=True)
+        return model
+
+    @staticmethod
     def _create_bedrock_model(model_config: ModelConfig) -> BedrockModel:
         """
         Create a BedrockModel instance
@@ -242,49 +295,7 @@ class AgentFactory:
         else:
             raise ValueError(f"Unsupported model provider: {provider}")
 
-        # A text-only model rejects the whole request over one image or
-        # document block, and history can carry them from a turn that ran on
-        # a vision model. Projected per call, never in place: the message list
-        # is shared with every other agent serving this session.
-        if model_config.text_only:
-            model = text_only_input(model)
-        elif not reads_native_pdf(model_config.model_id):
-            # A model that reads images but refuses PDFs (the GPT-6.2 family)
-            # rejects the whole request over one PDF block a warm session
-            # carried from another model. Same per-call projection: the PDF
-            # becomes a one-line note, images and other documents are kept.
-            model = no_native_pdf_input(model)
-
-        # Converse rejects a request with more than five non-PDF documents in
-        # it, history and tool results included. The composer caps a message
-        # at five, not a conversation, so a later turn's attachments can tip a
-        # warm session over. Same per-call projection: past the fifth, a
-        # document is sent as its text (apis/shared/models/document_cap.py).
-        # When the planner's profile says so (CONVERSE_DOCUMENTS_AS_TEXT_ENABLED
-        # in the legacy profile, always in the token profile) every non-PDF
-        # document it can render goes as text, not only the overflow.
-        if provider == ModelProvider.BEDROCK:
-            capped = converse_document_cap_enabled()
-            as_text = documents_as_text()
-            if capped or as_text:
-                model = converse_document_cap(
-                    model,
-                    limit=CONVERSE_MAX_NON_PDF_DOCUMENTS if capped else UNCAPPED,
-                    as_text=as_text,
-                )
-        else:
-            # Every other provider is an OpenAI-shaped or Gemini Strands model
-            # (OpenAIModel, OpenAIResponsesModel, GeminiModel). Strands formats
-            # a document block for them as a base64 file part whose MIME type
-            # comes from `mimetypes` on the format: docx has no entry there, so
-            # it goes as application/octet-stream, and Chat Completions' file
-            # part reads PDFs only. Text is the one shape all of them accept,
-            # so every non-PDF document they get is sent as its text, the
-            # projection's documents-as-text mode. There is no five-document
-            # limit off Converse, so nothing is capped. PDFs and images keep
-            # their native parts, which each of these formatters maps (Strands
-            # 1.63.0: `image_url`, `input_image`, `inline_data`).
-            model = converse_document_cap(model, limit=UNCAPPED, as_text=True)
+        model = AgentFactory._project_model_history(model, model_config, provider)
 
         # Reasoning blocks a model would reject are dropped by Strands itself
         # since 1.61.1 (#5166), in `BedrockModel._format_bedrock_messages` via
