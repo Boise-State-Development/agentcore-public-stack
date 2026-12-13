@@ -1,3 +1,142 @@
+# Release Notes — v1.43.0
+
+**Release Date:** December 12, 2026
+**Previous Release:** v1.42.0 (December 11, 2026)
+
+---
+
+## Highlights
+
+**For everyone:**
+- **Users on our prod can ask for more quota**, and admins can grant it, say who pays and report on it. Quota requests and extensions have run in dev since 1.33.0; this release turns them on in our production SPA build.
+- **The skill import accepts a GitHub link to a `.zip` or `.skill` file**, the way many authors publish skills. Before, the link failed with "No SKILL.md".
+- **Compaction no longer cuts every turn when the tools and system prompt alone fill most of the window.** A user with many connectors kept only their newest turn and paid a history re-write each turn.
+- **`strands-agents` 1.65.0 → 1.69.0.** No Claude request changes byte for byte. GPT and Kimi turns on Responses now replay their own reasoning.
+
+**Landing in development, off by default and in our prod:** a saved workflow can lock its request, the Workflows page is laid out like Agents, and a personal assistant's brief reminds about a loop coming due.
+
+**Action required:** after the deploy, set `notifyEmails` in Admin → Quota Requests → Settings on prod (Manual steps). No new tables, GSIs, backfills or CDK resources, and the AgentCore Runtime's environment does not change.
+
+---
+
+## Quota requests and extensions, on in our prod
+
+A user near or over their limit could only "contact your administrator", and an admin's only tool was a bare override form with no record of whose money it spent (`docs/specs/quota-requests-and-extensions.md`).
+
+**What users get.** **Request more** from the composer's quota tab and Settings → Usage, with an amount, a reason and, where the deployment asks for one, a funding source. Answers arrive in the bell.
+
+**What admins get.** Admin → Quota Requests: a queue to approve (in full or in part), ask for more information or decline; extensions that add `+$X a period` on top of the tier between two dates, funded centrally or charged back to a fund; standing chargeback for users who should never have to ask; and the monthly chargeback report. The delegable scope is `admin.quota_requests`.
+
+**This release** flips `features.quotaRequests` in `environment.production.ts` (#2833). The backend half, `CDK_QUOTA_REQUESTS_ENABLED=true`, was set on the `production` GitHub environment on 2026-12-11 and reaches app-api on this release's platform deploy. It stays **off by default** for other deployments. app-api only: no new resources, no IAM change, nothing on the Runtime.
+
+## Skill import from a linked `.zip` or `.skill`
+
+A GitHub URL to a zipped skill (`…/blob/main/<folder>/<skill>.zip`) was read as a folder path, so the import failed with "No SKILL.md at '…/<skill>.zip'" (#2834, #2835).
+
+The import now pulls that one file out of the repository archive it already downloads from codeload, so no new host is fetched. The file is held to the upload cap and runs through the same parser and bounds as an upload. The repository's commit SHA is recorded, and **Refresh** from the stored source reads the same file. A link to a missing file or one that is not a zip gets a clear error. Backend only; no flag, since it extends an import a deployment already chose.
+
+## Compaction under a large fixed prefix
+
+The compaction ceiling bounds the whole prompt, but a cut only removes history. When the system prompt and tool specs alone left less than two floors of room under the ceiling, a cut could never get under it. So the trigger fired every turn, every later cut was `forced`, and on models with no measured context split the tail bound shrank history to one turn (#2829, #2830).
+
+- **Seen on dev:** Haiku 5.5 with 21 tool families wrote a 201k-token prefix on a two-line conversation, and every later turn cut.
+- **Seen on prod:** of 1.41.0's 774 cuts, 245 had under two floors of history to cut (154 of them forced). Without them the forced rate would have been about 34%, not 43%.
+
+`CompactionPolicy.over_fixed_prefix` raises the ceiling to at least `prefix + 2 × floor` and keeps the hard ceiling the same distance above it. The prefix is `input − history` where the split is measured, else a chars/4 estimate of the system prompt and tools, memoized per agent and computed after the turn's last call. A prefix under half the ceiling changes nothing, so the usual 30–35k prefix under Sonnet 5.5's window is unaffected. A raised turn logs `compaction_prefix_bound`.
+
+The rule only **declines** cuts: checkpoints and the truncation anchor still only move forward, nothing reaches the prompt, and nothing runs before the first token. Kill switch: `AGENTCORE_MEMORY_COMPACTION_PREFIX_AWARE_ENABLED=false` on the Runtime (a rollout switch, tracked on #1422).
+
+## Strands Agents 1.69.0
+
+`strands-agents` and `strands-agents[bidi]` move from 1.65.0 to 1.69.0, four releases at once (#2748, #2749). Per-change verdicts are in `docs/kaizen/scoping/strands-1-67-0-readout.md` and `strands-1-69-0-readout.md`.
+
+- **Claude:** every golden request is byte-identical. No prompt-cache impact.
+- **GPT and Kimi on Responses:** requests carry `include` and replay the model's own encrypted reasoning ahead of its tool call, pinned by `test_responses_reasoning_replay.py`. Expect **one prefix re-write per live session at deploy**, then replayed reasoning as input on later calls.
+- **Ergo:** Strands now drops media a model's `model_info` doesn't accept, before our projections run. `text_only_input` tells Strands the model accepts every media type, so our catalog row decides and a `.docx` carried from a Claude turn still reaches Ergo as text.
+- **GPT-6.2:** our own system-prompt mover stays the only one; GPT-6.2 bytes are unchanged.
+- **Adopted for free:** Stop during a retry backoff, a pre-call cancel check, and a retried empty `tool_use` stop that is metered and ends as a persisted error.
+- **TTFT:** +48 µs per model call (`ModelProxy._prepare`), measured at production size and accepted.
+
+## Smaller changes
+
+- **Saved workflows (in development):** **Starters can change the request** (on by default). Turned off, it writes `request_locked: true`, the run sheet hides the request and each step's Edit, and the server sends the file's requests whatever a client sends at create or approve (#2822, #2823). The Workflows page uses the Agents layout: grid or list, and All / Mine / Shared with me (#2821).
+- **Personal assistants (in development):** a brief raises a still-open loop again when it is overdue or due within two days, under a once-a-day key (#2816, #2817).
+- **`POST /warmup/disk-noop`** on inference-api, a measurement arm for the Runtime V2 warmup hook. CDK never configures it; it is selected only by pointing dev's hook at it by hand (#2837). The dev runs it served are in `docs/specs/agentcore-runtime-v2.md` §5b.9: the throwaway build is what warms sessions (#2836, #2838).
+
+## 🐛 Bug fixes
+
+- **The Agent card's close button showed while a workflow run sheet was open**, so closing it dropped the conversation's Agent under the sheet (#2824, #2831).
+- **`eval_harness.py baseline --family X --match Y` deleted the family's other cases** from the baseline file (#2819, #2820).
+- **The smoke script failed `empty_final_call` on correct metering**, counting side-call `C#` rows as turn rows (#2825, #2826).
+
+## 📦 Dependencies
+
+| Component | Package | From | To |
+|---|---|---|---|
+| Backend | `strands-agents`, `strands-agents[bidi]` | 1.65.0 | 1.69.0 |
+
+## 📚 Docs
+
+- `CLAUDE.MD` lists one line per feature flag; each flag's design moved to its spec and docs-site row. About 15k fewer tokens loaded per coding session (#2753, #2754).
+- Weekly kaizen research, review prep and efficiency review for 2026-12-11 (#2812, #2813, #2818).
+
+## 🚩 Feature flags
+
+**New flags:** one, Runtime only and default on.
+
+| Flag | Default | Set on | Kind | What on does |
+|---|---|---|---|---|
+| `AGENTCORE_MEMORY_COMPACTION_PREFIX_AWARE_ENABLED` | **ON** (`=false` opts out; unset is on) | The AgentCore Runtime only. No CDK variable, SPA flag or app-api copy; set it on the Runtime to turn it off | Rollout switch; retires after one prod release plus two weeks never flipped, with the `compaction_prefix_bound` count and `forcedCompactionRate` recorded (#1422) | Compaction raises its ceiling over a large fixed prefix, so a cut that can't help is declined |
+
+**Turned on in our prod this release:** `features.quotaRequests` with `QUOTA_REQUESTS_ENABLED` / `CDK_QUOTA_REQUESTS_ENABLED`. app-api and the SPA build; set both sides the same. Still **off by default** (a feature switch).
+
+**Default changes:** none.
+
+**Retired:** none.
+
+**Still opt-in, on in our prod** (#1798). This release promotes none. Each promotion is its own PR into `develop`.
+- **New this release:** `quotaRequests` with `QUOTA_REQUESTS_ENABLED`. Promotion waits two weeks in prod; whether a fresh install offers quota requests is also a product choice each deployment may make.
+- **Past two weeks in prod; eligible for their own promotion PR:**
+  - `releaseLedger` with `RELEASE_LEDGER_ENABLED`, `projectFileReadiness` with `PROJECT_FILE_READINESS_ENABLED`, and `CONCURRENT_TOOL_EXECUTION_ENABLED` (on since 1.39.0, 2026-11-23);
+  - `skillBundleImport` with `SKILL_BUNDLE_IMPORT_ENABLED`, and `CODE_SANDBOX_ENABLED` (on since 1.40.0, 2026-11-24);
+  - `organizeLists` with `ORGANIZE_LISTS_ENABLED`, and `skillVersionHistory` with `SKILL_VERSION_HISTORY_ENABLED` (on since 1.41.0, 2026-11-28; two weeks as of this release).
+- `knowledgeBaseMode` with `AGENT_KNOWLEDGE_FILES_ENABLED`, and `CONVERSE_DOCUMENTS_AS_TEXT_ENABLED`: promotion waits on its own PR.
+- `WEB_SEARCH_DEFAULT_MAX_RESULTS_ENABLED`: promotion waits on its readout.
+- `WORD_SKILL_SCRIPTS_ENABLED`: the Word tools still run the script trust verdict in shadow, so promotion waits for enforcement.
+- `attachmentCards`: UI only, still landing.
+- `attachmentPlan` with `ATTACHMENT_PLAN_ENABLED`: a rollout switch that retires in its spec's phase 6.
+- `sessionPrewarm`: waits on the Runtime V2 readout of what turnless warms cost.
+- `attachmentKb`, `CONVERSATION_INDEX_ENABLED` and `CODE_SANDBOX_OFFICE_ENABLED`: a cost or retention decision each deployment makes.
+
+## 🛠️ Manual steps
+
+No backfill scripts are added, and `seed_bootstrap_data.py` is unchanged.
+
+**After the deploy (production):**
+- **Set who hears about quota requests.** Admin → Quota Requests → Settings → `notifyEmails`. Until it is set, a new request notifies no one (Settings shows a warning while it is empty).
+- **Check the round trip:** as a test user, Request more → as an admin, approve part of it → the user's split bar shows the extension → revoke it.
+- **Strands 1.69, read-only checks:** one GPT and one Kimi tool turn, and an Ergo turn with a `.docx` in history, if those models are in prod's catalog. Watch the `C#` rows for a one-time `miss` per live GPT/Kimi session and nothing after.
+- **Compaction:** count `compaction_prefix_bound` log lines and read `forcedCompactionRate` on the next release readout, for the switch's retirement record.
+
+## 🚀 Deployment notes
+
+**Order: `platform.yml`, then `backend.yml`, then `frontend-deploy.yml`.**
+
+- **Platform:** no CDK resource or Runtime environment change. In our prod it writes `QUOTA_REQUESTS_ENABLED=true` to app-api (already set as a GitHub variable), so app-api tasks roll. Live Runtime sessions do not roll from the platform deploy.
+- **Backend before frontend.** The quota-request routes are already in the app-api image; the SPA that offers them ships in `frontend-deploy.yml`. If the SPA lands first, Request more appears and its calls 404 until app-api is on: cosmetic, and short.
+- **The backend deploy rolls the Runtime image** (Strands 1.69.0 and the compaction rule), so live Runtime sessions start on a new version.
+- **Prompt-cache impact:**
+  - Claude: none. Every golden request is byte-identical, and the compaction rule only declines cuts.
+  - GPT and Kimi on Responses: one prefix re-write per live session at deploy, then replayed reasoning as input.
+  - No tool spec or system prompt changes for prod users.
+- **Watch after deploy:**
+  - the quota-request queue and its notification emails;
+  - `forced` compaction share and `compaction_prefix_bound`;
+  - GPT and Kimi turn errors (a refused `include` would fail every such turn at once, and visibly);
+  - `UnmeteredModelCall` and `model_retry`.
+
+---
+
 # Release Notes — v1.42.0
 
 **Release Date:** December 11, 2026
