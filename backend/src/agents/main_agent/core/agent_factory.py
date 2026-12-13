@@ -414,6 +414,15 @@ class AgentFactory:
         # put user conversation content in the logs and glued unterminated text
         # onto the front of EMF lines. Nothing here consumes callback events:
         # the stream processor reads agent.stream_async() directly.
+        #
+        # sort_tools=True sends toolConfig in name order, on every request and
+        # on every reader of the registry (count tokens, the prefix
+        # fingerprint, context attribution, the handoff brief), so all of them
+        # see the order the model saw. toolConfig is the first segment of the
+        # cached prefix, and registration order let an MCP server's
+        # tools/list order reach it. With a sort, no server, builder or
+        # registration change can reorder it; only adding or removing a tool
+        # changes it.
         agent = Agent(
             model=model,
             system_prompt=agent_system_prompt,
@@ -425,6 +434,7 @@ class AgentFactory:
             plugins=plugins if plugins else None,
             retry_strategy=retry_strategy,
             callback_handler=None,
+            sort_tools=True,
         )
 
         return agent
