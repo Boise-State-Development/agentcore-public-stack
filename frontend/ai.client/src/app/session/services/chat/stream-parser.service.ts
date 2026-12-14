@@ -185,6 +185,21 @@ interface ParserSessionState {
   lineParser: ReturnType<typeof createStreamLineParser>;
 }
 
+/**
+ * A block opened by a content_block_start that named no type and has received
+ * nothing since: not yet known to be text, a tool call or reasoning.
+ */
+function isEmptyUntypedBlock(block: ContentBlockBuilder): boolean {
+  return (
+    block.type === 'text' &&
+    !block.isComplete &&
+    block.toolUseId === undefined &&
+    block.textChunks.length === 0 &&
+    block.inputChunks.length === 0 &&
+    block.reasoningChunks.length === 0
+  );
+}
+
 @Injectable({
   providedIn: 'root',
 })
@@ -1365,7 +1380,14 @@ export class StreamParserService {
 
       if (!reasoningBlock) {
         const maxIndex = Math.max(-1, ...Array.from(builder.contentBlocks.keys()));
-        reasoningIndex = maxIndex + 1;
+        const newest = builder.contentBlocks.get(maxIndex);
+
+        // A provider that opens its reasoning with an untyped
+        // content_block_start (Kimi over Bedrock Responses) has already made
+        // that index an empty placeholder. It is this reasoning block: adopt
+        // it, or the next real block lands on the index we would take here and
+        // its content_block_start fails as a duplicate.
+        reasoningIndex = newest && isEmptyUntypedBlock(newest) ? maxIndex : maxIndex + 1;
 
         reasoningBlock = {
           index: reasoningIndex,
