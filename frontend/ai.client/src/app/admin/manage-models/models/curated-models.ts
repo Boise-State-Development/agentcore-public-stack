@@ -738,6 +738,67 @@ export const CURATED_MANTLE_MODELS: CuratedModel[] = [
       cacheWritePricePerMillionTokens: 0,
     },
   },
+  // xAI Grok on Mantle (issue #642). Both cache implicitly and server-side,
+  // with a cache-read rate and NO cache-write SKU, so the same shape as GPT-5.4:
+  // `supportsCaching: true`, write rate a literal 0. Nothing is sent to turn
+  // caching on; the rows exist so cached tokens are priced at the read rate
+  // instead of $0.00.
+  //
+  // Neither read rate is the 0.1x default (`ratesWithDerivedCache`): Grok 4.3
+  // reads at 0.16x and Grok 4.6 at 0.25x. Both sets of rates were verified
+  // 2026-12-11 in two sources that agree to the cent: the model card (In-Region,
+  // Standard tier) and the Price List `AmazonBedrock` offer file
+  // (`USW2-xai.grok-4.{3,6}-mantle-{input,output,cache-read}-tokens-standard`).
+  //
+  // Both are served on Mantle's `/openai/v1` base path; `xai.grok-4.` is in the
+  // SDK's _OPENAI_PATH_MODEL_PREFIXES, so one-click create routes correctly.
+  // Responses, not Chat Completions: the cards say reasoning comes back only
+  // over the Responses API. Neither card publishes a maximum output, so
+  // `maxOutputTokens` is left null rather than guessed.
+  // `xai.grok-4.7` has Mantle SKUs but was not on the us-west-2 Mantle roster
+  // on 2026-12-11; add it once it is.
+  {
+    key: 'grok-4-6',
+    tagline: 'xAI Grok 4.6 on Bedrock Mantle — frontier model for coding and long-running agents.',
+    capabilities: ['Reasoning', 'Vision', 'Long context', 'Prompt caching'],
+    template: {
+      ...mantleDefaults(),
+      modelId: 'xai.grok-4.6',
+      modelName: 'Grok 4.6',
+      shortDescription: 'Coding and agentic work',
+      providerName: 'xAI',
+      inputModalities: ['TEXT', 'IMAGE'],
+      maxInputTokens: 500_000,
+      maxOutputTokens: null,
+      apiMode: 'responses',
+      inputPricePerMillionTokens: 2.2,
+      outputPricePerMillionTokens: 6.6,
+      supportsCaching: true,
+      cacheReadPricePerMillionTokens: 0.55,
+      cacheWritePricePerMillionTokens: 0,
+    },
+  },
+  {
+    key: 'grok-4-3',
+    tagline: 'xAI Grok 4.3 on Bedrock Mantle — always-on reasoning for multi-step agents.',
+    capabilities: ['Reasoning', 'Vision', 'Long context', 'Prompt caching'],
+    template: {
+      ...mantleDefaults(),
+      modelId: 'xai.grok-4.3',
+      modelName: 'Grok 4.3',
+      shortDescription: 'Cost-efficient reasoning',
+      providerName: 'xAI',
+      inputModalities: ['TEXT', 'IMAGE'],
+      maxInputTokens: 1_000_000,
+      maxOutputTokens: null,
+      apiMode: 'responses',
+      inputPricePerMillionTokens: 1.25,
+      outputPricePerMillionTokens: 2.5,
+      supportsCaching: true,
+      cacheReadPricePerMillionTokens: 0.2,
+      cacheWritePricePerMillionTokens: 0,
+    },
+  },
   {
     key: 'qwen3-coder-30b',
     tagline: 'Qwen3 Coder 30B — long-context coding model on Bedrock Mantle.',
