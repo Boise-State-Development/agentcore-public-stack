@@ -529,9 +529,14 @@ const FILE_CHOICES: { value: WorkflowFiles; label: string; hint: string }[] = [
                         <p class="text-xs/5 text-gray-600 dark:text-gray-400">
                           A checklist step’s field sets live in this workflow’s skill, which isn’t made until the workflow is.
                           @if (!store.named()) {
-                            Name the workflow first, since its link is made from the name.
+                            <span id="wf-create-name-first">Name the workflow first, since its link is made from the name. </span>
                           }
-                          <button type="button" (click)="createCarrier()" [disabled]="store.saving() || !store.named()" [class]="linkButtonClass + ' disabled:opacity-60'">
+                          <button
+                            type="button"
+                            (click)="createCarrier()"
+                            [disabled]="store.saving() || !store.named()"
+                            [attr.aria-describedby]="store.named() ? null : 'wf-create-name-first'"
+                            [class]="linkButtonClass + ' disabled:opacity-60'">
                             {{ store.saving() ? 'Creating…' : 'Create the workflow now' }}
                           </button>
                         </p>

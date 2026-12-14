@@ -149,15 +149,26 @@ export class WorkflowDesignerStore {
   readonly named = computed(() => this.draft().title.trim().length > 0);
   readonly canSave = computed(() => this.canEdit() && this.named() && this.complete() && this.dirty() && !this.saving());
 
+  /** The part of Save's reason that is the title's, or null: the title field is described by it alone. */
+  readonly nameReason = computed(() => {
+    if (!this.canEdit() || this.named()) return null;
+    return this.ref() ? 'Give the workflow a name.' : NAME_FIRST;
+  });
+
   /** Why Save is off, in words, or null when it isn't. */
   readonly saveBlockedReason = computed(() => {
     if (!this.canEdit()) return 'You can use this workflow, not change it. Ask its owner for Can edit to save changes.';
+    const parts = [this.nameReason(), this.stepsBlockedReason()].filter((part): part is string => !!part);
+    return parts.length ? parts.join(' ') : null;
+  });
+
+  /** The steps' part of Save's reason (an Agent, a model or a checklist's needs), or null. */
+  readonly stepsBlockedReason = computed(() => {
     const missing = this.draft().steps.filter((step) => !hasWorker(step));
     const agents = missing.filter((step) => !isModelDraftStep(step)).length;
     const models = missing.filter((step) => step.kind === 'prompt').length;
     const checklists = missing.filter((step) => step.kind === 'checklist');
     const parts: string[] = [];
-    if (!this.named()) parts.push(this.ref() ? 'Give the workflow a name.' : NAME_FIRST);
     if (agents === 1) parts.push('Choose an Agent for the step that has none.');
     if (agents > 1) parts.push(`Choose an Agent for the ${agents} steps that have none.`);
     if (models === 1) parts.push('Choose a model for the prompt step that has none.');

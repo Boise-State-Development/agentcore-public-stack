@@ -379,8 +379,9 @@ run started by mentions.
   the designer creates nothing until the draft has a title: a new blank draft starts with an empty, focused title
   field ("Name this workflow"), and Save and **Create the workflow now** stay off, with the reason, until it has
   one. The template's draft is titled "Proposal review". Save as workflow from a run with an untitled conversation
-  is named after the run's kept steps ("Generalist, Fiscal reader"). A title with no letter or digit in a-z/0-9
-  still gets a valid link (`skill…/workflow`). A workflow created before this with the old default keeps its
+  is named after the run's kept steps: each Agent step by its Agent's name, a prompt or checklist step (or one with
+  no Agent name) by its step name with spaces for underscores ("Generalist, Fiscal reader"). A title with no
+  letter or digit in a-z/0-9 still gets a valid link (`skill…/workflow`). A workflow created before this with the old default keeps its
   `untitled_workflow…/untitled-workflow` link, which still opens it; a clean link means a new workflow, shared again.
 - Either way the same sheet opens, titled with the workflow's name, and it shows again on every start
   (`workflow-runs.md` §4).
@@ -957,7 +958,8 @@ stages".
   own error; D.2's `list`, `get` and `save` are unchanged.
 - **Save as workflow** is on a run's row once it is `stopped`, or `approved` and every step has settled. The
   workflow is named after the source conversation (`POST /workflows {title, fromRun}`), or, while that still has
-  the placeholder title, after the run's kept steps, joined with commas up to 80 characters (#2861; "Untitled
+  the placeholder title, after the run's kept steps (Agent names, else step names), joined with commas up to 80
+  characters (#2861; "Untitled
   workflow" only for a run with none); a repeated title gets a suffixed skill id.
 - **The Customize badge** is the row's existing chip ("workflow") on an active carrier, with **Open in designer**
   beside it while `features.workflows` is on. The workflow's name comes from the carrier's

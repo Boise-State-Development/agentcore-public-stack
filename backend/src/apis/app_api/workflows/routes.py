@@ -354,14 +354,21 @@ _RUN_TITLE_MAX = 80
 
 
 def _title_from_run(run: WorkflowRun) -> str:
-    """A saved run's title when its conversation has none: its kept steps' names, in order.
+    """A saved run's title when its conversation has none: its kept steps' labels, in order.
 
     The title makes the carrier's skill id and the file name, which are the share link and never
     change after (#2861), so a run is named after what it does rather than "Untitled workflow".
+    An Agent step reads as its Agent's name. A prompt or checklist step has no Agent (its
+    ``agent_name`` is the model's), so it reads as its step name, as is a step with no Agent name.
+    A step name is snake_case (``fiscal_reader``), so its underscores read as spaces.
     """
     labels: List[str] = []
     for step in run.kept_steps():
-        label = (step.step_name or step.agent_name or "").strip()
+        step_label = (step.step_name or "").replace("_", " ").strip()
+        if step.is_model_step:
+            label = step_label or step.agent_name.strip()
+        else:
+            label = step.agent_name.strip() or step_label
         if label and label not in labels:
             labels.append(label)
     title = ""

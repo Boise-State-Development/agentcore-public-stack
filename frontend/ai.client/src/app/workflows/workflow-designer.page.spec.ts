@@ -17,7 +17,7 @@ import { ShareWorkflowDialogData } from './components/share-workflow-dialog.comp
 import { fitScale } from './components/workflow-graph.component';
 import { WorkflowTestRunPanelComponent } from './components/workflow-test-run-panel.component';
 import { WorkflowDesignerPage, elapsedLabel } from './workflow-designer.page';
-import { NAME_FIRST } from './workflow-designer.store';
+import { NAME_FIRST, WorkflowDesignerStore } from './workflow-designer.store';
 import { TestRunRecord, WorkflowTestRunService } from './workflow-test-run.service';
 import { WorkflowDocument, WorkflowView, WorkflowWrite } from './workflow.models';
 import { WorkflowStartService } from '../services/workflows/workflow-start.service';
@@ -659,14 +659,25 @@ describe('WorkflowDesignerPage', () => {
       expect(title.value).toBe('');
       expect(title.placeholder).toBe('Name this workflow');
       expect(document.activeElement).toBe(title);
-      await addAgentStep();
 
-      const save = button('Save workflow');
+      // A step with no Agent yet: Save's reason has both parts, the title field only its own.
+      button('Add step').click();
+      await settle();
+      let save = button('Save workflow');
       expect(save.disabled).toBe(true);
-      // The reason is the Save button's description, and the title field's, for a screen reader.
       expect(save.getAttribute('aria-describedby')).toBe('wf-save-blocked');
-      expect(title.getAttribute('aria-describedby')).toBe('wf-save-blocked');
-      expect(el.querySelector('#wf-save-blocked')!.textContent).toContain(NAME_FIRST);
+      const reason = el.querySelector('#wf-save-blocked')!.textContent!.replace(/\s+/g, ' ').trim();
+      expect(reason).toBe(`${NAME_FIRST} Choose an Agent for the step that has none.`);
+      expect(title.getAttribute('aria-describedby')).toBe('wf-name-reason');
+      expect(el.querySelector('#wf-name-reason')!.textContent!.trim()).toBe(NAME_FIRST);
+
+      const radio = [...el.querySelectorAll<HTMLInputElement>('input[name="wf-agent"]')].find((r) => r.value === 'AST-gen')!;
+      radio.click();
+      await settle();
+      save = button('Save workflow');
+      expect(save.disabled).toBe(true);
+      expect(el.querySelector('#wf-save-blocked')!.textContent!.trim()).toBe(NAME_FIRST);
+      expect(title.getAttribute('aria-describedby')).toBe('wf-name-reason');
 
       // Spaces are not a title.
       await typeTitle('   ');
@@ -679,6 +690,17 @@ describe('WorkflowDesignerPage', () => {
       expect(button('Save workflow').disabled).toBe(false);
       expect(el.textContent).not.toContain(NAME_FIRST);
       expect(el.querySelector<HTMLInputElement>('#wf-title')!.getAttribute('aria-describedby')).toBeNull();
+      expect(el.querySelector('#wf-name-reason')).toBeNull();
+    });
+
+    it('creates no workflow when the store is asked to before the draft has a title', async () => {
+      await open({});
+      const store = fixture.debugElement.injector.get(WorkflowDesignerStore);
+
+      expect(await store.createCarrier()).toBeNull();
+      expect(service.create).not.toHaveBeenCalled();
+      expect(store.ref()).toBeNull();
+      expect(store.saveError()).toBe(NAME_FIRST);
     });
 
     it('creates the carrier from its title, writes against the version it was created at, and takes its URL without navigating', async () => {
@@ -1224,8 +1246,10 @@ describe('WorkflowDesignerPage', () => {
 
       // Not before it has a title: the carrier's skill id and name are the link (#2861).
       expect(button('Create the workflow now').disabled).toBe(true);
-      expect(el.querySelector('[data-testid="wf-skill-sets"]')!.textContent).toContain('Name the workflow first');
+      expect(button('Create the workflow now').getAttribute('aria-describedby')).toBe('wf-create-name-first');
+      expect(el.querySelector('#wf-create-name-first')!.textContent).toContain('Name the workflow first');
       await typeTitle('Budget check');
+      expect(button('Create the workflow now').getAttribute('aria-describedby')).toBeNull();
       button('Create the workflow now').click();
       await settle();
       expect(service.create).toHaveBeenCalledWith({ title: 'Budget check' });

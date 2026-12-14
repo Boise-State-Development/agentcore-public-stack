@@ -19,7 +19,7 @@
                 type="text"
                 maxlength="200"
                 placeholder="Name this workflow"
-                [attr.aria-describedby]="store.named() ? null : 'wf-save-blocked'"
+                [attr.aria-describedby]="store.nameReason() ? 'wf-name-reason' : null"
                 [value]="store.draft().title"
                 (input)="store.setTitle(titleOf($event))"
                 class="block w-full max-w-md truncate rounded-2xl border border-transparent bg-transparent px-2 py-0.5 text-base/7 font-semibold text-gray-900 placeholder:font-normal placeholder:text-gray-500 hover:border-gray-300 dark:placeholder:text-gray-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:focus:ring-primary-accessible-dark dark:text-white dark:hover:border-gray-600"
@@ -105,7 +105,15 @@
     </div>
     @if (store.load() === 'ready') {
       @if (store.saveBlockedReason(); as reason) {
-        <p id="wf-save-blocked" class="px-4 pb-2 text-xs/5 text-gray-600 sm:px-6 lg:px-8 dark:text-gray-400">{{ reason }}</p>
+        <p id="wf-save-blocked" class="px-4 pb-2 text-xs/5 text-gray-600 sm:px-6 lg:px-8 dark:text-gray-400">
+          @if (store.nameReason(); as nameReason) {
+            <!-- The title field's description is this part alone (#2861). -->
+            <span id="wf-name-reason">{{ nameReason }}</span>
+            @if (store.stepsBlockedReason(); as steps) { {{ ' ' + steps }} }
+          } @else {
+            {{ reason }}
+          }
+        </p>
       }
       @if (store.conflict(); as conflict) {
         <div role="alert" class="mx-4 mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-state-warning-200 bg-state-warning-50 px-4 py-2 text-sm/6 text-state-warning-800 sm:mx-6 lg:mx-8 dark:border-state-warning-800/60 dark:bg-state-warning-900/20 dark:text-state-warning-200">

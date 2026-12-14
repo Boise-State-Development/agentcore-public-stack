@@ -293,7 +293,9 @@ class TestCreate:
         assert opened.json()["workflow"]["title"] == "Deep Research, again"
         assert [r["filename"] for r in _resources(client, wf["skillId"])] == ["workflow.untitled-workflow.md"]
 
-    def test_from_run_without_a_title_is_named_after_its_steps(self, client, world, author_user):
+    @pytest.mark.parametrize("title", [None, "   "])
+    def test_from_run_without_a_title_is_named_after_its_agents(self, client, world, author_user, title):
+        """Step 2 is the shape a run started from a saved workflow records: a snake_case step name too."""
         world.runs["run-t"] = WorkflowRun(
             run_id="run-t",
             user_id=author_user.user_id,
@@ -302,17 +304,37 @@ class TestCreate:
             request="Review this proposal",
             steps=[
                 WorkflowRunStep(step_id="1", handoff_id="h1", agent_id="AST-gen", agent_name="Generalist", request=""),
-                WorkflowRunStep(step_id="2", handoff_id="h2", agent_id="AST-fis", agent_name="Fiscal reader", request=""),
+                WorkflowRunStep(
+                    step_id="2", handoff_id="h2", agent_id="AST-fis", agent_name="Fiscal reader", step_name="fiscal_reader", request=""
+                ),
                 WorkflowRunStep(step_id="3", handoff_id="h3", agent_id="AST-x", agent_name="Removed", request="", removed=True),
             ],
             created_at="2026-11-20T00:00:00+00:00",
             updated_at="2026-11-20T00:00:00+00:00",
         )
 
-        wf = _create(client, fromRun={"sessionId": "sess-t", "runId": "run-t"})
+        body = {"fromRun": {"sessionId": "sess-t", "runId": "run-t"}}
+        if title is not None:
+            body["title"] = title
+        wf = _create(client, **body)
 
         assert wf["title"] == "Generalist, Fiscal reader"
         assert (wf["skillId"], wf["name"]) == ("generalist_fiscal_reader", "generalist-fiscal-reader")
+
+    def test_from_run_names_a_step_with_no_agent_by_its_step_name(self):
+        """No Agent name: the step name, spaced. A prompt step's ``agent_name`` is its model's, so its step name wins."""
+        run = WorkflowRun(
+            run_id="r", user_id="u", session_id="s", status="approved",
+            steps=[
+                WorkflowRunStep(step_id="1", handoff_id="h1", agent_id="AST-fis", agent_name="", step_name="fiscal_reader", request=""),
+                WorkflowRunStep(
+                    step_id="2", handoff_id="h2", agent_id="", agent_name="Claude Sonnet", step_name="final_summary",
+                    kind="prompt", model_id="us.model-a", request="",
+                ),
+            ],
+            created_at="2026-11-20T00:00:00+00:00", updated_at="2026-11-20T00:00:00+00:00",
+        )
+        assert workflow_routes._title_from_run(run) == "fiscal reader, final summary"
 
     def test_from_run_names_cap_at_the_steps_that_fit(self):
         long = "x" * 50
