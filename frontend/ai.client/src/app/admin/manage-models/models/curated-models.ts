@@ -738,6 +738,70 @@ export const CURATED_MANTLE_MODELS: CuratedModel[] = [
       cacheWritePricePerMillionTokens: 0,
     },
   },
+  // xAI Grok on Mantle (issue #642). Both cache implicitly and server-side,
+  // with a cache-read rate and NO cache-write SKU, so the same shape as GPT-5.4:
+  // `supportsCaching: true`, write rate a literal 0. Nothing is sent to turn
+  // caching on; the rows exist so cached tokens are priced at the read rate
+  // instead of $0.00.
+  //
+  // Neither read rate is the 0.1x default (`ratesWithDerivedCache`): Grok 4.3
+  // reads at 0.16x and Grok 4.6 at 0.25x. Both sets of rates were verified
+  // 2026-12-11 in two sources that agree to the cent: the model card (In-Region,
+  // Standard tier) and the Price List `AmazonBedrock` offer file
+  // (`USW2-xai.grok-4.{3,6}-mantle-{input,output,cache-read}-tokens-standard`).
+  //
+  // Both are served on Mantle's `/openai/v1` base path; `xai.grok-4.` is in the
+  // SDK's _OPENAI_PATH_MODEL_PREFIXES, so one-click create routes correctly.
+  // Responses, not Chat Completions: the cards say reasoning comes back only
+  // over the Responses API. Neither card publishes a maximum output, so
+  // `maxOutputTokens` is left null rather than guessed.
+  // Measured live on 2026-12-11 (backend/repro_642_mantle_cache.py, Responses):
+  // a repeated ~3,300-token prompt read 3,281 tokens (4.6) and 3,264 (4.3) from
+  // cache on the second call, with 0 cache-write tokens on both.
+  // `xai.grok-4.7` has Mantle SKUs but was not on the us-west-2 Mantle roster
+  // on 2026-12-11; add it once it is.
+  {
+    key: 'grok-4-6',
+    tagline: 'xAI Grok 4.6 on Bedrock Mantle — frontier model for coding and long-running agents.',
+    capabilities: ['Reasoning', 'Vision', 'Long context', 'Prompt caching'],
+    template: {
+      ...mantleDefaults(),
+      modelId: 'xai.grok-4.6',
+      modelName: 'Grok 4.6',
+      shortDescription: 'Coding and agentic work',
+      providerName: 'xAI',
+      inputModalities: ['TEXT', 'IMAGE'],
+      maxInputTokens: 500_000,
+      maxOutputTokens: null,
+      apiMode: 'responses',
+      inputPricePerMillionTokens: 2.2,
+      outputPricePerMillionTokens: 6.6,
+      supportsCaching: true,
+      cacheReadPricePerMillionTokens: 0.55,
+      cacheWritePricePerMillionTokens: 0,
+    },
+  },
+  {
+    key: 'grok-4-3',
+    tagline: 'xAI Grok 4.3 on Bedrock Mantle — always-on reasoning for multi-step agents.',
+    capabilities: ['Reasoning', 'Vision', 'Long context', 'Prompt caching'],
+    template: {
+      ...mantleDefaults(),
+      modelId: 'xai.grok-4.3',
+      modelName: 'Grok 4.3',
+      shortDescription: 'Cost-efficient reasoning',
+      providerName: 'xAI',
+      inputModalities: ['TEXT', 'IMAGE'],
+      maxInputTokens: 1_000_000,
+      maxOutputTokens: null,
+      apiMode: 'responses',
+      inputPricePerMillionTokens: 1.25,
+      outputPricePerMillionTokens: 2.5,
+      supportsCaching: true,
+      cacheReadPricePerMillionTokens: 0.2,
+      cacheWritePricePerMillionTokens: 0,
+    },
+  },
   {
     key: 'qwen3-coder-30b',
     tagline: 'Qwen3 Coder 30B — long-context coding model on Bedrock Mantle.',
@@ -765,14 +829,45 @@ export const CURATED_MANTLE_MODELS: CuratedModel[] = [
       },
     },
   },
-  // NOTE: Gemma 4 (`google.gemma-4-*`) is served ONLY on Mantle's `/openai/v1`
-  // base path (per its AWS model card — different from the `/v1` path Gemma 3
-  // and gpt-oss use). The Strands SDK's _OPENAI_PATH_MODEL_PREFIXES ships only
-  // `openai.gpt-5.`, so the backend appends `google.gemma-4-` at build time
-  // (see apis/shared/models/mantle.py::_ensure_gemma4_openai_v1_routing) until
-  // it lands upstream. That bridge makes a one-click Gemma 4 card route
-  // correctly, so this is safe to curate — pending confirmed pricing/params.
+  // Gemma 4 31B (issue #642). Served ONLY on Mantle's `/openai/v1` base path
+  // (its model card); `google.gemma-4-` is in the SDK's
+  // _OPENAI_PATH_MODEL_PREFIXES since strands-agents 1.51, with
+  // apis/shared/models/mantle.py::_ensure_gemma4_openai_v1_routing as a floor.
   // Use the `google.gemma-4-` prefix, NOT `google.gemma-`: Gemma 3 is on `/v1`.
+  //
+  // `supportsCaching: false` against the card. The card lists "Implicit Prompt
+  // Caching", but the Price List has no cache-read SKU for any Gemma 4 model,
+  // and a live probe on 2026-12-11 (backend/repro_642_mantle_cache.py, Chat
+  // Completions) sent the same 3,296-token prompt twice and got 0 cached
+  // tokens on the second call. If a later probe shows cached tokens, set a
+  // cache-read rate EQUAL to the input rate (no SKU means no discount), or the
+  // normalized cache bucket is priced at $0.00.
+  //
+  // Rates: Price List `AmazonBedrock` offer file,
+  // `USW2-google.gemma-4-31b-mantle-{input,output}-tokens-standard`, verified
+  // 2026-12-11. The card itself defers to the pricing page. The card publishes
+  // no maximum output, so `maxOutputTokens` stays null. VIDEO input is on the
+  // card but left out until the app sends video. Parallel tool calls are not
+  // supported (card): one tool call per turn.
+  {
+    key: 'gemma-4-31b',
+    tagline: 'Google Gemma 4 31B on Bedrock Mantle — open-weight reasoning with tool calling.',
+    capabilities: ['Reasoning', 'Vision', 'Long context'],
+    template: {
+      ...mantleDefaults(),
+      modelId: 'google.gemma-4-31b',
+      modelName: 'Gemma 4 31B',
+      shortDescription: 'Low-cost open-weight model',
+      providerName: 'Google',
+      inputModalities: ['TEXT', 'IMAGE'],
+      maxInputTokens: 256_000,
+      maxOutputTokens: null,
+      apiMode: 'chat',
+      inputPricePerMillionTokens: 0.14,
+      outputPricePerMillionTokens: 0.4,
+      supportsCaching: false,
+    },
+  },
 ];
 
 
@@ -1375,6 +1470,9 @@ export const CURATED_BEDROCK_RESPONSES_MODELS: CuratedModel[] = [
  * bedrock-responses are populated; OpenAI/Gemini are intentional empty arrays
  * — the page renders a 'Coming soon' empty state when the active tab has no
  * entries.
+ *
+ * Every row needs a complete caching decision (`curated-caching.spec.ts`
+ * checks it). Adding a model? See `.kiro/steering/model-caching.md`.
  */
 export const CURATED_MODELS_BY_PROVIDER: Record<ModelProvider, CuratedModel[]> = {
   bedrock: CURATED_BEDROCK_MODELS,

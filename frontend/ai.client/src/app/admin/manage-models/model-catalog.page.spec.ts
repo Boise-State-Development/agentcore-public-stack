@@ -209,8 +209,30 @@ describe('ModelCatalogPage', () => {
     // The Qwen coder speaks Chat Completions.
     const qwen = page.visibleModels().find(m => m.key === 'qwen3-coder-30b');
     expect(qwen?.template.apiMode).toBe('chat');
-    // Mantle models never cache (model-bound to Claude/Nova).
+    // Open-weight Qwen does not cache.
     expect(qwen?.template.supportsCaching).toBe(false);
+  });
+
+  it.each([
+    ['grok-4-6', 0.55],
+    ['grok-4-3', 0.2],
+  ])('prices %s cache reads at its own rate with no write fee', (key, cacheRead) => {
+    // Grok caches implicitly on Mantle with a read SKU and no write SKU, at a
+    // read ratio that is NOT the 0.1x default (issue #642).
+    const grok = CURATED_MANTLE_MODELS.find(m => m.key === key);
+    expect(grok?.template.supportsCaching).toBe(true);
+    expect(grok?.template.cacheReadPricePerMillionTokens).toBe(cacheRead);
+    expect(grok?.template.cacheWritePricePerMillionTokens).toBe(0);
+    expect(grok?.template.apiMode).toBe('responses');
+  });
+
+  it('keeps Gemma 4 off caching, with no cache rates', () => {
+    // Its card claims implicit caching, but there is no cache-read SKU and a
+    // live probe read 0 cached tokens on a repeated prompt (issue #642).
+    const gemma = CURATED_MANTLE_MODELS.find(m => m.key === 'gemma-4-31b');
+    expect(gemma?.template.supportsCaching).toBe(false);
+    expect(gemma?.template.cacheReadPricePerMillionTokens).toBeUndefined();
+    expect(gemma?.template.modelId.startsWith('google.gemma-4-')).toBe(true);
   });
 
   it('ignores a second addCuratedModel while a create is in flight', async () => {
