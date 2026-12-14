@@ -94,16 +94,8 @@ describe('ChatInputComponent — a locked workflow’s sheet holds the chat box 
   let submitted: { content: string }[];
   let attached: File[];
 
-  beforeEach(async () => {
-    dictation = new DictationServiceStub();
-    voice = {
-      status: signal('idle'),
-      isVoiceActive: signal(false),
-      agentTranscript: signal(''),
-      connect: vi.fn(async () => undefined),
-      disconnect: vi.fn(async () => undefined),
-    };
-    await TestBed.configureTestingModule({
+  function configure(): Promise<void> {
+    return TestBed.configureTestingModule({
       imports: [ChatInputComponent],
       providers: [
         { provide: AgentMentionService, useClass: MentionServiceStub },
@@ -134,6 +126,18 @@ describe('ChatInputComponent — a locked workflow’s sheet holds the chat box 
     })
       .overrideComponent(ChatInputComponent, { set: { imports: [], schemas: [NO_ERRORS_SCHEMA] } })
       .compileComponents();
+  }
+
+  beforeEach(async () => {
+    dictation = new DictationServiceStub();
+    voice = {
+      status: signal('idle'),
+      isVoiceActive: signal(false),
+      agentTranscript: signal(''),
+      connect: vi.fn(async () => undefined),
+      disconnect: vi.fn(async () => undefined),
+    };
+    await configure();
 
     runState = TestBed.inject(WorkflowRunStateService);
     fixture = TestBed.createComponent(ChatInputComponent);
@@ -304,6 +308,15 @@ describe('ChatInputComponent — a locked workflow’s sheet holds the chat box 
     expect(submitted.map((m) => m.content)).toEqual(['and also this']);
   });
 
+  it('1. a voice conversation running when the sheet opens is ended', () => {
+    voice.isVoiceActive.set(true);
+    fixture.detectChanges();
+    open(sheet(LOCKED));
+    expect(voice.disconnect).toHaveBeenCalled();
+    // And the voice button still ends one rather than being stuck on.
+    expect(voiceButton().disabled).toBe(false);
+  });
+
   it('1. a dictation running when the sheet opens is ended', async () => {
     await component.startDictation();
     fixture.detectChanges();
@@ -312,9 +325,10 @@ describe('ChatInputComponent — a locked workflow’s sheet holds the chat box 
     expect(dictation.cancel).toHaveBeenCalled();
   });
 
-  it('2. Start clears the sheet, and the chat box works as normal', () => {
+  it('2. a cleared sheet gives the chat box back, every control working as normal', () => {
     open(sheet(LOCKED));
-    // `WorkflowRunService.start` clears the review once approve answers.
+    // Start and Cancel both end by clearing the review; that Start does so only once approve
+    // answers is pinned in workflow-run.saved.spec.ts.
     runState.clearReview('sess-1');
     fixture.detectChanges();
     expectOpen();
@@ -329,12 +343,22 @@ describe('ChatInputComponent — a locked workflow’s sheet holds the chat box 
     expect(textarea().disabled).toBe(true);
   });
 
-  it('3. after a reload the sheet is gone, so the chat box is available, as after Cancel', () => {
+  it('3. after a reload the sheet is gone, so the same conversation’s chat box is available, as after Cancel', async () => {
     // The sheet lives only in this tab's run state; a reload starts with none, whatever the server's
     // open WFRUN# row says. On purpose: there is no sheet to press Start on.
     open(sheet(LOCKED));
+    expect(textarea().disabled).toBe(true);
+    // A reload: the app's root services and the composer are built again, and nothing reopens the sheet.
+    fixture.destroy();
     TestBed.resetTestingModule();
-    expect(TestBed.inject(WorkflowRunStateService).chatLockFor('sess-1')).toBeNull();
+    await configure();
+    fixture = TestBed.createComponent(ChatInputComponent);
+    fixture.componentRef.setInput('autoFocus', false);
+    fixture.componentRef.setInput('sessionId', 'sess-1');
+    fixture.detectChanges();
+    expect(TestBed.inject(WorkflowRunStateService).reviewFor('sess-1')).toBeUndefined();
+    expect(textarea().disabled).toBe(false);
+    expect(el().querySelector('[data-testid="composer-locked-reason"]')).toBeNull();
   });
 
   it('1. holds every phase of the sheet, not only ready', () => {

@@ -1799,10 +1799,14 @@ export class ChatInputComponent {
 
     inject(DestroyRef).onDestroy(() => this.cancelDictation());
     // A locked workflow's sheet opening here ends a dictation, which would otherwise land text in
-    // a box the starter can't send from (#2863).
+    // a box the starter can't send from, and a voice conversation, which would keep talking into
+    // the conversation (#2863).
     effect(() => {
       if (!this.lockedReason()) return;
-      untracked(() => this.cancelDictation());
+      untracked(() => {
+        this.cancelDictation();
+        if (this.isVoiceActive()) void this.voiceChatService.disconnect();
+      });
     });
     // File this composer's uploads under its draft and release them, as a
     // conversation change does (`syncDraft`). `FileUploadService` outlives the

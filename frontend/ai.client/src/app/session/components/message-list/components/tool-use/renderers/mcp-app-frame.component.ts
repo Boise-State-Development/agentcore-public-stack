@@ -35,6 +35,8 @@ import { JsonSyntaxHighlightPipe } from '../json-syntax-highlight.pipe';
 import type { DisplayMode } from '../../../../../services/mcp-apps/mcp-app-protocol';
 import { ChatRequestService } from '../../../../../services/chat/chat-request.service';
 import { ChatStateService } from '../../../../../services/chat/chat-state.service';
+import { WorkflowRunStateService } from '../../../../../services/handoff/workflow-run-state.service';
+import { ToastService } from '../../../../../../services/toast/toast.service';
 import { SessionService } from '../../../../../services/session/session.service';
 
 /**
@@ -437,6 +439,8 @@ export class McpAppFrameComponent implements ToolResultRenderer {
   private readonly mcpAppTeardown = inject(McpAppTeardownService);
   private readonly chatRequest = inject(ChatRequestService);
   private readonly chatState = inject(ChatStateService);
+  private readonly workflowRunState = inject(WorkflowRunStateService);
+  private readonly toast = inject(ToastService);
   private readonly conversation = inject(SessionService);
   private readonly streamParser = inject(StreamParserService);
   private readonly theme = inject(ThemeService);
@@ -976,18 +980,7 @@ export class McpAppFrameComponent implements ToolResultRenderer {
           toolName,
           args,
         ),
-      sendMessage: (text) => {
-        // submitChatRequest sets the per-session loading state itself; we
-        // only add the composer's scroll affordance. The user message is
-        // added synchronously inside submitChatRequest, so requesting the
-        // scroll right after means it already exists in the list.
-        const result = this.chatRequest.submitChatRequest(
-          text,
-          this.conversation.currentSession().sessionId || null,
-        );
-        this.chatState.requestScrollToLastUser();
-        return result;
-      },
+      sendMessage: (text) => this.sendAppMessage(text),
       updateModelContext: (payload) =>
         this.mcpAppMessage.updateModelContext(res.resourceUri, payload),
       requestConsent: (req) => {
@@ -1009,6 +1002,25 @@ export class McpAppFrameComponent implements ToolResultRenderer {
       if (h > 0) this.frameHeight.set(Math.ceil(h));
     });
     this.bridge.start();
+  }
+
+  /** The App's `ui/message`: a user turn in the viewed conversation, as a typed message is. */
+  protected sendAppMessage(text: string): Promise<void> {
+    // A locked workflow's sheet holds the conversation until Start (#2863): the App is told
+    // why, and so is the person.
+    const sessionId = this.conversation.currentSession().sessionId || null;
+    const locked = this.workflowRunState.chatLockFor(sessionId);
+    if (locked) {
+      this.toast.info('Workflow not started', locked);
+      return Promise.reject(new Error(locked));
+    }
+    // submitChatRequest sets the per-session loading state itself; we
+    // only add the composer's scroll affordance. The user message is
+    // added synchronously inside submitChatRequest, so requesting the
+    // scroll right after means it already exists in the list.
+    const result = this.chatRequest.submitChatRequest(text, sessionId);
+    this.chatState.requestScrollToLastUser();
+    return result;
   }
 
   /**

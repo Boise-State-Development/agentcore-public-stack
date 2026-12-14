@@ -251,7 +251,7 @@ when it reads other steps), and `HandoffTurn` acceptance refuses that turn befor
 (`HANDOFF_REQUEST_LOCKED_MESSAGE`, as a version mismatch is refused) unless its message is the row's request, or
 for a step that reads others the read steps' blocks, a blank line, then the request (`…/prepare`'s message; the
 blocks themselves are not re-rendered on the turn). Prompt and checklist steps read their words on the server. So
-the lock can't be got round from the API. When locked, the context card is sent as written and cannot be edited:
+the request lock can't be got round from the API. When locked, the context card is sent as written and cannot be edited:
 the sheet hides its Edit, and acceptance refuses a card that is neither the excerpt nor the brief the run offered.
 Removing the card and choosing the files stay the starter's. Can use sees the checkbox read-only, and the Preview
 tab says the request is sent as written.
@@ -262,9 +262,12 @@ file and press Start. They can't change the request or type in the chat until th
 is still `request_locked: true`, so no file and no digest changes. With no default request, the card warns "Write a
 default request for the lock to work" and nothing is locked. While a locked workflow's run sheet is open (the
 same `locksRequest` condition, from the moment the sheet opens until Start or Cancel), the conversation's chat box
-is off: the text box, the `+` menu, Dictate, voice mode, the model picker, touch Send, drops and pastes, Shift+Esc
-and an Agent's starter prompts. It says "Start the workflow to chat." beside a lock icon, and a live region
-announces it. Once the run starts, or the sheet is cancelled or gone after a reload, the chat box works as before.
+is off: the text box, the `+` menu, Dictate, voice mode (a running one is ended), the model picker, touch Send,
+drops and pastes, Shift+Esc and an Agent's starter prompts. The message actions that send a turn are off too, in a
+conversation that already has turns: Continue on a truncated or interrupted reply, Try again after a provider
+outage, Review notice, and Retry on a "Not sent" message (hidden until Start, as it is while a reply streams); an
+MCP app widget's message is refused with the same reason. It says "Start the workflow to chat." beside a lock
+icon, and a live region announces it. Once the run starts, or the sheet is cancelled or gone after a reload, the chat box works as before.
 **The chat box lock is enforced in the app only.** The server does not refuse a chat turn sent straight to the
 API while the sheet is open, for three reasons: the sheet lives only in the browser and a reload or a closed tab
 drops it, but its open `WFRUN#` row stays open for up to a day (`ABANDON_AFTER`), as it does when a dismiss fails,
