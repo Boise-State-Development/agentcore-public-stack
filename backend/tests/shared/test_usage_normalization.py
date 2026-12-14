@@ -253,6 +253,69 @@ class TestStrandsSdkContract:
                  "cacheWriteInputTokens": 400}
         assert metrics._total_prompt_tokens(usage) == 30_500
 
+    def test_bedrock_model_passes_converse_usage_through_disjoint(self):
+        """Tripwire for strands-agents/harness-sdk#4618, on the usage itself.
+
+        The helper check above can pass while the convention flips: upstream
+        has been asked to keep ``_total_prompt_tokens`` as a warning rather
+        than delete it. This drives the real ``BedrockModel`` and ``Agent``
+        over a stubbed Converse stream and asserts the usage that reaches us
+        (the ``metadata`` event our stream processor prices, and the agent's
+        accumulated metrics) still has ``inputTokens`` *excluding* the cache
+        buckets. If it fails, Strands now folds cache tokens into
+        ``inputTokens`` for Bedrock: ``normalize_usage`` must subtract them
+        for Bedrock too before this bump can merge, or every cached token is
+        priced twice.
+        """
+        from unittest.mock import MagicMock
+
+        from strands import Agent
+        from strands.models import BedrockModel
+
+        wire_usage = {
+            "inputTokens": 100,
+            "outputTokens": 1,
+            "totalTokens": 30_501,
+            "cacheReadInputTokens": 30_000,
+            "cacheWriteInputTokens": 400,
+        }
+        client = MagicMock()
+        client.converse_stream.return_value = {
+            "stream": iter(
+                [
+                    {"messageStart": {"role": "assistant"}},
+                    {"contentBlockStart": {"contentBlockIndex": 0, "start": {}}},
+                    {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Hi"}}},
+                    {"contentBlockStop": {"contentBlockIndex": 0}},
+                    {"messageStop": {"stopReason": "end_turn"}},
+                    {"metadata": {"usage": dict(wire_usage), "metrics": {"latencyMs": 1}}},
+                ]
+            )
+        }
+        model = BedrockModel(model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0", region_name="us-west-2")
+        model.client = client
+        agent = Agent(model=model, callback_handler=None)
+
+        seen: list[dict] = []
+
+        async def run() -> None:
+            async for event in agent.stream_async("hello"):
+                raw = event.get("event") if isinstance(event, dict) else None
+                if isinstance(raw, dict) and "metadata" in raw:
+                    seen.append(dict(raw["metadata"]["usage"]))
+
+        import asyncio
+
+        asyncio.run(run())
+
+        assert client.converse_stream.called, "the stub client was not reached"
+        assert seen, "no metadata usage event surfaced from Agent.stream_async"
+        for usage in [seen[-1], dict(agent.event_loop_metrics.accumulated_usage)]:
+            assert usage["inputTokens"] == 100
+            assert usage["cacheReadInputTokens"] == 30_000
+            assert usage["cacheWriteInputTokens"] == 400
+            _assert_disjoint(usage)
+
     def test_usage_normalized_raises_when_the_seam_disappears(self):
         class _Seamless:
             pass
