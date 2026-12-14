@@ -10,7 +10,7 @@ Workflows page calls startable is one run create accepts.
   ``resolve_accessible_skill_ids`` lets reach it. A skill nobody shared with the caller and one
   that does not exist read the same.
 - **Each Agent step is judged as the caller** (:func:`agent_views`), as a mention is, so sharing a
-  workflow shares none of its Agents by itself; the share dialog offers them (§11.2).
+  workflow shares none of its Agents by itself; the share dialog shares them (§11.2).
 - **The workflow's own Agent** (``agent:``, §11.2) is judged the same way: a starter who can't use
   it is blocked (``workflow_agent_unavailable``), since the run would open in its conversation.
 - **Each prompt step's model is judged as the caller** (:func:`model_views`, workflow-designer

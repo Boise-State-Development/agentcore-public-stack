@@ -568,9 +568,20 @@ owner-authored skills bound to it.
 - **The Share dialog lists every Agent the workflow uses** (`GET …/shares` → `agents`, owner only,
   `app_api/workflows/agent_shares.py`): its part (runs in it, or which steps), whether the owner can share it,
   who on the list can't use it yet (`missing`), and the owner-authored skills sharing it exposes
-  (`skills_exposed_by_sharing`, the Agent dialog's own disclosure). The owner's own Agents are ticked; adding
-  people sends `agentIds`, and those Agents are shared at Can use with everyone the workflow is then shared
-  with, before the workflow share is written, so a refused id writes nothing. **Share with them**
+  (`skills_exposed_by_sharing`, the Agent dialog's own disclosure). The list is information only. Adding
+  people, at either permission, always sends every Agent the owner can share as `agentIds`, and those Agents
+  are shared at Can use with everyone the workflow is then shared with, before the workflow share is written,
+  so a refused id writes nothing. An Agent the owner can't share is never sent.
+  *2026-12-14, #2862:* there is no per-Agent checkbox. An unticked Agent only gave people a workflow that
+  failed at that step. A notice under the add field says what adding does before anyone is added, with the
+  real count ("Sharing this workflow also shares its 4 Agents at Can use."; "its Agent" for one; "1 of its 2
+  Agents at Can use. The list below says why." when some are someone else's; "Sharing this workflow can't share
+  its Agent from here. The list below says why." when none can be; none for a workflow with no Agent). It sits in
+  an always-present polite live region, so it is read out when the list's answer inserts it, and it is the add
+  field's `aria-describedby`, so it is heard again on coming back to the field. Nobody can be added until the
+  list has loaded once (the field and its buttons are off, and `add()` returns early), so an add never goes out
+  without its Agents; a failed load says why and offers **Try again**. Can edit sees no notice and no list, only
+  a note: "People need each of its Agents (…) to run it." **Share with them**
   (`POST …/shares/agents`) does the same for people already on the list.
 - **What sharing an Agent writes.** Only the workflow owner's own Agents, read with `get_assistant(id, owner)`,
   the ownership check every Agent share write uses; a project's harness never. Only people with no share row get
