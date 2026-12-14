@@ -73,7 +73,7 @@ from agents.main_agent.skills.skill_scripts import (
 )
 from apis.shared.skills import script_trust
 from agents.main_agent.skills.strands_mapping import _manifest_path
-from apis.shared.files.models import ALLOWED_EXTENSIONS as _SAVEABLE_EXTENSIONS
+from apis.shared.files.models import ALLOWED_EXTENSIONS
 from apis.shared.skills.bundle import slugify_skill_name
 
 logger = logging.getLogger(__name__)
@@ -114,7 +114,13 @@ IMAGE_MAX_EDGE = 1_568
 WRITE_CHUNK_CHARS = 6 * 1024 * 1024
 
 # An output can be saved as any type the app already stores and serves
-# (``apis.shared.files.models.ALLOWED_EXTENSIONS``).
+# (``apis.shared.files.models.ALLOWED_EXTENSIONS``), plus a .zip: a skill
+# bundle or a set of files is one download, and a zip is what skill bundle
+# import takes. It is added here and not to ALLOWED_EXTENSIONS, which also
+# decides what a user may upload and attach to a turn. A saved zip is a
+# download only: the attachment planner classes it "other", so it never
+# reaches the model as a document.
+_SAVEABLE_EXTENSIONS = {**ALLOWED_EXTENSIONS, ".zip": "application/zip"}
 
 # ---------------------------------------------------------------------------
 # Messages the model reads
@@ -886,7 +892,7 @@ def make_run_code_tool(session_id: str, user_id: str, skill_records: TurnSkillRe
                            `skill_name` + `path`; until then it is not there
           outputs/         write results here; each new file is saved to the chat
                            with a download card (pdf, docx, xlsx, pptx, csv, txt,
-                           md, html and images)
+                           md, html, zip and images)
 
         Args:
             code: A program you wrote, run as a script from the working folder.
