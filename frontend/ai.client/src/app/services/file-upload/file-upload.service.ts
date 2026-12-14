@@ -35,6 +35,8 @@ export const ALLOWED_MIME_TYPES: Record<string, string> = {
   'image/jpeg': 'jpeg',
   'image/gif': 'gif',
   'image/webp': 'webp',
+  // No model reads AVIF: app-api converts it to PNG/JPEG/WebP at upload.
+  'image/avif': 'avif',
 };
 
 /**
@@ -44,7 +46,7 @@ export const ALLOWED_EXTENSIONS = [
   // Documents
   '.pdf', '.docx', '.txt', '.html', '.csv', '.xls', '.xlsx', '.pptx', '.md', '.sql',
   // Images
-  '.png', '.jpg', '.jpeg', '.gif', '.webp'
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif'
 ];
 
 const SPREADSHEET_MIME_TYPES = new Set<string>([
@@ -449,6 +451,7 @@ const EXTENSION_TO_MIME_TYPE: Record<string, string> = {
   '.jpeg': 'image/jpeg',
   '.gif': 'image/gif',
   '.webp': 'image/webp',
+  '.avif': 'image/avif',
 };
 
 /**

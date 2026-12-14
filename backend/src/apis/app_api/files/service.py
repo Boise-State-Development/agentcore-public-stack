@@ -39,9 +39,12 @@ from apis.shared.files.models import (
     FileListResponse,
     QuotaResponse,
     is_allowed_mime_type,
+    is_converted_image_mime_type,
     is_reference_document,
     ALLOWED_EXTENSIONS,
     ALLOWED_MIME_TYPES,
+    CONVERTED_IMAGE_EXTENSIONS,
+    CONVERTED_IMAGE_MIME_TYPES,
 )
 from apis.shared.files.attachment_plan import (
     UploadLimits,
@@ -104,7 +107,7 @@ class InvalidFileTypeError(FileUploadError):
 
     def __init__(self, mime_type: str):
         self.mime_type = mime_type
-        allowed = ", ".join(ALLOWED_MIME_TYPES.values())
+        allowed = ", ".join([*ALLOWED_MIME_TYPES.values(), *CONVERTED_IMAGE_MIME_TYPES.values()])
         super().__init__(
             f"Invalid file type: {mime_type}. Allowed types: {allowed}"
         )
@@ -299,7 +302,7 @@ class FileUploadService:
             QuotaExceededError: If user quota would be exceeded
         """
         # Validate MIME type
-        if not is_allowed_mime_type(request.mime_type):
+        if not (is_allowed_mime_type(request.mime_type) or is_converted_image_mime_type(request.mime_type)):
             raise InvalidFileTypeError(request.mime_type)
 
         # Validate file size against the cap for this file's class
@@ -434,7 +437,7 @@ class FileUploadService:
         try:
             await self._store_model_image(file_meta)
             await self._check_pdf_pages(file_meta)
-        except (ImageUnreadableUploadError, TooManyPagesError):
+        except FileUploadError:
             await self._reject_upload(file_meta)
             raise
 
@@ -556,7 +559,7 @@ class FileUploadService:
         try:
             await self._store_model_image(file_meta, raw=content)
             await self._check_pdf_pages(file_meta, raw=content)
-        except (ImageUnreadableUploadError, TooManyPagesError):
+        except FileUploadError:
             await self._reject_upload(file_meta)
             raise
 
@@ -647,10 +650,10 @@ class FileUploadService:
     @staticmethod
     def _resolve_import_mime_type(filename: str, mime_type: str) -> str:
         """An accepted MIME type for an imported file, or raise."""
-        if is_allowed_mime_type(mime_type):
+        if is_allowed_mime_type(mime_type) or is_converted_image_mime_type(mime_type):
             return mime_type
         lower = filename.lower()
-        for ext, resolved in ALLOWED_EXTENSIONS.items():
+        for ext, resolved in {**ALLOWED_EXTENSIONS, **CONVERTED_IMAGE_EXTENSIONS}.items():
             if lower.endswith(ext):
                 return resolved
         raise InvalidFileTypeError(mime_type or "unknown")
@@ -680,10 +683,15 @@ class FileUploadService:
         the general upload limit (it is sent as uploaded, as before); over that
         limit there is nothing a model could be sent, so it raises
         :class:`ImageUnreadableUploadError` and the caller rejects the upload.
+
+        A format no model reads (AVIF, ``CONVERTED_IMAGE_MIME_TYPES``) is
+        converted under every profile, and is refused rather than sent as
+        uploaded when it cannot be decoded or its copy cannot be stored.
         """
-        if not current_limits_profile().downscale_images:
-            return file_meta
         if not (file_meta.mime_type or "").lower().startswith("image/"):
+            return file_meta
+        must_convert = is_converted_image_mime_type(file_meta.mime_type)
+        if not (must_convert or current_limits_profile().downscale_images):
             return file_meta
         from apis.shared.files import image_downscale
 
@@ -695,6 +703,8 @@ class FileUploadService:
                 raw = await asyncio.to_thread(response["Body"].read)
             except ClientError:
                 logger.warning("Could not read an image to plan its model copy", exc_info=True)
+                if must_convert:
+                    raise FileUploadError("The image could not be prepared. Try again.")
                 return file_meta
 
         try:
@@ -702,7 +712,7 @@ class FileUploadService:
                 image_downscale.plan_model_images, raw, file_meta.mime_type
             )
         except image_downscale.ImageUnreadableError:
-            if len(raw) > self.max_file_size:
+            if must_convert or len(raw) > self.max_file_size:
                 raise ImageUnreadableUploadError(file_meta.filename)
             logger.info("An image could not be decoded; it is sent as uploaded")
             return file_meta
@@ -740,8 +750,8 @@ class FileUploadService:
         stored_high, stored_compact = await asyncio.gather(
             _stored(high, image_downscale.HIGH), _stored(compact, image_downscale.COMPACT)
         )
-        if stored_high is None:
-            if len(raw) > self.max_file_size:
+        if stored_high is None or (must_convert and stored_compact is None):
+            if must_convert or len(raw) > self.max_file_size:
                 raise FileUploadError("The image could not be prepared. Try again.")
             return file_meta
         record = image_downscale.model_image_record(

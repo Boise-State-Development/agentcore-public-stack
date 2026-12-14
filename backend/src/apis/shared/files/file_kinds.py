@@ -32,7 +32,7 @@ def file_kinds(files: Iterable[Tuple[str, str]]) -> FrozenSet[str]:
     The same predicates the three session queries apply to READY uploads, so a hint never says
     yes where the next turn's query would say no.
     """
-    from apis.shared.files.document_read import image_format_for, is_document_class
+    from apis.shared.files.document_read import is_document_class, is_image_upload
     from apis.shared.files.models import is_presentation_file, is_tabular_file
 
     kinds = set()
@@ -43,7 +43,7 @@ def file_kinds(files: Iterable[Tuple[str, str]]) -> FrozenSet[str]:
             kinds.add(KIND_TABULAR)
         if is_presentation_file(filename, mime_type):
             kinds.add(KIND_PRESENTATION)
-        if image_format_for(mime_type) is not None:
+        if is_image_upload(mime_type):
             kinds.add(KIND_IMAGE)
     return frozenset(kinds)
 
