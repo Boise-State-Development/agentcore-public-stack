@@ -98,6 +98,7 @@ def model_notice_message(required: ModelNoticeRequired, *, via_agent: bool = Fal
         f"{lead}, and you haven't confirmed its data-handling notice yet"
         " (or the notice has changed since you did):\n\n"
         f"{quoted}\n\n"
-        "Review the notice and confirm it in the web app, then send your message again."
+        "Confirm the notice, then send your message again: in the web app, use **Review notice**"
+        f" below, or choose **{required.model_name}** in the model picker."
         " Nothing was sent to the model."
     )

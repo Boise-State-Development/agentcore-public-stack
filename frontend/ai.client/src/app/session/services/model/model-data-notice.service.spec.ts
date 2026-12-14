@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { Dialog } from '@angular/cdk/dialog';
 import { of } from 'rxjs';
 import { ModelDataNoticeService } from './model-data-notice.service';
-import { UserSettingsService } from '../../../services/user-settings.service';
+import { ModelNoticeAcknowledgementsService } from './model-notice-acknowledgements.service';
 import { ManagedModel } from '../../../admin/manage-models/models/managed-model.model';
 
 function model(overrides: Partial<ManagedModel> = {}): ManagedModel {
@@ -34,20 +34,20 @@ function model(overrides: Partial<ManagedModel> = {}): ManagedModel {
 describe('ModelDataNoticeService', () => {
   let open: ReturnType<typeof vi.fn>;
   let answer: boolean;
-  let settings: { getSettings: ReturnType<typeof vi.fn>; acknowledgeModelNotice: ReturnType<typeof vi.fn> };
+  let settings: { list: ReturnType<typeof vi.fn>; acknowledge: ReturnType<typeof vi.fn> };
 
   function setup(acknowledgements: Record<string, { acknowledgedAt: string; noticeDigest: string | null }> | null = null) {
     answer = true;
     open = vi.fn(() => ({ closed: of(answer) }));
     settings = {
-      getSettings: vi.fn(async () => ({ defaultModelId: null, modelNoticeAcknowledgements: acknowledgements })),
-      acknowledgeModelNotice: vi.fn(async () => ({})),
+      list: vi.fn(async () => acknowledgements ?? {}),
+      acknowledge: vi.fn(async () => ({})),
     };
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
       providers: [
         { provide: Dialog, useValue: { open } },
-        { provide: UserSettingsService, useValue: settings },
+        { provide: ModelNoticeAcknowledgementsService, useValue: settings },
       ],
     });
     return TestBed.inject(ModelDataNoticeService);
@@ -66,7 +66,7 @@ describe('ModelDataNoticeService', () => {
     expect(await service.confirmBeforeChoosing(model())).toBe(true);
     expect(open).toHaveBeenCalledTimes(1);
     expect(open.mock.calls[0][1].data.message).toBe('Kept for up to 30 days.');
-    expect(settings.acknowledgeModelNotice).toHaveBeenCalledWith('global.anthropic.claude-fable-5-2');
+    expect(settings.acknowledge).toHaveBeenCalledWith('global.anthropic.claude-fable-5-2');
   });
 
   it('does not ask again for the same wording', async () => {
@@ -85,12 +85,42 @@ describe('ModelDataNoticeService', () => {
     const service = setup();
     answer = false;
     expect(await service.confirmBeforeChoosing(model())).toBe(false);
-    expect(settings.acknowledgeModelNotice).not.toHaveBeenCalled();
+    expect(settings.acknowledge).not.toHaveBeenCalled();
   });
 
   it('a failed save still honours the confirmation', async () => {
     const service = setup();
-    settings.acknowledgeModelNotice.mockRejectedValueOnce(new Error('503'));
+    settings.acknowledge.mockRejectedValueOnce(new Error('503'));
     expect(await service.confirmBeforeChoosing(model())).toBe(true);
+  });
+
+  describe('a turn the server refused', () => {
+    const notice = {
+      modelId: 'us.anthropic.claude-haiku-5-5',
+      modelName: 'Claude Haiku 5.5',
+      noticeText: 'Kept for review.',
+      noticeDigest: 'd',
+    };
+
+    it('always asks, since the server said it is unconfirmed, and stores the confirmation', async () => {
+      const service = setup({ [notice.modelId]: { acknowledgedAt: 'x', noticeDigest: 'd' } });
+      expect(await service.confirmRequired(notice)).toBe(true);
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(open.mock.calls[0][1].data.message).toBe('Kept for review.');
+      expect(settings.acknowledge).toHaveBeenCalledWith(notice.modelId);
+    });
+
+    it('declining stores nothing', async () => {
+      const service = setup();
+      answer = false;
+      expect(await service.confirmRequired(notice)).toBe(false);
+      expect(settings.acknowledge).not.toHaveBeenCalled();
+    });
+
+    it('a failed save is not a go-ahead, because the resend would be refused again', async () => {
+      const service = setup();
+      settings.acknowledge.mockRejectedValueOnce(new Error('503'));
+      expect(await service.confirmRequired(notice)).toBe(false);
+    });
   });
 });
