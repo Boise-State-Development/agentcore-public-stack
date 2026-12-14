@@ -18,9 +18,11 @@
                 id="wf-title"
                 type="text"
                 maxlength="200"
+                placeholder="Name this workflow"
+                [attr.aria-describedby]="store.named() ? null : 'wf-save-blocked'"
                 [value]="store.draft().title"
                 (input)="store.setTitle(titleOf($event))"
-                class="block w-full max-w-md truncate rounded-2xl border border-transparent bg-transparent px-2 py-0.5 text-base/7 font-semibold text-gray-900 hover:border-gray-300 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:focus:ring-primary-accessible-dark dark:text-white dark:hover:border-gray-600"
+                class="block w-full max-w-md truncate rounded-2xl border border-transparent bg-transparent px-2 py-0.5 text-base/7 font-semibold text-gray-900 placeholder:font-normal placeholder:text-gray-500 hover:border-gray-300 dark:placeholder:text-gray-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:focus:ring-primary-accessible-dark dark:text-white dark:hover:border-gray-600"
               />
             } @else {
               <p class="max-w-md truncate border border-transparent px-2 py-0.5 text-base/7 font-semibold text-gray-900 dark:text-white" data-testid="wf-title-text">

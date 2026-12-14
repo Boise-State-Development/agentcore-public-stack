@@ -350,6 +350,29 @@ async def _steps_from_run(user: User, run: WorkflowRun) -> Tuple[Optional[str], 
     return shared, tuple(steps)
 
 
+_RUN_TITLE_MAX = 80
+
+
+def _title_from_run(run: WorkflowRun) -> str:
+    """A saved run's title when its conversation has none: its kept steps' names, in order.
+
+    The title makes the carrier's skill id and the file name, which are the share link and never
+    change after (#2861), so a run is named after what it does rather than "Untitled workflow".
+    """
+    labels: List[str] = []
+    for step in run.kept_steps():
+        label = (step.step_name or step.agent_name or "").strip()
+        if label and label not in labels:
+            labels.append(label)
+    title = ""
+    for label in labels:
+        joined = f"{title}, {label}" if title else label
+        if len(joined) > _RUN_TITLE_MAX:
+            break
+        title = joined
+    return title or (labels[0][:_RUN_TITLE_MAX].strip() if labels else DEFAULT_TITLE)
+
+
 def _field_set_filename(name: str) -> str:
     return f"{FIELD_SET_PREFIX}{name}{FIELD_SET_SUFFIX}"
 
@@ -452,6 +475,8 @@ async def create_workflow(
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only a run that was started can be saved")
         request, steps = await _steps_from_run(user, run)
         field_sets = await _field_sets_from_run(user, run)
+        if not (body.title or "").strip():
+            title = _title_from_run(run)
 
     name = slug_for_title(title)
     workflow = Workflow(name=name, title=title, request=request, steps=steps)

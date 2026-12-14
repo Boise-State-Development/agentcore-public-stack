@@ -13,6 +13,7 @@ What these pin, in order of what would hurt:
 from __future__ import annotations
 
 import asyncio
+import re
 from types import SimpleNamespace
 from typing import Dict, List, Optional
 
@@ -243,6 +244,90 @@ class TestCreate:
         assert skill["kind"] == "workflow"
         assert skill["displayName"] == "Proposal review"
         assert "Proposal review" not in skill["instructions"]  # never lists the steps (§12)
+
+    # --- The link is the skill id and the name, both made from the title at create (#2861) ---
+
+    def test_a_title_names_the_skill_id_and_the_file(self, client):
+        wf = _create(client, title="Deep Research")
+
+        assert (wf["skillId"], wf["name"]) == ("deep_research", "deep-research")
+        assert [r["filename"] for r in _resources(client, wf["skillId"])] == ["workflow.deep-research.md"]
+
+    def test_two_untitled_creates_do_not_collide(self, client):
+        first, second = _create(client), _create(client)
+
+        assert first["skillId"] != second["skillId"]
+        for wf in (first, second):
+            resp = client.get(f"/workflows/{wf['skillId']}/{wf['name']}")
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["workflow"]["skillId"] == wf["skillId"]
+
+    def test_a_title_already_taken_gets_its_own_skill_id(self, client):
+        first, second = _create(client, title="Deep Research"), _create(client, title="Deep Research")
+
+        assert first["skillId"] == "deep_research"
+        assert second["skillId"].startswith("deep_research_") and second["skillId"] != first["skillId"]
+        assert first["name"] == second["name"] == "deep-research"
+
+    def test_a_title_of_only_symbols_still_makes_a_valid_link(self, client):
+        wf = _create(client, title="!!! ???")
+
+        assert wf["title"] == "!!! ???"
+        assert wf["name"] == "workflow"
+        assert re.fullmatch(r"[a-z][a-z0-9_]{2,49}", wf["skillId"])
+        assert client.get(f"/workflows/{wf['skillId']}/{wf['name']}").status_code == 200
+
+    def test_a_retitle_keeps_the_link_it_was_created_with(self, client):
+        """An untitled workflow retitled later (Deep Research) still opens at its first link, twice over."""
+        wf = _create(client)
+        path = f"/workflows/{wf['skillId']}/{wf['name']}"
+
+        for title in ("Deep Research", "Deep Research, again"):
+            resp = client.put(path, json=dict(DEFINITION, title=title))
+            assert resp.status_code == 200, resp.text
+            saved = resp.json()["workflow"]
+            assert (saved["skillId"], saved["name"]) == (wf["skillId"], "untitled-workflow")
+
+        opened = client.get(path)
+        assert opened.status_code == 200
+        assert opened.json()["workflow"]["title"] == "Deep Research, again"
+        assert [r["filename"] for r in _resources(client, wf["skillId"])] == ["workflow.untitled-workflow.md"]
+
+    def test_from_run_without_a_title_is_named_after_its_steps(self, client, world, author_user):
+        world.runs["run-t"] = WorkflowRun(
+            run_id="run-t",
+            user_id=author_user.user_id,
+            session_id="sess-t",
+            status="approved",
+            request="Review this proposal",
+            steps=[
+                WorkflowRunStep(step_id="1", handoff_id="h1", agent_id="AST-gen", agent_name="Generalist", request=""),
+                WorkflowRunStep(step_id="2", handoff_id="h2", agent_id="AST-fis", agent_name="Fiscal reader", request=""),
+                WorkflowRunStep(step_id="3", handoff_id="h3", agent_id="AST-x", agent_name="Removed", request="", removed=True),
+            ],
+            created_at="2026-11-20T00:00:00+00:00",
+            updated_at="2026-11-20T00:00:00+00:00",
+        )
+
+        wf = _create(client, fromRun={"sessionId": "sess-t", "runId": "run-t"})
+
+        assert wf["title"] == "Generalist, Fiscal reader"
+        assert (wf["skillId"], wf["name"]) == ("generalist_fiscal_reader", "generalist-fiscal-reader")
+
+    def test_from_run_names_cap_at_the_steps_that_fit(self):
+        long = "x" * 50
+        run = WorkflowRun(
+            run_id="r", user_id="u", session_id="s", status="approved",
+            steps=[
+                WorkflowRunStep(step_id="1", handoff_id="h1", agent_id="A", agent_name="Generalist", request=""),
+                WorkflowRunStep(step_id="2", handoff_id="h2", agent_id="B", agent_name=long, request=""),
+                WorkflowRunStep(step_id="3", handoff_id="h3", agent_id="C", agent_name=long + "y", request=""),
+            ],
+            created_at="2026-11-20T00:00:00+00:00", updated_at="2026-11-20T00:00:00+00:00",
+        )
+        assert workflow_routes._title_from_run(run) == f"Generalist, {long}"
+        one = run.model_copy(update={"steps": [run.steps[0].model_copy(update={"agent_name": "z" * 120})]})
+        assert workflow_routes._title_from_run(one) == "z" * 80
 
     def test_from_run_fills_the_steps(self, client, world, author_user):
         world.runs["run-1"] = WorkflowRun(

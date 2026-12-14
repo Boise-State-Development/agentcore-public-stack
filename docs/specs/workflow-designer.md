@@ -373,6 +373,15 @@ run started by mentions.
   names no workflow and makes no request. Access is unchanged: a 403 or 404 (not shared,
   or gone), or a link that names no workflow, is a notice, "Ask the owner to share this workflow with you.", never
   an error. No public workflows (#2790).
+  *2026-12-14, #2861: the link is made from the title.* Both parts are fixed when the workflow is first created:
+  the skill id from the title (`slugify_skill_id`, suffixed `_2`, `_3`… when the id is taken anywhere) and the name
+  from the title (`slug_for_title`). Neither changes on a later retitle, so a link already sent keeps working. So
+  the designer creates nothing until the draft has a title: a new blank draft starts with an empty, focused title
+  field ("Name this workflow"), and Save and **Create the workflow now** stay off, with the reason, until it has
+  one. The template's draft is titled "Proposal review". Save as workflow from a run with an untitled conversation
+  is named after the run's kept steps ("Generalist, Fiscal reader"). A title with no letter or digit in a-z/0-9
+  still gets a valid link (`skill…/workflow`). A workflow created before this with the old default keeps its
+  `untitled_workflow…/untitled-workflow` link, which still opens it; a clean link means a new workflow, shared again.
 - Either way the same sheet opens, titled with the workflow's name, and it shows again on every start
   (`workflow-runs.md` §4).
 - *2026-12-10, #2786: a workflow whose Starts with takes files (`one` or `any`) leads with them.* The sheet's
@@ -919,7 +928,7 @@ stages".
 - **Nothing is stored until Save.** `/workflows/new` (blank, or `?template=proposal-review`) edits a draft only
   the page holds. The first Save is `POST /workflows {title}` then `PUT … expectedVersion: 1`, and the URL becomes
   the workflow's own with `Location.replaceState`, so the page and its selection stay put. Save is off while any
-  step has no Agent, and says why. A step records its Agent's published version from the server's last
+  step has no Agent, or the title is blank (#2861, §8.3), and says why. A step records its Agent's published version from the server's last
   description of it; an Agent picked since is described first (one `?validate=true`), so no step reads as
   changed the moment it is saved.
 - **The canvas** is `WorkflowGraphComponent`: Starts with, one column per stage, Result. Stages come from
@@ -947,8 +956,9 @@ stages".
   checked save, mapping the 409) and `remove`. Those send `SUPPRESS_ERROR_TOAST`, because each caller shows its
   own error; D.2's `list`, `get` and `save` are unchanged.
 - **Save as workflow** is on a run's row once it is `stopped`, or `approved` and every step has settled. The
-  workflow is named after the source conversation (`POST /workflows {title, fromRun}`), or "Untitled workflow"
-  while that still has the placeholder title; a repeated title gets a suffixed skill id.
+  workflow is named after the source conversation (`POST /workflows {title, fromRun}`), or, while that still has
+  the placeholder title, after the run's kept steps, joined with commas up to 80 characters (#2861; "Untitled
+  workflow" only for a run with none); a repeated title gets a suffixed skill id.
 - **The Customize badge** is the row's existing chip ("workflow") on an active carrier, with **Open in designer**
   beside it while `features.workflows` is on. The workflow's name comes from the carrier's
   `workflow.<name>.md` filename, never its content.
@@ -1786,7 +1796,8 @@ three verdict sets and ten budget values) on Haiku 5.5, the same step on Sonnet 
   - **Links.** Under `features.fieldSetAuthoring`, each set has an Edit link and the list a New field set link. Both
     open in a new tab, so the unsaved draft stays, and **Refresh the list** reads the skill again.
   - **A new workflow** has no skill until it is saved, and a checklist step with no sets can't be saved. So the set
-    list offers **Create the workflow now**: the first save's `POST /workflows` alone. The draft stays unsaved, and
+    list offers **Create the workflow now**: the first save's `POST /workflows` alone, off until the draft has a
+    title, since that names the link (#2861). The draft stays unsaved, and
     the URL follows the new workflow. If the designer is left (a route change, or the tab closing, sent with
     `keepalive`) before any save keeps that workflow, it is deleted with `DELETE /workflows/{skillId}/{name}`, best
     effort, so no empty carrier is left behind. That route removes the carrying skill only while it holds nothing

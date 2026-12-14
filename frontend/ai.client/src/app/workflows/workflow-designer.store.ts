@@ -75,6 +75,8 @@ export const RESULT_NODE = 'result';
 
 /** How long the preview waits after the last edit before it asks the server for the sheet. */
 const PREVIEW_DEBOUNCE_MS = 500;
+/** Why a new workflow can't be saved or created yet: it has no title to make its link from (#2861). */
+export const NAME_FIRST = 'Name the workflow first. Its link is made from the name and doesn’t change after.';
 
 /**
  * The designer's state, scoped to one designer page (docs/specs/workflow-designer.md §5).
@@ -140,7 +142,12 @@ export class WorkflowDesignerStore {
   });
 
   readonly complete = computed(() => isComplete(this.draft()));
-  readonly canSave = computed(() => this.canEdit() && this.complete() && this.dirty() && !this.saving());
+  /**
+   * The draft has a title. A new workflow's first save (or Create the workflow now) makes its skill id
+   * and file name, so its share link, from the title, and they never change after (#2861).
+   */
+  readonly named = computed(() => this.draft().title.trim().length > 0);
+  readonly canSave = computed(() => this.canEdit() && this.named() && this.complete() && this.dirty() && !this.saving());
 
   /** Why Save is off, in words, or null when it isn't. */
   readonly saveBlockedReason = computed(() => {
@@ -150,6 +157,7 @@ export class WorkflowDesignerStore {
     const models = missing.filter((step) => step.kind === 'prompt').length;
     const checklists = missing.filter((step) => step.kind === 'checklist');
     const parts: string[] = [];
+    if (!this.named()) parts.push(this.ref() ? 'Give the workflow a name.' : NAME_FIRST);
     if (agents === 1) parts.push('Choose an Agent for the step that has none.');
     if (agents > 1) parts.push(`Choose an Agent for the ${agents} steps that have none.`);
     if (models === 1) parts.push('Choose a model for the prompt step that has none.');
@@ -370,6 +378,10 @@ export class WorkflowDesignerStore {
    */
   async createCarrier(): Promise<WorkflowRef | null> {
     if (this.ref() || this.saving() || !this.isOwned()) return this.ref();
+    if (!this.named()) {
+      this.saveError.set(NAME_FIRST);
+      return null;
+    }
     this.saving.set(true);
     this.saveError.set(null);
     try {

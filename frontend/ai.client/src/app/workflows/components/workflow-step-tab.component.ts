@@ -528,7 +528,10 @@ const FILE_CHOICES: { value: WorkflowFiles; label: string; hint: string }[] = [
                       @if (!skillId()) {
                         <p class="text-xs/5 text-gray-600 dark:text-gray-400">
                           A checklist step’s field sets live in this workflow’s skill, which isn’t made until the workflow is.
-                          <button type="button" (click)="createCarrier()" [disabled]="store.saving()" [class]="linkButtonClass + ' disabled:opacity-60'">
+                          @if (!store.named()) {
+                            Name the workflow first, since its link is made from the name.
+                          }
+                          <button type="button" (click)="createCarrier()" [disabled]="store.saving() || !store.named()" [class]="linkButtonClass + ' disabled:opacity-60'">
                             {{ store.saving() ? 'Creating…' : 'Create the workflow now' }}
                           </button>
                         </p>
