@@ -217,7 +217,8 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   - users with many MCP servers get a constant, cacheable `toolConfig`
   - an MCP tool-list change no longer rewrites the prefix for every session
 - **Notes**: after the bump. `BedrockModel` gets stub mode (name, description, open schema, `load_tools`); native `defer_loading` needs `AnthropicModel`; `strict_tools` models get every spec in full. Measure `toolConfig` tokens, cache reads across an MCP list change, and the first-use round. Check it works without the rest of the Strands context manager.
-- **Status**: open
+- **Correction (2026-12-13)**: #5699 is **TypeScript-only**. Every file it changes is under `strands-ts/` (plus the shared `model-info.json` and one Python model-info test), and the Python 1.69.0 wheel has no deferred tool loading: no `defer`, `load_tools` or `toolSpecs` target in `strands/_context_manager/`. The 11-27 research, the 1.67.0 readout and this item read `Offload.defer('toolSpecs')` (TypeScript syntax) as a Python feature. There is nothing to measure on our stack. The [2026-11-20] design note stands on its own; check each Strands readout for a Python port.
+- **Status**: blocked: no Python implementation upstream
 
 ### [2026-11-27] Audit the per-turn text that isn't persisted for prefix drift ahead of the message cachePoint
 - **Source**: research/2026-11-27.md ▸ Top 5 #5; opencode #65788; PR #2498 ($55 `partial_miss` over 28 days)
