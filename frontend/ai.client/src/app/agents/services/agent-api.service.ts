@@ -6,7 +6,6 @@ import { ConfigService } from '../../services/config.service';
 import {
   Agent,
   AgentRunnability,
-  AgentBoundSkill,
   AgentSkillPinMoved,
   AgentSkillPinsResponse,
   AgentSkillsResponse,

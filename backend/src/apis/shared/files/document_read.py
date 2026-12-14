@@ -143,9 +143,7 @@ DOCUMENT_READ_MAX_BATCH_BYTES = int(
 #: Bedrock document formats the tool can read. Tabular and presentation files
 #: have their own tools; images have no page/text structure to retrieve.
 DOCUMENT_CLASS_FORMATS = frozenset({"pdf", "docx", "txt", "html", "md"})
-_TEXT_FORMATS = frozenset({"txt", "html", "md"})
 
-_DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 _W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 

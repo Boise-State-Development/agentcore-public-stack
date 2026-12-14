@@ -1,16 +1,19 @@
 # Reusable test gates (pytest / vitest / jest / xcodebuild / the TUI build). Callers pick suites via the
 # run_* inputs; unselected jobs are skipped.
+#
+# Every job checks out the ref of the event that triggered the caller. There is
+# deliberately no `ref` input. A caller-chosen ref, reachable from a scheduled or
+# dispatched workflow running in the default branch's context, would run code
+# from that ref while holding a token that can write main's Actions cache
+# (CWE-349; CodeQL actions/cache-poisoning/poisonable-step and
+# actions/untrusted-checkout). backend/tests/supply_chain/test_reusable_tests_ref.py
+# fails if one comes back. To test another branch, open a pull request.
 
 name: Tests
 
 on:
   workflow_call:
     inputs:
-      ref:
-        description: 'Git ref to check out (empty = the ref that triggered the caller)'
-        required: false
-        default: ''
-        type: string
       run_backend:
         description: 'Run backend pytest suite'
         required: false
@@ -70,7 +73,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
@@ -115,7 +117,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
@@ -140,7 +141,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
@@ -187,7 +187,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
@@ -209,7 +208,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
@@ -254,7 +252,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Toolchain
         run: |
@@ -301,7 +298,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
@@ -348,7 +344,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
@@ -374,14 +369,9 @@ jobs:
   # gate runs the same toolchain the release does rather than the 0.7.12 the
   # other jobs pin.
   #
-  # This job deliberately ignores inputs.ref and checks out the ref of the
-  # event that triggered the caller. It runs a script from the checkout
-  # (build.sh). A caller-chosen ref, reachable from a workflow_dispatch in the
-  # default branch's context (a scheduled or dispatched workflow calling this
-  # one with `ref`), would let that script write to main's Actions cache. CodeQL reports that as
-  # actions/cache-poisoning/poisonable-step (high). Only ci.yml, the PR gate,
-  # sets run_tui, and it passes no ref, so this changes nothing today. A caller
-  # that needs another ref must not get it here.
+  # Like every job here, this one checks out the ref of the event that
+  # triggered the caller (see the header). It matters more here than most,
+  # because the job runs a script from the checkout (build.sh).
   #
   # No uv cache either. setup-uv's enable-cache defaults to "auto", which caches
   # on GitHub-hosted runners, so it is turned off explicitly. The TUI's

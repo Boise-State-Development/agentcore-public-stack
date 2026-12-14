@@ -1,12 +1,4 @@
 import type { BrandConfig } from './brand.types';
-import {
-  DEFAULT_LOGO,
-  DEFAULT_APP_NAME,
-  DEFAULT_GREETING_TEMPLATES,
-  DEFAULT_FALLBACK_GREETINGS,
-  DEFAULT_COLORS,
-  DEFAULT_PAGE_TITLE,
-} from './brand.defaults';
 
 /**
  * The single Brand_Config source of truth.

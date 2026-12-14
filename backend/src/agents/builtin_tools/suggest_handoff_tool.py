@@ -28,7 +28,6 @@ Design notes
 from __future__ import annotations
 
 import asyncio
-import logging
 from typing import Any, Dict, Optional
 
 from strands import tool
@@ -46,8 +45,6 @@ from apis.shared.handoff.suggestions import (
     normalize_suggestion,
     record_suggestion,
 )
-
-logger = logging.getLogger(__name__)
 
 #: The tool's name, and its catalog id (the gate key in ``SUGGEST_HANDOFF_TOOL_IDS``).
 SUGGEST_HANDOFF_TOOL_NAME = "suggest_handoff"

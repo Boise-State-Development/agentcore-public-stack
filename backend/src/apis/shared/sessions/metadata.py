@@ -876,7 +876,6 @@ async def _update_project_rollup_async(
     if not project_id:
         return
     try:
-        import asyncio
         from datetime import datetime, timezone
 
         from apis.shared.projects.repository import ProjectRepository
@@ -1097,8 +1096,6 @@ async def _update_system_rollups_async(
         provider: LLM provider
         ledger_row: The stored ``C#`` item, for the release ledger; None skips it.
     """
-    import asyncio
-
     from apis.shared.sessions.ledger_rollups import bump_ledger_for_row
 
     await asyncio.gather(
@@ -1260,7 +1257,6 @@ async def _store_session_metadata_cloud(
     - Direct session lookup via GSI
     """
     try:
-        from botocore.exceptions import ClientError
         from datetime import datetime, timezone
 
         table = get_dynamodb_table(table_name)
@@ -2206,7 +2202,6 @@ async def load_session_meta(session_id: str, user_id: str) -> SessionMetaSnapsho
         return empty
 
     try:
-        import boto3
         from boto3.dynamodb.conditions import Key
 
         table = get_dynamodb_table(sessions_metadata_table)
@@ -2275,7 +2270,6 @@ async def session_owned_by_other_user(session_id: str, user_id: str) -> bool:
         return False
 
     try:
-        import boto3
         from boto3.dynamodb.conditions import Key
 
         table = get_dynamodb_table(sessions_metadata_table)
@@ -2940,7 +2934,6 @@ async def session_exists_for_other_user(session_id: str, current_user_id: str) -
         raise RuntimeError("DYNAMODB_SESSIONS_METADATA_TABLE_NAME environment variable is required")
 
     try:
-        import boto3
         from boto3.dynamodb.conditions import Key
 
         table = get_dynamodb_table(sessions_metadata_table)
@@ -3006,7 +2999,6 @@ async def _get_all_message_metadata_cloud(session_id: str, user_id: str, table_n
         Dictionary mapping message_id (str) to metadata dict
     """
     try:
-        import boto3
         from boto3.dynamodb.conditions import Key
 
         table = get_dynamodb_table(table_name)
@@ -3121,7 +3113,6 @@ async def _get_session_metadata_cloud(
     This allows looking up sessions by ID without knowing the timestamp.
     """
     try:
-        import boto3
         from boto3.dynamodb.conditions import Key
 
         table = get_dynamodb_table(table_name)
@@ -3436,7 +3427,6 @@ async def _list_user_sessions_cloud(
     Kept until the migration completes; Phase 3 collapses this to GSI-only.
     """
     try:
-        import boto3
         from boto3.dynamodb.conditions import Key
         from botocore.exceptions import ClientError
 

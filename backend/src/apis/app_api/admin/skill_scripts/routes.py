@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from apis.shared.auth import User, require_admin_scope
+from apis.shared.security.log_sanitize import scrub_log
 from apis.shared.skills import script_switch_admin as admin_switch
 
 logger = logging.getLogger(__name__)
@@ -146,6 +147,6 @@ async def set_skill_scripts_switch(
         raise HTTPException(status_code=422, detail=str(e))
     logger.info(
         "admin skill scripts switch",
-        extra={"event": "skill_scripts_switched", "skill_id": skill_id, "off": body.off},
+        extra={"event": "skill_scripts_switched", "skill_id": scrub_log(skill_id), "off": body.off},
     )
     return _detail_out(await _require_detail(skill_id))
