@@ -575,8 +575,13 @@ owner-authored skills bound to it.
   *2026-12-14, #2862:* there is no per-Agent checkbox. An unticked Agent only gave people a workflow that
   failed at that step. A notice under the add field says what adding does before anyone is added, with the
   real count ("Sharing this workflow also shares its 4 Agents at Can use."; "its Agent" for one; "1 of its 2
-  Agents …" when some are someone else's; none for a workflow with no Agent). It is the add field's
-  `aria-describedby`, so a screen reader hears it on reaching the field. **Share with them**
+  Agents at Can use. The list below says why." when some are someone else's; "Sharing this workflow can't share
+  its Agent from here. The list below says why." when none can be; none for a workflow with no Agent). It sits in
+  an always-present polite live region, so it is read out when the list's answer inserts it, and it is the add
+  field's `aria-describedby`, so it is heard again on coming back to the field. Nobody can be added until the
+  list has loaded once (the field and its buttons are off, and `add()` returns early), so an add never goes out
+  without its Agents; a failed load says why and offers **Try again**. Can edit sees no notice and no list, only
+  a note: "People need each of its Agents (…) to run it." **Share with them**
   (`POST …/shares/agents`) does the same for people already on the list.
 - **What sharing an Agent writes.** Only the workflow owner's own Agents, read with `get_assistant(id, owner)`,
   the ownership check every Agent share write uses; a project's harness never. Only people with no share row get

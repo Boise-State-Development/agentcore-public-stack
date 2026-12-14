@@ -233,7 +233,7 @@ describe('ShareWorkflowDialogComponent', () => {
         await Promise.resolve();
         TestBed.tick();
         expect(copyButton(container).textContent!.trim()).toBe('Copied');
-        expect(container.querySelector('[aria-live="polite"]')!.textContent).toContain('Link copied.');
+        expect(container.querySelector('p.sr-only[aria-live="polite"]')!.textContent).toContain('Link copied.');
         vi.advanceTimersByTime(2000);
         TestBed.tick();
         expect(copyButton(container).textContent!.trim()).toBe('Copy');
@@ -288,7 +288,7 @@ describe('ShareWorkflowDialogComponent', () => {
 
     it('a second copy restarts the 2 s, and is announced again', async () => {
       const container = await open();
-      const live = () => container.querySelector('[aria-live="polite"]')!.textContent;
+      const live = () => container.querySelector('p.sr-only[aria-live="polite"]')!.textContent;
       vi.useFakeTimers();
       try {
         const copy = async () => {
@@ -378,7 +378,9 @@ describe('ShareWorkflowDialogComponent', () => {
       [...container.querySelectorAll('button')].find((b) => b.textContent!.includes('Add lee@example.com'))!.click();
       await settle();
       expect(api.share).toHaveBeenLastCalledWith(REF, ['lee@example.com'], 'viewer', ['AST-home', 'AST-step']);
-      expect(container.querySelector('[aria-live="polite"]')!.textContent).toContain('and its Agents shared with them');
+      expect(container.querySelector('p.sr-only[aria-live="polite"]')!.textContent).toBe(
+        'lee@example.com added with Can use, and 2 of its 3 Agents shared with them.',
+      );
 
       const permission = container.querySelector<HTMLSelectElement>('#wf-share-permission')!;
       permission.value = 'editor';
@@ -397,14 +399,141 @@ describe('ShareWorkflowDialogComponent', () => {
       const container = await open();
 
       expect(container.querySelector('[data-testid="wf-share-agents-notice"]')!.textContent!.trim()).toBe(
-        'Sharing this workflow can’t share its Agent from here. The list below says who can.',
+        'Sharing this workflow can’t share its Agent from here. The list below says why.',
       );
       expect(rows(container)[0].textContent).toContain('Ask its owner');
       type(container, 'lee@example.com');
       [...container.querySelectorAll('button')].find((b) => b.textContent!.includes('Add lee@example.com'))!.click();
       await settle();
       expect(api.share).toHaveBeenLastCalledWith(REF, ['lee@example.com'], 'viewer', []);
-      expect(container.querySelector('[aria-live="polite"]')!.textContent).not.toContain('Agent');
+      expect(container.querySelector('p.sr-only[aria-live="polite"]')!.textContent).not.toContain('Agent');
+    });
+
+    function addButton(container: HTMLElement, email: string): HTMLButtonElement {
+      return [...container.querySelectorAll('button')].find((b) => b.textContent!.includes(`Add ${email}`))!;
+    }
+
+    function pressEnter(container: HTMLElement): void {
+      container.querySelector('#wf-share-add')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      TestBed.tick();
+    }
+
+    it('adds nobody before the list has answered, then adds with its Agents and focuses the field (#2862)', async () => {
+      let answer!: (value: WorkflowShares) => void;
+      api.listShares.mockReturnValue(new Promise<WorkflowShares>((resolve) => (answer = resolve)));
+      api.share.mockResolvedValue(shares({ agents: AGENTS }));
+      const container = await open();
+      const input = container.querySelector<HTMLInputElement>('#wf-share-add')!;
+
+      expect(input.disabled).toBe(true);
+      // A pasted address and Enter (or the Add button) must not beat the GET.
+      type(container, 'lee@example.com');
+      pressEnter(container);
+      expect(addButton(container, 'lee@example.com').disabled).toBe(true);
+      addButton(container, 'lee@example.com').click();
+      await settle();
+      expect(api.share).not.toHaveBeenCalled();
+      // Focus waits on the dialog, never the page body.
+      expect(document.activeElement).not.toBe(document.body);
+      // The live region is already there, empty, so the notice is read when it arrives.
+      const live = container.querySelector('[data-testid="wf-share-agents-live"]')!;
+      expect(live.getAttribute('aria-live')).toBe('polite');
+      expect(live.textContent!.trim()).toBe('');
+
+      answer(shares({ agents: AGENTS }));
+      await settle();
+      expect(input.disabled).toBe(false);
+      expect(document.activeElement).toBe(input);
+      expect(live.querySelector('[data-testid="wf-share-agents-notice"]')).not.toBeNull();
+      pressEnter(container);
+      await settle();
+      expect(api.share).toHaveBeenCalledTimes(1);
+      expect(api.share).toHaveBeenLastCalledWith(REF, ['lee@example.com'], 'viewer', ['AST-home']);
+    });
+
+    it('after a failed load says why nobody can be added, and Try again enables the field (#2862)', async () => {
+      api.listShares.mockRejectedValueOnce({ message: 'Service unavailable' });
+      api.share.mockResolvedValue(shares({ agents: AGENTS }));
+      const container = await open();
+      const input = container.querySelector<HTMLInputElement>('#wf-share-add')!;
+
+      expect(input.disabled).toBe(true);
+      expect(container.querySelector('[role="alert"]')!.textContent).toContain('Service unavailable');
+      const blocked = container.querySelector('[data-testid="wf-share-add-blocked"]')!;
+      expect(blocked.textContent).toContain('People can be added once the list loads');
+      type(container, 'lee@example.com');
+      pressEnter(container);
+      await settle();
+      expect(api.share).not.toHaveBeenCalled();
+
+      const retry = blocked.querySelector('button')!;
+      expect(retry.textContent!.trim()).toBe('Try again');
+      retry.focus();
+      retry.click();
+      await settle();
+      expect(api.listShares).toHaveBeenCalledTimes(2);
+      expect(container.querySelector('[data-testid="wf-share-add-blocked"]')).toBeNull();
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(input.disabled).toBe(false);
+      // The button that held focus is gone; focus goes to the field, not the body.
+      expect(document.activeElement).toBe(input);
+      pressEnter(container);
+      await settle();
+      expect(api.share).toHaveBeenLastCalledWith(REF, ['lee@example.com'], 'viewer', ['AST-home']);
+    });
+
+    it('a retry that fails again keeps the field off and the button, with focus, in place', async () => {
+      api.listShares.mockRejectedValueOnce({ message: 'Service unavailable' }).mockRejectedValueOnce({ message: 'Service unavailable' });
+      const container = await open();
+      const retry = container.querySelector<HTMLButtonElement>('[data-testid="wf-share-add-blocked"] button')!;
+      retry.focus();
+      retry.click();
+      await settle();
+      expect(container.querySelector('[data-testid="wf-share-add-blocked"] button')).toBe(retry);
+      expect(document.activeElement).toBe(retry);
+      expect(container.querySelector<HTMLInputElement>('#wf-share-add')!.disabled).toBe(true);
+      expect(api.listShares).toHaveBeenCalledTimes(2);
+    });
+
+    it('sends an Agent that only a later answer lists (#2862)', async () => {
+      const step = agent({ agentId: 'AST-step', name: 'Fiscal reader', runsIn: false, steps: ['fiscal'] });
+      api.listShares.mockResolvedValue(shares({ agents: [agent()] }));
+      api.share.mockResolvedValue(shares({ agents: [agent(), step] }));
+      const container = await open();
+
+      type(container, 'lee@example.com');
+      addButton(container, 'lee@example.com').click();
+      await settle();
+      expect(api.share).toHaveBeenLastCalledWith(REF, ['lee@example.com'], 'viewer', ['AST-home']);
+      type(container, 'kim@example.com');
+      addButton(container, 'kim@example.com').click();
+      await settle();
+      expect(api.share).toHaveBeenLastCalledWith(REF, ['kim@example.com'], 'viewer', ['AST-home', 'AST-step']);
+    });
+
+    it('a retry after a failed add sends the Agents again', async () => {
+      api.share.mockRejectedValueOnce({ message: 'Try again later' }).mockResolvedValueOnce(shares({ agents: AGENTS }));
+      const container = await open();
+
+      type(container, 'lee@example.com');
+      addButton(container, 'lee@example.com').click();
+      await settle();
+      expect(container.querySelector('[role="alert"]')!.textContent).toContain('Try again later');
+      addButton(container, 'lee@example.com').click();
+      await settle();
+      expect(api.share).toHaveBeenCalledTimes(2);
+      for (const call of api.share.mock.calls) expect(call).toEqual([REF, ['lee@example.com'], 'viewer', ['AST-home']]);
+    });
+
+    it('announces how many of its Agents were shared when some are someone else’s', async () => {
+      api.share.mockResolvedValue(shares({ agents: AGENTS }));
+      const container = await open();
+      type(container, 'lee@example.com');
+      addButton(container, 'lee@example.com').click();
+      await settle();
+      expect(container.querySelector('p.sr-only[aria-live="polite"]')!.textContent).toBe(
+        'lee@example.com added with Can use, and 1 of its 2 Agents shared with them.',
+      );
     });
 
     describe('the notice, before anyone is added (#2862)', () => {
@@ -437,14 +566,14 @@ describe('ShareWorkflowDialogComponent', () => {
         api.listShares.mockResolvedValue(shares({ agents: AGENTS }));
         let container = await open();
         expect(notice(container)).toBe(
-          'Sharing this workflow also shares 1 of its 2 Agents at Can use. The list below says who can share the other one.',
+          'Sharing this workflow also shares 1 of its 2 Agents at Can use. The list below says why.',
         );
         TestBed.inject(Dialog).closeAll();
 
         api.listShares.mockResolvedValue(shares({ agents: [agent(), AGENTS[1], { ...AGENTS[1], agentId: 'AST-x' }] }));
         container = await open();
         expect(notice(container)).toBe(
-          'Sharing this workflow also shares 1 of its 3 Agents at Can use. The list below says who can share the others.',
+          'Sharing this workflow also shares 1 of its 3 Agents at Can use. The list below says why.',
         );
       });
 
