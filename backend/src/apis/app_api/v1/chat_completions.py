@@ -18,7 +18,7 @@ catalog row once the guard has run:
    rate-limit token or quota read.
 2. Map an Anthropic model id (``claude-sonnet-4-6``) to its catalog id, then
    run the shared API-key guard. A row on neither branch (Bedrock non-Claude,
-   or ``upstream_openai.NOT_SERVED_ON_CHAT_COMPLETIONS``) is refused 400.
+   or ``upstream_openai.not_served_on_chat_completions``) is refused 400.
 3. Call Bedrock, always streamed. A stream is relayed as
    ``chat.completion.chunk`` frames, with a ``: ping`` SSE comment after 15 s
    of upstream silence (CloudFront and the ALB cut an idle connection at
@@ -284,7 +284,7 @@ def _json_bytes(value: Dict[str, Any]) -> bytes:
 
 
 def _not_served_message(call: ApiKeyCall) -> str:
-    if call.model_id in upstream_openai.NOT_SERVED_ON_CHAT_COMPLETIONS:
+    if upstream_openai.not_served_on_chat_completions(call.model_id):
         return (
             f"Model {call.model_id} is not served on /v1/chat/completions: it cannot call tools "
             "over Chat Completions; call it on /v1/responses (for example from Codex)"

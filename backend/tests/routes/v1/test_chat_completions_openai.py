@@ -29,6 +29,7 @@ K3 = "us.moonshotai.kimi-k3"
 GPT54 = "openai.gpt-5.4"
 GPT56 = "us.openai.gpt-5.6-luna"
 GPT61 = "us.openai.gpt-6.1-sol"
+GPT62_GLOBAL = "global.openai.gpt-6.2-sol"
 TOOLS = [
     {
         "type": "function",
@@ -80,8 +81,9 @@ def oa(gw, monkeypatch):
         GPT54: catalog_row(GPT54, provider="mantle"),
         GPT56: catalog_row(GPT56, provider="bedrock-responses"),
         GPT61: catalog_row(GPT61, provider="bedrock-responses"),
+        GPT62_GLOBAL: catalog_row(GPT62_GLOBAL, provider="bedrock-responses"),
     }
-    for model_id in (K3, GPT54, GPT56, GPT61):
+    for model_id in (K3, GPT54, GPT56, GPT61, GPT62_GLOBAL):
         rows[model_id].cache_read_price_per_million_tokens = 0.33
         rows[model_id].cache_write_price_per_million_tokens = 4.125
     gw.catalog = [*gw.catalog, *rows.values()]
@@ -380,6 +382,14 @@ class TestRefusals:
         assert "cannot call tools" in resp.json()["error"]["message"]
         assert oa.upstream.requests == []
 
+    def test_a_global_profile_sol_row_is_not_served_either(self, oa):
+        # Prod catalogs the global. profile; the deny list must not be us.-only.
+        resp = _post({"model": GPT62_GLOBAL, "messages": MESSAGES})
+        assert resp.status_code == 400
+        assert resp.json()["error"]["code"] == "model_not_served"
+        assert "cannot call tools" in resp.json()["error"]["message"]
+        assert oa.upstream.requests == []
+
     def test_open_calls_per_key_are_capped(self, oa):
         stream_cap.get_stream_cap().limit = 0
         resp = _post({"model": K25, "messages": MESSAGES})
@@ -420,3 +430,20 @@ def test_messages_refuses_an_open_model_and_names_chat_completions(oa):
     assert resp.status_code == 400
     assert "/v1/chat/completions" in resp.json()["error"]["message"]
     assert oa.upstream.requests == []
+
+
+@pytest.mark.parametrize(
+    "model_id, denied",
+    [
+        ("us.openai.gpt-6.1-sol", True),
+        ("global.openai.gpt-6.1-sol", True),
+        ("global.openai.gpt-6.2-sol", True),
+        ("eu.openai.gpt-6.2-sol", True),
+        ("global.openai.gpt-6.1-terra", False),
+        ("global.openai.gpt-5.5", False),
+        ("openai.gpt-5.4", False),
+    ],
+)
+def test_not_served_on_chat_completions_ignores_the_profile_prefix(model_id, denied):
+    assert upstream_openai.not_served_on_chat_completions(model_id) is denied
+    assert upstream_openai.serves_chat_completions(model_id, "bedrock-responses") is (not denied)
