@@ -274,11 +274,11 @@ EXPLICIT_CACHE_OPTIONS: Dict[str, str] = {"mode": "explicit", "ttl": EXPLICIT_CA
 _CACHE_BREAKPOINT = {"mode": "explicit"}
 
 
-# ── GPT-6.2: the system prompt caches only as a developer message ──
+# ── GPT-6.2 and 6.3: the system prompt caches only as a developer message ──
 #
 # Strands sends the system prompt as the top-level ``instructions`` string. The
-# GPT-6.2 family never caches ``instructions``: it bills them as plain input on
-# every call, while the conversation behind them does cache. Measured on dev
+# GPT-6.2 and 6.3 families never cache ``instructions``: they bill them as plain
+# input on every call, while the conversation behind them does cache. Measured on dev
 # 2026-12-01 (us-west-2, ``us.openai.gpt-6.2-sol``, unique 8k system prompt
 # per arm, ~1.5k of history added a turn, 4 turns; turn 4 shown):
 #
@@ -290,14 +290,26 @@ _CACHE_BREAKPOINT = {"mode": "explicit"}
 # Moved into a leading ``developer`` message with no cache options, the whole
 # prefix caches the way it does on GPT-6.1 Sol; explicit mode caches the system
 # prompt but leaves the growing history uncached. On the deployed turn path the
-# uncached part was 2,754 tokens a turn, ~48% of a warm turn's cost. Strands
-# 1.67 does the same move upstream (harness-sdk #6396, ``system_prompt_placement``
-# "message" for GPT-6.2); once we run it, ``instructions`` is already gone and
-# this is a no-op.
+# uncached part was 2,754 tokens a turn, ~48% of a warm turn's cost.
 #
-# Matched as a family after any inference-profile prefix: ``gpt-6.2-sol`` and
-# ``gpt-6.2-astra`` (upstream's model info marks both), not ``gpt-6.21``.
-DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES = ("openai.gpt-6.2",)
+# GPT-6.3 Astra behaves the same. Measured on dev 2026-12-13 (us-west-2,
+# ``us.openai.gpt-6.3-astra``, unique 7,248-token system prompt, 3 calls per
+# arm): as ``instructions``, 0 cached on every call; as a developer message,
+# 7,246 cached from the second call on.
+#
+# Upstream does this move itself from its model info
+# (``capabilities.systemPromptPlacement: "message"``, harness-sdk #6396, released
+# in 1.66.0). On our 1.69.0 pin that already covers GPT-6.2, so for 6.2 this is a
+# no-op: ``instructions`` is gone before we look. GPT-6.3 Astra's entry is
+# harness-sdk #7054 (merged 2026-12-11, unreleased), and #7066 (open) would mark
+# every ``gpt-6*`` id through a family pattern. Retire this shim on the first
+# pinned release that carries #7054. If that release also carries #7066,
+# ``test_every_other_model_keeps_instructions`` fails for GPT-6 and 6.1 Sol by
+# design: re-probe those before accepting the move (they cache either way).
+#
+# Matched as a family after any inference-profile prefix: ``gpt-6.2-sol``,
+# ``gpt-6.2-astra`` and ``gpt-6.3-astra``, not ``gpt-6.21`` or ``gpt-6.31``.
+DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES = ("openai.gpt-6.2", "openai.gpt-6.3")
 
 
 _DEVELOPER_MESSAGE_PATTERNS = tuple(
