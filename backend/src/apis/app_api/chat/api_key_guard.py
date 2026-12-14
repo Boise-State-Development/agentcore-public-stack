@@ -372,7 +372,7 @@ async def authorize_api_key_call(
 
 
 async def check_model_access(user: User, model_id: str) -> tuple[str, Optional[ManagedModel]]:
-    """Steps 5-6 alone: retirement, then RBAC. Returns ``(model_id, record)``.
+    """Steps 5-6 alone: retirement, RBAC, then the data-handling notice. Returns ``(model_id, record)``.
 
     ``model_id`` is the successor when a retired model redirects. For a route
     that runs a model call but spends no quota (``/v1/messages/count_tokens``).
@@ -409,6 +409,23 @@ async def check_model_access(user: User, model_id: str) -> tuple[str, Optional[M
             status.HTTP_403_FORBIDDEN,
             "model_access_denied",
             f"Access denied to model: {model_id}",
+        )
+
+    # 6b. Data-handling notice (apis/shared/model_notices/gate.py): a model
+    # whose provider keeps conversations for review runs for a key only once
+    # its user has confirmed the current notice in the web app. A key has no
+    # dialog to show it in, so the refusal names where to go. A standard model
+    # returns before any I/O.
+    from apis.shared.model_notices import unconfirmed_model_notice
+
+    required = await unconfirmed_model_notice(user.user_id, record)
+    if required is not None:
+        raise ApiKeyCallRefused(
+            status.HTTP_409_CONFLICT,
+            "model_notice_required",
+            f"{required.model_name} keeps conversations for provider review. Confirm its "
+            "data-handling notice in the web app (choose the model in the chat model "
+            "picker), then try again.",
         )
 
     return model_id, record

@@ -38,6 +38,10 @@ class ErrorCode(str, Enum):
     # ended it (agents/main_agent/session/hooks/tool_loop_guard.py). The
     # history is intact, so a follow-up continues from where it stopped.
     TOOL_LOOP_LIMIT = "tool_loop_limit"
+    # The turn's model keeps conversations for provider review and the user has
+    # not confirmed its current notice (apis/shared/model_notices/gate.py).
+    # Nothing reached the model; metadata carries the notice for the SPA's dialog.
+    MODEL_NOTICE_REQUIRED = "model_notice_required"
 
 
 class ErrorDetail(BaseModel):
