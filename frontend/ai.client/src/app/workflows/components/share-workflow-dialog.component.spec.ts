@@ -125,9 +125,14 @@ describe('ShareWorkflowDialogComponent', () => {
     }
   });
 
-  it('says that sharing doesn’t share the Agents, naming them', async () => {
+  it('names the Agents people need when the server lists none, and promises no Agent share', async () => {
     const container = await open();
-    expect(container.querySelector('[data-testid="wf-share-agents-note"]')!.textContent).toContain('Generalist, Fiscal reader');
+    const note = container.querySelector('[data-testid="wf-share-agents-note"]')!.textContent!;
+    expect(note).toContain('Generalist, Fiscal reader');
+    expect(note).not.toContain('doesn’t share');
+    // With no list from the server there is nothing the dialog would share, so no notice says it will.
+    expect(container.querySelector('[data-testid="wf-share-agents-notice"]')).toBeNull();
+    expect(container.querySelector('#wf-share-add')!.hasAttribute('aria-describedby')).toBe(false);
   });
 
   it('adds a typed address at the chosen permission, and redraws from the answer', async () => {
@@ -190,6 +195,10 @@ describe('ShareWorkflowDialogComponent', () => {
     expect(container.querySelector('#wf-share-perm-0')).toBeNull();
     expect(container.textContent).toContain('Only the owner can change who this workflow is shared with.');
     expect(container.querySelector('[aria-label="People with access"] li')!.textContent).toContain('Can use');
+    // Can edit shares nobody, so nothing tells them adding people shares Agents.
+    expect(container.querySelector('[data-testid="wf-share-agents-notice"]')).toBeNull();
+    expect(container.querySelector('[data-testid="wf-share-agents"]')).toBeNull();
+    expect(container.querySelector('[data-testid="wf-share-agents-note"]')!.textContent).toContain('Generalist, Fiscal reader');
   });
 
   describe('the link (#2789)', () => {
@@ -340,31 +349,124 @@ describe('ShareWorkflowDialogComponent', () => {
       expect(home.textContent).toContain('The workflow runs in it');
       expect(home.textContent).toContain('1 person here can’t use it yet.');
       expect(home.textContent).toContain('your skill nsf_review');
-      expect(home.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true);
       expect(gen.textContent).toContain('Step generalist');
       expect(gen.textContent).toContain('Ask its owner');
-      expect(gen.querySelector('input[type="checkbox"]')).toBeNull();
       // The list replaces the note that names the Agents.
       expect(container.querySelector('[data-testid="wf-share-agents-note"]')).toBeNull();
     });
 
-    it('shares the ticked Agents with the people added, and none once unticked', async () => {
-      api.share.mockResolvedValue(shares({ agents: AGENTS }));
+    it('is information only: no checkbox, label or other control to opt an Agent out (#2862)', async () => {
+      api.listShares.mockResolvedValue(shares({ agents: [agent(), AGENTS[1]] }));
       const container = await open();
+      const section = container.querySelector('[data-testid="wf-share-agents"]')!;
+
+      expect(section.querySelectorAll('input, label, select').length).toBe(0);
+      expect(section.querySelectorAll('button').length).toBe(0);
+      expect(section.textContent).not.toMatch(/tick/i);
+      // Nothing makes a row look clickable.
+      for (const row of rows(container)) expect(row.className).not.toMatch(/hover:|cursor-pointer/);
+    });
+
+    it('shares every Agent the owner can share with each person added, at either permission, never another’s (#2862)', async () => {
+      const mine = agent({ agentId: 'AST-step', name: 'Fiscal reader', runsIn: false, steps: ['fiscal'] });
+      const list = [...AGENTS, mine];
+      api.listShares.mockResolvedValue(shares({ agents: list }));
+      api.share.mockResolvedValue(shares({ agents: list }));
+      const container = await open();
+
       type(container, 'lee@example.com');
       [...container.querySelectorAll('button')].find((b) => b.textContent!.includes('Add lee@example.com'))!.click();
       await settle();
-      expect(api.share).toHaveBeenLastCalledWith(REF, ['lee@example.com'], 'viewer', ['AST-home']);
+      expect(api.share).toHaveBeenLastCalledWith(REF, ['lee@example.com'], 'viewer', ['AST-home', 'AST-step']);
+      expect(container.querySelector('[aria-live="polite"]')!.textContent).toContain('and its Agents shared with them');
 
-      const box = rows(container)[0].querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-      box.click();
-      TestBed.tick();
+      const permission = container.querySelector<HTMLSelectElement>('#wf-share-permission')!;
+      permission.value = 'editor';
+      permission.dispatchEvent(new Event('change'));
       type(container, 'kim@example.com');
       [...container.querySelectorAll('button')].find((b) => b.textContent!.includes('Add kim@example.com'))!.click();
       await settle();
-      expect(api.share).toHaveBeenLastCalledWith(REF, ['kim@example.com'], 'viewer', []);
-      // An untick survives the redraw from the server's answer.
-      expect(rows(container)[0].querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
+      expect(api.share).toHaveBeenLastCalledWith(REF, ['kim@example.com'], 'editor', ['AST-home', 'AST-step']);
+      expect(api.share.mock.calls.every((call) => !(call[3] as string[]).includes('AST-gen'))).toBe(true);
+    });
+
+    it('sends no Agent when every one is someone else’s, and says none can be shared from here', async () => {
+      const theirs = AGENTS[1];
+      api.listShares.mockResolvedValue(shares({ agents: [theirs] }));
+      api.share.mockResolvedValue(shares({ agents: [theirs] }));
+      const container = await open();
+
+      expect(container.querySelector('[data-testid="wf-share-agents-notice"]')!.textContent!.trim()).toBe(
+        'Sharing this workflow can’t share its Agent from here. The list below says who can.',
+      );
+      expect(rows(container)[0].textContent).toContain('Ask its owner');
+      type(container, 'lee@example.com');
+      [...container.querySelectorAll('button')].find((b) => b.textContent!.includes('Add lee@example.com'))!.click();
+      await settle();
+      expect(api.share).toHaveBeenLastCalledWith(REF, ['lee@example.com'], 'viewer', []);
+      expect(container.querySelector('[aria-live="polite"]')!.textContent).not.toContain('Agent');
+    });
+
+    describe('the notice, before anyone is added (#2862)', () => {
+      function notice(container: HTMLElement): string | undefined {
+        return container.querySelector('[data-testid="wf-share-agents-notice"]')?.textContent?.trim();
+      }
+
+      it('gives the real count, and is the add field’s description so a screen reader hears it', async () => {
+        const four = [0, 1, 2, 3].map((i) => agent({ agentId: `AST-${i}`, name: `Agent ${i}` }));
+        api.listShares.mockResolvedValue(shares({ sharedWith: [], agents: four }));
+        const container = await open();
+
+        expect(api.share).not.toHaveBeenCalled();
+        expect(notice(container)).toBe('Sharing this workflow also shares its 4 Agents at Can use.');
+        const input = container.querySelector('#wf-share-add')!;
+        const described = container.querySelector(`#${input.getAttribute('aria-describedby')}`)!;
+        expect(described.textContent!.trim()).toBe(notice(container));
+        // Plain words carry it; the icon is decoration.
+        expect(described.querySelector('ng-icon')!.getAttribute('aria-hidden')).toBe('true');
+        expect(rows(container)[0].textContent).toContain('Yours. Shared with people you add.');
+      });
+
+      it('reads right for one Agent', async () => {
+        api.listShares.mockResolvedValue(shares({ agents: [agent()] }));
+        const container = await open();
+        expect(notice(container)).toBe('Sharing this workflow also shares its Agent at Can use.');
+      });
+
+      it('says how many of them it shares when some are someone else’s', async () => {
+        api.listShares.mockResolvedValue(shares({ agents: AGENTS }));
+        let container = await open();
+        expect(notice(container)).toBe(
+          'Sharing this workflow also shares 1 of its 2 Agents at Can use. The list below says who can share the other one.',
+        );
+        TestBed.inject(Dialog).closeAll();
+
+        api.listShares.mockResolvedValue(shares({ agents: [agent(), AGENTS[1], { ...AGENTS[1], agentId: 'AST-x' }] }));
+        container = await open();
+        expect(notice(container)).toBe(
+          'Sharing this workflow also shares 1 of its 3 Agents at Can use. The list below says who can share the others.',
+        );
+      });
+
+      it('is absent, with no empty list, for a workflow that uses no Agent', async () => {
+        api.listShares.mockResolvedValue(shares({ agents: [] }));
+        const container = await open(data({ agentNames: [] }));
+        expect(notice(container)).toBeUndefined();
+        expect(container.querySelector('[data-testid="wf-share-agents"]')).toBeNull();
+        expect(container.querySelector('[data-testid="wf-share-agents-note"]')).toBeNull();
+        expect(container.querySelector('#wf-share-add')!.hasAttribute('aria-describedby')).toBe(false);
+      });
+
+      it('uses the colour tokens, light and dark, with no built-in palette', async () => {
+        api.listShares.mockResolvedValue(shares({ agents: [agent()] }));
+        const container = await open();
+        const shown = container.querySelector('[data-testid="wf-share-agents-notice"]')!;
+        expect(shown.className).toContain('text-state-info-800');
+        expect(shown.className).toContain('dark:text-state-info-300');
+        expect(shown.className).not.toMatch(/\b(blue|sky|indigo|red|amber|green)-\d/);
+        // Wraps rather than overflows at 320px.
+        expect(shown.querySelector('span')!.classList.contains('min-w-0')).toBe(true);
+      });
     });
 
     it('shares an Agent with the people who can’t use it yet', async () => {
