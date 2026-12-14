@@ -605,7 +605,9 @@ class TestAttachmentLimits:
 def test_upload_mime_types_mirror_the_servers_allowlist():
     """The TUI's extension map must admit what the server admits, with the
     same content type, or a file the server takes (``.sql``) is refused as
-    "not supported" before it is uploaded (unified-attachment-delivery §1.3)."""
+    "not supported" before it is uploaded (unified-attachment-delivery §1.3).
+    A chat upload admits ``ALLOWED_EXTENSIONS`` plus the images it converts
+    on arrival (``CONVERTED_IMAGE_EXTENSIONS``: AVIF)."""
     import ast
     from pathlib import Path
 
@@ -615,10 +617,15 @@ def test_upload_mime_types_mirror_the_servers_allowlist():
     if not models.exists():
         pytest.skip("backend source not checked out alongside the TUI")
     tree = ast.parse(models.read_text())
-    server = next(
-        ast.literal_eval(node.value)
-        for node in tree.body
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "ALLOWED_EXTENSIONS" for t in node.targets)
-    )
+
+    def _literal(name: str) -> dict:
+        return next(
+            ast.literal_eval(node.value)
+            for node in tree.body
+            if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets)
+        )
+
+    server = {**_literal("ALLOWED_EXTENSIONS"), **_literal("CONVERTED_IMAGE_EXTENSIONS")}
     assert UPLOAD_MIME_TYPES == server
     assert UPLOAD_MIME_TYPES[".sql"] == "text/plain"
+    assert UPLOAD_MIME_TYPES[".avif"] == "image/avif"
