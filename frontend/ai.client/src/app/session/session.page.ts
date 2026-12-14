@@ -1079,6 +1079,7 @@ export class ConversationPage implements OnDestroy {
    * picks up where it stopped instead of re-answering the original request.
    */
   onContinueRequested() {
+    if (this.heldByLockedSheet()) return;
     const sessionIdToUse = this.effectiveSessionId();
     const assistantIdToUse =
       this.binding.boundAgentId() || this.assistant()?.assistantId || undefined;
@@ -1099,12 +1100,24 @@ export class ConversationPage implements OnDestroy {
   }
 
   /**
+   * A locked workflow's sheet is open here (#2863), so a turn from a message action waits for Start.
+   * The actions are disabled with the reason beside them; this is the guard behind them, and it
+   * says why if one is reached anyway.
+   */
+  private heldByLockedSheet(): boolean {
+    const reason = this.workflowRunState.chatLockFor(this.effectiveSessionId());
+    if (reason) this.toast.info('Workflow not started', reason);
+    return !!reason;
+  }
+
+  /**
    * "Try again" under a provider-outage reply: send the last message again, a
    * new turn, exactly what the reply advises the user to do by hand. The failed
    * turn's attachments are still on the server's pending marker (a failed turn
    * never clears it), so its files go with the resend without being re-attached.
    */
   onOutageRetryRequested() {
+    if (this.heldByLockedSheet()) return;
     const text = lastUserText(this.messages());
     if (!text) return;
     const assistantIdToUse =
@@ -1123,6 +1136,7 @@ export class ConversationPage implements OnDestroy {
    * model before the user has seen the notice.
    */
   async onModelNoticeReviewRequested() {
+    if (this.heldByLockedSheet()) return;
     const sessionId = this.effectiveSessionId();
     const notice = this.chatStateService.lastTurnModelNotice();
     if (!notice || !sessionId) return;

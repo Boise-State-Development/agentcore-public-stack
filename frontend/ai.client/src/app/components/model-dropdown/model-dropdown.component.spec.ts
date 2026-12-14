@@ -365,6 +365,21 @@ describe('ModelDropdownComponent', () => {
     expect(chevron().classList).not.toContain('rotate-180');
   });
 
+  it('opens no menu while disabled, as a locked workflow’s sheet asks (#2863)', () => {
+    const { fixture } = setup();
+    fixture.componentRef.setInput('disabled', true);
+    fixture.detectChanges();
+    const trigger: HTMLButtonElement = fixture.nativeElement.querySelector('button[aria-label="Select model"]');
+    expect(trigger.disabled).toBe(true);
+    trigger.click();
+    fixture.detectChanges();
+    expect(menuItems()).toEqual([]);
+
+    fixture.componentRef.setInput('disabled', false);
+    fixture.detectChanges();
+    expect(trigger.disabled).toBe(false);
+  });
+
   it('locks the picker to a plain label when an agent pins the model', () => {
     const { fixture, modelService } = setup();
     modelService.agentModelLocked.set(true);

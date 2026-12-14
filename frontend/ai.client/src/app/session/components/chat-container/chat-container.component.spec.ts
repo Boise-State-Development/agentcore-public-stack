@@ -363,3 +363,112 @@ describe('ChatContainerComponent — a run sheet in an Agent’s conversation wi
     fixture.destroy();
   });
 });
+
+/**
+ * #2863: a saved workflow that locks the start holds the chat box while its sheet is open, in
+ * every layout that draws a sheet, and nowhere else. The composer reads the lock for itself, so
+ * this renders the real one in each layout rather than checking an input.
+ */
+describe('ChatContainerComponent — a locked workflow’s sheet holds the chat box (#2863)', () => {
+  const MESSAGE = { id: 'm1', role: 'user', content: [{ type: 'text', text: 'hi' }] };
+
+  function render(options: { locked: boolean | null; assistant?: Assistant | null; messages?: unknown[]; embedded?: boolean }) {
+    TestBed.resetTestingModule();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    TestBed.configureTestingModule({
+      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting(), provideMarkdown()],
+    });
+    if (options.locked !== null) {
+      TestBed.inject(WorkflowRunStateService).setReview('src', {
+        draft: { agents: [], request: '' },
+        phase: 'error',
+        error: 'This workflow can’t start here.',
+        request: 'Review the proposal.',
+        steps: [],
+        card: '',
+        cardRemoved: false,
+        fileIds: [],
+        workflow: {
+          ref: { skillId: 'SKL-1', name: 'nsf-review' },
+          document: {
+            workflow: { title: 'NSF review', files: 'none', steps: [], request: 'Review the proposal.', requestLocked: options.locked, isOwned: true },
+            sheet: { blockers: [] },
+          },
+        },
+      } as never);
+    }
+    const fixture = TestBed.createComponent(ChatContainerComponent);
+    fixture.componentRef.setInput('messages', options.messages ?? []);
+    fixture.componentRef.setInput('sessionId', 'src');
+    fixture.componentRef.setInput('assistant', options.assistant ?? null);
+    fixture.componentRef.setInput('hasUrlBinding', !!options.assistant);
+    fixture.componentRef.setInput('config', options.embedded ? { embeddedMode: true } : { fullPageMode: true, showTopnav: true });
+    fixture.detectChanges();
+    return fixture;
+  }
+
+  const textarea = (fixture: { nativeElement: HTMLElement }): HTMLTextAreaElement =>
+    fixture.nativeElement.querySelector('app-chat-input textarea')!;
+  const AGENT = { assistantId: 'ast-1', name: 'Quick Review', starters: ['Summarize the proposal'] } as Assistant;
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('in a new plain conversation, the greeting’s column', () => {
+    const fixture = render({ locked: true });
+    expect(textarea(fixture).disabled).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain('Start the workflow to chat.');
+    fixture.destroy();
+  });
+
+  it('in an Agent’s new conversation, where its starter prompts go too', () => {
+    const fixture = render({ locked: true, assistant: AGENT });
+    const el: HTMLElement = fixture.nativeElement;
+    expect(textarea(fixture).disabled).toBe(true);
+    expect(el.querySelector('app-agent-launch-card')).not.toBeNull();
+    expect(el.textContent).not.toContain('Summarize the proposal');
+    fixture.destroy();
+  });
+
+  it('in a thread with turns (a workflow started from + mid-conversation)', () => {
+    const fixture = render({ locked: true, messages: [MESSAGE] });
+    expect(fixture.nativeElement.querySelector('app-message-list')).not.toBeNull();
+    expect(textarea(fixture).disabled).toBe(true);
+    fixture.destroy();
+  });
+
+  it('an unlocked workflow’s sheet leaves the chat box and the starters as they were', () => {
+    for (const messages of [[], [MESSAGE]]) {
+      const fixture = render({ locked: false, messages });
+      expect(textarea(fixture).disabled).toBe(false);
+      expect(fixture.nativeElement.textContent).not.toContain('Start the workflow to chat.');
+      fixture.destroy();
+    }
+    const fixture = render({ locked: false, assistant: AGENT });
+    expect(textarea(fixture).disabled).toBe(false);
+    expect(fixture.nativeElement.textContent).toContain('Summarize the proposal');
+    fixture.destroy();
+  });
+
+  it('a plain conversation, a plain Agent conversation and the embedded previews have no lock', () => {
+    for (const options of [{}, { assistant: AGENT }, { messages: [MESSAGE] }, { embedded: true }, { embedded: true, messages: [MESSAGE] }]) {
+      const fixture = render({ locked: null, ...options });
+      expect(textarea(fixture).disabled).toBe(false);
+      fixture.destroy();
+    }
+  });
+
+  it('Cancel gives the chat box and the starters back', () => {
+    const fixture = render({ locked: true, assistant: AGENT });
+    TestBed.inject(WorkflowRunStateService).clearReview('src');
+    fixture.detectChanges();
+    expect(textarea(fixture).disabled).toBe(false);
+    expect(fixture.nativeElement.textContent).toContain('Summarize the proposal');
+    fixture.destroy();
+  });
+});

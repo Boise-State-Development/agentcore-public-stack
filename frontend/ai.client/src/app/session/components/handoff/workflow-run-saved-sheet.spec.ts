@@ -697,7 +697,7 @@ describe('WorkflowRunSheetComponent, for a saved workflow', () => {
 
     it('shows no request box and no step Edit, only the line, the drop zone and Start', async () => {
       await render(review({ files: [] }, { files: 'one', requestLocked: true }));
-      expect(locked()?.textContent?.trim()).toBe('This workflow runs with its built-in instructions.');
+      expect(locked()?.textContent?.trim()).toBe('This workflow runs with its built-in instructions. You can chat once it starts.');
       expect(el().querySelector('[data-testid="run-request-toggle"]')).toBeNull();
       expect(el().querySelector('[data-testid="run-sheet-body"] textarea')).toBeNull();
       expect(editButtons()).toEqual([]);

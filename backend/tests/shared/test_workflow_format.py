@@ -668,6 +668,13 @@ class TestTheLockedRequest:
         assert workflow_fingerprint(replace(workflow, request_locked=True)) != "2eba911c9973a3c9"
         assert not same_definition(workflow, replace(workflow, request_locked=True))
 
+    def test_the_rename_to_lock_the_start_moves_no_digest(self):
+        # #2863 renamed the designer's checkbox and turned it the other way up; the file is untouched.
+        locked = parse_workflow(FULL.replace("result: merge\n", "result: merge\nrequest_locked: true\n"), name="proposal-review")
+        assert locked.request_locked is True
+        assert workflow_fingerprint(parse_workflow(FULL, name="proposal-review")) == "2eba911c9973a3c9"
+        assert workflow_fingerprint(locked) == "47afc68809ff7cb7"
+
     def test_it_holds_a_run_only_while_there_is_a_request(self):
         workflow = parse_workflow(_file("| a | agent | AST-1 | request |\n", front="title: T\nrequest_locked: true\n"), name="review")
         assert workflow.request_locked is True and workflow.request is None
