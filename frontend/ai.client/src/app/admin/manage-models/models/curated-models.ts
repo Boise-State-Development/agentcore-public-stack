@@ -1470,6 +1470,9 @@ export const CURATED_BEDROCK_RESPONSES_MODELS: CuratedModel[] = [
  * bedrock-responses are populated; OpenAI/Gemini are intentional empty arrays
  * — the page renders a 'Coming soon' empty state when the active tab has no
  * entries.
+ *
+ * Every row needs a complete caching decision (`curated-caching.spec.ts`
+ * checks it). Adding a model? See `.kiro/steering/model-caching.md`.
  */
 export const CURATED_MODELS_BY_PROVIDER: Record<ModelProvider, CuratedModel[]> = {
   bedrock: CURATED_BEDROCK_MODELS,

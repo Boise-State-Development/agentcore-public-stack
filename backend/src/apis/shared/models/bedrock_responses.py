@@ -309,6 +309,7 @@ _CACHE_BREAKPOINT = {"mode": "explicit"}
 #
 # Matched as a family after any inference-profile prefix: ``gpt-6.2-sol``,
 # ``gpt-6.2-astra`` and ``gpt-6.3-astra``, not ``gpt-6.21`` or ``gpt-6.31``.
+# Adding a model? Its caching decision checklist is .kiro/steering/model-caching.md.
 DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES = ("openai.gpt-6.2", "openai.gpt-6.3")
 
 

@@ -39,6 +39,8 @@ export const OPENAI_SURFACE_PROVIDERS: readonly ModelProvider[] = ['mantle', 'be
  * Mirrors `_resolve_supports_caching` on the backend. The form has to know
  * this because it always posts a `supportsCaching` value — so the backend's
  * own provider default never sees `None` from the UI and can never apply.
+ *
+ * Adding a provider? See `.kiro/steering/model-caching.md`.
  */
 export const CACHING_DEFAULT_PROVIDERS: readonly ModelProvider[] = ['bedrock', 'bedrock-responses'];
 

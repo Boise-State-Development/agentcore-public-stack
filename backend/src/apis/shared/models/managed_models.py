@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 # Providers whose models prompt-cache by default when the field is unset.
+# Adding a provider? See .kiro/steering/model-caching.md.
 _CACHING_DEFAULT_PROVIDERS = ('bedrock', 'bedrock-responses')
 
 # Providers where caching is not optional — see _resolve_supports_caching.
