@@ -213,7 +213,7 @@ Save workflow), the canvas on the left taking the spare width, and a panel on th
 
 | Card | Fields |
 |---|---|
-| Starts with | Description (#2787), Files (none, exactly one, any), whether a request is required, a default request, Starters can change the request (#2822) |
+| Starts with | Description (#2787), Files (none, exactly one, any), whether a request is required, a default request, Lock the start (#2822, renamed #2863) |
 | Agent step | Name, the Agent (picked from those the author can use, shown by name and icon), its model as read-only meta, the run's request or its own, Reads, Move up / Move down, Remove |
 | Prompt step | Name, the instruction (a textarea, the widest control, as `find` is on a field card), model, Reads, Move, Remove |
 | Checklist step | Name, the field sets it runs (from this workflow's skill), Reads, Move, Remove |
@@ -255,6 +255,23 @@ the lock can't be got round from the API. When locked, the context card is sent 
 the sheet hides its Edit, and acceptance refuses a card that is neither the excerpt nor the brief the run offered.
 Removing the card and choosing the files stay the starter's. Can use sees the checkbox read-only, and the Preview
 tab says the request is sent as written.
+
+*2026-12-14, #2863: **Lock the start**.* The checkbox above is renamed and now reads the other way: ticked means
+locked, and it is unticked by default, so the default behaviour is unchanged. Its help says "Starters attach the
+file and press Start. They can't change the request or type in the chat until the run begins." The stored field
+is still `request_locked: true`, so no file and no digest changes. With no default request, the card warns "Write a
+default request for the lock to work" and nothing is locked. While a locked workflow's run sheet is open (the
+same `locksRequest` condition, from the moment the sheet opens until Start or Cancel), the conversation's chat box
+is off: the text box, the `+` menu, Dictate, voice mode, the model picker, touch Send, drops and pastes, Shift+Esc
+and an Agent's starter prompts. It says "Start the workflow to chat." beside a lock icon, and a live region
+announces it. Once the run starts, or the sheet is cancelled or gone after a reload, the chat box works as before.
+**The chat box lock is enforced in the app only.** The server does not refuse a chat turn sent straight to the
+API while the sheet is open, for three reasons: the sheet lives only in the browser and a reload or a closed tab
+drops it, but its open `WFRUN#` row stays open for up to a day (`ABANDON_AFTER`), as it does when a dismiss fails,
+so a refusal would lock the chat with no sheet to press Start on; a sheet still `blocked` on a step the starter
+can't run has no run row yet; and it would add a session query to every `/chat/stream` turn. A run's steps still
+use the locked request whatever was typed before Start, because run create, approve and `HandoffTurn` acceptance
+hold them to it (#2822 above).
 
 **House style.** The canvas is the page's one bold surface: the graph-paper grid and two still blobs in the brand
 blue, with frosted cards on top. The panel is a dense form, so it stays plain. Tokens are

@@ -150,23 +150,24 @@ const FILE_CHOICES: { value: WorkflowFiles; label: string; hint: string }[] = [
                 The sheet opens with this filled in, and the starter can change it. Every step gets it unless it has its own.
               }
             </p>
-            <!-- #2822: off, the sheet shows no request box and no step's Edit, and the server sends the file's requests. -->
+            <!-- #2822, #2863: ticked, the sheet shows no request box and no step's Edit, the chat box
+                 waits for Start, and the server sends the file's requests. Stored as request_locked. -->
             @let lockWarning = editable() && draft().requestLocked && !draft().request.trim();
             <!-- The hint is part of the label, so it is the name already; only the warning describes it. -->
             <label class="mt-3 flex items-start gap-3 text-sm/6 text-gray-900 dark:text-white">
               <input
                 type="checkbox"
-                [checked]="!draft().requestLocked"
+                [checked]="draft().requestLocked"
                 [disabled]="!editable()"
-                (change)="store.setRequestLocked(!checkedOf($event))"
+                (change)="store.setRequestLocked(checkedOf($event))"
                 [attr.aria-describedby]="lockWarning ? 'wf-request-locked-warning' : null"
-                data-testid="wf-request-editable"
+                data-testid="wf-lock-start"
                 [class]="checkboxClass + ' mt-1'"
               />
               <span>
-                Starters can change the request
+                Lock the start
                 <span class="block text-xs/5 text-gray-600 dark:text-gray-400">
-                  Turn off to run every time exactly as written: the sheet shows no request box, and no step’s request can be edited.
+                  Starters attach the file and press Start. They can’t change the request or type in the chat until the run begins.
                 </span>
               </span>
             </label>
@@ -178,7 +179,7 @@ const FILE_CHOICES: { value: WorkflowFiles; label: string; hint: string }[] = [
                 data-testid="wf-request-locked-warning"
               >
                 <ng-icon name="heroExclamationTriangle" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                Write a default request to lock it. Until then starters still write their own.
+                Write a default request for the lock to work. Until then starters write their own and can chat before they start.
               </p>
             }
           </div>

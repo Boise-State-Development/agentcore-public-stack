@@ -1,6 +1,10 @@
 import { Injectable, signal } from '@angular/core';
 
+import { locksRequest } from '../../../services/workflows/workflow.models';
 import { RunReview, WorkflowRunView } from './workflow-run.models';
+
+/** What the chat box says while a locked workflow's sheet waits for Start (#2863). */
+export const WORKFLOW_CHAT_LOCKED = 'Start the workflow to chat.';
 
 /**
  * What the SPA knows about workflow runs, per source conversation (docs/specs/workflow-runs.md).
@@ -21,6 +25,16 @@ export class WorkflowRunStateService {
   reviewFor(sourceSessionId: string | null | undefined): RunReview | undefined {
     if (!sourceSessionId) return undefined;
     return this.reviewsBySource().get(sourceSessionId);
+  }
+
+  /**
+   * Why this conversation's chat box is off, or null when it isn't (#2863): a run sheet is open
+   * here for a saved workflow that locks the start (`locksRequest`). From the moment the sheet
+   * opens, whatever its phase, until Start clears it or the person cancels.
+   */
+  chatLockFor(sourceSessionId: string | null | undefined): string | null {
+    const workflow = this.reviewFor(sourceSessionId)?.workflow?.document.workflow;
+    return workflow && locksRequest(workflow) ? WORKFLOW_CHAT_LOCKED : null;
   }
 
   setReview(sourceSessionId: string, review: RunReview): void {

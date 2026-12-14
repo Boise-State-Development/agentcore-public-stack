@@ -242,7 +242,7 @@ interface StepRow {
 
         @if (requestLocked()) {
           <!-- #2822: the author locked the request, so there is nothing to read or change here. -->
-          <p class="mt-3 text-sm/6 text-gray-700 dark:text-gray-300" data-testid="run-request-locked">This workflow runs with its built-in instructions.</p>
+          <p class="mt-3 text-sm/6 text-gray-700 dark:text-gray-300" data-testid="run-request-locked">This workflow runs with its built-in instructions. You can chat once it starts.</p>
         } @else {
         @if (requestCollapsible()) {
           <button
@@ -781,7 +781,7 @@ export class WorkflowRunSheetComponent {
   private readonly defaultRequest = computed(() => this.review()?.workflow?.document.workflow.request?.trim() ?? '');
 
   /**
-   * The author turned off "Starters can change the request" and wrote one (#2822): no request box,
+   * The author ticked "Lock the start" and wrote a default request (#2822, #2863): no request box,
    * no step's Edit, and the server sends the file's requests whatever this tab sends.
    */
   protected readonly requestLocked = computed(() => {

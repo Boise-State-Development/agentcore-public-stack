@@ -529,7 +529,7 @@ export class WorkflowDesignerStore {
     this.draft.update((d) => ({ ...d, request }));
   }
 
-  /** "Starters can change the request" off (#2822): runs send the default request as written. */
+  /** "Lock the start" ticked (#2822, #2863): runs send the default request as written, and the chat waits for Start. */
   setRequestLocked(requestLocked: boolean): void {
     this.draft.update((d) => ({ ...d, requestLocked }));
   }

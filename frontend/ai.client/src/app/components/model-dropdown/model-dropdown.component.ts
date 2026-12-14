@@ -39,8 +39,9 @@ import { ModelDataNoticeService } from '../../session/services/model/model-data-
           [cdkMenuPosition]="menuPositions()"
           (cdkMenuOpened)="onMenuOpened()"
           (cdkMenuClosed)="onMenuClosed()"
+          [disabled]="disabled()"
           [class]="triggerSizeClass()"
-          class="group flex items-center rounded-lg text-gray-600 transition-colors hover:bg-gray-200 hover:text-gray-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-gray-300"
+          class="group flex items-center rounded-lg text-gray-600 transition-colors hover:bg-gray-200 hover:text-gray-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-gray-300 dark:disabled:hover:bg-transparent"
           aria-label="Select model"
         >
           <span>{{ modelService.selectedModel().modelName || 'Loading...' }}</span>
@@ -290,6 +291,9 @@ export class ModelDropdownComponent {
    * the preferred side is cramped.
    */
   readonly menuOpens = input<'up' | 'down'>('up');
+
+  /** The trigger is off: a locked workflow's sheet is waiting for Start (#2863). */
+  readonly disabled = input<boolean>(false);
 
   protected readonly triggerSizeClass = computed(() =>
     this.size() === 'compact' ? 'gap-1 px-2 py-1 text-xs/5' : 'gap-1.5 px-3 py-1.5 text-sm/5',

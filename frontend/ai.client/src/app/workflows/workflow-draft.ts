@@ -65,8 +65,8 @@ export interface WorkflowDraft {
   files: WorkflowFiles;
   request: string;
   /**
-   * Starters can't change the request (#2822): the inverse of the card's "Starters can change the
-   * request". Holds a run only while `request` is set (`locksRequest`).
+   * The card's "Lock the start" (#2822, #2863): starters can't change the request or chat before
+   * Start. Holds a run only while `request` is set (`locksRequest`). Stored as `request_locked`.
    */
   requestLocked: boolean;
   steps: DraftStep[];

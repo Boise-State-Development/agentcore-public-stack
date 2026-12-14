@@ -88,7 +88,9 @@ THE GRAMMAR
   turn is refused unless it sends its request (``HandoffTurn``). It takes effect only
   while the file has a ``## Request`` (:attr:`Workflow.locks_request`); without
   one a run still needs a request, so the line is kept and has no effect.
-  ``false`` is the default and is never written.
+  ``false`` is the default and is never written. The designer calls it **Lock the
+  start** (#2863); while a locked sheet is open the SPA also keeps the chat box off,
+  which is enforced in the app only, never here.
 - **A checklist step's ``## Step:`` section** is required and opens with a
   ``Field sets:`` line: one or more field-set names, comma-separated, in the
   order the step runs them. The rest of the section is guidance, appended to
