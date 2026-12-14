@@ -169,7 +169,7 @@ class CreateWorkflowRequest(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
-    title: Optional[str] = Field(None, max_length=200, description="'Untitled workflow' when absent")
+    title: Optional[str] = Field(None, max_length=200, description="'Untitled workflow' when absent; with fromRun, the run's step names")
     from_run: Optional[FromRunRequest] = Field(None, alias="fromRun")
 
 

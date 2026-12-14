@@ -81,7 +81,11 @@ function nextKey(): string {
   return `s${keySeq}`;
 }
 
-export function blankDraft(title = 'Untitled workflow'): WorkflowDraft {
+/**
+ * A new draft. Its title starts blank, and the designer saves nothing until it has one: the first save
+ * makes the workflow's skill id and file name from the title, and neither changes after (#2861).
+ */
+export function blankDraft(title = ''): WorkflowDraft {
   return {
     title,
     description: '',

@@ -556,7 +556,7 @@ export class WorkflowRunRowComponent {
     this.savingWorkflow.set(true);
     this.saveWorkflowError.set(null);
     try {
-      // Named after the conversation it came from; the server says "Untitled workflow" without one.
+      // Named after the conversation it came from; without one the server names it after the run's steps (#2861).
       const title = this.sourceTitle() ?? undefined;
       const document = await this.workflows.create({ title, fromRun: { sessionId: run.sessionId, runId: run.runId } });
       void this.router.navigate(designerLink(document.workflow));

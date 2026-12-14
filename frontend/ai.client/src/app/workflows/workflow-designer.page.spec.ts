@@ -17,6 +17,7 @@ import { ShareWorkflowDialogData } from './components/share-workflow-dialog.comp
 import { fitScale } from './components/workflow-graph.component';
 import { WorkflowTestRunPanelComponent } from './components/workflow-test-run-panel.component';
 import { WorkflowDesignerPage, elapsedLabel } from './workflow-designer.page';
+import { NAME_FIRST, WorkflowDesignerStore } from './workflow-designer.store';
 import { TestRunRecord, WorkflowTestRunService } from './workflow-test-run.service';
 import { WorkflowDocument, WorkflowView, WorkflowWrite } from './workflow.models';
 import { WorkflowStartService } from '../services/workflows/workflow-start.service';
@@ -161,6 +162,14 @@ describe('WorkflowDesignerPage', () => {
     for (const [key, value] of Object.entries(inputs)) fixture.componentRef.setInput(key, value);
     el = fixture.nativeElement as HTMLElement;
     fixture.detectChanges();
+    await settle();
+  }
+
+  /** Type into the workflow's title field, as the author does. */
+  async function typeTitle(text: string): Promise<void> {
+    const title = el.querySelector<HTMLInputElement>('#wf-title')!;
+    title.value = text;
+    title.dispatchEvent(new Event('input'));
     await settle();
   }
 
@@ -626,6 +635,9 @@ describe('WorkflowDesignerPage', () => {
     it('saves nothing until every step has an Agent', async () => {
       await open({ template: 'proposal-review' });
       expect(el.textContent).toContain('Choose an Agent for the 4 steps that have none.');
+      // The template has a real title, so its first save names the link after it (#2861).
+      expect(el.querySelector<HTMLInputElement>('#wf-title')!.value).toBe('Proposal review');
+      expect(el.textContent).not.toContain(NAME_FIRST);
       expect((el.querySelector('header button:last-of-type') as HTMLButtonElement).disabled).toBe(true);
       expect(service.create).not.toHaveBeenCalled();
       expect(service.validate).not.toHaveBeenCalled();
@@ -633,33 +645,114 @@ describe('WorkflowDesignerPage', () => {
   });
 
   describe('a new blank workflow', () => {
-    it('creates the carrier, writes against the version it was created at, and takes its URL without navigating', async () => {
-      await open({});
+    async function addAgentStep(): Promise<void> {
       button('Add step').click();
       await settle();
       const radio = [...el.querySelectorAll<HTMLInputElement>('input[name="wf-agent"]')].find((r) => r.value === 'AST-gen')!;
       radio.click();
       await settle();
+    }
 
-      service.create.mockResolvedValue(doc({ version: 1, steps: [], name: 'untitled-workflow' }));
-      service.validate.mockResolvedValue(doc({ version: 1, name: 'untitled-workflow', steps: [view().steps[0]] }));
-      service.write.mockResolvedValue({ ok: true, document: doc({ version: 2, name: 'untitled-workflow', steps: [view().steps[0]] }, true) });
+    it('starts with an empty, focused title and saves nothing until it has one (#2861)', async () => {
+      await open({});
+      const title = el.querySelector<HTMLInputElement>('#wf-title')!;
+      expect(title.value).toBe('');
+      expect(title.placeholder).toBe('Name this workflow');
+      expect(document.activeElement).toBe(title);
+
+      // A step with no Agent yet: Save's reason has both parts, the title field only its own.
+      button('Add step').click();
+      await settle();
+      let save = button('Save workflow');
+      expect(save.disabled).toBe(true);
+      expect(save.getAttribute('aria-describedby')).toBe('wf-save-blocked');
+      const reason = el.querySelector('#wf-save-blocked')!.textContent!.replace(/\s+/g, ' ').trim();
+      expect(reason).toBe(`${NAME_FIRST} Choose an Agent for the step that has none.`);
+      expect(title.getAttribute('aria-describedby')).toBe('wf-name-reason');
+      expect(el.querySelector('#wf-name-reason')!.textContent!.trim()).toBe(NAME_FIRST);
+
+      const radio = [...el.querySelectorAll<HTMLInputElement>('input[name="wf-agent"]')].find((r) => r.value === 'AST-gen')!;
+      radio.click();
+      await settle();
+      save = button('Save workflow');
+      expect(save.disabled).toBe(true);
+      expect(el.querySelector('#wf-save-blocked')!.textContent!.trim()).toBe(NAME_FIRST);
+      expect(title.getAttribute('aria-describedby')).toBe('wf-name-reason');
+
+      // Spaces are not a title.
+      await typeTitle('   ');
+      expect(button('Save workflow').disabled).toBe(true);
+      button('Save workflow').click();
+      await settle();
+      expect(service.create).not.toHaveBeenCalled();
+
+      await typeTitle('Deep Research');
+      expect(button('Save workflow').disabled).toBe(false);
+      expect(el.textContent).not.toContain(NAME_FIRST);
+      expect(el.querySelector<HTMLInputElement>('#wf-title')!.getAttribute('aria-describedby')).toBeNull();
+      expect(el.querySelector('#wf-name-reason')).toBeNull();
+    });
+
+    it('creates no workflow when the store is asked to before the draft has a title', async () => {
+      await open({});
+      const store = fixture.debugElement.injector.get(WorkflowDesignerStore);
+
+      expect(await store.createCarrier()).toBeNull();
+      expect(service.create).not.toHaveBeenCalled();
+      expect(store.ref()).toBeNull();
+      expect(store.saveError()).toBe(NAME_FIRST);
+    });
+
+    it('creates the carrier from its title, writes against the version it was created at, and takes its URL without navigating', async () => {
+      await open({});
+      await addAgentStep();
+      await typeTitle('Deep Research');
+
+      service.create.mockResolvedValue(doc({ version: 1, steps: [], title: 'Deep Research', name: 'deep-research' }));
+      service.validate.mockResolvedValue(doc({ version: 1, title: 'Deep Research', name: 'deep-research', steps: [view().steps[0]] }));
+      service.write.mockResolvedValue({
+        ok: true,
+        document: doc({ version: 2, title: 'Deep Research', name: 'deep-research', steps: [view().steps[0]] }, true),
+      });
 
       button('Save workflow').click();
       await settle();
 
-      expect(service.create).toHaveBeenCalledWith({ title: 'Untitled workflow' });
+      expect(service.create).toHaveBeenCalledWith({ title: 'Deep Research' });
       const body = service.write.mock.calls[0][1] as WorkflowWrite;
       expect(body.expectedVersion).toBe(1);
       expect(body.steps).toEqual([
         { name: 'generalist', kind: 'agent', agentId: 'AST-gen', agentVersion: 2, reads: ['request', 'files'], request: null },
       ]);
-      expect(replaceState).toHaveBeenCalledWith('/workflows/SKL-1/untitled-workflow');
+      expect(replaceState).toHaveBeenCalledWith('/workflows/SKL-1/deep-research');
       expect(el.textContent).toContain('Saved · version 2');
     });
   });
 
   describe('saving', () => {
+    it('a retitled saved workflow keeps its skill id and name, so a link already sent still opens it (#2861)', async () => {
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+      await typeTitle('Deep Research');
+      service.write.mockResolvedValue({ ok: true, document: doc({ version: 4, title: 'Deep Research' }, true) });
+      replaceState.mockClear();
+
+      button('Save workflow').click();
+      await settle();
+
+      expect(service.create).not.toHaveBeenCalled();
+      expect(service.write).toHaveBeenCalledTimes(1);
+      expect(service.write.mock.calls[0][0]).toEqual({ skillId: 'SKL-1', name: 'proposal-review' });
+      expect((service.write.mock.calls[0][1] as WorkflowWrite).title).toBe('Deep Research');
+      expect(replaceState).not.toHaveBeenCalled();
+    });
+
+    it('a saved workflow with its title cleared can’t be saved until it has one again', async () => {
+      await open({ skillId: 'SKL-1', name: 'proposal-review' });
+      await typeTitle('');
+      expect(button('Save workflow').disabled).toBe(true);
+      expect(el.querySelector('#wf-save-blocked')!.textContent).toContain('Give the workflow a name.');
+    });
+
     it('sends the version it opened, and a conflict offers to reload what is stored', async () => {
       await open({ skillId: 'SKL-1', name: 'proposal-review' });
       const title = el.querySelector<HTMLInputElement>('#wf-title')!;
@@ -1151,9 +1244,15 @@ describe('WorkflowDesignerPage', () => {
       expect(getSkill).not.toHaveBeenCalled();
       expect(button('Save workflow').disabled).toBe(true);
 
+      // Not before it has a title: the carrier's skill id and name are the link (#2861).
+      expect(button('Create the workflow now').disabled).toBe(true);
+      expect(button('Create the workflow now').getAttribute('aria-describedby')).toBe('wf-create-name-first');
+      expect(el.querySelector('#wf-create-name-first')!.textContent).toContain('Name the workflow first');
+      await typeTitle('Budget check');
+      expect(button('Create the workflow now').getAttribute('aria-describedby')).toBeNull();
       button('Create the workflow now').click();
       await settle();
-      expect(service.create).toHaveBeenCalledWith({ title: 'Untitled workflow' });
+      expect(service.create).toHaveBeenCalledWith({ title: 'Budget check' });
       // Only the carrier: the draft isn't written, and stays unsaved.
       expect(service.write).not.toHaveBeenCalled();
       expect(el.textContent).toContain('Unsaved changes');
@@ -1175,6 +1274,7 @@ describe('WorkflowDesignerPage', () => {
       await settle();
       (el.querySelector('#wf-kind-checklist') as HTMLInputElement).click();
       await settle();
+      await typeTitle('Budget check');
       button('Create the workflow now').click();
       await settle();
     }
