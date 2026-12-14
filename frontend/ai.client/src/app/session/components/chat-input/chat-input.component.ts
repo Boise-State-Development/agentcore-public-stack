@@ -1837,7 +1837,8 @@ export class ChatInputComponent {
   }
 
   private focusInput(): void {
-    if (this.autoFocus()) {
+    // Never into a locked field (#2863): the run sheet takes focus when it opens.
+    if (this.autoFocus() && !untracked(this.lockedReason)) {
       this.messageInput()?.nativeElement.focus();
     }
   }
