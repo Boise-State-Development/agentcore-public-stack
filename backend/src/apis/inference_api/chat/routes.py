@@ -3360,6 +3360,55 @@ def _forbidden_turn(
     )
 
 
+async def _model_notice_refusal(
+    input_data: InvocationRequest,
+    user_id: str,
+    *,
+    requested_model,
+    agent_model_override,
+    user_settings: dict,
+) -> Optional[StreamingResponse]:
+    """Refuse a turn on a ``provider_review`` model whose notice the user has
+    not confirmed (``apis/shared/model_notices/gate.py``), or ``None``.
+
+    The model is picked by the same precedence ``_resolve_turn_model`` applies
+    (the Agent's binding, the request's, the user's saved default; the catalog
+    default can never be ``provider_review``), from rows this turn has already
+    read: a plain chat turn uses ``requested_model.record`` and does no I/O, and
+    an Agent or default turn reads the cached catalog. Only a
+    ``provider_review`` model reaches the one ``GetItem`` on the user's
+    confirmations. Not persisted, like the access refusal: nothing ran, and the
+    remedy is to confirm and send again.
+    """
+    from apis.shared.model_notices import model_notice_message, unconfirmed_model_notice
+
+    via_agent = agent_model_override is not None
+    if via_agent:
+        record = await _find_managed_model(agent_model_override.model_id)
+    elif requested_model is not None:
+        record = requested_model.record
+    else:
+        default_id, _ = await _resolve_user_default_model(user_id, settings=user_settings)
+        record = await _find_managed_model(default_id) if default_id else None
+    required = await unconfirmed_model_notice(user_id, record)
+    if required is None:
+        return None
+    message = model_notice_message(required, via_agent=via_agent)
+    return _refuse_turn(
+        input_data,
+        user_id,
+        message=message,
+        stop_reason="error",
+        metadata_event=ConversationalErrorEvent(
+            code=ErrorCode.MODEL_NOTICE_REQUIRED,
+            message=message,
+            recoverable=True,
+            metadata=required.metadata(),
+        ),
+        persist=False,
+    )
+
+
 def _with_pending_app_context(message: str, session_id: str, user_id: str) -> str:
     """Prepend what this conversation's MCP Apps pushed since its last turn.
 
@@ -7345,6 +7394,22 @@ async def _run_invocation(
     # Assistant resolution, the knowledge-base search and its metadata writes.
     # Zero on a plain chat turn, which is what makes it worth separating.
     prelude.mark("rag")
+
+    # A provider_review model runs only for a user who confirmed its current
+    # notice, however the turn reached it: the picker, an Agent or project
+    # binding, a saved default, a scheduled run or another client. A resume or
+    # continuation finishes a turn that already passed; a brief or prepare
+    # builds only. A standard model returns before any I/O.
+    if not (is_resume or is_continuation or builds_only):
+        notice_refusal = await _model_notice_refusal(
+            input_data,
+            user_id,
+            requested_model=requested_model,
+            agent_model_override=agent_model_override,
+            user_settings=user_settings,
+        )
+        if notice_refusal is not None:
+            return notice_refusal
 
     # Without an Agent: role instructions, the active mode and personal instructions (#13).
     system_prompt = await apply_turn_prompt_extras(

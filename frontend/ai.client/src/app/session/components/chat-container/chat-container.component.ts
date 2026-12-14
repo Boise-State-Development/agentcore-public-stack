@@ -351,6 +351,8 @@ export class ChatContainerComponent {
   continueRequested = output<void>();
   /** "Try again" after a provider outage: resend the last message. */
   outageRetryRequested = output<void>();
+  /** Review the data-handling notice the server refused the last turn for. */
+  modelNoticeReviewRequested = output<void>();
   messageCancelled = output<void>();
   fileAttached = output<File>();
   assistantClosed = output<void>();

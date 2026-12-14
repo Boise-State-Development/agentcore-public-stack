@@ -1,10 +1,18 @@
 """User settings API routes."""
 
+from typing import Dict
+
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
 import logging
 
 from apis.shared.auth.dependencies import get_current_user_from_session
 from apis.shared.auth.models import User
+from apis.shared.model_notices import (
+    ModelNoticeAcknowledgement,
+    ModelNoticeRepository,
+    get_model_notice_repository,
+)
 from apis.shared.user_settings.models import UserSettings, UserSettingsUpdate
 from apis.shared.user_settings.repository import UserSettingsRepository
 
@@ -89,3 +97,75 @@ async def update_settings(
     except Exception as e:
         logger.error(f"Failed to update settings for user {current_user.user_id}: {e}")
         raise HTTPException(status_code=503, detail="Settings service temporarily unavailable.")
+
+
+# --- Model data-handling notices (apis/shared/models/data_handling.py) -------
+#
+# Stored on their own ``MODEL_NOTICES`` item, never on ``SETTINGS``, which the
+# turn path reads before every first token (CLAUDE.md, small invariants).
+
+
+class ModelNoticeAcknowledgementRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    model_id: str = Field(..., alias="modelId", min_length=1, max_length=256)
+
+
+class ModelNoticeAcknowledgements(BaseModel):
+    """modelId -> the notice the user confirmed (time and digest)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    acknowledgements: Dict[str, ModelNoticeAcknowledgement] = Field(default_factory=dict)
+
+
+@router.get("/model-notices", response_model=ModelNoticeAcknowledgements, response_model_by_alias=True)
+async def list_model_notice_acknowledgements(
+    current_user: User = Depends(get_current_user_from_session),
+    repo: ModelNoticeRepository = Depends(get_model_notice_repository),
+) -> ModelNoticeAcknowledgements:
+    """The notices the user has confirmed, so the SPA asks only for the rest."""
+    try:
+        return ModelNoticeAcknowledgements(acknowledgements=await repo.get(current_user.user_id))
+    except Exception:
+        logger.error("Failed to read model notice acknowledgements", exc_info=True)
+        raise HTTPException(status_code=503, detail="Settings service temporarily unavailable.")
+
+
+@router.post("/model-notices", response_model=ModelNoticeAcknowledgements, response_model_by_alias=True)
+async def acknowledge_model_notice(
+    body: ModelNoticeAcknowledgementRequest,
+    current_user: User = Depends(get_current_user_from_session),
+    repo: ModelNoticeRepository = Depends(get_model_notice_repository),
+) -> ModelNoticeAcknowledgements:
+    """Record that the user confirmed a model's data-handling notice.
+
+    The server stamps the time and the digest of the notice as the catalog
+    has it now, so a client cannot record a wording it never showed. Only a
+    catalog model whose provider keeps conversations for review is recorded;
+    anything else is a 404.
+    """
+    from apis.shared.models.data_handling import DataHandling
+    from apis.shared.models.managed_models import find_managed_model_by_model_id
+
+    model = await find_managed_model_by_model_id(body.model_id)
+    if model is None or model.effective_data_handling != DataHandling.PROVIDER_REVIEW:
+        raise HTTPException(status_code=404, detail="That model has no data-handling notice to confirm.")
+    if not repo.enabled:
+        raise HTTPException(status_code=503, detail="User settings storage is not configured on this server.")
+    try:
+        acknowledgements = await repo.acknowledge(
+            current_user.user_id, model.model_id, model.data_handling_notice_digest
+        )
+    except Exception:
+        logger.error("Failed to record a model notice acknowledgement", exc_info=True)
+        raise HTTPException(status_code=503, detail="Settings service temporarily unavailable.")
+    logger.info(
+        "model notice acknowledged",
+        extra={
+            "event": "model_notice_acknowledged",
+            "model_id": model.model_id,
+            "notice_digest": model.data_handling_notice_digest,
+        },
+    )
+    return ModelNoticeAcknowledgements(acknowledgements=acknowledgements)

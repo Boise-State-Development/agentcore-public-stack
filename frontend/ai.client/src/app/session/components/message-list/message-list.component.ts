@@ -62,6 +62,7 @@ import {
 import { CompactionSummaryService } from '../../services/chat/compaction-summary.service';
 import { ChatStateService } from '../../services/chat/chat-state.service';
 import { OutageOffer, outageLabel } from '../../services/chat/provider-outage';
+import type { RequiredModelNotice } from '../../services/chat/model-notice-refusal';
 import { ToolInsightService } from '../../services/chat/tool-insight.service';
 import { StreamParserService } from '../../services/chat/stream-parser.service';
 import { ComposerDraftService } from '../../services/session/composer-draft.service';
@@ -360,6 +361,7 @@ export class MessageListComponent {
   continueRequested = output<void>();
   /** Bubbled up when the user clicks "Try again" after a provider outage. */
   outageRetryRequested = output<void>();
+  modelNoticeReviewRequested = output<void>();
 
   private consentService = inject(OAuthConsentService);
   private handoffState = inject(HandoffStateService);
@@ -761,6 +763,13 @@ export class MessageListComponent {
   protected outageOfferFor(messageId: string): OutageOffer | null {
     if (this.isChatLoading() || messageId !== this.lastMessageId()) return null;
     return this.outageOffer();
+  }
+
+  /** The notice row for this message: only the final message of a turn the
+   *  server refused until its model's notice is confirmed. */
+  protected modelNoticeFor(messageId: string): RequiredModelNotice | null {
+    if (this.isChatLoading() || messageId !== this.lastMessageId()) return null;
+    return this.chatStateService.lastTurnModelNotice();
   }
 
   /** Only the final message of a recoverable max_tokens turn gets the

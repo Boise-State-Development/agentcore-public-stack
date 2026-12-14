@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { NgIcon, provideIcons } from '@ng-icons/core';
-import { heroSquare2Stack, heroCheck, heroArrowPath, heroArrowUturnLeft, heroCloud, heroHandThumbUp, heroHandThumbDown } from '@ng-icons/heroicons/outline';
+import { heroSquare2Stack, heroCheck, heroArrowPath, heroArrowUturnLeft, heroCloud, heroShieldExclamation, heroHandThumbUp, heroHandThumbDown } from '@ng-icons/heroicons/outline';
 import { heroHandThumbUpSolid, heroHandThumbDownSolid } from '@ng-icons/heroicons/solid';
 import { MarkdownService } from 'ngx-markdown';
 import { FeedbackReason, Message, isTextContentBlock } from '../../../services/models/message.model';
@@ -23,6 +23,7 @@ import { FEATURES } from '../../../../services/features';
 import { DeliveryService } from '../../../services/handoff/delivery.service';
 import { HandoffStateService } from '../../../services/handoff/handoff-state.service';
 import { OutageOffer } from '../../../services/chat/provider-outage';
+import type { RequiredModelNotice } from '../../../services/chat/model-notice-refusal';
 
 @Component({
   selector: 'app-message-actions',
@@ -35,6 +36,7 @@ import { OutageOffer } from '../../../services/chat/provider-outage';
       heroArrowPath,
       heroArrowUturnLeft,
       heroCloud,
+      heroShieldExclamation,
       heroHandThumbUp,
       heroHandThumbDown,
       heroHandThumbUpSolid,
@@ -212,6 +214,26 @@ import { OutageOffer } from '../../../services/chat/provider-outage';
           </button>
         </div>
       }
+
+      <!-- Data-handling notice: the server refused the turn until the user
+           confirms its model's notice (an Agent or project bound to such a
+           model, or a reworded notice). Not hover-gated: it is the only way on. -->
+      @if (modelNotice(); as notice) {
+        <div class="flex flex-wrap items-center gap-1" role="group" aria-label="Confirm a model's data-handling notice" data-testid="model-notice-row">
+          <span class="ml-1 inline-flex items-center gap-1 rounded-md bg-state-warning-50 px-2 py-0.5 text-xs/5 font-medium text-state-warning-800 ring-1 ring-state-warning-600/20 ring-inset dark:bg-state-warning-900/30 dark:text-state-warning-200">
+            <ng-icon name="heroShieldExclamation" class="size-3.5" aria-hidden="true" />
+            Kept for review
+          </span>
+          <button
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm font-medium text-primary-accessible transition-colors hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-accessible-dark dark:hover:bg-gray-700 dark:hover:text-primary-50"
+            [attr.aria-label]="'Review the data-handling notice for ' + notice.modelName + ' and send your message again'"
+            (click)="modelNoticeReviewRequested.emit()"
+          >
+            <span>Review notice</span>
+          </button>
+        </div>
+      }
     </div>
   `,
   styles: `
@@ -281,6 +303,13 @@ export class MessageActionsComponent {
 
   /** Emitted when the user clicks "Try again" on a provider-outage reply. */
   outageRetryRequested = output<void>();
+
+  /** Set on the last message of a turn the server refused until the user
+   *  confirms its model's data-handling notice. */
+  modelNotice = input<RequiredModelNotice | null>(null);
+
+  /** Emitted when the user opens that notice; confirming resends the message. */
+  modelNoticeReviewRequested = output<void>();
 
   private readonly features = inject(FEATURES);
   private readonly handoffState = inject(HandoffStateService);

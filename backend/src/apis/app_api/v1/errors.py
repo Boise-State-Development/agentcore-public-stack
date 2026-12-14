@@ -41,6 +41,8 @@ ERROR_KINDS: Dict[str, ErrorKind] = {
     "model_retired": ErrorKind("not_found_error", "invalid_request_error"),
     "model_not_offered": ErrorKind("permission_error", "invalid_request_error"),
     "model_access_denied": ErrorKind("permission_error", "invalid_request_error"),
+    # Retrying never helps: the user confirms the notice in the web app first.
+    "model_notice_required": ErrorKind("permission_error", "invalid_request_error", retry=False),
     "capacity": ErrorKind("overloaded_error", "server_error"),
     # Gateway kinds
     "too_many_open_calls": ErrorKind("rate_limit_error", "rate_limit_exceeded"),

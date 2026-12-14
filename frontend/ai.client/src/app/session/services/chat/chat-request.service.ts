@@ -169,6 +169,7 @@ export class ChatRequestService implements OnDestroy {
     this.chatStateService.setLastTurnContinuable(sessionId, false);
     this.chatStateService.setLastTurnInterrupted(sessionId, false);
     this.chatStateService.setLastTurnProviderOutage(sessionId, null);
+    this.chatStateService.setLastTurnModelNotice(sessionId, null);
 
     // We're about to navigate to this session; point the viewed-session
     // facades at it eagerly so the composer's loading state flips before

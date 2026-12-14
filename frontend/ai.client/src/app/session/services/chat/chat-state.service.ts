@@ -1,4 +1,5 @@
 import { Injectable, Signal, WritableSignal, computed, signal } from '@angular/core';
+import type { RequiredModelNotice } from './model-notice-refusal';
 import { ContextBreakdown } from '../models/content-types';
 import { AwaitingInputKind, SessionMetadata } from '../models/session-metadata.model';
 
@@ -47,6 +48,9 @@ interface SessionChatState {
     lastTurnContinuable: WritableSignal<boolean>;
     /** Set when the last turn failed on the model provider's side. */
     lastTurnProviderOutage: WritableSignal<ProviderOutage | null>;
+    /** Set when the server refused the last turn until the user confirms its
+     *  model's data-handling notice (`model_notice_required`). Live only. */
+    lastTurnModelNotice: WritableSignal<RequiredModelNotice | null>;
     /** True when the last turn was interrupted before completion (Stop /
      *  refresh / dropped connection). Drives the reload chip. */
     lastTurnInterrupted: WritableSignal<boolean>;
@@ -126,6 +130,7 @@ export class ChatStateService {
     readonly lastTurnContinuable = computed(() => this.viewedState()?.lastTurnContinuable() ?? false);
     readonly lastTurnInterrupted = computed(() => this.viewedState()?.lastTurnInterrupted() ?? false);
     readonly lastTurnProviderOutage = computed(() => this.viewedState()?.lastTurnProviderOutage() ?? null);
+    readonly lastTurnModelNotice = computed(() => this.viewedState()?.lastTurnModelNotice() ?? null);
     readonly lastTurnInterruptReason = computed(() => this.viewedState()?.lastTurnInterruptReason() ?? null);
 
     // ----- Session-level cost / context aggregates ---------------------------
@@ -374,6 +379,11 @@ export class ChatStateService {
         this.stateFor(sessionId).lastTurnProviderOutage.set(outage);
     }
 
+    /** Marks (or clears, with null) a notice the server refused the last turn for. */
+    setLastTurnModelNotice(sessionId: string, notice: RequiredModelNotice | null): void {
+        this.stateFor(sessionId).lastTurnModelNotice.set(notice);
+    }
+
     /** Records that a session's resume was refused as unresumable, and why. */
     markResumeUnavailable(sessionId: string, reason = 'unknown'): void {
         this.resumeUnavailable.set(sessionId, reason);
@@ -538,6 +548,7 @@ export class ChatStateService {
             stopReason: signal<string | null>(null),
             lastTurnContinuable: signal(false),
             lastTurnProviderOutage: signal<ProviderOutage | null>(null),
+            lastTurnModelNotice: signal<RequiredModelNotice | null>(null),
             lastTurnInterrupted: signal(false),
             lastTurnInterruptReason: signal<string | null>(null),
             costDollars: signal(0),

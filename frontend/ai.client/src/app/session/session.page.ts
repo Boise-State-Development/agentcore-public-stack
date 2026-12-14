@@ -19,6 +19,7 @@ import {
 } from './services/session/composer-draft-storage.service';
 import { ChatStateService } from './services/chat/chat-state.service';
 import { lastUserText } from './services/chat/provider-outage';
+import { ModelDataNoticeService } from './services/model/model-data-notice.service';
 import { SidenavService } from '../services/sidenav/sidenav.service';
 import { ModelService } from './services/model/model.service';
 import { UserService } from '../auth/user.service';
@@ -80,6 +81,7 @@ export class ConversationPage implements OnDestroy {
   private chatRequestService = inject(ChatRequestService);
   private messageMapService = inject(MessageMapService);
   private chatStateService = inject(ChatStateService);
+  private readonly modelDataNotice = inject(ModelDataNoticeService);
   protected sidenavService = inject(SidenavService);
   private modelService = inject(ModelService);
   private userService = inject(UserService);
@@ -1112,6 +1114,21 @@ export class ConversationPage implements OnDestroy {
       .catch((error) => {
         console.error('Error resending after a provider outage:', error);
       });
+  }
+
+  /**
+   * "Review notice" under a `model_notice_required` refusal: show the notice,
+   * and once the confirmation is stored, send the last message again. The
+   * server checks the confirmation on that resend, so nothing goes to the
+   * model before the user has seen the notice.
+   */
+  async onModelNoticeReviewRequested() {
+    const sessionId = this.effectiveSessionId();
+    const notice = this.chatStateService.lastTurnModelNotice();
+    if (!notice || !sessionId) return;
+    if (!(await this.modelDataNotice.confirmRequired(notice))) return;
+    this.chatStateService.setLastTurnModelNotice(sessionId, null);
+    this.onOutageRetryRequested();
   }
 
   /**
