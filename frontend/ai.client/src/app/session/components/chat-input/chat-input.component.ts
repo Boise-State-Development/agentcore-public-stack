@@ -201,7 +201,7 @@ const HINT_ROTATION_MS = 4500;
 const HINT_PASSES = 3;
 
 /** Attachments a TEXT-only model never sees: the backend drops them. */
-const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp'];
+const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif'];
 
 /**
  * Attachments a TEXT-only model reads as extracted text instead of a native

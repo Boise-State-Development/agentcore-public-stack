@@ -49,6 +49,7 @@ const FILE_TYPE_ICONS: Record<string, string> = {
   'image/jpeg': 'heroPhoto',
   'image/gif': 'heroPhoto',
   'image/webp': 'heroPhoto',
+  'image/avif': 'heroPhoto',
 };
 
 /**
@@ -115,6 +116,11 @@ const FILE_TYPE_COLORS: Record<string, { bg: string; text: string; border: strin
     border: 'border-filetype-image-300 dark:border-filetype-image-700'
   },
   'image/webp': {
+    bg: 'bg-filetype-image-100 dark:bg-filetype-image-900/60',
+    text: 'text-filetype-image-700 dark:text-filetype-image-300',
+    border: 'border-filetype-image-300 dark:border-filetype-image-700'
+  },
+  'image/avif': {
     bg: 'bg-filetype-image-100 dark:bg-filetype-image-900/60',
     text: 'text-filetype-image-700 dark:text-filetype-image-300',
     border: 'border-filetype-image-300 dark:border-filetype-image-700'
