@@ -62,7 +62,9 @@ async def unconfirmed_model_notice(
     ``None`` for a standard model, an unknown one, and a server with no
     user-settings table (a local stack could never store the confirmation).
     """
-    if model is None or model.effective_data_handling != DataHandling.PROVIDER_REVIEW:
+    # Duck-typed: a row without the field reads as standard, like one written
+    # before data handling existed.
+    if getattr(model, "effective_data_handling", None) != DataHandling.PROVIDER_REVIEW:
         return None
     repo = repository or get_model_notice_repository()
     if not repo.enabled or not user_id:
