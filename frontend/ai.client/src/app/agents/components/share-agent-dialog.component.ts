@@ -421,7 +421,7 @@ export type ShareAgentDialogResult = { action: 'shared' } | undefined;
               } @else {
                 <p class="text-sm/6 font-medium text-gray-900 dark:text-white">Not listed</p>
                 <p class="text-xs/5 text-gray-500 dark:text-gray-400">
-                  Only people you share it with can find it.
+                  {{ unlistedHelp() }}
                 </p>
               }
 
@@ -630,6 +630,18 @@ export class ShareAgentDialogComponent {
         return 'Add someone above, or list it in the store, to widen this.';
     }
   });
+
+  /**
+   * The line under "Not listed". A PUBLIC agent with no listing (most were made public
+   * before the store existed) opens for anyone signed in who has the link, so saying only
+   * the people it is shared with can find it would contradict "Everyone at Boise State"
+   * above. Unlisted only means it is not on a store shelf.
+   */
+  protected readonly unlistedHelp = computed(() =>
+    this.visibility() === 'PUBLIC'
+      ? 'Anyone signed in can open it with the link, but it is not in the store.'
+      : 'Only people you share it with can find it.',
+  );
 
   // ---- marketplace ------------------------------------------------------
   protected readonly listing = signal<AgentListingBlock | undefined>(undefined);
