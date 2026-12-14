@@ -1,5 +1,5 @@
 {
-  "measuredAt": "2026-11-22",
+  "measuredAt": "2026-12-14",
   "modelId": "anthropic.claude-haiku-4-5-20251001-v1:0",
   "region": "us-west-2",
   "method": "Bedrock CountTokens, marginal beside one anchor tool (the fixed tool-use preamble is in the baseline); flags in MEASURE_ENV forced on",
@@ -171,12 +171,12 @@
       "specHash": "b9ad413aaba89704"
     },
     "run_code": {
-      "tokens": 886,
+      "tokens": 888,
       "tools": {
-        "run_code": 886
+        "run_code": 888
       },
-      "chars": 2900,
-      "specHash": "1c1e8c1dc49f5bf1"
+      "chars": 2905,
+      "specHash": "73cc6e3cba085726"
     },
     "set_default_model": {
       "tokens": 298,
