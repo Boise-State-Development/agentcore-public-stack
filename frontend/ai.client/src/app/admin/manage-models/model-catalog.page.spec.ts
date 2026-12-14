@@ -226,6 +226,15 @@ describe('ModelCatalogPage', () => {
     expect(grok?.template.apiMode).toBe('responses');
   });
 
+  it('keeps Gemma 4 off caching, with no cache rates', () => {
+    // Its card claims implicit caching, but there is no cache-read SKU and a
+    // live probe read 0 cached tokens on a repeated prompt (issue #642).
+    const gemma = CURATED_MANTLE_MODELS.find(m => m.key === 'gemma-4-31b');
+    expect(gemma?.template.supportsCaching).toBe(false);
+    expect(gemma?.template.cacheReadPricePerMillionTokens).toBeUndefined();
+    expect(gemma?.template.modelId.startsWith('google.gemma-4-')).toBe(true);
+  });
+
   it('ignores a second addCuratedModel while a create is in flight', async () => {
     let resolveCreate: (value: unknown) => void = () => {};
     const createPromise = new Promise(res => { resolveCreate = res; });

@@ -755,6 +755,9 @@ export const CURATED_MANTLE_MODELS: CuratedModel[] = [
   // Responses, not Chat Completions: the cards say reasoning comes back only
   // over the Responses API. Neither card publishes a maximum output, so
   // `maxOutputTokens` is left null rather than guessed.
+  // Measured live on 2026-12-11 (backend/repro_642_mantle_cache.py, Responses):
+  // a repeated ~3,300-token prompt read 3,281 tokens (4.6) and 3,264 (4.3) from
+  // cache on the second call, with 0 cache-write tokens on both.
   // `xai.grok-4.7` has Mantle SKUs but was not on the us-west-2 Mantle roster
   // on 2026-12-11; add it once it is.
   {
@@ -826,14 +829,45 @@ export const CURATED_MANTLE_MODELS: CuratedModel[] = [
       },
     },
   },
-  // NOTE: Gemma 4 (`google.gemma-4-*`) is served ONLY on Mantle's `/openai/v1`
-  // base path (per its AWS model card — different from the `/v1` path Gemma 3
-  // and gpt-oss use). The Strands SDK's _OPENAI_PATH_MODEL_PREFIXES ships only
-  // `openai.gpt-5.`, so the backend appends `google.gemma-4-` at build time
-  // (see apis/shared/models/mantle.py::_ensure_gemma4_openai_v1_routing) until
-  // it lands upstream. That bridge makes a one-click Gemma 4 card route
-  // correctly, so this is safe to curate — pending confirmed pricing/params.
+  // Gemma 4 31B (issue #642). Served ONLY on Mantle's `/openai/v1` base path
+  // (its model card); `google.gemma-4-` is in the SDK's
+  // _OPENAI_PATH_MODEL_PREFIXES since strands-agents 1.51, with
+  // apis/shared/models/mantle.py::_ensure_gemma4_openai_v1_routing as a floor.
   // Use the `google.gemma-4-` prefix, NOT `google.gemma-`: Gemma 3 is on `/v1`.
+  //
+  // `supportsCaching: false` against the card. The card lists "Implicit Prompt
+  // Caching", but the Price List has no cache-read SKU for any Gemma 4 model,
+  // and a live probe on 2026-12-11 (backend/repro_642_mantle_cache.py, Chat
+  // Completions) sent the same 3,296-token prompt twice and got 0 cached
+  // tokens on the second call. If a later probe shows cached tokens, set a
+  // cache-read rate EQUAL to the input rate (no SKU means no discount), or the
+  // normalized cache bucket is priced at $0.00.
+  //
+  // Rates: Price List `AmazonBedrock` offer file,
+  // `USW2-google.gemma-4-31b-mantle-{input,output}-tokens-standard`, verified
+  // 2026-12-11. The card itself defers to the pricing page. The card publishes
+  // no maximum output, so `maxOutputTokens` stays null. VIDEO input is on the
+  // card but left out until the app sends video. Parallel tool calls are not
+  // supported (card): one tool call per turn.
+  {
+    key: 'gemma-4-31b',
+    tagline: 'Google Gemma 4 31B on Bedrock Mantle — open-weight reasoning with tool calling.',
+    capabilities: ['Reasoning', 'Vision', 'Long context'],
+    template: {
+      ...mantleDefaults(),
+      modelId: 'google.gemma-4-31b',
+      modelName: 'Gemma 4 31B',
+      shortDescription: 'Low-cost open-weight model',
+      providerName: 'Google',
+      inputModalities: ['TEXT', 'IMAGE'],
+      maxInputTokens: 256_000,
+      maxOutputTokens: null,
+      apiMode: 'chat',
+      inputPricePerMillionTokens: 0.14,
+      outputPricePerMillionTokens: 0.4,
+      supportsCaching: false,
+    },
+  },
 ];
 
 
