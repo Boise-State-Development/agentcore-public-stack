@@ -43,7 +43,7 @@ from agents.main_agent.session.turn_based_session_manager import TurnBasedSessio
 from agents.main_agent.session import turn_based_session_manager as _tbsm
 
 from .corpus import Transcript, message_text
-from .summarizers import compress_only
+from .summarizers import compress_only, task_model
 
 PREFIX_KEY = "harness-model|harness-agent"
 PACE_GAP_SECONDS = {"restore": 600, "cold": 600, "warm": 60}
@@ -52,6 +52,7 @@ SUMMARY_MODES = ("fallback", "none", "records")
 
 
 HAIKU_4_5 = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+HAIKU_5_5 = "us.anthropic.claude-haiku-5-5"
 NOVA_2_LITE = "us.amazon.nova-2-lite-v1:0"
 NOVA_MICRO = "us.amazon.nova-micro-v1:0"
 
@@ -115,6 +116,16 @@ def default_arms(*, summary_model_enabled: bool = False) -> Dict[str, Arm]:
         "extract_haiku": Arm(
             "extract_haiku", CompactionConfig(**{**base, "summary_model_id": HAIKU_4_5, "summary_extract_enabled": True}),
             "Option 3 (production, COMPACTION_SUMMARY_EXTRACT_ENABLED): verbatim facts pinned, then the narrative compressed, on Haiku 4.5.",
+        ),
+        "extract_haiku55_low": Arm(
+            "extract_haiku55_low", CompactionConfig(**{**base, "summary_extract_enabled": True}),
+            "Task models candidate: production's extract-then-compress on Haiku 5.5 at low effort, no temperature (as the admin tab would send it).",
+            summarizer=task_model(HAIKU_5_5, effort="low", send_temperature=False),
+        ),
+        "extract_haiku55_medium": Arm(
+            "extract_haiku55_medium", CompactionConfig(**{**base, "summary_extract_enabled": True}),
+            "Task models candidate: as extract_haiku55_low at medium effort (the model's default).",
+            summarizer=task_model(HAIKU_5_5, effort="medium", send_temperature=False),
         ),
         "floor_50": Arm(
             "floor_50", CompactionConfig(floor_ratio=0.5, **base),
