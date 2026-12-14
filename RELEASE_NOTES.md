@@ -1,3 +1,154 @@
+# Release Notes — v1.44.0
+
+**Release Date:** December 14, 2026
+**Previous Release:** v1.43.0 (December 12, 2026)
+
+---
+
+## Highlights
+
+**For everyone:**
+- **New knowledge bases are born managed by default.** A deployment that sets nothing now creates knowledge bases on Bedrock Managed KB instead of the legacy S3 Vectors pipeline. Our dev and prod already did; for other deployments this also makes Project Files work, which refused every file before.
+- **Chat accepts AVIF images.** No model reads AVIF, so app-api converts each one at upload and the model only ever sees the copy.
+- **An Agent can hand back a `.zip` from `run_code`**, such as a skill bundle ready for skill bundle import.
+- **Claude Fable 5.2 is in the catalog, added disabled**, and the app now tells admins and users when a model's provider keeps conversations for review. Nobody reaches Fable until an admin enables it, which needs the account's `aws_review` data-retention mode first.
+- **Kimi K3.1 answers render live** again after their reasoning, instead of showing only "Thinking" until a reload.
+
+**For operators:** `toolConfig` is now sent in tool-name order and GPT-6.3 Astra caches its system prompt. Expect one prefix re-write per live session at deploy, then nothing.
+
+**Landing in development, off by default and in our prod:** a workflow that locks its start keeps the chat box off until it starts, Share always shares a workflow's Agents, and a new workflow's link comes from a real title.
+
+**Action required:** none in our environments. Other deployments that left `CDK_MANAGED_KB_NEW_DEFAULT` unset change default (Feature flags). No new tables, GSIs, backfills or CDK resources, and the AgentCore Runtime's environment does not change.
+
+---
+
+## New knowledge bases are born managed
+
+`CDK_MANAGED_KB_NEW_DEFAULT` now defaults to **on** (#2801, #2802). It has run in our prod since 2026-10-06, and no deployment should keep creating knowledge bases on the pipeline being retired. This is the first step of that retirement: it stops the legacy fleet growing while existing knowledge bases are moved.
+
+- **Project Files.** A project accepts only a managed knowledge base, so on a deployment that never set the flag, every project file was refused. That now works with nothing set.
+- **Cost.** Managed storage bills at $5.00/GB-month against about $0.15/GB-month legacy, bounded by the existing byte caps. `CDK_MANAGED_KB_NEW_DEFAULT=false` opts out.
+- **Nothing existing moves.** `CDK_MANAGED_KB_MIGRATION_ENABLED` and both reconciler flags stay opt-in.
+- **No deploy-order gap.** CDK writes an explicit `'true'`/`'false'` to app-api and the kb-migration Lambdas (pinned by `test_kb_migration_env_contract.py`), so no image reads an absent value as off.
+
+## Claude Fable 5.2, and models kept for provider review
+
+Fable 5.2 shipped on Bedrock on 2026-11-09 and costs less than Fable 5.1 (#2083, #2848). It is a **covered model**: AWS serves it only to an account in `aws_review` data-retention mode, keeps its traffic up to 30 days for abuse detection, and its staff may review flagged traffic. Nothing in the app said so. Spec: `docs/specs/model-data-handling-notices.md`.
+
+**The row.** `global.anthropic.claude-fable-5-2` in `curated-models.ts`: 1M window, 128K output, $8 / $40 per MTok, cache read 0.025×, effort `low`…`max`. It is added **disabled**, and `grants_model_access` refuses a disabled row even for wildcard holders. Thinking uses the 5.5 models' summarized display and `drop_block` binding.
+
+**What admins see.** A model row now has `dataHandling` (`standard` or `provider_review`) and an editable notice. A covered model's id always reads `provider_review`, including rows written before this release.
+- The catalog and Manage Models show a **Kept for review** badge.
+- Enabling such a model asks the admin to confirm and quotes the notice. The API refuses the write with a 409 unless `acknowledgeDataHandling: true` is sent, and records `managed_model.provider_review_enabled` in the audit log with the notice's digest.
+- It can't be the catalog default or a retirement successor, since either would put users on it without them choosing it.
+
+**What users see.** The picker shows the badge and "Its provider keeps conversations for review." The first time someone chooses the model, a dialog shows the notice. The confirmation is stored with its digest on its own `MODEL_NOTICES` item (never `SETTINGS`, which the turn path reads before every first token), so rewording the notice asks everyone again.
+
+**Every path is gated on the server.** An unconfirmed user is refused before the session lease: chat turns from every client, Agents and project harnesses bound to the model, scheduled and watcher runs, and API keys (409 `model_notice_required`). In the stream it is a recoverable, unpersisted `stream_error` with code `model_notice_required`; the SPA offers **Review notice**, which confirms and resends.
+
+**Cost and TTFT.** A turn on a standard model does no new I/O, and `test_turn_path_io_inventory.py` passes unchanged. Only a `provider_review` turn pays one `GetItem`, and none exists while Fable is off. Every existing golden request is byte-identical.
+
+**Also:** `model_accepts_forced_tool_choice()` is false for Opus and Sonnet 5.5+ and Fable / Mythos 5.1+, so the memory maintenance planner refuses such a model with a 503 naming `MEMORY_MAINTENANCE_MODEL_ID` rather than failing on every file.
+
+## AVIF images in chat
+
+People can attach `.avif` images in the SPA and the terminal client (#2869, #2870). app-api converts every AVIF at upload into a PNG copy (JPEG or WebP if PNG would be too large), under every limits profile, and the model is always sent that copy. An AVIF that can't be decoded, or whose copy can't be stored, is refused rather than sent raw.
+
+AVIF is admitted on the chat upload path only (presign and connector import), through a separate `CONVERTED_IMAGE_MIME_TYPES` list. Drive folder walks, KB documents and `run_code` saves read the shared list and would pass AVIF bytes through unconverted. Later turns count an AVIF as an image, so the image tool gate sees it on the turn it arrives. Also fixed: any failure preparing an image or PDF now marks the upload rejected, where a failed copy write used to leave it pending.
+
+## Smaller changes
+
+- **`run_code` saves a `.zip`** written under `outputs/` with a download card (#2871, #2872). It is a download only, never sent to the model as a document, and `.zip` is still not an upload type. Gated by `run_code`'s existing switches; the tool spec grows 2 tokens.
+- **`toolConfig` in tool-name order** (Strands `sort_tools=True`) (#2846, #2847). It is the first segment of the cached prefix; before this its order was registration order, so a server or builder reorder re-wrote the prefix. Now only adding or removing a tool can.
+- **GPT-6.3 Astra caches its system prompt** over Bedrock Responses (#2849, #2850). Strands sends it as `instructions`, which the GPT-6.2 and 6.3 families bill as plain input every call. Our shim already moved it into a leading `developer` message for 6.2; it now covers 6.3. Retirement is recorded in `docs/kaizen/standing-watches.md`.
+- **Saved workflows (in development):** while a workflow that locks its start has its run sheet open, the conversation's chat box is off in every phase, says "Start the workflow to chat.", and returns after Start or Cancel; the setting is renamed **Lock the start** (#2863, #2868). The Share dialog no longer has a checkbox per Agent: adding people always shares every Agent the owner can share, at Can use, and a notice says so first (#2862, #2865).
+- **Compaction harness** can screen Claude 5.x summarizers, with Haiku 5.5 arms at low and medium effort (#2857, #2858). Harness only.
+
+## 🐛 Bug fixes
+
+- **Reasoning models showed only "Thinking" until a reload.** `bedrock-responses` and `mantle` models open reasoning with an untyped `content_block_start`; the SPA now adopts it as the reasoning block, so the answer and tool calls render live (#2855, #2856).
+- **A new workflow's link was `untitled_workflow/untitled-workflow`** if saved before retitling. Save waits for a real title, and Save as workflow names an untitled one after its steps (#2861, #2864).
+- **Coding-tool gateway assumed `us.` model ids.** Prod catalogs `global.*`, so `global.openai.gpt-6.2-sol` would have been served on `/v1/chat/completions`, where tool calls fail. Ids now match across profiles, and the setup snippets use Anthropic names for Claude (#2859).
+- **The Agent Share dialog contradicted itself** for a Public, unlisted Agent; it now says anyone signed in can open it with the link, but it is not in the store (#2866, #2867).
+- **A failed voice cost calculation was dropped silently;** it now logs a warning (#2798).
+- **Eval efficiency over-counted model calls** by including title, summary and compaction side calls; `costUsd` keeps them (#2840, #2841).
+
+## 🔒 Security
+
+- **CodeQL backlog** (#2798): `tests.yml` drops its unused `ref` input, which CodeQL reported as cache poisoning and untrusted checkout, with a test that fails if it returns. Seven log records scrub user-supplied values. 58 mechanical quality notes are fixed. The 76 alerts close when this reaches `main`.
+- **Dependabot** (#2860): `cross-spawn`, `glob`, `minimatch` and `css-what` patched on dev-only paths. `npm audit` reports 0 in all three projects.
+
+## 📦 Dependencies
+
+| Component | Package | From | To |
+|---|---|---|---|
+| Infrastructure | `aws-cdk-lib` | 2.278.0 | 2.279.0 |
+| Infrastructure | `jest` | 30.3.0 | 30.5.2 |
+| Infrastructure | `cross-spawn` (override) | — | 7.1.2 |
+| Frontend | `css-what` | 8.0.0 | 8.1.0 |
+
+## 🔧 CI/CD and 📚 Docs
+
+- A tripwire test fails if a Strands bump makes Bedrock's `inputTokens` include cached tokens (strands-agents/harness-sdk#4618), which would double-charge every cached token (#2853, #2854).
+- Strands 1.69 follow-through: a native-citations scoping note, a correction that #5699 is TypeScript-only, and the Gate 1 dev probe recorded as passed (#2748, #2839, #2851, #2852).
+
+## 🚩 Feature flags
+
+**New flags:** none.
+
+**Turned on in our prod this release:** none.
+
+**Default changes:**
+
+| Flag | Default | Set on | Kind | What on does |
+|---|---|---|---|---|
+| `MANAGED_KB_NEW_DEFAULT` / `CDK_MANAGED_KB_NEW_DEFAULT` (no SPA flag) | **ON** (was OFF; unset or empty is on, `=false` opts out) | app-api and the kb-migration Lambdas, always written an explicit `'true'`/`'false'` | Rollout switch; retires with the legacy S3 Vectors pipeline, when no legacy engine is left to create a KB on (#1422) | New knowledge bases are created on Bedrock Managed KB, at $5.00/GB-month against about $0.15 legacy |
+
+Our dev and prod already set it to `true`, so nothing changes for us. A deployment that left it unset now gets managed KBs, and Project Files.
+
+**Retired:** none.
+
+**Still opt-in, on in our prod** (#1798). This release promotes none. Each promotion is its own PR into `develop`.
+- `quotaRequests` with `QUOTA_REQUESTS_ENABLED`: on since 1.43.0; promotion waits two weeks in prod, and is also a product choice each deployment may make.
+- **Past two weeks in prod; eligible for their own promotion PR:**
+  - `releaseLedger` with `RELEASE_LEDGER_ENABLED`, `projectFileReadiness` with `PROJECT_FILE_READINESS_ENABLED`, and `CONCURRENT_TOOL_EXECUTION_ENABLED` (on since 1.39.0, 2026-11-23);
+  - `skillBundleImport` with `SKILL_BUNDLE_IMPORT_ENABLED`, and `CODE_SANDBOX_ENABLED` (on since 1.40.0, 2026-11-24);
+  - `organizeLists` with `ORGANIZE_LISTS_ENABLED`, and `skillVersionHistory` with `SKILL_VERSION_HISTORY_ENABLED` (on since 1.41.0, 2026-11-28).
+- `knowledgeBaseMode` with `AGENT_KNOWLEDGE_FILES_ENABLED`, and `CONVERSE_DOCUMENTS_AS_TEXT_ENABLED`: promotion waits on its own PR.
+- `WEB_SEARCH_DEFAULT_MAX_RESULTS_ENABLED`: promotion waits on its readout.
+- `WORD_SKILL_SCRIPTS_ENABLED`: the Word tools still run the script trust verdict in shadow, so promotion waits for enforcement.
+- `attachmentCards`: UI only, still landing.
+- `attachmentPlan` with `ATTACHMENT_PLAN_ENABLED`: a rollout switch that retires in its spec's phase 6.
+- `sessionPrewarm`: waits on the Runtime V2 readout of what turnless warms cost.
+- `attachmentKb`, `CONVERSATION_INDEX_ENABLED` and `CODE_SANDBOX_OFFICE_ENABLED`: a cost or retention decision each deployment makes.
+
+## 🛠️ Manual steps
+
+No backfill scripts are added, and `seed_bootstrap_data.py` is unchanged.
+
+**After the deploy (production), read-only checks:**
+- **AVIF:** attach an `.avif` in chat and confirm the model describes it.
+- **Kimi K3.1** (admin-only on prod): one turn renders its answer live after the reasoning.
+- **Fable 5.2:** leave the row disabled. Enabling it is a governance decision (#1845) and needs the account in `aws_review` mode first.
+- **Coding-tool gateway:** prod catalog rows and role grants for Haiku 4.5, Sonnet 4.6 and `global.openai.gpt-5.5` still need to agree before Claude Code and Codex work there (#2695; admin console, not this release).
+
+## 🚀 Deployment notes
+
+**Order: `platform.yml`, then `backend.yml`, then `frontend-deploy.yml`.**
+
+- **Platform:** no new resource and no Runtime environment change. The managed-KB default doesn't change what our environments write, since both set the variable. `aws-cdk-lib` 2.279.0 may re-synthesize some CDK-managed assets.
+- **Backend before frontend.** The `model-notices` routes and the AVIF upload path are in the app-api image; the SPA that uses them ships in `frontend-deploy.yml`. If the SPA lands first, an AVIF upload is refused by the old app-api, and the notice dialog has nothing to show while Fable is off: cosmetic, and short.
+- **The backend deploy rolls the Runtime image**, so live Runtime sessions start on a new version.
+- **Prompt-cache impact:** one deliberate `toolConfig` re-write per session live at deploy (tool-name order; spec size unchanged), plus +2 tokens on `run_code`'s spec for users who have it. GPT-6.3 Astra sessions re-write once, then read the system prompt from cache. Sessions idle past the cache TTL re-write anyway.
+- **Watch after deploy:**
+  - `C#` rows: a one-time `miss` per live session, then `hit`;
+  - upload rejections (AVIF conversion failures);
+  - `stream_error` `model_notice_required` (should be zero while Fable is off);
+  - `UnmeteredModelCall` and `model_retry`.
+
+---
+
+
 # Release Notes — v1.43.0
 
 **Release Date:** December 12, 2026
