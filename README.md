@@ -85,9 +85,9 @@ Every rule below is code you can read and test, not a vendor's promise. The [gov
 
 | Model | Cases passing | Cost per task | Median task time | Median first token | Measured |
 |---|---:|---:|---:|---:|---|
-| `us.anthropic.claude-haiku-5-5` | 143 of 146 (k=3) | $0.0009 | 4.9 s | 1.6 s | 2026-12-12, v1.42.0 |
-| `us.anthropic.claude-sonnet-5-5` | 142 of 146 (k=3) | $0.0139 | 3.9 s | 0.7 s | 2026-12-12, v1.42.0 |
-| `us.anthropic.claude-opus-5-5` | 144 of 146 (k=3) | $0.0325 | 7.0 s | 2.0 s | 2026-12-12, v1.42.0 |
+| `us.anthropic.claude-haiku-5-5` | 142 of 146 (k=3) | $0.0011 | 5.0 s | 1.5 s | 2026-12-14, v1.43.0 |
+| `us.anthropic.claude-sonnet-5-5` | 143 of 146 (k=3) | $0.0137 | 4.1 s | 0.7 s | 2026-12-14, v1.43.0 |
+| `us.anthropic.claude-opus-5-5` | 143 of 146 (k=3) | $0.0309 | 6.6 s | 1.8 s | 2026-12-14, v1.43.0 |
 
 Cost per task is what the platform metered for every model call of a task, at Regional rates on the development deployment. Full tables by workflow, the methodology and the command that reruns the benchmark on your own deployment are on the [Benchmarks](https://boise-state-development.github.io/agentcore-public-stack/benchmarks/) page.
 
