@@ -3,6 +3,7 @@ import {
   BACKGROUND_MODEL,
   buildCodingToolGuides,
   CODEX_MODEL,
+  deploymentModelId,
   CODEX_PROFILE,
   CodingToolId,
   GATEWAY_ROUTES,
@@ -105,6 +106,11 @@ describe('coding tool guides', () => {
       expect(s.env.ANTHROPIC_MODEL).toBe(MAIN_MODEL);
     });
 
+    it('names Claude models as Anthropic does, so any inference profile resolves', () => {
+      expect(MAIN_MODEL).toBe('claude-sonnet-4-6');
+      expect(BACKGROUND_MODEL).toBe('claude-haiku-4-5');
+    });
+
     it('pins background tasks to a model without the long-context surcharge', () => {
       expect(settings().env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe(BACKGROUND_MODEL);
       expect(BACKGROUND_MODEL).not.toMatch(/haiku-5/);
@@ -176,6 +182,13 @@ describe('coding tool guides', () => {
       expect(CODEX_MODEL).toMatch(/openai\.gpt-/);
     });
 
+    it("names the deployment's own profile of the GPT model", () => {
+      const prod = buildCodingToolGuides(base, ['global.openai.gpt-5.5', 'global.anthropic.claude-sonnet-5-5']);
+      const toml = prod.find((g) => g.id === 'codex')!.files[0].code;
+      expect(toml).toContain('model = "global.openai.gpt-5.5"');
+      expect(toml).not.toContain('us.openai.gpt-5.5');
+    });
+
     it('exports the key from the key file in the shell profile', () => {
       expect(byId('codex').files[1].caption).toContain('~/.zshrc');
       expect(code('codex', 1)).toBe(`export GATEWAY_API_KEY="$(cat ${KEY_FILE})"`);
@@ -224,5 +237,14 @@ describe('coding tool guides', () => {
     ]);
     expect(inlineCodeSegments('`/status`')).toEqual([{ text: '/status', code: true }]);
     expect(inlineCodeSegments('plain')).toEqual([{ text: 'plain', code: false }]);
+  });
+});
+
+describe('deploymentModelId', () => {
+  it('swaps only the inference-profile prefix', () => {
+    expect(deploymentModelId('us.openai.gpt-5.5', ['global.openai.gpt-5.5'])).toBe('global.openai.gpt-5.5');
+    expect(deploymentModelId('us.openai.gpt-5.5', ['global.openai.gpt-5.6-sol'])).toBe('us.openai.gpt-5.5');
+    expect(deploymentModelId('zai.glm-4.7', ['zai.glm-4.7'])).toBe('zai.glm-4.7');
+    expect(deploymentModelId('us.openai.gpt-5.5', [])).toBe('us.openai.gpt-5.5');
   });
 });

@@ -32,11 +32,8 @@ still survive in their ``EXTR#`` row, which is what a reload reads.
 
 from __future__ import annotations
 
-import logging
 import threading
 from typing import Any, Dict, List, Tuple
-
-logger = logging.getLogger(__name__)
 
 #: Pending payloads per conversation. Bounded per key so a model that calls the
 #: tool in a loop cannot grow this without limit if nothing is draining. Lower

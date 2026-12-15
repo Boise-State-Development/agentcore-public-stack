@@ -64,7 +64,6 @@ from pydantic import (
 
 from .field_sets import (
     TYPE_BOOLEAN,
-    TYPE_CURRENCY,
     TYPE_DATE,
     TYPE_ENUM,
     TYPE_LIST,

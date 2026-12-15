@@ -4,6 +4,54 @@ All notable changes to this project are documented in this file. Format follows 
 
 For narrative release notes written for operators and product owners, see [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
+## [1.44.0] - 2026-12-14
+
+New knowledge bases are born managed by default (`CDK_MANAGED_KB_NEW_DEFAULT` now defaults on; `=false` opts out), which also lets Project Files work on deployments that never set it. Claude Fable 5.2 is curated, added disabled, and models whose provider keeps conversations for review now carry a notice that admins acknowledge and users confirm before a turn runs. Chat accepts AVIF images, converted at upload. `run_code` can hand back a `.zip`. `toolConfig` is sent in tool-name order. Saved workflows (in development) lock the chat box until a locked workflow starts, always share their Agents, and name their links from a real title. No new tables, GSIs, backfills, CDK resources or flags.
+
+### 🚀 Added
+- **Claude Fable 5.2** in the curated catalog (`global.anthropic.claude-fable-5-2`), added **disabled**: AWS serves it only to accounts in `aws_review` data-retention mode (#2083, #2848)
+- **Provider-review data handling on model rows** (`dataHandling: standard | provider_review`, editable `dataHandlingNotice`). Covered models are always `provider_review`; enabling one needs `acknowledgeDataHandling: true` (409 without) and is audited as `managed_model.provider_review_enabled`; such a model can't be the catalog default or a retirement successor (#2083)
+- **Users confirm a provider-review model's notice** in the picker or Settings → Chat Preferences, stored on its own `MODEL_NOTICES` item via `GET`/`POST /users/me/settings/model-notices`; every turn path (chat, Agents, project harness, scheduled runs, API keys) refuses an unconfirmed one with `stream_error` `model_notice_required` or a 409 (#2083)
+- **AVIF images as chat attachments** (SPA and terminal client). app-api stores a PNG/JPEG/WebP copy at upload and the model only ever sees the copy; an AVIF that can't be converted is refused (#2869, #2870)
+- **`run_code` saves a `.zip` written under `outputs/`** with a download card, e.g. a skill bundle ready to import. Download only; `.zip` is still not an upload type (#2871, #2872)
+
+### ✨ Improved
+- **`toolConfig` goes to the model in tool-name order** (Strands `sort_tools=True`), so a server or builder reorder can no longer re-write the cached prefix (#2846, #2847)
+- **GPT-6.3 Astra caches its system prompt** over Bedrock Responses, moved into a leading `developer` message as GPT-6.2's already is (#2849, #2850)
+- **Saved workflows, in development:** the chat box stays off until a workflow that locks its start is started or cancelled; the setting is renamed "Lock the start" (#2863, #2868)
+- **Saved workflows, in development:** Share always shares the workflow's shareable Agents at Can use, and says so before anyone is added (#2862, #2865)
+- The memory maintenance planner refuses a maintenance model that rejects forced `tool_choice` with a 503 naming `MEMORY_MAINTENANCE_MODEL_ID` (#2083)
+- Compaction quality harness can screen Claude 5.x summarizers (`extract_haiku55_low`, `extract_haiku55_medium`) (#2857, #2858)
+
+### ⚠️ Changed
+- **`CDK_MANAGED_KB_NEW_DEFAULT` defaults to on:** new knowledge bases are created on Bedrock Managed KB, not legacy S3 Vectors. Existing KBs are untouched; migration and reconciler flags stay opt-in. Rollout switch, retires with the legacy pipeline (#2801, #2802)
+
+### 🐛 Fixed
+- **Project Files work on a deployment that never set `CDK_MANAGED_KB_NEW_DEFAULT`**; every file was refused, because a project accepts only a managed KB (#2802)
+- **Answers render live after reasoning opened by an untyped `content_block_start`** (Kimi K3.1 and other `bedrock-responses` / `mantle` models showed only "Thinking" until a reload) (#2855, #2856)
+- **Saved workflows, in development:** a new workflow's link is made from a real title, not "Untitled workflow" (#2861, #2864)
+- **Coding-tool gateway** matches model ids across `us.` and `global.` inference profiles, so `global.openai.gpt-6.2-sol` is refused on `/v1/chat/completions`; setup snippets use Anthropic names for Claude (#2859)
+- The Agent Share dialog no longer tells the owner of a Public, unlisted Agent that only people they share it with can find it (#2866, #2867)
+- A failed upload's image or PDF preparation always marks the upload rejected, not pending (#2870)
+- A failed voice cost calculation logs a warning instead of being dropped (#2798)
+- Eval efficiency (`modelCalls`, `inputTokens`, `outputTokens`) counts only a turn's own model calls; `costUsd` keeps side calls (#2840, #2841)
+
+### 🔒 Security
+- CodeQL backlog: `tests.yml` drops its unused `ref` input (cache-poisoning / untrusted-checkout), seven log records scrub user-supplied values, plus 58 mechanical quality notes (#2798)
+- Dependabot: `cross-spawn` 7.1.2, `glob` 14.0.6, `minimatch` 11.0.13, `css-what` 8.1.0 (dev-only paths) (#2860)
+
+### 📦 Dependencies
+- Infrastructure: `aws-cdk-lib` 2.278.0 → 2.279.0, `jest` 30.3.0 → 30.5.2 (#2860)
+- Frontend: `css-what` 8.0.0 → 8.1.0 (dev-only) (#2860)
+
+### 🔧 CI/CD
+- A supply-chain test fails if `tests.yml` regains a `ref` input or a caller passes one (#2798)
+- Tripwire test: Bedrock `inputTokens` must stay exclusive of cache buckets (strands-agents/harness-sdk#4618) (#2853, #2854)
+
+### 📚 Docs
+- Model data-handling notices spec (`docs/specs/model-data-handling-notices.md`) (#2083)
+- Strands 1.69 follow-through: native-citations scoping note, #5699 is TypeScript-only, per-unlock decisions; Gate 1 dev probe passed (#2748, #2839, #2851, #2852)
+
 ## [1.43.0] - 2026-12-12
 
 Quota requests and extensions turn on in our prod: users can ask for more quota, and admins grant, fund and report on extensions (`features.quotaRequests` in the production SPA build; `CDK_QUOTA_REQUESTS_ENABLED=true` is already set on the `production` environment). The skill import accepts a GitHub link to a `.zip` or `.skill` file. Compaction stops cutting every turn when the system prompt and tools alone fill most of the window (`AGENTCORE_MEMORY_COMPACTION_PREFIX_AWARE_ENABLED`, a new default-on Runtime rollout switch). `strands-agents` moves from 1.65.0 to 1.69.0. Saved workflows gain a locked request and a Workflows page laid out like Agents, in development. No new tables, GSIs, backfills, CDK resources or default changes.

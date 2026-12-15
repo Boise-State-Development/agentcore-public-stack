@@ -22,7 +22,7 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   - `searchResult` blocks with native citations (#6652)
   - GPT reasoning across tool rounds without server-side storage (#6604)
 - **Notes**: no Python release since 1.69.0, so the readout stands. Hold only the prod release on Gate 1's dev probe. 1.70.0 (unreleased) will need a check on #6959 (media-limit errors as context overflow → `reduce_context`, `agent_factory.py:474`), #6999 and #6962.
-- **Status**: open
+- **Status**: done 2026-12-12. #2749 merged to `develop`, and Gate 1's dev probe passed on GPT-6 Sol, GPT-5.6 Sol and Kimi K3.1: the request is accepted, the reasoning is replayed, and every later call was a cache hit (readout ▸ "Gate 1 dev probe"). The bump ships in 1.43.0 with no hold. Read the GPT rows' replay cost in that release's readout.
 
 ### [2026-12-11] Rebase and merge #2754 (one line per feature flag in `CLAUDE.md`)
 - **Source**: research/2026-12-11.md ▸ Top 5 #3; https://github.com/Boise-State-Development/agentcore-public-stack/pull/2754 (`CONFLICTING` since 12-08); `CLAUDE.MD` 147,612 bytes, 20 commits this week; carries [2026-12-04] "Move per-flag design prose out of `CLAUDE.md`"
@@ -217,7 +217,8 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   - users with many MCP servers get a constant, cacheable `toolConfig`
   - an MCP tool-list change no longer rewrites the prefix for every session
 - **Notes**: after the bump. `BedrockModel` gets stub mode (name, description, open schema, `load_tools`); native `defer_loading` needs `AnthropicModel`; `strict_tools` models get every spec in full. Measure `toolConfig` tokens, cache reads across an MCP list change, and the first-use round. Check it works without the rest of the Strands context manager.
-- **Status**: open
+- **Correction (2026-12-13)**: #5699 is **TypeScript-only**. Every file it changes is under `strands-ts/` (plus the shared `model-info.json` and one Python model-info test), and the Python 1.69.0 wheel has no deferred tool loading: no `defer`, `load_tools` or `toolSpecs` target in `strands/_context_manager/`. The 11-27 research, the 1.67.0 readout and this item read `Offload.defer('toolSpecs')` (TypeScript syntax) as a Python feature. There is nothing to measure on our stack. The [2026-11-20] design note stands on its own; check each Strands readout for a Python port.
+- **Status**: blocked: no Python implementation upstream
 
 ### [2026-11-27] Audit the per-turn text that isn't persisted for prefix drift ahead of the message cachePoint
 - **Source**: research/2026-11-27.md ▸ Top 5 #5; opencode #65788; PR #2498 ($55 `partial_miss` over 28 days)

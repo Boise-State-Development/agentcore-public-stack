@@ -701,6 +701,7 @@ describe('FileUploadService', () => {
           expect(isAllowedMimeType('image/jpeg')).toBe(true);
           expect(isAllowedMimeType('image/gif')).toBe(true);
           expect(isAllowedMimeType('image/webp')).toBe(true);
+          expect(isAllowedMimeType('image/avif')).toBe(true);
           expect(isAllowedMimeType('text/plain')).toBe(true);
         });
       });

@@ -98,7 +98,7 @@ interface PreviewRow {
             @if (doc.workflow.request) {
               <p class="mt-0.5 whitespace-pre-line text-sm/6 text-gray-900 dark:text-white">{{ doc.workflow.request }}</p>
               @if (locked()) {
-                <p class="mt-0.5 text-xs/5 text-gray-600 dark:text-gray-400" data-testid="wf-preview-locked">Sent as written: starters can’t change it.</p>
+                <p class="mt-0.5 text-xs/5 text-gray-600 dark:text-gray-400" data-testid="wf-preview-locked">Sent as written: the start is locked, so starters can’t change it.</p>
               }
             } @else {
               <p class="mt-0.5 text-sm/6 text-gray-600 dark:text-gray-400">None by default: the starter writes one.</p>
@@ -139,7 +139,7 @@ interface PreviewRow {
             }
           </ul>
           <p class="mt-2 text-xs/5 text-gray-600 dark:text-gray-400">
-            {{ locked() ? 'A starter can remove a step on the sheet before they start, but can’t change any request.' : 'A starter can change the request and remove a step on the sheet before they start.' }}
+            {{ locked() ? 'The start is locked: a starter can remove a step on the sheet, but can’t change any request or type in the chat until the run begins.' : 'A starter can change the request and remove a step on the sheet before they start.' }}
           </p>
 
           @if (doc.sheet.blockers.length) {
@@ -276,7 +276,7 @@ export class WorkflowPreviewTabComponent {
 
   protected readonly document = this.store.document;
 
-  /** The saved workflow holds its starters to its requests (#2822). */
+  /** The saved workflow locks the start (#2822, #2863): its requests as written, and no chat before Start. */
   protected readonly locked = computed(() => {
     const view = this.document()?.workflow;
     return !!view && locksRequest(view);

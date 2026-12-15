@@ -47,6 +47,8 @@ Dropped as TypeScript-, CLI-, site- or harness-only (no `strands-py/src` or `sha
 | `model_info` `deferredToolLoading: native` on every curated Claude | Records that Claude supports native deferred tools. The Python SDK doesn't read it | — | — | Watch: it becomes reachable if Bedrock Converse ever passes `defer_loading` |
 | #6396 GPT-6.2 cached system prompt over Responses | GPT-6.2 can be curated with its system prompt in the cached prefix (opencode measured about 14k → 3 uncached tokens a step) | catalog + `bedrock_responses.py` | Cost: gain. Probe it with `probe_gpt56_cache_rates.py`'s method before curating (watch 2a rule) | Into the GPT-6.2 curation, when someone picks it up |
 
+> **Correction (2026-12-13):** #5699 is TypeScript-only (every changed file is under `strands-ts/`), so the Python wheels have no dynamic tool loading. For the #5297 evidence and the `sort_tools` adoption, see "Follow-through" in [`strands-1-69-0-readout.md`](strands-1-69-0-readout.md).
+
 ## model_info.json (curated ids)
 
 ```

@@ -1,10 +1,11 @@
 """The Agents a shared workflow needs, and sharing the owner's own with its people (``workflow-designer.md`` §11.2).
 
 A workflow share grants the workflow, never its Agents (§11.1): an Agent has its own owner, and
-sharing it also exposes the owner-authored skills bound to it. So the share dialog *offers* them.
-It lists every Agent the workflow uses (the workflow's own, then each Agent step's), says who among
-the workflow's people can't use each one yet, and shares the ones the workflow's owner owns, at
-Can use, in the same action as the people are added.
+sharing it also exposes the owner-authored skills bound to it. So the share dialog shares them,
+every one the owner can share, with no opt-out (#2862). It lists every Agent the workflow uses
+(the workflow's own, then each Agent step's), says who among the workflow's people can't use each
+one yet, and shares the ones the workflow's owner owns, at Can use, in the same action as the
+people are added.
 
 - **Only the owner's own Agents are shared.** Each is read with ``get_assistant(id, owner)``, the
   ownership check every Agent share write uses. An Agent someone else owns is listed as

@@ -495,6 +495,8 @@ const CARD = 'rounded-sm border border-gray-200 bg-white p-5 dark:border-gray-70
 export class CodingToolsSetupComponent {
   /** The page's absolute app-api base, e.g. `https://host/api`. */
   readonly baseUrl = input.required<string>();
+  /** The user's model IDs; GPT and open-model snippets use this deployment's profile prefix. */
+  readonly modelIds = input<readonly string[]>([]);
 
   protected readonly focusRing = FOCUS_RING;
   protected readonly card = CARD;
@@ -518,7 +520,7 @@ export class CodingToolsSetupComponent {
     },
   ]);
   readonly listModelsCode = computed(() => listModelsSnippet(this.baseUrl()));
-  readonly guides = computed(() => buildCodingToolGuides(this.baseUrl()));
+  readonly guides = computed(() => buildCodingToolGuides(this.baseUrl(), this.modelIds()));
   readonly selected = computed(
     () => this.guides().find((s) => s.id === this.selectedId()) ?? this.guides()[0],
   );

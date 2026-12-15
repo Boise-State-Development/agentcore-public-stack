@@ -49,6 +49,7 @@ from apis.shared.extraction.field_sets import FIELD_SET_PREFIX, FIELD_SET_SUFFIX
 from apis.shared.feature_flags import workflows_enabled
 from apis.shared.handoff import HandoffStoreUnavailable
 from apis.shared.handoff.runs import WorkflowRun, get_workflow_run_store
+from apis.shared.security.log_sanitize import scrub_log
 from apis.shared.skills.access import resolve_accessible_skill_ids
 from apis.shared.skills.models import SkillDefinition, SkillResourceRef
 from apis.shared.skills.repository import get_skill_catalog_repository
@@ -349,6 +350,36 @@ async def _steps_from_run(user: User, run: WorkflowRun) -> Tuple[Optional[str], 
     return shared, tuple(steps)
 
 
+_RUN_TITLE_MAX = 80
+
+
+def _title_from_run(run: WorkflowRun) -> str:
+    """A saved run's title when its conversation has none: its kept steps' labels, in order.
+
+    The title makes the carrier's skill id and the file name, which are the share link and never
+    change after (#2861), so a run is named after what it does rather than "Untitled workflow".
+    An Agent step reads as its Agent's name. A prompt or checklist step has no Agent (its
+    ``agent_name`` is the model's), so it reads as its step name, as is a step with no Agent name.
+    A step name is snake_case (``fiscal_reader``), so its underscores read as spaces.
+    """
+    labels: List[str] = []
+    for step in run.kept_steps():
+        step_label = (step.step_name or "").replace("_", " ").strip()
+        if step.is_model_step:
+            label = step_label or step.agent_name.strip()
+        else:
+            label = step.agent_name.strip() or step_label
+        if label and label not in labels:
+            labels.append(label)
+    title = ""
+    for label in labels:
+        joined = f"{title}, {label}" if title else label
+        if len(joined) > _RUN_TITLE_MAX:
+            break
+        title = joined
+    return title or (labels[0][:_RUN_TITLE_MAX].strip() if labels else DEFAULT_TITLE)
+
+
 def _field_set_filename(name: str) -> str:
     return f"{FIELD_SET_PREFIX}{name}{FIELD_SET_SUFFIX}"
 
@@ -451,6 +482,8 @@ async def create_workflow(
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only a run that was started can be saved")
         request, steps = await _steps_from_run(user, run)
         field_sets = await _field_sets_from_run(user, run)
+        if not (body.title or "").strip():
+            title = _title_from_run(run)
 
     name = slug_for_title(title)
     workflow = Workflow(name=name, title=title, request=request, steps=steps)
@@ -684,7 +717,7 @@ async def write_workflow(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     logger.info(
         "Wrote a saved workflow",
-        extra={"event": "workflow_written", "skill_id": skill_id, "as_editor": permission != "owner"},
+        extra={"event": "workflow_written", "skill_id": scrub_log(skill_id), "as_editor": permission != "owner"},
     )
     return await _document(skill, target, user, written=True, permission=permission)
 
@@ -736,7 +769,7 @@ async def delete_workflow(
             await service.delete_my_skill(skill_id, user)
     except UserSkillError as e:
         raise _skill_error(e)
-    logger.info("Deleted a saved workflow", extra={"event": "workflow_deleted", "skill_id": skill_id})
+    logger.info("Deleted a saved workflow", extra={"event": "workflow_deleted", "skill_id": scrub_log(skill_id)})
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

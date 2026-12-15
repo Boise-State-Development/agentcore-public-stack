@@ -21,7 +21,6 @@ read. Nothing is truncated here: a caller that has a budget refuses a document o
 from __future__ import annotations
 
 import asyncio
-import logging
 from dataclasses import dataclass, replace
 from typing import Optional
 
@@ -30,7 +29,6 @@ from apis.shared.files.attachment_plan import FileFacts, facts_from_row
 from apis.shared.files.document_tokens import pdf_page_count
 from apis.shared.files.models import FileMetadata, FileStatus
 
-logger = logging.getLogger(__name__)
 
 
 class WholeDocumentError(Exception):

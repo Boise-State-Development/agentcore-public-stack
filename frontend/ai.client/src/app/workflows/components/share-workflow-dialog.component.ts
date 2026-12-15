@@ -1,4 +1,14 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { NgIcon, provideIcons } from '@ng-icons/core';
@@ -56,11 +66,15 @@ export type ShareWorkflowDialogResult = void;
  * skill holds one.
  *
  * A workflow share alone shares none of its Agents, and someone who can't use one can't run it
- * (§11.2). So the owner's dialog lists every Agent the workflow uses, from the server: each of the
- * owner's own Agents is ticked, and shared at Can use with the people added in the same request; one
- * that someone on the list can't use yet offers Share with them. An Agent someone else owns is named
- * with whom to ask. Sharing an Agent also lets people use the owner's skills bound to it, so the row
- * says which. Can edit sees the list read-only, with a note naming the Agents.
+ * (§11.2). So the owner's dialog lists every Agent the workflow uses, from the server, and every one
+ * of the owner's own Agents is sent when people are added, and shared at Can use with everyone the
+ * workflow is then shared with, in the same request. There is no opt-out (#2862): leaving one out only
+ * gives people a workflow that fails at that step. Nobody can be added until that list has loaded once,
+ * so an add can never go out without its Agents. A notice under the add field says what adding does,
+ * with the count, before anyone is added, in a live region so it is heard when it appears. One that
+ * someone on the list can't use yet offers Share with them. An Agent someone else owns is named with
+ * whom to ask, and is never sent. Sharing an Agent also lets people use the owner's skills bound to it, so the row says
+ * which. Can edit sees no list, only a note naming the Agents.
  */
 @Component({
   selector: 'app-share-workflow-dialog',
@@ -109,7 +123,8 @@ export type ShareWorkflowDialogResult = void;
                 [value]="query()"
                 (input)="onQuery($any($event.target).value)"
                 (keydown.enter)="$event.preventDefault(); addTyped()"
-                [disabled]="busy()"
+                [disabled]="busy() || !listed()"
+                [attr.aria-describedby]="agentNotice() ? 'wf-share-agents-notice' : null"
                 placeholder="Name or email address"
                 class="block w-full rounded-2xl border border-gray-300 bg-white py-2 pr-3 pl-9 text-sm/6 text-gray-900 placeholder:text-gray-500 focus:border-primary-500 focus:ring-2 focus:ring-primary-500 focus:outline-none disabled:opacity-60 dark:border-gray-600 dark:bg-gray-900 dark:text-white dark:placeholder:text-gray-400"
               />
@@ -135,6 +150,40 @@ export type ShareWorkflowDialogResult = void;
           <p class="mt-1 text-xs/5 text-gray-600 dark:text-gray-400">
             Can use opens, previews and starts it. Can edit also saves changes to it.
           </p>
+          <!--
+            Adding waits for the list (#2862): without it the add would go out with no Agents. A failed
+            load says why the field is off and offers a retry, rather than leaving a dead field.
+          -->
+          @if (loaded() && !listed()) {
+            <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs/5 text-gray-600 dark:text-gray-400" data-testid="wf-share-add-blocked">
+              <p class="min-w-0 flex-1">People can be added once the list loads, so the workflow’s Agents are shared with them too.</p>
+              <button
+                type="button"
+                (click)="retryLoad()"
+                [attr.aria-disabled]="retrying() || null"
+                class="shrink-0 rounded-2xl border border-gray-300 bg-white px-3 py-1 text-xs/5 font-semibold text-gray-900 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 aria-disabled:opacity-60 dark:border-gray-600 dark:bg-gray-900 dark:text-white dark:hover:bg-gray-800"
+              >
+                {{ retrying() ? 'Trying again…' : 'Try again' }}
+              </button>
+            </div>
+          }
+          <!--
+            What adding someone also does (#2862), said before anyone is added. Plain text in a polite
+            live region that is always there, so the notice is read out when the list's answer inserts it;
+            and the add field's description, so it is heard again on coming back to the field.
+          -->
+          <div aria-live="polite" data-testid="wf-share-agents-live">
+            @if (agentNotice(); as notice) {
+              <p
+                id="wf-share-agents-notice"
+                class="mt-2 flex items-start gap-2 rounded-2xl border border-state-info-200 bg-state-info-50 px-3 py-2 text-xs/5 text-state-info-800 dark:border-state-info-800 dark:bg-state-info-900/20 dark:text-state-info-300"
+                data-testid="wf-share-agents-notice"
+              >
+                <ng-icon name="heroInformationCircle" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <span class="min-w-0">{{ notice }}</span>
+              </p>
+            }
+          </div>
 
           @if (query().trim().length > 0) {
             <div class="mt-2 overflow-hidden rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
@@ -142,7 +191,7 @@ export type ShareWorkflowDialogResult = void;
                 <button
                   type="button"
                   (click)="addTyped()"
-                  [disabled]="busy()"
+                  [disabled]="busy() || !listed()"
                   class="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm/6 text-gray-900 hover:bg-gray-50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500 disabled:opacity-60 dark:text-white dark:hover:bg-gray-800 dark:focus-visible:outline-primary-accessible-dark"
                 >
                   <ng-icon name="heroPlus" class="size-4 shrink-0 text-primary-accessible dark:text-primary-accessible-dark" aria-hidden="true" />
@@ -159,7 +208,7 @@ export type ShareWorkflowDialogResult = void;
                         type="button"
                         role="option"
                         [attr.aria-selected]="hasAccess(person.email)"
-                        [disabled]="hasAccess(person.email) || busy()"
+                        [disabled]="hasAccess(person.email) || busy() || !listed()"
                         (click)="add([person.email])"
                         class="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm/6 hover:bg-gray-50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-60 dark:hover:bg-gray-800 dark:focus-visible:outline-primary-accessible-dark"
                       >
@@ -251,8 +300,8 @@ export type ShareWorkflowDialogResult = void;
           <p class="mt-3 flex items-start gap-2 text-xs/5 text-gray-600 dark:text-gray-400" data-testid="wf-share-agents-note">
             <ng-icon name="heroInformationCircle" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <span>
-              Sharing this workflow doesn’t share its Agents ({{ agentList() }}). Someone who can’t use one of
-              them sees that step blocked until they remove it or the Agent’s owner shares it.
+              People need each of its Agents ({{ agentList() }}) to run it. Someone who can’t use one of them
+              sees that step blocked until they remove it or the Agent’s owner shares it.
             </span>
           </p>
         }
@@ -261,34 +310,17 @@ export type ShareWorkflowDialogResult = void;
       @if (canManage() && agents().length) {
         <section class="mt-6" aria-labelledby="wf-share-agents-heading" data-testid="wf-share-agents">
           <h3 id="wf-share-agents-heading" class="text-sm/6 font-semibold text-gray-900 dark:text-white">Agents it uses</h3>
-          <p class="mt-1 text-xs/5 text-gray-600 dark:text-gray-400">
-            People need each of these to run the workflow. Ticked Agents are shared with people you add, at Can use.
-          </p>
+          <p class="mt-1 text-xs/5 text-gray-600 dark:text-gray-400">People need each of these to run the workflow.</p>
+          <!-- Information only (#2862): no control in a row except Share with them, and no hover. -->
           <ul class="mt-2 divide-y divide-gray-200 rounded-2xl border border-gray-200 dark:divide-gray-700 dark:border-gray-700">
             @for (agent of agents(); track agent.agentId) {
               <li class="flex items-start gap-3 px-4 py-3">
-                @if (agent.canShare) {
-                  <input
-                    type="checkbox"
-                    [id]="'wf-share-agent-' + $index"
-                    [checked]="ticked().has(agent.agentId)"
-                    [disabled]="busy()"
-                    (change)="toggle(agent.agentId, $any($event.target).checked)"
-                    class="mt-1 size-4 shrink-0 rounded-sm border-gray-300 text-primary-accessible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:opacity-60 dark:border-gray-600 dark:bg-gray-900"
-                  />
-                } @else {
-                  <span class="mt-1 size-4 shrink-0" aria-hidden="true"></span>
-                }
                 <div class="min-w-0 flex-1">
-                  @if (agent.canShare) {
-                    <label [for]="'wf-share-agent-' + $index" class="block truncate text-sm/6 font-medium text-gray-900 dark:text-white">
-                      @if (agent.emoji) {<span aria-hidden="true">{{ agent.emoji }} </span>}{{ agent.name || 'Untitled Agent' }}
-                    </label>
-                  } @else {
-                    <p class="truncate text-sm/6 font-medium text-gray-900 dark:text-white">
-                      @if (agent.emoji) {<span aria-hidden="true">{{ agent.emoji }} </span>}{{ agent.name || 'An Agent you can’t open' }}
-                    </p>
-                  }
+                  <p class="truncate text-sm/6 font-medium text-gray-900 dark:text-white">
+                    @if (agent.emoji) {<span aria-hidden="true">{{ agent.emoji }} </span>}{{
+                      agent.name || (agent.canShare ? 'Untitled Agent' : 'An Agent you can’t open')
+                    }}
+                  </p>
                   <p class="text-xs/5 text-gray-600 dark:text-gray-400">{{ roleOf(agent) }}</p>
                   <p class="text-xs/5" [class]="agent.missing.length || !agent.canShare ? 'text-state-warning-800 dark:text-state-warning-300' : 'text-gray-600 dark:text-gray-400'">
                     {{ statusOf(agent) }}
@@ -377,6 +409,12 @@ export class ShareWorkflowDialogComponent {
 
   protected readonly shares = signal<WorkflowShareEntry[]>([]);
   protected readonly loaded = signal(false);
+  /**
+   * The server has answered with the list (and its Agents) at least once. Adding waits for it (#2862):
+   * before then, or after a failed load, which Agents to send is unknown.
+   */
+  protected readonly listed = signal(false);
+  protected readonly retrying = signal(false);
   /** The owner's own reading of the answer, once loaded; until then, what the caller said. */
   protected readonly canManage = signal(this.data.permission === 'owner');
   protected readonly busy = signal(false);
@@ -389,14 +427,29 @@ export class ShareWorkflowDialogComponent {
   /** The one timer that turns Copied back into Copy: a second copy restarts it, closing clears it. */
   private copiedTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly destroyRef = inject(DestroyRef);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+  private destroyed = false;
 
   protected readonly agentList = computed(() => this.data.agentNames.join(', '));
 
   /** Every Agent the workflow uses, as the server lists them for its owner (§11.2). */
   protected readonly agents = signal<WorkflowAgentShare[]>([]);
-  /** The owner's own Agents to share with people added; all of them until the owner unticks one. */
-  protected readonly ticked = signal<ReadonlySet<string>>(new Set());
-  private agentsSeen = false;
+  /** The owner's own Agents: every one is shared, at Can use, with each person added (#2862). */
+  private readonly shareable = computed(() => this.agents().filter((agent) => agent.canShare));
+
+  /** What adding someone also shares, with the real counts; empty when the workflow uses no Agent. */
+  protected readonly agentNotice = computed(() => {
+    const total = this.agents().length;
+    const count = this.shareable().length;
+    if (!total) return '';
+    const its = (n: number) => (n === 1 ? 'its Agent' : `its ${n} Agents`);
+    if (count === total) return `Sharing this workflow also shares ${its(count)} at Can use.`;
+    if (!count) {
+      return `Sharing this workflow can’t share ${its(total)} from here. The list below says why.`;
+    }
+    return `Sharing this workflow also shares ${count} of its ${total} Agents at Can use. The list below says why.`;
+  });
 
   /** Addresses typed into the field, comma-separated runs included; all of them must parse. */
   protected readonly typedEmails = computed(() => {
@@ -425,7 +478,10 @@ export class ShareWorkflowDialogComponent {
         this.searching.set(false);
         this.results.set(response.users ?? []);
       });
-    this.destroyRef.onDestroy(() => clearTimeout(this.copiedTimer));
+    this.destroyRef.onDestroy(() => {
+      this.destroyed = true;
+      clearTimeout(this.copiedTimer);
+    });
     void this.load();
   }
 
@@ -440,17 +496,19 @@ export class ShareWorkflowDialogComponent {
   }
 
   protected addTyped(): void {
+    if (!this.listed()) return;
     const emails = this.typedEmails();
     if (emails.length) void this.add(emails);
     else if (this.query().trim()) this.error.set('That doesn’t look like an email address.');
   }
 
   protected async add(emails: string[]): Promise<void> {
+    // Never add without the Agents: until the list has answered, which ones to send is unknown.
+    if (!this.listed()) return;
     const permission = this.newPermission();
     const label = permission === 'editor' ? 'Can edit' : 'Can use';
-    const agentIds = this.agents()
-      .filter((agent) => agent.canShare && this.ticked().has(agent.agentId))
-      .map((agent) => agent.agentId);
+    const agentIds = this.shareable().map((agent) => agent.agentId);
+    const total = this.agents().length;
     const done = await this.apply(
       () => this.workflows.share(this.data.ref, emails, permission, agentIds),
       'People couldn’t be added. Try again.',
@@ -459,17 +517,10 @@ export class ShareWorkflowDialogComponent {
     this.query.set('');
     this.queries.next('');
     this.results.set([]);
-    const agents = agentIds.length ? `, and ${agentIds.length === 1 ? 'its Agent' : 'its Agents'} shared with them` : '';
+    const which =
+      agentIds.length === total ? (total === 1 ? 'its Agent' : 'its Agents') : `${agentIds.length} of its ${total} Agents`;
+    const agents = agentIds.length ? `, and ${which} shared with them` : '';
     this.announcement.set(`${emails.length === 1 ? emails[0] : emails.length + ' people'} added with ${label}${agents}.`);
-  }
-
-  protected toggle(agentId: string, on: boolean): void {
-    this.ticked.update((current) => {
-      const next = new Set(current);
-      if (on) next.add(agentId);
-      else next.delete(agentId);
-      return next;
-    });
   }
 
   /** Share one of the owner's Agents with everyone the workflow is already shared with. */
@@ -495,7 +546,7 @@ export class ShareWorkflowDialogComponent {
     if (agent.reason === 'unavailable') return 'You can’t open this Agent, so it can’t be shared from here.';
     if (agent.missing.length) return `${this.peopleCount(agent.missing.length)} here can’t use it yet.`;
     if (agent.visibility === 'PUBLIC') return 'Everyone can use it.';
-    return this.shares().length ? 'Everyone here can use it.' : 'Yours. Shared with people you add while ticked.';
+    return this.shares().length ? 'Everyone here can use it.' : 'Yours. Shared with people you add.';
   }
 
   protected peopleCount(count: number): string {
@@ -544,14 +595,46 @@ export class ShareWorkflowDialogComponent {
       .catch(() => this.error.set(refused));
   }
 
+  /** Load the list again after a failed load; the button stays put so focus stays on it. */
+  protected async retryLoad(): Promise<void> {
+    if (this.retrying()) return;
+    this.retrying.set(true);
+    this.error.set(null);
+    try {
+      await this.load();
+    } finally {
+      this.retrying.set(false);
+    }
+  }
+
   private async load(): Promise<void> {
     try {
       this.adopt(await this.workflows.listShares(this.data.ref));
+      this.focusAddField();
     } catch (err) {
       this.error.set(this.workflows.messageFor(err, 'Who has this workflow couldn’t be loaded.'));
     } finally {
       this.loaded.set(true);
     }
+  }
+
+  /**
+   * The add field is disabled until the list loads, so the dialog opens with focus on its container
+   * (CDK's fallback when `cdkFocusInitial` can't take it). Once the field is enabled, move focus there,
+   * but only if nobody has moved it on: still on the container, or on the body because the Try again
+   * button that held it is gone.
+   */
+  private focusAddField(): void {
+    if (this.destroyed || !this.canManage()) return;
+    afterNextRender(
+      () => {
+        const active = document.activeElement;
+        const container = this.host.nativeElement.closest('.cdk-dialog-container');
+        if (active && active !== document.body && active !== container) return;
+        this.host.nativeElement.querySelector<HTMLInputElement>('#wf-share-add')?.focus();
+      },
+      { injector: this.injector },
+    );
   }
 
   /** Run one change, redraw from the server's answer, and say why when it fails. */
@@ -581,10 +664,6 @@ export class ShareWorkflowDialogComponent {
     this.canManage.set(shares.canManage);
     const agents = shares.agents ?? [];
     this.agents.set(agents);
-    if (!this.agentsSeen && agents.length) {
-      // Ticked by default, once: an owner's untick survives every redraw after.
-      this.agentsSeen = true;
-      this.ticked.set(new Set(agents.filter((agent) => agent.canShare).map((agent) => agent.agentId)));
-    }
+    this.listed.set(true);
   }
 }

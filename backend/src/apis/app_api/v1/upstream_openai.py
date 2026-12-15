@@ -56,8 +56,17 @@ logger = logging.getLogger(__name__)
 #: supported with this model"), so a coding tool cannot use them. Measured in
 #: dev on 2026-12-02. A new row is served as soon as it is enabled; probe its
 #: tool round trip first and add it here if it fails. Both call tools on
-#: ``/v1/responses``, which serves them.
-NOT_SERVED_ON_CHAT_COMPLETIONS = frozenset({"us.openai.gpt-6.1-sol", "us.openai.gpt-6.2-sol"})
+#: ``/v1/responses``, which serves them. Held without the inference-profile
+#: prefix and matched by ``not_served_on_chat_completions``, because a
+#: deployment catalogs whichever profile it uses (dev ``us.``, prod ``global.``).
+NOT_SERVED_ON_CHAT_COMPLETIONS = frozenset({"openai.gpt-6.1-sol", "openai.gpt-6.2-sol"})
+
+_PROFILE_PREFIX = re.compile(r"^(?:us|us-gov|eu|apac|jp|au|ca|global)\.")
+
+
+def not_served_on_chat_completions(model_id: str) -> bool:
+    """A row that cannot call tools on Chat Completions, whatever its inference profile."""
+    return _PROFILE_PREFIX.sub("", model_id) in NOT_SERVED_ON_CHAT_COMPLETIONS
 
 #: Bedrock's wording when a model takes function tools only with
 #: ``reasoning_effort: "none"`` (GPT-5.6, GPT-6).
@@ -80,7 +89,7 @@ _STREAM_ERROR_MESSAGE = "The model stream was interrupted."
 
 def serves_chat_completions(model_id: str, provider: Optional[str]) -> bool:
     """A row ``/v1/chat/completions`` passes through: an OpenAI-surface provider, not denied."""
-    return (provider or "").lower() in OPENAI_SURFACE_PROVIDERS and model_id not in NOT_SERVED_ON_CHAT_COMPLETIONS
+    return (provider or "").lower() in OPENAI_SURFACE_PROVIDERS and not not_served_on_chat_completions(model_id)
 
 
 def is_gpt(model_id: str) -> bool:

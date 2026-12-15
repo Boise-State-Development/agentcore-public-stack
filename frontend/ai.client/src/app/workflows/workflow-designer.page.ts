@@ -119,7 +119,11 @@ export class WorkflowDesignerPage {
       const template = this.template() ?? null;
       untracked(() => {
         if (skillId && name) void this.store.open({ skillId, name });
-        else this.store.startNew(template);
+        else {
+          this.store.startNew(template);
+          // A blank draft has no title, and nothing saves without one (#2861): start there.
+          if (!this.store.named()) afterNextRender(() => document.getElementById('wf-title')?.focus(), { injector: this.injector });
+        }
       });
     });
 

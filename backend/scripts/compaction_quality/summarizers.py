@@ -26,6 +26,7 @@ from typing import Awaitable, Callable, Optional, Sequence
 from agents.main_agent.session.compaction_summary import (
     BoundedSummary,
     approx_tokens,
+    bound_summary,
     compress_with_model,
     truncate_records_newest_first,
 )
@@ -57,5 +58,22 @@ def compress_only(model_id: str) -> Summarizer:
             return BoundedSummary(compressed, "model", before, approx_tokens(compressed))
         truncated = truncate_records_newest_first([compressed] if compressed else records, budget_tokens)
         return BoundedSummary(truncated, "truncated_after_model", before, approx_tokens(truncated))
+
+    return summarize
+
+
+def task_model(model_id: str, *, effort: Optional[str] = None, send_temperature: bool = True) -> Summarizer:
+    """Production's ``bound_summary`` (extract-then-compress) on a Task models choice.
+
+    The harness has no catalog, so ``resolve_task_model`` falls back to the config's id with
+    no row: it would send ``temperature`` and no effort. A Claude 5.x model refuses
+    ``temperature``, and the call would fall back to truncation without a word. This pins
+    what the admin tab would send: the model, its effort, and ``temperature`` only when the
+    row declares it.
+    """
+
+    async def summarize(records: Sequence[str], budget_tokens: int, **kwargs: object) -> BoundedSummary:
+        kwargs.update(model_id=model_id, effort=effort, send_temperature=send_temperature)
+        return await bound_summary(records, budget_tokens, **kwargs)  # type: ignore[arg-type]
 
     return summarize

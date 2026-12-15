@@ -483,12 +483,13 @@ class TestNoUpstreamMessageCheckpoints:
 
 
 class TestGpt62DeveloperMessagePlacement:
-    """GPT-6.2 caches its system prompt only as a ``developer`` message.
+    """GPT-6.2 and 6.3 cache their system prompt only as a ``developer`` message.
 
     As ``instructions`` it is billed as plain input on every call while the
     history behind it caches (measured 2026-12-01: 2,754 uncached tokens a turn
-    on the deployed path, ~48% of a warm turn). Moved, with no cache options,
-    the whole prefix caches implicitly, as on GPT-6.1 Sol.
+    on the deployed path, ~48% of a warm turn; GPT-6.3 Astra 2026-12-13: 0 of
+    7,248 cached). Moved, with no cache options, the whole prefix caches
+    implicitly, as on GPT-6.1 Sol.
     """
 
     @pytest.fixture(autouse=True)
@@ -496,7 +497,14 @@ class TestGpt62DeveloperMessagePlacement:
         monkeypatch.delenv(EXPLICIT_CACHE_ENABLED_ENV, raising=False)
 
     @pytest.mark.parametrize(
-        "model_id", ["us.openai.gpt-6.2-sol", "global.openai.gpt-6.2-sol", "us.openai.gpt-6.2-astra"]
+        "model_id",
+        [
+            "us.openai.gpt-6.2-sol",
+            "global.openai.gpt-6.2-sol",
+            "us.openai.gpt-6.2-astra",
+            "us.openai.gpt-6.3-astra",
+            "global.openai.gpt-6.3-astra",
+        ],
     )
     def test_the_system_prompt_leads_input_as_a_plain_developer_message(self, model_id):
         request = _format(build_bedrock_responses_model(model_id, region="us-west-2"))
@@ -518,7 +526,9 @@ class TestGpt62DeveloperMessagePlacement:
         assert moved["input"][1:] == stock["input"]
         assert moved["tools"] == stock["tools"]
 
-    @pytest.mark.parametrize("model_id", ["us.openai.gpt-6.1-sol", "us.openai.gpt-6-sol", "us.openai.gpt-6.21-sol"])
+    @pytest.mark.parametrize(
+        "model_id", ["us.openai.gpt-6.1-sol", "us.openai.gpt-6-sol", "us.openai.gpt-6.21-sol", "us.openai.gpt-6.31-astra"]
+    )
     def test_every_other_model_keeps_instructions(self, model_id):
         request = _format(build_bedrock_responses_model(model_id, region="us-west-2"))
 

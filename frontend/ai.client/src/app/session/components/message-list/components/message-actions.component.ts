@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { NgIcon, provideIcons } from '@ng-icons/core';
-import { heroSquare2Stack, heroCheck, heroArrowPath, heroArrowUturnLeft, heroCloud, heroHandThumbUp, heroHandThumbDown } from '@ng-icons/heroicons/outline';
+import { heroSquare2Stack, heroCheck, heroArrowPath, heroArrowUturnLeft, heroCloud, heroShieldExclamation, heroHandThumbUp, heroHandThumbDown, heroLockClosed } from '@ng-icons/heroicons/outline';
 import { heroHandThumbUpSolid, heroHandThumbDownSolid } from '@ng-icons/heroicons/solid';
 import { MarkdownService } from 'ngx-markdown';
 import { FeedbackReason, Message, isTextContentBlock } from '../../../services/models/message.model';
@@ -22,7 +22,9 @@ import { shortcutAria, withShortcut } from '../../../../components/shortcuts/sho
 import { FEATURES } from '../../../../services/features';
 import { DeliveryService } from '../../../services/handoff/delivery.service';
 import { HandoffStateService } from '../../../services/handoff/handoff-state.service';
+import { WorkflowRunStateService } from '../../../services/handoff/workflow-run-state.service';
 import { OutageOffer } from '../../../services/chat/provider-outage';
+import type { RequiredModelNotice } from '../../../services/chat/model-notice-refusal';
 
 @Component({
   selector: 'app-message-actions',
@@ -35,6 +37,8 @@ import { OutageOffer } from '../../../services/chat/provider-outage';
       heroArrowPath,
       heroArrowUturnLeft,
       heroCloud,
+      heroShieldExclamation,
+      heroLockClosed,
       heroHandThumbUp,
       heroHandThumbDown,
       heroHandThumbUpSolid,
@@ -164,6 +168,7 @@ import { OutageOffer } from '../../../services/chat/provider-outage';
           appTooltip="Pick up where the answer stopped"
           appTooltipPosition="top"
           aria-label="Continue the truncated response"
+          [disabled]="!!chatLock()"
           (click)="onContinue()"
         >
           <ng-icon name="heroArrowPath" class="size-4" aria-hidden="true" />
@@ -179,6 +184,7 @@ import { OutageOffer } from '../../../services/chat/provider-outage';
           appTooltip="Resume response"
           appTooltipPosition="top"
           aria-label="Continue the interrupted response"
+          [disabled]="!!chatLock()"
           (click)="onContinue()"
         >
           <ng-icon name="heroArrowPath" class="size-4" aria-hidden="true" />
@@ -205,12 +211,44 @@ import { OutageOffer } from '../../../services/chat/provider-outage';
             appTooltip="Send your last message again"
             appTooltipPosition="top"
             [attr.aria-label]="offer.modelName ? 'Send your last message again on ' + offer.modelName : 'Send your last message again'"
-            (click)="outageRetryRequested.emit()"
+            [disabled]="!!chatLock()"
+            (click)="onOutageRetry()"
           >
             <ng-icon name="heroArrowPath" class="size-4" aria-hidden="true" />
             <span>Try again</span>
           </button>
         </div>
+      }
+
+      <!-- Data-handling notice: the server refused the turn until the user
+           confirms its model's notice (an Agent or project bound to such a
+           model, or a reworded notice). Not hover-gated: it is the only way on. -->
+      @if (modelNotice(); as notice) {
+        <div class="flex flex-wrap items-center gap-1" role="group" aria-label="Confirm a model's data-handling notice" data-testid="model-notice-row">
+          <span class="ml-1 inline-flex items-center gap-1 rounded-md bg-state-warning-50 px-2 py-0.5 text-xs/5 font-medium text-state-warning-800 ring-1 ring-state-warning-600/20 ring-inset dark:bg-state-warning-900/30 dark:text-state-warning-200">
+            <ng-icon name="heroShieldExclamation" class="size-3.5" aria-hidden="true" />
+            Kept for review
+          </span>
+          <button
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm font-medium text-primary-accessible transition-colors hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-accessible-dark dark:hover:bg-gray-700 dark:hover:text-primary-50"
+            [attr.aria-label]="'Review the data-handling notice for ' + notice.modelName + ' and send your message again'"
+            [disabled]="!!chatLock()"
+            (click)="onModelNoticeReview()"
+          >
+            <span>Review notice</span>
+          </button>
+        </div>
+      }
+
+      <!-- #2863: a locked workflow's sheet is open in this conversation, so the actions above that
+           send a turn are off until Start. Said in words beside them, not only by the greyed buttons;
+           the composer's live region announces the same reason when the sheet opens. -->
+      @if (showsLockReason()) {
+        <span class="inline-flex items-center gap-1 pl-1 text-xs text-gray-700 dark:text-gray-300" data-testid="message-actions-locked">
+          <ng-icon name="heroLockClosed" class="size-3.5" aria-hidden="true" />
+          {{ chatLock() }}
+        </span>
       }
     </div>
   `,
@@ -282,9 +320,33 @@ export class MessageActionsComponent {
   /** Emitted when the user clicks "Try again" on a provider-outage reply. */
   outageRetryRequested = output<void>();
 
+  /** Set on the last message of a turn the server refused until the user
+   *  confirms its model's data-handling notice. */
+  modelNotice = input<RequiredModelNotice | null>(null);
+
+  /** Emitted when the user opens that notice; confirming resends the message. */
+  modelNoticeReviewRequested = output<void>();
+
   private readonly features = inject(FEATURES);
   private readonly handoffState = inject(HandoffStateService);
   private readonly delivery = inject(DeliveryService);
+  private readonly workflowRunState = inject(WorkflowRunStateService);
+
+  /**
+   * Why this conversation takes no turn from here, or null (#2863): a saved workflow that locks the
+   * start has its run sheet open on it. The conversation is read off the message id, as the
+   * send-back target is.
+   */
+  protected readonly chatLock = computed(() =>
+    this.workflowRunState.chatLockFor(parseMessageRef(this.lastMessage()?.id ?? '')?.sessionId),
+  );
+
+  /** One of the actions that send a turn is on screen while the lock holds. */
+  protected readonly showsLockReason = computed(
+    () =>
+      !!this.chatLock() &&
+      (this.canContinue() || this.interruptedReason() === 'connection_lost' || !!this.outageOffer() || !!this.modelNotice()),
+  );
 
   /** Where this answer's conversation came from, when a handoff started it and there is an answer to send. */
   private readonly sendBackTarget = computed(() => {
@@ -306,9 +368,18 @@ export class MessageActionsComponent {
 
   /** Continue click: emit as before, and record the implicit signal. */
   protected onContinue(): void {
+    if (this.chatLock()) return;
     const last = this.lastMessage();
     if (last) this.feedbackService.recordSignal(last, 'continue');
     this.continueRequested.emit();
+  }
+
+  protected onOutageRetry(): void {
+    if (!this.chatLock()) this.outageRetryRequested.emit();
+  }
+
+  protected onModelNoticeReview(): void {
+    if (!this.chatLock()) this.modelNoticeReviewRequested.emit();
   }
 
   protected copied = signal(false);

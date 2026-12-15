@@ -213,7 +213,7 @@ Save workflow), the canvas on the left taking the spare width, and a panel on th
 
 | Card | Fields |
 |---|---|
-| Starts with | Description (#2787), Files (none, exactly one, any), whether a request is required, a default request, Starters can change the request (#2822) |
+| Starts with | Description (#2787), Files (none, exactly one, any), whether a request is required, a default request, Lock the start (#2822, renamed #2863) |
 | Agent step | Name, the Agent (picked from those the author can use, shown by name and icon), its model as read-only meta, the run's request or its own, Reads, Move up / Move down, Remove |
 | Prompt step | Name, the instruction (a textarea, the widest control, as `find` is on a field card), model, Reads, Move, Remove |
 | Checklist step | Name, the field sets it runs (from this workflow's skill), Reads, Move, Remove |
@@ -251,10 +251,30 @@ when it reads other steps), and `HandoffTurn` acceptance refuses that turn befor
 (`HANDOFF_REQUEST_LOCKED_MESSAGE`, as a version mismatch is refused) unless its message is the row's request, or
 for a step that reads others the read steps' blocks, a blank line, then the request (`…/prepare`'s message; the
 blocks themselves are not re-rendered on the turn). Prompt and checklist steps read their words on the server. So
-the lock can't be got round from the API. When locked, the context card is sent as written and cannot be edited:
+the request lock can't be got round from the API. When locked, the context card is sent as written and cannot be edited:
 the sheet hides its Edit, and acceptance refuses a card that is neither the excerpt nor the brief the run offered.
 Removing the card and choosing the files stay the starter's. Can use sees the checkbox read-only, and the Preview
 tab says the request is sent as written.
+
+*2026-12-14, #2863: **Lock the start**.* The checkbox above is renamed and now reads the other way: ticked means
+locked, and it is unticked by default, so the default behaviour is unchanged. Its help says "Starters attach the
+file and press Start. They can't change the request or type in the chat until the run begins." The stored field
+is still `request_locked: true`, so no file and no digest changes. With no default request, the card warns "Write a
+default request for the lock to work" and nothing is locked. While a locked workflow's run sheet is open (the
+same `locksRequest` condition, from the moment the sheet opens until Start or Cancel), the conversation's chat box
+is off: the text box, the `+` menu, Dictate, voice mode (a running one is ended), the model picker, touch Send,
+drops and pastes, Shift+Esc and an Agent's starter prompts. The message actions that send a turn are off too, in a
+conversation that already has turns: Continue on a truncated or interrupted reply, Try again after a provider
+outage, Review notice, and Retry on a "Not sent" message (hidden until Start, as it is while a reply streams); an
+MCP app widget's message is refused with the same reason. It says "Start the workflow to chat." beside a lock
+icon, and a live region announces it. Once the run starts, or the sheet is cancelled or gone after a reload, the chat box works as before.
+**The chat box lock is enforced in the app only.** The server does not refuse a chat turn sent straight to the
+API while the sheet is open, for three reasons: the sheet lives only in the browser and a reload or a closed tab
+drops it, but its open `WFRUN#` row stays open for up to a day (`ABANDON_AFTER`), as it does when a dismiss fails,
+so a refusal would lock the chat with no sheet to press Start on; a sheet still `blocked` on a step the starter
+can't run has no run row yet; and it would add a session query to every `/chat/stream` turn. A run's steps still
+use the locked request whatever was typed before Start, because run create, approve and `HandoffTurn` acceptance
+hold them to it (#2822 above).
 
 **House style.** The canvas is the page's one bold surface: the graph-paper grid and two still blobs in the brand
 blue, with frosted cards on top. The panel is a dense form, so it stays plain. Tokens are
@@ -373,6 +393,16 @@ run started by mentions.
   names no workflow and makes no request. Access is unchanged: a 403 or 404 (not shared,
   or gone), or a link that names no workflow, is a notice, "Ask the owner to share this workflow with you.", never
   an error. No public workflows (#2790).
+  *2026-12-14, #2861: the link is made from the title.* Both parts are fixed when the workflow is first created:
+  the skill id from the title (`slugify_skill_id`, suffixed `_2`, `_3`… when the id is taken anywhere) and the name
+  from the title (`slug_for_title`). Neither changes on a later retitle, so a link already sent keeps working. So
+  the designer creates nothing until the draft has a title: a new blank draft starts with an empty, focused title
+  field ("Name this workflow"), and Save and **Create the workflow now** stay off, with the reason, until it has
+  one. The template's draft is titled "Proposal review". Save as workflow from a run with an untitled conversation
+  is named after the run's kept steps: each Agent step by its Agent's name, a prompt or checklist step (or one with
+  no Agent name) by its step name with spaces for underscores ("Generalist, Fiscal reader"). A title with no
+  letter or digit in a-z/0-9 still gets a valid link (`skill…/workflow`). A workflow created before this with the old default keeps its
+  `untitled_workflow…/untitled-workflow` link, which still opens it; a clean link means a new workflow, shared again.
 - Either way the same sheet opens, titled with the workflow's name, and it shows again on every start
   (`workflow-runs.md` §4).
 - *2026-12-10, #2786: a workflow whose Starts with takes files (`one` or `any`) leads with them.* The sheet's
@@ -558,9 +588,20 @@ owner-authored skills bound to it.
 - **The Share dialog lists every Agent the workflow uses** (`GET …/shares` → `agents`, owner only,
   `app_api/workflows/agent_shares.py`): its part (runs in it, or which steps), whether the owner can share it,
   who on the list can't use it yet (`missing`), and the owner-authored skills sharing it exposes
-  (`skills_exposed_by_sharing`, the Agent dialog's own disclosure). The owner's own Agents are ticked; adding
-  people sends `agentIds`, and those Agents are shared at Can use with everyone the workflow is then shared
-  with, before the workflow share is written, so a refused id writes nothing. **Share with them**
+  (`skills_exposed_by_sharing`, the Agent dialog's own disclosure). The list is information only. Adding
+  people, at either permission, always sends every Agent the owner can share as `agentIds`, and those Agents
+  are shared at Can use with everyone the workflow is then shared with, before the workflow share is written,
+  so a refused id writes nothing. An Agent the owner can't share is never sent.
+  *2026-12-14, #2862:* there is no per-Agent checkbox. An unticked Agent only gave people a workflow that
+  failed at that step. A notice under the add field says what adding does before anyone is added, with the
+  real count ("Sharing this workflow also shares its 4 Agents at Can use."; "its Agent" for one; "1 of its 2
+  Agents at Can use. The list below says why." when some are someone else's; "Sharing this workflow can't share
+  its Agent from here. The list below says why." when none can be; none for a workflow with no Agent). It sits in
+  an always-present polite live region, so it is read out when the list's answer inserts it, and it is the add
+  field's `aria-describedby`, so it is heard again on coming back to the field. Nobody can be added until the
+  list has loaded once (the field and its buttons are off, and `add()` returns early), so an add never goes out
+  without its Agents; a failed load says why and offers **Try again**. Can edit sees no notice and no list, only
+  a note: "People need each of its Agents (…) to run it." **Share with them**
   (`POST …/shares/agents`) does the same for people already on the list.
 - **What sharing an Agent writes.** Only the workflow owner's own Agents, read with `get_assistant(id, owner)`,
   the ownership check every Agent share write uses; a project's harness never. Only people with no share row get
@@ -919,7 +960,7 @@ stages".
 - **Nothing is stored until Save.** `/workflows/new` (blank, or `?template=proposal-review`) edits a draft only
   the page holds. The first Save is `POST /workflows {title}` then `PUT … expectedVersion: 1`, and the URL becomes
   the workflow's own with `Location.replaceState`, so the page and its selection stay put. Save is off while any
-  step has no Agent, and says why. A step records its Agent's published version from the server's last
+  step has no Agent, or the title is blank (#2861, §8.3), and says why. A step records its Agent's published version from the server's last
   description of it; an Agent picked since is described first (one `?validate=true`), so no step reads as
   changed the moment it is saved.
 - **The canvas** is `WorkflowGraphComponent`: Starts with, one column per stage, Result. Stages come from
@@ -947,8 +988,10 @@ stages".
   checked save, mapping the 409) and `remove`. Those send `SUPPRESS_ERROR_TOAST`, because each caller shows its
   own error; D.2's `list`, `get` and `save` are unchanged.
 - **Save as workflow** is on a run's row once it is `stopped`, or `approved` and every step has settled. The
-  workflow is named after the source conversation (`POST /workflows {title, fromRun}`), or "Untitled workflow"
-  while that still has the placeholder title; a repeated title gets a suffixed skill id.
+  workflow is named after the source conversation (`POST /workflows {title, fromRun}`), or, while that still has
+  the placeholder title, after the run's kept steps (Agent names, else step names), joined with commas up to 80
+  characters (#2861; "Untitled
+  workflow" only for a run with none); a repeated title gets a suffixed skill id.
 - **The Customize badge** is the row's existing chip ("workflow") on an active carrier, with **Open in designer**
   beside it while `features.workflows` is on. The workflow's name comes from the carrier's
   `workflow.<name>.md` filename, never its content.
@@ -1786,7 +1829,8 @@ three verdict sets and ten budget values) on Haiku 5.5, the same step on Sonnet 
   - **Links.** Under `features.fieldSetAuthoring`, each set has an Edit link and the list a New field set link. Both
     open in a new tab, so the unsaved draft stays, and **Refresh the list** reads the skill again.
   - **A new workflow** has no skill until it is saved, and a checklist step with no sets can't be saved. So the set
-    list offers **Create the workflow now**: the first save's `POST /workflows` alone. The draft stays unsaved, and
+    list offers **Create the workflow now**: the first save's `POST /workflows` alone, off until the draft has a
+    title, since that names the link (#2861). The draft stays unsaved, and
     the URL follows the new workflow. If the designer is left (a route change, or the tab closing, sent with
     `keepalive`) before any save keeps that workflow, it is deleted with `DELETE /workflows/{skillId}/{name}`, best
     effort, so no empty carrier is left behind. That route removes the carrying skill only while it holds nothing

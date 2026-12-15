@@ -126,6 +126,12 @@ export const FILE_TYPE_STYLES: Record<string, FileTypeStyle> = {
     accent_text: 'text-filetype-image-700 dark:text-filetype-image-300',
     header_bg: 'bg-filetype-image-50 dark:bg-filetype-image-950/40',
   },
+  'image/avif': {
+    icon: 'heroPhoto',
+    label: 'AVIF',
+    accent_text: 'text-filetype-image-700 dark:text-filetype-image-300',
+    header_bg: 'bg-filetype-image-50 dark:bg-filetype-image-950/40',
+  },
 };
 
 const TEXT_PREVIEW_MIMES = new Set(['text/plain', 'text/markdown', 'text/csv', 'text/html']);

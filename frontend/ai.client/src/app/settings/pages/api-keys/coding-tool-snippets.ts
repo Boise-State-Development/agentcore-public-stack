@@ -67,14 +67,18 @@ export const KEY_PLACEHOLDER = 'YOUR_API_KEY';
 /** One file holds the key, so a new key means editing one file, not every tool. */
 export const KEY_FILE = '~/.ai-gateway-key';
 
-/** Claude Code's main model. Any Claude model ID from `/v1/models` works. */
-export const MAIN_MODEL = 'us.anthropic.claude-sonnet-4-6';
+/**
+ * Claude Code's main model, as Anthropic names it. The gateway maps an Anthropic name to
+ * the one catalog row it names, whichever inference profile the deployment catalogs
+ * (`us.` in dev, `global.` in prod). Any Claude model ID from `/v1/models` works too.
+ */
+export const MAIN_MODEL = 'claude-sonnet-4-6';
 
 /**
  * Claude Code's background model. Pinned to Haiku 4.5 because Haiku 5.5 bills 5x
  * above 100K prompt tokens, a size Claude Code reaches routinely (plan review r0 #21).
  */
-export const BACKGROUND_MODEL = 'us.anthropic.claude-haiku-4-5-20251001-v1:0';
+export const BACKGROUND_MODEL = 'claude-haiku-4-5';
 
 /**
  * Models for OpenCode's OpenAI-compatible provider: ones live check r8 ran a coding
@@ -95,6 +99,18 @@ export const CODEX_MODEL = 'us.openai.gpt-5.5';
 
 /** The Codex profile name: `codex --profile gateway` reads `~/.codex/gateway.config.toml`. */
 export const CODEX_PROFILE = 'gateway';
+
+const PROFILE_PREFIX = /^(?:us|us-gov|eu|apac|jp|au|ca|global)\./;
+
+/**
+ * `id` as this deployment catalogs it: the id in `modelIds` (the user's models) that differs
+ * from `id` only by its inference-profile prefix, or `id` itself when none does. A non-Claude
+ * id has no Anthropic name to map, so a `us.` id in a snippet is a 404 on a `global.` catalog.
+ */
+export function deploymentModelId(id: string, modelIds: readonly string[]): string {
+  const bare = id.replace(PROFILE_PREFIX, '');
+  return modelIds.find((m) => m.replace(PROFILE_PREFIX, '') === bare) ?? id;
+}
 
 /** The base Anthropic-format tools take, `<apiBaseUrl>` with no trailing slash; they append `/v1` themselves. */
 export function anthropicBaseUrl(apiBaseUrl: string): string {
@@ -145,10 +161,13 @@ export function listModelsSnippet(apiBaseUrl: string): string {
   | python3 -c 'import json,sys; [print(m["id"]) for m in json.load(sys.stdin)["data"]]'`;
 }
 
-export function buildCodingToolGuides(apiBaseUrl: string): CodingToolGuide[] {
+/** `modelIds`: the user's model IDs, so GPT and open-model snippets name this deployment's ids. */
+export function buildCodingToolGuides(apiBaseUrl: string, modelIds: readonly string[] = []): CodingToolGuide[] {
   const base = anthropicBaseUrl(apiBaseUrl);
   const v1 = gatewayBaseUrl(base);
-  const openCodeModels = OPEN_MODELS.map(
+  const openModels = OPEN_MODELS.map((m) => ({ ...m, id: deploymentModelId(m.id, modelIds) }));
+  const codexModel = deploymentModelId(CODEX_MODEL, modelIds);
+  const openCodeModels = openModels.map(
     (m) => `        "${m.id}": { "name": "${m.name}", "tool_call": true }`,
   ).join(',\n');
   return [
@@ -285,7 +304,7 @@ ${openCodeModels}
         {
           caption: `~/.codex/${CODEX_PROFILE}.config.toml`,
           code: `# These two lines must stay above the first [table] line.
-model = "${CODEX_MODEL}"
+model = "${codexModel}"
 model_provider = "gateway"
 
 [model_providers.gateway]
@@ -392,7 +411,7 @@ Model:                 pick the Claude model whose name matches one in /v1/model
           code: `API Provider:              OpenAI Compatible
 Base URL:                  ${v1}
 OpenAI Compatible API Key: ${KEY_PLACEHOLDER}
-Model ID:                  a model ID from /v1/models (for example ${OPEN_MODELS[0].id})`,
+Model ID:                  a model ID from /v1/models (for example ${openModels[0].id})`,
         },
       ],
       check: ['Send a short message in the Cline panel.'],

@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from apis.shared.timestamps import from_iso, to_iso, utc_now_iso
+from apis.shared.timestamps import from_iso, to_iso
 # One implementation of the http(s)-only check, not two — announcements
 # validate ``ctaUrl`` for exactly the reason ``user_menu_links`` validates
 # ``url`` (Angular's DomSanitizer never sees a request made with curl).

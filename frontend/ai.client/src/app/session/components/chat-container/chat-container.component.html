@@ -314,7 +314,8 @@
             [embeddedMode]="true"
             [allowDownload]="citationsDownloadAllowed()"
             (continueRequested)="continueRequested.emit()"
-          (outageRetryRequested)="outageRetryRequested.emit()" />
+          (outageRetryRequested)="outageRetryRequested.emit()"
+          (modelNoticeReviewRequested)="modelNoticeReviewRequested.emit()" />
         </div>
       </div>
 
@@ -369,7 +370,8 @@
           [allowDownload]="citationsDownloadAllowed()"
           [thread]="threadView()"
           (continueRequested)="continueRequested.emit()"
-          (outageRetryRequested)="outageRetryRequested.emit()" />
+          (outageRetryRequested)="outageRetryRequested.emit()"
+          (modelNoticeReviewRequested)="modelNoticeReviewRequested.emit()" />
       </div>
     </div>
 

@@ -660,7 +660,9 @@ def _command_print(args: argparse.Namespace) -> int:
     if code == pipe.EXIT_BROKEN_PIPE:
         # The reader is gone. Point stdout at /dev/null so the interpreter's
         # final flush does not print a BrokenPipeError traceback on exit.
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        os.close(devnull)
     return code
 
 

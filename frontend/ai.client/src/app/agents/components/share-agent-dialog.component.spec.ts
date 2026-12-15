@@ -360,6 +360,27 @@ describe('ShareAgentDialogComponent', () => {
   });
 
   /**
+   * A PUBLIC agent with no listing opens for anyone signed in. Telling its owner that only
+   * the people it is shared with can find it contradicts "Everyone at Boise State" one
+   * section up, and sent an owner looking for a sharing problem that does not exist.
+   */
+  describe('unlisted help', () => {
+    it('says a public agent opens from its link, just not from the store', () => {
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({ providers: baseProviders({ visibility: 'PUBLIC' }) });
+      const c = TestBed.inject(ShareAgentDialogComponent) as any;
+
+      expect(c.unlistedHelp()).toBe(
+        'Anyone signed in can open it with the link, but it is not in the store.',
+      );
+    });
+
+    it('keeps the shared-only line for an agent that is not public', () => {
+      expect((component as any).unlistedHelp()).toBe('Only people you share it with can find it.');
+    });
+  });
+
+  /**
    * Skills v2 §6/D7 at the share boundary. Invoke-through hands the owner's own bound skills
    * to everyone the agent reaches, and a person who can run a skill can get the model to
    * show its instructions — so the share dialog names them, as the submit dialog does.

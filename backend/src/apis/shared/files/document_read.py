@@ -69,6 +69,7 @@ from xml.etree import ElementTree
 
 from . import large_document
 from .models import (
+    CONVERTED_IMAGE_MIME_TYPES,
     INLINE_ATTACHMENTS_MAX_TOTAL_BYTES,
     FileMetadata,
     FileStatus,
@@ -143,9 +144,7 @@ DOCUMENT_READ_MAX_BATCH_BYTES = int(
 #: Bedrock document formats the tool can read. Tabular and presentation files
 #: have their own tools; images have no page/text structure to retrieve.
 DOCUMENT_CLASS_FORMATS = frozenset({"pdf", "docx", "txt", "html", "md"})
-_TEXT_FORMATS = frozenset({"txt", "html", "md"})
 
-_DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 _W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
@@ -185,6 +184,22 @@ def image_format_for(mime_type: str) -> Optional[str]:
     """The Bedrock image format of an uploaded image, or ``None`` for anything else."""
     fmt = get_file_format((mime_type or "").lower().split(";")[0].strip())
     return fmt if fmt in IMAGE_FORMATS else None
+
+
+def uploaded_image_format(mime_type: str) -> Optional[str]:
+    """An uploaded image's own format: a Bedrock one, or one admission converted (AVIF).
+
+    A converted image is read through its stored model copy, never its
+    original bytes, so a block's format comes from the copy's MIME type
+    (:func:`image_format_for`), never from this.
+    """
+    normalized = (mime_type or "").lower().split(";")[0].strip()
+    return image_format_for(normalized) or CONVERTED_IMAGE_MIME_TYPES.get(normalized)
+
+
+def is_image_upload(mime_type: str) -> bool:
+    """True for an uploaded image's row, converted formats included."""
+    return uploaded_image_format(mime_type) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -270,7 +285,7 @@ async def list_session_documents(
         listed.add(meta.upload_id)
         fmt = document_format_for(meta.mime_type, meta.filename)
         if fmt is None:
-            image_fmt = image_format_for(meta.mime_type) if include_images else None
+            image_fmt = uploaded_image_format(meta.mime_type) if include_images else None
             if image_fmt is not None:
                 images.append(
                     {
@@ -350,7 +365,7 @@ def attachment_kind_of(files: Sequence[FileMetadata], user_id: str) -> str:
             continue
         if is_document_class(meta.mime_type, meta.filename):
             return ATTACHMENTS_DOCUMENTS
-        if image_format_for(meta.mime_type) is not None:
+        if is_image_upload(meta.mime_type):
             kind = ATTACHMENTS_IMAGES
     return kind
 
@@ -500,7 +515,7 @@ async def read_document(
 
     meta = await _read_through(await _get_owned_ready_file(user_id, upload_id), reader="document_read")
     fmt = document_format_for(meta.mime_type, meta.filename)
-    if fmt is None and image_format_for(meta.mime_type) is not None:
+    if fmt is None and is_image_upload(meta.mime_type):
         return await read_image(meta, text_only=text_only, max_bytes=max_document_bytes)
     if fmt is None:
         raise DocumentReadError(
@@ -584,6 +599,10 @@ async def read_image(
         )
     key, mime_type = model_image_source(meta, "compact")
     fmt = image_format_for(mime_type) or image_format_for(meta.mime_type)
+    if fmt is None:
+        # A converted image (AVIF) whose row records no model copy: its own
+        # bytes are not a format any model reads.
+        raise DocumentReadError(f"'{meta.filename}' has no copy a model can read; attach it again.")
     raw = await asyncio.to_thread(_get_object_bytes, meta.s3_bucket, key)
     if len(raw) > MODEL_IMAGE_MAX_BYTES:
         raise DocumentReadError(f"'{meta.filename}' is too large to show again ({len(raw)} bytes).")

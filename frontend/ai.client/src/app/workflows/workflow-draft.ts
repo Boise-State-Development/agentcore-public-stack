@@ -65,8 +65,8 @@ export interface WorkflowDraft {
   files: WorkflowFiles;
   request: string;
   /**
-   * Starters can't change the request (#2822): the inverse of the card's "Starters can change the
-   * request". Holds a run only while `request` is set (`locksRequest`).
+   * The card's "Lock the start" (#2822, #2863): starters can't change the request or chat before
+   * Start. Holds a run only while `request` is set (`locksRequest`). Stored as `request_locked`.
    */
   requestLocked: boolean;
   steps: DraftStep[];
@@ -81,7 +81,11 @@ function nextKey(): string {
   return `s${keySeq}`;
 }
 
-export function blankDraft(title = 'Untitled workflow'): WorkflowDraft {
+/**
+ * A new draft. Its title starts blank, and the designer saves nothing until it has one: the first save
+ * makes the workflow's skill id and file name from the title, and neither changes after (#2861).
+ */
+export function blankDraft(title = ''): WorkflowDraft {
   return {
     title,
     description: '',

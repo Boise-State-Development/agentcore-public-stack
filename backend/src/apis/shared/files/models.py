@@ -64,6 +64,26 @@ ALLOWED_EXTENSIONS = {
 }
 
 
+#: Images no model reads, accepted for a chat upload only because admission
+#: always converts them: the upload stores a PNG/JPEG/WebP model copy beside
+#: the original (``image_downscale``) under every limits profile, and refuses
+#: the file if it cannot. They stay out of :data:`ALLOWED_MIME_TYPES`, which
+#: folder walks, KB documents and ``run_code`` saves also read, and which
+#: would send the bytes on as uploaded.
+CONVERTED_IMAGE_MIME_TYPES = {
+    "image/avif": "avif",
+}
+
+CONVERTED_IMAGE_EXTENSIONS = {
+    ".avif": "image/avif",
+}
+
+
+def is_converted_image_mime_type(mime_type: str) -> bool:
+    """An image format a chat upload converts before any model sees it."""
+    return (mime_type or "").lower().split(";")[0].strip() in CONVERTED_IMAGE_MIME_TYPES
+
+
 def get_file_format(mime_type: str) -> Optional[str]:
     """Get Bedrock document format from MIME type."""
     return ALLOWED_MIME_TYPES.get(mime_type)

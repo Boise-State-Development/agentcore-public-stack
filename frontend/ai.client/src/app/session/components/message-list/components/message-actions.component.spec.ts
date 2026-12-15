@@ -391,3 +391,52 @@ describe('MessageActionsComponent — provider outage row', () => {
     expect(clicks).toBe(1);
   });
 });
+
+describe('MessageActionsComponent — model notice row', () => {
+  let fixture: ComponentFixture<MessageActionsComponent>;
+  let component: MessageActionsComponent;
+
+  const notice = {
+    modelId: 'us.anthropic.claude-haiku-5-5',
+    modelName: 'Claude Haiku 5.5',
+    noticeText: 'Kept for review.',
+    noticeDigest: 'd',
+  };
+
+  function row(): HTMLElement | null {
+    return fixture.nativeElement.querySelector('[data-testid="model-notice-row"]');
+  }
+
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [MessageActionsComponent],
+      providers: [provideMarkdown()],
+    }).compileComponents();
+    TestBed.inject(MarkdownService).parse = async () => '';
+
+    fixture = TestBed.createComponent(MessageActionsComponent);
+    component = fixture.componentInstance;
+    fixture.componentRef.setInput('messages', [makeMessage('confirm first')]);
+  });
+
+  it('shows nothing without a refused notice', () => {
+    fixture.detectChanges();
+    expect(row()).toBeNull();
+  });
+
+  it('offers Review notice, named for the model, and emits on click', () => {
+    fixture.componentRef.setInput('modelNotice', notice);
+    fixture.detectChanges();
+    let clicks = 0;
+    component.modelNoticeReviewRequested.subscribe(() => clicks++);
+
+    const button = fixture.nativeElement.querySelector(
+      'button[aria-label="Review the data-handling notice for Claude Haiku 5.5 and send your message again"]',
+    ) as HTMLButtonElement;
+    expect(button.textContent).toContain('Review notice');
+    expect(row()?.textContent).toContain('Kept for review');
+    button.click();
+
+    expect(clicks).toBe(1);
+  });
+});

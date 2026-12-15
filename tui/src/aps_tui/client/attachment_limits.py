@@ -18,7 +18,7 @@ MB = 1024 * 1024
 PRESENTATION_SUFFIXES = frozenset({".pptx"})
 SPREADSHEET_SUFFIXES = frozenset({".csv", ".xls", ".xlsx"})
 DOCUMENT_SUFFIXES = frozenset({".pdf", ".docx", ".txt", ".md", ".html", ".sql"})
-IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
+IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"})
 
 
 def _positive(value: Any) -> int | None:

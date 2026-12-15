@@ -365,12 +365,12 @@ export interface KbSyncConfig {
  * Managed knowledge bases — Amazon Bedrock Managed KB as a second
  * retrieval backend (.kiro/specs/managed-kb-migration, Requirement 19).
  *
- * Three INDEPENDENT booleans, all defaulting to **false**, all treating
- * an empty string as false. This inverts the repo's usual "default ON
- * with a kill switch" idiom on purpose: managed storage bills at
- * $5.00/GB-month against ~$0.15/GB-month today, so every one of these
- * has to be a deliberate, reviewable opt-in rather than something a
- * fork inherits by cloning.
+ * Four INDEPENDENT booleans, all treating an empty string as unset.
+ * `newDefault` defaults to **true**; the other three default to
+ * **false**, inverting the repo's usual "default ON with a kill switch"
+ * idiom on purpose: they migrate existing corpora or delete things, so
+ * each has to be a deliberate, reviewable opt-in rather than something
+ * a fork inherits by cloning.
  *
  * The empty-string rule is not pedantry (Requirement 19.8). An unset
  * GitHub Actions variable renders as an EMPTY STRING, not as absent, so
@@ -379,10 +379,21 @@ export interface KbSyncConfig {
  * would resolve an unset variable to **true** and silently arm the
  * feature on every fork. `parseBooleanEnv` returns `undefined` for both
  * unset and empty, so the `??` chain falls through to context and then
- * to `false`.
+ * to each flag's own default literal.
  *
  * - `newDefault` (MANAGED_KB_NEW_DEFAULT) — newly created knowledge
- *   bases are provisioned managed instead of legacy.
+ *   bases are provisioned managed instead of legacy. **Default on**
+ *   since it ran in production from 2026-10-06: no deployment should
+ *   keep creating knowledge bases on the S3 Vectors pipeline that is
+ *   being retired. Managed storage bills at $5.00/GB-month against
+ *   ~$0.15/GB-month legacy, bounded by the byte caps below.
+ *   `CDK_MANAGED_KB_NEW_DEFAULT=false` is the kill switch. A **rollout
+ *   switch**: it retires with the legacy pipeline, when there is no
+ *   legacy engine left to create a knowledge base on. Every service
+ *   that reads it is always written an explicit `'true'`/`'false'`
+ *   (`app-api-environment.ts`, `kb-migration-construct.ts`, pinned by
+ *   `test_kb_migration_env_contract.py`), so the Python readers keep
+ *   their allow-list and no image reads an absent variable as off.
  * - `migrationEnabled` (MANAGED_KB_MIGRATION_ENABLED) — whether the
  *   background Migration_Worker runs at all. Off ⇒ the dispatcher's
  *   EventBridge rule is created DISABLED and the dispatcher itself
@@ -411,7 +422,7 @@ export interface KbSyncConfig {
  * permitted is why they are not optional.
  */
 export interface ManagedKbConfig {
-  /** New knowledge bases are created managed. Default false. */
+  /** New knowledge bases are created managed. Default true (kill switch `false`). */
   newDefault: boolean;
   /** The background Migration_Worker runs at all. Default false. */
   migrationEnabled: boolean;
@@ -2179,13 +2190,14 @@ export function loadConfig(scope: cdk.App): AppConfig {
     },
     // Managed knowledge bases (.kiro/specs/managed-kb-migration).
     //
-    // OPT-IN, inverting the default-ON idiom used by the flags above and
-    // below, because managed storage costs ~35x legacy per GB-month. All
-    // three booleans default to FALSE and an EMPTY STRING resolves to
-    // false (Requirement 19.8): `parseBooleanEnv` returns undefined for
-    // both unset and empty — which is exactly what an unset GitHub
-    // Actions variable forwards — so the `??` chain falls through to
-    // cdk.json context and then to the `false` literal. Deliberately NOT
+    // `newDefault` is default ON (new knowledge bases are born managed;
+    // `=false` opts out). The other three stay OPT-IN, inverting the
+    // default-ON idiom used by the flags above and below, because they
+    // migrate existing corpora or delete. An EMPTY STRING resolves to
+    // each flag's default literal (Requirement 19.8): `parseBooleanEnv`
+    // returns undefined for both unset and empty — which is exactly what
+    // an unset GitHub Actions variable forwards — so the `??` chain falls
+    // through to cdk.json context and then to the literal. Deliberately NOT
     // the `X ? X !== 'false' : default` shape used by kbSync /
     // scheduledRuns / skills: that shape reads an unset (empty-string)
     // variable as the default, which is correct when the default is ON
@@ -2195,7 +2207,7 @@ export function loadConfig(scope: cdk.App): AppConfig {
     //   1. CDK_MANAGED_KB_* environment variable
     //   2. `--context managedKb.<flag>=...` from build_cdk_context_params
     //   3. a nested `managedKb: { ... }` object in cdk.context.json
-    //   4. false
+    //   4. the literal (true for newDefault, false for the rest)
     //
     // Step 2 reads the FLAT dotted key on purpose. `--context a.b=c` sets
     // context["a.b"], it does NOT build a nested object — verified
@@ -2212,7 +2224,7 @@ export function loadConfig(scope: cdk.App): AppConfig {
         parseBooleanEnv(process.env.CDK_MANAGED_KB_NEW_DEFAULT)
         ?? parseBooleanEnv(scope.node.tryGetContext('managedKb.newDefault'))
         ?? scope.node.tryGetContext('managedKb')?.newDefault
-        ?? false,
+        ?? true,
       migrationEnabled:
         parseBooleanEnv(process.env.CDK_MANAGED_KB_MIGRATION_ENABLED)
         ?? parseBooleanEnv(scope.node.tryGetContext('managedKb.migrationEnabled'))

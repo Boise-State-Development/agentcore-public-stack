@@ -49,7 +49,6 @@ SCRIPTS_REVIEWED_FIELD = "scriptsReviewed"
 
 METHOD_REVIEW = "review"
 METHOD_AUTHORED = "authored"
-METHOD_UPDATE = "update"
 #: Written by ``backend/scripts/script_trust_backfill.py`` for a binding that
 #: predates review rows (§8.3, D14).
 METHOD_BACKFILL = "backfill"

@@ -195,6 +195,29 @@ describe('WorkflowRunService, for a saved workflow', () => {
     expect(TestBed.inject(ComposerDraftService).request).not.toHaveBeenCalled();
   });
 
+  it('a locked workflow holds the chat from open until Start’s approve answers, and a refused approve keeps it (#2863)', async () => {
+    const document = doc([savedStep('generalist', 'a1'), savedStep('colleague', 'a2')], { files: 'none', requestLocked: true });
+    const opened = service.open('src', draftFor(document));
+    expect(state.chatLockFor('src')).toBe('Start the workflow to chat.');
+    const response = created([{ name: 'generalist', agentId: 'a1' }, { name: 'colleague', agentId: 'a2' }]);
+    http.expectOne(RUNS).flush(response);
+    await opened;
+    expect(state.chatLockFor('src')).toBe('Start the workflow to chat.');
+
+    const refused = service.start('src');
+    expect(state.chatLockFor('src')).toBe('Start the workflow to chat.');
+    http.expectOne(`${RUNS}/run1/approve`).flush({}, { status: 500, statusText: 'x' });
+    await refused;
+    expect(state.reviewFor('src')?.phase).toBe('ready');
+    expect(state.chatLockFor('src')).toBe('Start the workflow to chat.');
+
+    vi.spyOn(TestBed.inject(WorkflowRunQueueService), 'enqueue').mockImplementation(() => undefined);
+    const started = service.start('src');
+    http.expectOne(`${RUNS}/run1/approve`).flush({ ...response.run, status: 'approved', card: { text: '', removed: false } });
+    await started;
+    expect(state.chatLockFor('src')).toBeNull();
+  });
+
   it('a step the starter can’t run holds the sheet before the run exists, then creates it without that step and its readers', async () => {
     const document = doc(
       [

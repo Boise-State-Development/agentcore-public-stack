@@ -309,7 +309,7 @@ type ExampleView = 'api' | 'coding-tools';
               </div>
             }
             @if (gatewayEnabled && exampleView() === 'coding-tools') {
-              <app-coding-tools-setup id="api-keys-panel-coding-tools" role="tabpanel" aria-labelledby="api-keys-view-coding-tools" [baseUrl]="apiBaseUrl()" />
+              <app-coding-tools-setup id="api-keys-panel-coding-tools" role="tabpanel" aria-labelledby="api-keys-view-coding-tools" [baseUrl]="apiBaseUrl()" [modelIds]="availableModelIds()" />
             } @else {
             <!-- A tab panel only while the tablist above exists (gateway flag on). -->
             <div id="api-keys-panel-api" class="flex flex-col gap-5"
@@ -531,6 +531,7 @@ export class ApiKeysPage {
   }
 
   readonly availableModels = computed(() => this.modelService.availableModels());
+  readonly availableModelIds = computed(() => this.availableModels().map((m) => m.modelId));
 
   readonly selectedModelForExample = computed(() => {
     const id = this.selectedModelId();

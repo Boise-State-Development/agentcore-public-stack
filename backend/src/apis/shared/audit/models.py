@@ -173,6 +173,12 @@ class AuditAction:
     PERSONAL_ASSISTANT_BLUEPRINT_PUBLISHED = "personal_assistant.blueprint_published"
     PERSONAL_ASSISTANT_ROLES_CHANGED = "personal_assistant.roles_changed"
 
+    # A model whose provider keeps conversations for review was put in users'
+    # reach (``apis/shared/models/data_handling.py``): enabled, or marked while
+    # enabled. Target ``managed_model`` keyed by the catalog row id; ``after``
+    # carries the notice digest the admin acknowledged.
+    MANAGED_MODEL_PROVIDER_REVIEW_ENABLED = "managed_model.provider_review_enabled"
+
 
 ALL_ACTIONS: frozenset[str] = frozenset(
     v for k, v in vars(AuditAction).items() if not k.startswith("_") and isinstance(v, str)
@@ -196,6 +202,7 @@ TARGET_CONVERSATION = "conversation"
 TARGET_TASK_MODEL = "task_model"
 TARGET_USER = "user"
 TARGET_PERSONAL_ASSISTANT_BLUEPRINT = "personal_assistant_blueprint"
+TARGET_MANAGED_MODEL = "managed_model"
 
 
 @dataclass

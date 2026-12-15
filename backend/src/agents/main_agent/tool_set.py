@@ -23,7 +23,6 @@ Blocking (catalog reads, MCP pre-flight on a worker thread): call it with ``asyn
 
 from __future__ import annotations
 
-import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from strands.tools.registry import ToolRegistry
@@ -32,8 +31,6 @@ from agents.main_agent.base_agent import BaseAgent
 from agents.main_agent.tools.gateway_integration import GatewayIntegration
 from agents.main_agent.tools.tool_filter import ToolFilter
 from agents.main_agent.tools.tool_registry import create_default_registry
-
-logger = logging.getLogger(__name__)
 
 
 class TurnToolSet:

@@ -28,7 +28,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from apis.shared.feature_flags import browser_takeover_fit_enabled
 
-from .cdp_client import CdpError, CdpSession
+from .cdp_client import CdpSession
 
 logger = logging.getLogger(__name__)
 

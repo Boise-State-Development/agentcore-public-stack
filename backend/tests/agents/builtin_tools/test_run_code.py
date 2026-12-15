@@ -468,6 +468,26 @@ def test_only_new_or_changed_outputs_are_saved_and_unsaveable_types_are_named(sa
     assert "outputs/b.json: .json files can't be saved" in _text(result)
 
 
+def test_a_zip_output_is_saved_but_a_zip_is_still_not_an_upload_type(sandbox, saved, audits):
+    code = (
+        "import os, zipfile\nos.makedirs('outputs', exist_ok=True)\n"
+        "with zipfile.ZipFile('outputs/my-skill.zip', 'w') as z:\n"
+        "    z.writestr('my-skill/SKILL.md', '# My skill')\n"
+    )
+    _call(code=code)
+    assert [(s["filename"], s["mime"]) for s in saved] == [("my-skill.zip", "application/zip")]
+    from apis.shared.files.models import ALLOWED_EXTENSIONS, is_allowed_mime_type
+
+    assert ".zip" not in ALLOWED_EXTENSIONS
+    assert not is_allowed_mime_type("application/zip")
+
+
+def test_a_saved_zip_never_reaches_the_model_as_a_document():
+    from apis.shared.files.attachment_plan import CLASS_OTHER, file_class
+
+    assert file_class("my-skill.zip", "application/zip") == CLASS_OTHER
+
+
 def test_requested_images_come_back_downscaled(sandbox, saved, audits):
     code = (
         "from PIL import Image\nimport os\nos.makedirs('outputs', exist_ok=True)\n"
@@ -584,7 +604,7 @@ def test_the_run_command_times_out_inside_the_sandbox():
 # The spec, the flag and the notice
 # ---------------------------------------------------------------------------
 
-RUN_CODE_SPEC_DIGEST = "299c379606eb30b36420e146558732f5fa1112d9857facca69f7ad64c6d8e317"
+RUN_CODE_SPEC_DIGEST = "e38e0de5cb65a02aa969a9c5b73014eb926e67f4145f899e2ab27706ce4d6f3c"
 
 
 def test_spec_is_pinned_and_says_there_is_no_network():

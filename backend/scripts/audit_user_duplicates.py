@@ -971,8 +971,8 @@ def render_markdown(report: Dict[str, Any], groups: Sequence[DuplicateGroup], or
 
     pairs = [g for g in groups if g.kind == "legacy_pair"]
     out += ["", f"## Legacy pairs ({len(pairs)})", "",
-            "| email | live id · created · last login | stale id · last login | last activity on stale id "
-            "| references on stale id | verdict | action |",
+            ("| email | live id · created · last login | stale id · last login | last activity on stale id "
+             "| references on stale id | verdict | action |"),
             "|---|---|---|---|---|---|---|"]
     for g in pairs:
         live, stale = g.rows

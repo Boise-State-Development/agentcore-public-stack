@@ -351,6 +351,8 @@ export class ChatContainerComponent {
   continueRequested = output<void>();
   /** "Try again" after a provider outage: resend the last message. */
   outageRetryRequested = output<void>();
+  /** Review the data-handling notice the server refused the last turn for. */
+  modelNoticeReviewRequested = output<void>();
   messageCancelled = output<void>();
   fileAttached = output<File>();
   assistantClosed = output<void>();
@@ -378,6 +380,18 @@ export class ChatContainerComponent {
    * read here.
    */
   protected readonly launchCardView = computed<AgentLaunchCardView | null>(() => {
+    const view = this.cardView();
+    // A starter prompt is a message, and a locked workflow's sheet holds the chat until Start (#2863).
+    return view && this.chatLocked() ? { ...view, starters: [] } : view;
+  });
+
+  /**
+   * A saved workflow that locks the start has its sheet open here (#2863). The composer reads the
+   * same fact for itself; the container needs it for what it sends past the composer.
+   */
+  protected readonly chatLocked = computed(() => !!this.workflowRunState.chatLockFor(this.sessionId()));
+
+  private readonly cardView = computed<AgentLaunchCardView | null>(() => {
     const agent = this.agent();
     const assistant = this.assistant();
     if (agent) {
@@ -579,6 +593,7 @@ export class ChatContainerComponent {
    * (and with this conversation's id to file uploads under).
    */
   onStarterSelected(starter: string) {
+    if (this.chatLocked()) return;
     this.starterSelected.emit(starter);
     const composer = this.chatInput();
     if (composer) {

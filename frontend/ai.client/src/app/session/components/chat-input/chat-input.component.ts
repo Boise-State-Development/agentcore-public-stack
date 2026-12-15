@@ -27,6 +27,7 @@ import {
   heroCheck,
   heroChevronRight,
   heroClock,
+  heroLockClosed,
   heroMicrophone,
   heroXMark,
 } from '@ng-icons/heroicons/outline';
@@ -123,6 +124,7 @@ import {
 import { ComposerEmptyService } from '../../services/session/composer-empty.service';
 import { ComposerHandoffService } from './composer-handoff.service';
 import { MAX_RUN_STEPS } from '../../services/handoff/workflow-run.models';
+import { WorkflowRunStateService } from '../../services/handoff/workflow-run-state.service';
 import { IncognitoToggleComponent } from './incognito-toggle.component';
 import { IncognitoChatService } from '../../services/incognito';
 import { ComposerSegment, findHighlightRanges, toSegments } from './composer-highlights';
@@ -199,7 +201,7 @@ const HINT_ROTATION_MS = 4500;
 const HINT_PASSES = 3;
 
 /** Attachments a TEXT-only model never sees: the backend drops them. */
-const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp'];
+const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif'];
 
 /**
  * Attachments a TEXT-only model reads as extracted text instead of a native
@@ -367,6 +369,7 @@ export const PROJECT_SKILLS_HINT = "Skills for this project are chosen on its Sk
       heroCheck,
       heroChevronRight,
       heroClock,
+      heroLockClosed,
       heroMicrophone,
       heroXMark,
       heroStopSolid,
@@ -416,6 +419,7 @@ export class ChatInputComponent {
   private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
   private readonly shortcutTargets = inject(ShortcutTargetsService);
+  private readonly workflowRunState = inject(WorkflowRunStateService);
 
   // Input: session ID for file uploads
   readonly sessionId = input<string | null>(null);
@@ -827,6 +831,8 @@ export class ChatInputComponent {
    * ends, learns not to trust the affordance.
    */
   protected readonly placeholder = computed(() => {
+    const locked = this.lockedReason();
+    if (locked) return locked;
     // Shown only until the first words arrive; after that the transcript is
     // the textarea's value.
     if (this.isDictating()) {
@@ -863,6 +869,15 @@ export class ChatInputComponent {
   protected readonly queueHeld = computed(() =>
     this.steering.shouldHoldQueue(this.sessionId()),
   );
+
+  /**
+   * Why nothing can go into this conversation from here, or null (#2863): a saved workflow that
+   * locks the start has its run sheet open on this conversation, so the starter attaches the file
+   * and presses Start, and types once the run has begun. Read from the run state for this
+   * composer's own conversation rather than passed in, so every layout that renders a composer
+   * follows it. Every path that adds content checks it, not only the template's `disabled`.
+   */
+  readonly lockedReason = computed(() => this.workflowRunState.chatLockFor(this.sessionId()));
 
   // =========================================================================
   // Layout
@@ -1053,6 +1068,7 @@ export class ChatInputComponent {
       !this.isDictating() &&
       !this.isLoading() &&
       !this.queueHeld() &&
+      !this.lockedReason() &&
       this.composerHints().length > 1,
   );
 
@@ -1504,7 +1520,8 @@ export class ChatInputComponent {
 
     // Shift+Esc, from anywhere on the page, comes back to this field.
     this.destroyRef.onDestroy(
-      this.shortcutTargets.registerComposer(() => this.messageInput()?.nativeElement),
+      // A locked composer is no place to land (#2863): the shortcut finds nothing rather than a dead field.
+      this.shortcutTargets.registerComposer(() => (this.lockedReason() ? undefined : this.messageInput()?.nativeElement)),
     );
 
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
@@ -1717,6 +1734,8 @@ export class ChatInputComponent {
       // so the hold is always bounded by an action the user already has.
       // See docs/specs/mid-turn-steering.md ("Paused turns").
       if (this.steering.shouldHoldQueue(this.sessionId())) return;
+      // A locked workflow's sheet opened here (#2863): what was queued waits for Start, or Cancel.
+      if (this.lockedReason()) return;
       // A turn that ended in an error hands the queue back instead of
       // sending it. What was typed while a failing turn sat silent ("is this
       // working?", or the next request) was written against a turn the user
@@ -1779,6 +1798,16 @@ export class ChatInputComponent {
     });
 
     inject(DestroyRef).onDestroy(() => this.cancelDictation());
+    // A locked workflow's sheet opening here ends a dictation, which would otherwise land text in
+    // a box the starter can't send from, and a voice conversation, which would keep talking into
+    // the conversation (#2863).
+    effect(() => {
+      if (!this.lockedReason()) return;
+      untracked(() => {
+        this.cancelDictation();
+        if (this.isVoiceActive()) void this.voiceChatService.disconnect();
+      });
+    });
     // File this composer's uploads under its draft and release them, as a
     // conversation change does (`syncDraft`). `FileUploadService` outlives the
     // composer, so without this the composer that replaces it (another Agent's
@@ -1812,7 +1841,8 @@ export class ChatInputComponent {
   }
 
   private focusInput(): void {
-    if (this.autoFocus()) {
+    // Never into a locked field (#2863): the run sheet takes focus when it opens.
+    if (this.autoFocus() && !untracked(this.lockedReason)) {
       this.messageInput()?.nativeElement.focus();
     }
   }
@@ -2043,6 +2073,7 @@ export class ChatInputComponent {
    * anything that would not have been sendable is not queueable either.
    */
   private queueChatRequest(): void {
+    if (this.lockedReason()) return;
     const content = this.userInput().trim();
     const fileUploadIds = this.attachmentIds();
     const folders = this.folderSendData();
@@ -2191,6 +2222,8 @@ export class ChatInputComponent {
   }
 
   submitChatRequest() {
+    // Enter, touch Send and a starter prompt all end here (#2863).
+    if (this.lockedReason()) return;
     const content = this.userInput().trim();
     const fileUploadIds = this.attachmentIds();
     const folders = this.folderSendData();
@@ -2269,7 +2302,7 @@ export class ChatInputComponent {
   }
 
   async startDictation(): Promise<void> {
-    if (this.isDictating() || this.isVoiceActive()) return;
+    if (this.isDictating() || this.isVoiceActive() || this.lockedReason()) return;
     const textarea = this.messageInput()?.nativeElement;
     const text = this.userInput();
     const start = textarea?.selectionStart ?? text.length;
@@ -2355,6 +2388,8 @@ export class ChatInputComponent {
     if (this.isVoiceActive()) {
       await this.voiceChatService.disconnect();
     } else {
+      // Ending a voice conversation stays allowed; starting one is talking in the chat (#2863).
+      if (this.lockedReason()) return;
       try {
         await this.voiceChatService.connect(this.sessionId() || undefined, this.voiceAgentId());
       } catch (err) {
@@ -2365,6 +2400,7 @@ export class ChatInputComponent {
 
   /** The `+` menu's "Add files or photos": open the browser's own picker. */
   openFilePicker(): void {
+    if (this.lockedReason()) return;
     this.fileInput()?.nativeElement.click();
   }
 
@@ -2374,6 +2410,7 @@ export class ChatInputComponent {
    * conversation; this composer shows a card per file while that happens.
    */
   onSourceFilesPicked(selection: AttachSelection): void {
+    if (this.lockedReason()) return;
     void this.processSourceFiles(selection.connector, selection.files);
   }
 
@@ -2383,6 +2420,7 @@ export class ChatInputComponent {
    * the background; the card polls the row until it settles.
    */
   onSourceFolderPicked(selection: FolderAttachSelection): void {
+    if (this.lockedReason()) return;
     void this.attachFolder(selection);
   }
 
@@ -2508,6 +2546,7 @@ export class ChatInputComponent {
    * (see `onSkillPicked`).
    */
   insertSkillCommand(command: SkillCommand): void {
+    if (this.lockedReason()) return;
     const textarea = this.messageInput()?.nativeElement;
     const current = textarea?.value ?? this.userInput();
     const caret = textarea?.selectionStart ?? current.length;
@@ -2601,6 +2640,10 @@ export class ChatInputComponent {
    * the composer's own handling of the paste is untouched.
    */
   onTextareaPaste(event: ClipboardEvent): void {
+    if (this.lockedReason()) {
+      event.preventDefault();
+      return;
+    }
     this.pastedChars += event.clipboardData?.getData('text/plain').length ?? 0;
   }
 
@@ -3097,8 +3140,8 @@ export class ChatInputComponent {
     event.stopPropagation();
     this.dragCounter++;
 
-    // Check if dragging files
-    if (event.dataTransfer?.types.includes('Files')) {
+    // Check if dragging files. A locked composer offers no drop (#2863).
+    if (event.dataTransfer?.types.includes('Files') && !this.lockedReason()) {
       this.isDraggingOver.set(true);
     }
   }
@@ -3109,7 +3152,7 @@ export class ChatInputComponent {
 
     // Set the drop effect
     if (event.dataTransfer) {
-      event.dataTransfer.dropEffect = 'copy';
+      event.dataTransfer.dropEffect = this.lockedReason() ? 'none' : 'copy';
     }
   }
 
@@ -3145,6 +3188,9 @@ export class ChatInputComponent {
    * Process files for upload (shared by file input and drag-drop)
    */
   private async processFiles(newFiles: File[]): Promise<void> {
+    // A drop, a pick or a paste while a locked workflow's sheet is open goes nowhere (#2863).
+    // `onDrop` has already prevented the browser's default, so the file isn't opened either.
+    if (this.lockedReason()) return;
     // Emit fileAttached for each file FIRST to trigger session creation if needed
     for (const file of newFiles) {
       this.fileAttached.emit(file);

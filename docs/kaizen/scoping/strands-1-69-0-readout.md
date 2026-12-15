@@ -54,8 +54,32 @@ Every Claude and GPT curated id gains `acceptedMimeTypes` (Claude: the 13 Conver
 - [ ] Guard: restore keeps `providerData` on a Claude reasoning block.
 - [ ] CLAUDE.md: none of its lines are made stale by this delta.
 
+## Gate 1 dev probe (2026-12-12): passed
+
+The bump shipped in #2749 (merged to `develop` 2026-12-12) and reached dev at 19:59 UTC the same day. The probe ran on dev as the eval user, with no real user's data involved:
+
+- **The request is accepted.** On GPT-6 Sol, GPT-5.6 Sol and Kimi K3.1, `smoke_turns.py --only plain_first_turn,second_turn_cache,restore_after_reload,tool_turn` passed 12 of 12 rows. On each GPT model, a three-turn session also ran with no errors: a reasoning tool turn, a two-tool turn, then a plain turn.
+- **Reasoning is replayed.** The stored assistant messages in AgentCore Memory carry `reasoningContent` blocks with `providerData` (encrypted on both GPT models, `reasoningText` on Kimi). GPT-6 Sol produces no reasoning on a one-word prompt, so a probe of replay needs a prompt that makes the model think.
+- **The prefix holds.** Every call after a session's first was `cacheStatus: hit`, including the calls on later turns that restored encrypted reasoning from history. `cacheReadInputTokens` grew call by call, with cache writes of 24–199 tokens. Each tool round's write is about the previous call's output plus the tool result, so the reasoning is appended once and read from the cache after that.
+- **Cost.** Replay adds each round's reasoning tokens to history: one cache write at 1.25× the input rate, then a 0.1× read on each later call. This is reasoned from the rows: the eval user has no 1.65.0 rows on these models to compare. Read the GPT rows in the 1.43.0 release readout. The probe spent about $0.17.
+- **How it was read.** The eval user gets a 403 from `GET /admin/costs/sessions/{id}/calls`. The `C#` rows were therefore read from the sessions-metadata table (`SessionLookupIndex`, `GSI_PK = SESSION#<id>`), and the stored blocks from `bedrock-agentcore list_events`.
+
+No replay override is needed. Gate 1 no longer holds the prod release.
+
+## Follow-through (2026-12-13)
+
+These five unlocks from this readout and the 1.67.0 readout were checked against the installed 1.69.0 wheel and prod.
+
+| Upstream | Outcome | Evidence |
+|---|---|---|
+| #5933 `sort_tools` | **Adopted.** `AgentFactory.create_agent` passes `sort_tools=True` | `create_agent` is our only `Agent(...)` build. Each registry reader (`prefix_fingerprint`, `context_attribution`, the handoff brief, `stream_coordinator`'s count) calls `get_all_tool_specs()`, which sorts when the flag is set, so all of them see the order sent to the model. `test_tool_config_order.py` now pins name order through the factory. There is no new code to delete: our old order was registration order, not an ordering step. The gain is that a server's `tools/list` order and our builder order can no longer reach the prefix. An upstream default flip is now a no-op for us. **Cost:** one `toolConfig` re-write for each conversation still inside its cache TTL at deploy (5 minutes, or 1 hour at the long TTL). Idle sessions re-write at that point anyway. Spec size is unchanged, so `measure_tool_spec_tokens.py` reports no growth |
+| #6652 native citations | **Scoped**, not built | [`native-citations.md`](native-citations.md) |
+| #5699 dynamic tool loading | **Not available in Python** | TypeScript-only: every changed file is under `strands-ts/`, and the 1.69.0 wheel has no deferral of `toolSpecs`. The queue item is marked blocked |
+| #5297 MCP `auto_reconnect` | **Left off** | Prod Runtime logs, 2026-11-13 to 12-13: 18 `tool execution failed` lines from `strands.tools.mcp.mcp_client`, 9 of them with an exception record. Six are `_MCPCallCancelledError` (user Stop), one is `MCPError -32603` (server internal error), and two are `MCPError -32000` in one trace on 11-19. Only those two match a dropped connection, so at most one turn in 30 days would have been retried. That doesn't justify the risk of running a non-idempotent call twice. Revisit if the efficiency review shows transport failures |
+| #6585 `acceptedMimeTypes` replacing `text_only_input` | **Declined** | `ModelProxy` drops unaccepted media *before* `model.stream`, and our projections wrap `model.stream`. If a text-only model reported `()`, a `.docx` that documents-as-text would render becomes "[document omitted]": Gate 2's Ergo bug again, on every text-only row. The bump already tells Strands to accept every type (`_leave_media_to_our_projections`), so our catalog row still decides what a model reads. This becomes possible only if Strands lets a projection run before its media filter |
+
 ## Not checked
 
-- The golden-request test and the `ModelProxy` A/B benchmark: this run doesn't install into a venv. `ModelProxy._prepare` gained two passes (`_without_foreign_reasoning`, `_without_unaccepted_media`); both return early without reading `model_info` when no tagged reasoning or media is present, so the common turn adds two list scans. Benchmark owed.
+- The golden-request test and the `ModelProxy` A/B benchmark: this run doesn't install into a venv. `ModelProxy._prepare` gained two passes (`_without_foreign_reasoning`, `_without_unaccepted_media`); both return early without reading `model_info` when no tagged reasoning or media is present, so the common turn adds two list scans. Benchmark owed. (Both were done in #2749: the golden suite passed, and the TTFT cost of +48 µs per call was accepted on 12-08.)
 - Strands docs MCP: the `strands-docs` server timed out on connect this run.
-- Whether bedrock-runtime's Responses endpoint accepts `include: ["reasoning.encrypted_content"]`: Gate 1.
+- ~~Whether bedrock-runtime's Responses endpoint accepts `include: ["reasoning.encrypted_content"]`: Gate 1.~~ It does: see the Gate 1 dev probe above.
