@@ -97,6 +97,7 @@ def upstream_body(body: Dict[str, Any], call: ApiKeyCall) -> tuple[Dict[str, Any
             else:
                 kept.append(tool)
         out["tools"] = kept
+    upstream_openai.sanitize_tool_formats_for(out, call.model_id)
     return out, dropped
 
 

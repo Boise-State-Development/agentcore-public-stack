@@ -182,6 +182,22 @@ class TestUpstreamRequest:
         _post({"model": K25, "messages": MESSAGES, "stream": True, "reasoningSummary": "auto"})
         assert _sent(oa)["reasoningSummary"] == "auto"
 
+    def test_kimi_k3_loses_tool_schema_formats_it_refuses(self, oa):
+        """Kimi K3/K3.1 fail the stream on a nested ``format: byte`` (#2874)."""
+        oa.upstream.chunks = text_stream()
+        schema = {"type": "object", "properties": {"o": {"type": "object", "properties": {"c": {"type": "string", "format": "byte"}}}}}
+        tool = {"type": "function", "function": {"name": "upload", "parameters": schema}}
+        _post({"model": K3, "messages": MESSAGES, "tools": [tool], "stream": True})
+        assert _sent(oa)["tools"][0]["function"]["parameters"]["properties"]["o"]["properties"]["c"] == {"type": "string"}
+
+    def test_kimi_k2_5_keeps_tool_schema_formats(self, oa):
+        """K2.5 on Mantle accepts ``byte``, so its tools go up as sent."""
+        oa.upstream.chunks = text_stream()
+        schema = {"type": "object", "properties": {"o": {"type": "object", "properties": {"c": {"type": "string", "format": "byte"}}}}}
+        tool = {"type": "function", "function": {"name": "upload", "parameters": schema}}
+        _post({"model": K25, "messages": MESSAGES, "tools": [tool], "stream": True})
+        assert _sent(oa)["tools"] == [tool]
+
     def test_open_models_keep_max_tokens(self, oa):
         oa.upstream.chunks = text_stream()
         _post({"model": K25, "messages": MESSAGES, "max_tokens": 300, "stream": True})

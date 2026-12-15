@@ -142,7 +142,7 @@ def upstream_body(body: Dict[str, Any], call: ApiKeyCall) -> Dict[str, Any]:
     ``max_tokens`` renamed ``max_completion_tokens`` and its camelCase keys
     dropped (GPT-5.6 and GPT-6 answer 400 "Unknown parameter"); and
     ``reasoning_effort`` set to ``"none"`` on a tool call to a model known to
-    need it.
+    need it; and, for Kimi, tool-schema ``format`` values it refuses dropped.
     """
     options = body.get("stream_options")
     out = {
@@ -163,7 +163,27 @@ def upstream_body(body: Dict[str, Any], call: ApiKeyCall) -> Dict[str, Any]:
             out.setdefault("max_completion_tokens", cap)
     if out.get("tools") and call.model_id in _no_reasoning_with_tools:
         out["reasoning_effort"] = "none"
+    sanitize_tool_formats_for(out, call.model_id)
     return out
+
+
+def sanitize_tool_formats_for(out: Dict[str, Any], model_id: str) -> None:
+    """Drop the tool-schema ``format`` values Kimi refuses (#2874).
+
+    Kimi fails the stream ("The task request was rejected by the target") on a
+    nested string ``format`` it does not know, on Chat Completions and
+    Responses alike, so a coding tool whose schema carries one could not call
+    it at all. The rule and the measured sets live with the agent path's copy
+    in ``apis.shared.models.bedrock_responses``; every other model gets the
+    client's tools untouched.
+    """
+    from apis.shared.models.bedrock_responses import (
+        sanitize_request_tool_formats,
+        sanitizes_tool_schema_formats,
+    )
+
+    if sanitizes_tool_schema_formats(model_id):
+        sanitize_request_tool_formats(out)
 
 
 def _wants_no_reasoning_retry(status_code: int, body: bytes, payload: Dict[str, Any]) -> bool:

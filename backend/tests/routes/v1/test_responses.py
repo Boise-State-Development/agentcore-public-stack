@@ -158,6 +158,21 @@ class TestUpstreamRequest:
         assert "web_search" not in [t["type"] for t in tools]
         assert tools == [t for t in CODEX_BODY["tools"] if t["type"] != "web_search"]
 
+    def test_kimi_loses_tool_schema_formats_it_refuses(self, rs):
+        """Kimi K3/K3.1 fail the stream on a nested ``format: byte`` (#2874)."""
+        rs.upstream.chunks = text_stream()
+        schema = {"type": "object", "properties": {"o": {"type": "object", "properties": {"c": {"type": "string", "format": "byte"}}}}}
+        tool = {"type": "function", "name": "upload", "parameters": schema}
+        _post({"model": K3, "input": "hi", "tools": [tool]})
+        assert _sent(rs)["tools"][0]["parameters"]["properties"]["o"]["properties"]["c"] == {"type": "string"}
+
+    def test_gpt_keeps_tool_schema_formats(self, rs):
+        rs.upstream.chunks = text_stream()
+        schema = {"type": "object", "properties": {"o": {"type": "object", "properties": {"c": {"type": "string", "format": "byte"}}}}}
+        tool = {"type": "function", "name": "upload", "parameters": schema}
+        _post({"model": GPT55, "input": "hi", "tools": [tool]})
+        assert _sent(rs)["tools"] == [tool]
+
     def test_mantle_gpt_goes_to_mantle_openai_v1(self, rs):
         rs.upstream.chunks = frames(GPT54_STREAM)
         _post({"model": GPT54, "input": "hi", "stream": True})

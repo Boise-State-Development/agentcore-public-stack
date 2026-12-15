@@ -367,11 +367,13 @@ def move_system_prompt_to_developer_message(request: Dict[str, Any]) -> Dict[str
 #
 # A ``format`` is an annotation the model reads as a hint; nothing validates
 # arguments against it, so dropping one loses no behaviour. Matched as a family
-# after any inference-profile prefix, like the developer-message list above.
-TOOL_SCHEMA_FORMAT_SANITIZED_FAMILIES = ("moonshotai.kimi",)
+# after any inference-profile prefix: ``kimi-k3`` and ``kimi-k3.1``, which both
+# refuse (Chat Completions as well as Responses), not ``kimi-k2.5``, which
+# accepts ``byte`` on Mantle.
+TOOL_SCHEMA_FORMAT_SANITIZED_FAMILIES = ("moonshotai.kimi-k3",)
 
 _TOOL_SCHEMA_FORMAT_PATTERNS = tuple(
-    re.compile(r"(?:^|\.)" + re.escape(family) + r"(?:-|$)") for family in TOOL_SCHEMA_FORMAT_SANITIZED_FAMILIES
+    re.compile(r"(?:^|\.)" + re.escape(family) + r"(?:[.-]|$)") for family in TOOL_SCHEMA_FORMAT_SANITIZED_FAMILIES
 )
 
 _KEPT_STRING_FORMATS = frozenset(
@@ -428,23 +430,37 @@ def strip_unsupported_schema_formats(schema: Any) -> Any:
     return result if changed else schema
 
 
+def _sanitized_tool(tool: Any) -> Any:
+    """One function tool without refused formats, in either OpenAI wire shape.
+
+    Responses puts ``parameters`` on the tool; Chat Completions nests it under
+    ``function``. Anything else (a built-in such as ``web_search``) is returned
+    as is.
+    """
+    if not isinstance(tool, dict) or tool.get("type") != "function":
+        return tool
+    if isinstance(tool.get("parameters"), dict):
+        parameters = strip_unsupported_schema_formats(tool["parameters"])
+        return tool if parameters is tool["parameters"] else {**tool, "parameters": parameters}
+    function = tool.get("function")
+    if isinstance(function, dict) and isinstance(function.get("parameters"), dict):
+        parameters = strip_unsupported_schema_formats(function["parameters"])
+        if parameters is not function["parameters"]:
+            return {**tool, "function": {**function, "parameters": parameters}}
+    return tool
+
+
 def sanitize_request_tool_formats(request: Dict[str, Any]) -> Dict[str, Any]:
     """Strip refused ``format`` values from every function tool in ``request``.
 
-    Replaces ``request["tools"]`` with a new list (the formatter's list may
-    alias configured built-in tools) and only the ``parameters`` that changed.
+    Takes a Responses or a Chat Completions body. Replaces ``request["tools"]``
+    with a new list (the formatter's list may alias configured built-in tools,
+    and a gateway body is the client's own) and only the tools that changed.
     """
     tools = request.get("tools")
-    if not tools:
+    if not isinstance(tools, list) or not tools:
         return request
-    sanitized = []
-    for tool in tools:
-        if isinstance(tool, dict) and tool.get("type") == "function" and "parameters" in tool:
-            parameters = strip_unsupported_schema_formats(tool["parameters"])
-            if parameters is not tool["parameters"]:
-                tool = {**tool, "parameters": parameters}
-        sanitized.append(tool)
-    request["tools"] = sanitized
+    request["tools"] = [_sanitized_tool(tool) for tool in tools]
     return request
 
 
