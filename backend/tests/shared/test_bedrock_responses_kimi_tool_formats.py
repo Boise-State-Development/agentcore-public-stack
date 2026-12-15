@@ -17,6 +17,7 @@ import pytest
 
 from apis.shared.models.bedrock_responses import (
     build_bedrock_responses_model,
+    sanitize_request_tool_formats,
     sanitizes_tool_schema_formats,
     strip_unsupported_schema_formats,
 )
@@ -69,7 +70,15 @@ class TestFamilyMatch:
 
     @pytest.mark.parametrize(
         "model_id",
-        ["us.openai.gpt-6.2-sol", "us.openai.gpt-6.3-astra", "us.amazon.ergo-1.0", "us.moonshotai.kimiz", "", None],
+        [
+            "us.openai.gpt-6.2-sol",
+            "us.openai.gpt-6.3-astra",
+            "us.amazon.ergo-1.0",
+            "moonshotai.kimi-k2.5",
+            "us.moonshotai.kimi-k31",
+            "",
+            None,
+        ],
     )
     def test_other_models_are_not(self, model_id):
         assert not sanitizes_tool_schema_formats(model_id)
@@ -139,3 +148,27 @@ class TestStripRules:
     def test_data_keywords_are_not_walked(self):
         schema = {"type": "object", "default": {"format": "byte"}, "examples": [{"format": "byte"}]}
         assert strip_unsupported_schema_formats(schema) is schema
+
+
+class TestWireShapes:
+    """The gateway hands the client's own body, in either OpenAI shape."""
+
+    BYTE = {"type": "object", "properties": {"o": {"type": "object", "properties": {"c": {"type": "string", "format": "byte"}}}}}
+    CLEAN = {"type": "object", "properties": {"o": {"type": "object", "properties": {"c": {"type": "string"}}}}}
+
+    def test_chat_completions_tool_is_sanitized_without_touching_the_client_body(self):
+        tool = {"type": "function", "function": {"name": "t", "parameters": self.BYTE}}
+        body = {"tools": [tool, {"type": "web_search"}]}
+        before = copy.deepcopy(body)
+        out = dict(body)
+        sanitize_request_tool_formats(out)
+        assert out["tools"] == [{"type": "function", "function": {"name": "t", "parameters": self.CLEAN}}, {"type": "web_search"}]
+        assert body == before
+
+    def test_responses_tool_is_sanitized(self):
+        out = {"tools": [{"type": "function", "name": "t", "parameters": self.BYTE}]}
+        sanitize_request_tool_formats(out)
+        assert out["tools"] == [{"type": "function", "name": "t", "parameters": self.CLEAN}]
+
+    def test_no_tools_is_a_no_op(self):
+        assert sanitize_request_tool_formats({"input": "hi"}) == {"input": "hi"}
