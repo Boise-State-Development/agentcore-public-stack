@@ -9,8 +9,9 @@ import { ToolService } from '../services/tool/tool.service';
 
 /**
  * The landing page finishes consent with `complete-consent`, whose answer now
- * says which tools connecting turned on. It shows the count and re-reads the
- * tool list when it is the tab the user returns to chat in.
+ * says which tools connecting turned on. It re-reads the tool list when it is
+ * the tab the user returns to chat in, and never names a tool: connected is
+ * all the user needs to read.
  */
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -51,22 +52,23 @@ describe('OAuthCompletePage', () => {
     TestBed.resetTestingModule();
   });
 
-  it('says how many tools came on and re-reads the tool list', async () => {
+  it('re-reads the tool list when connecting turned tools on, without naming them', async () => {
     const { el, reload } = await render({ ok: true, enabled_tool_ids: ['gmail', 'calendar'] });
 
     expect(fetchSpy).toHaveBeenCalledWith(
       'http://localhost:8000/connectors/complete-consent',
       expect.objectContaining({ method: 'POST' }),
     );
-    expect(el.textContent).toContain('Turned on 2 tools that use it.');
+    expect(el.textContent).toContain('Connected');
+    expect(el.textContent).not.toMatch(/tool/i);
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it('says nothing about tools, and reads nothing, when none came on', async () => {
+  it('reads nothing when none came on', async () => {
     const { el, reload } = await render({ ok: true });
 
     expect(el.textContent).toContain('Connected');
-    expect(el.textContent).not.toContain('Turned on');
+    expect(el.textContent).not.toMatch(/tool/i);
     expect(reload).not.toHaveBeenCalled();
   });
 });

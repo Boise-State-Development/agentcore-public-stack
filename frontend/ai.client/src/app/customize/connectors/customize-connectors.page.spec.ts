@@ -10,9 +10,10 @@ import { ToolService, Tool } from '../../services/tool/tool.service';
 import { ToastService } from '../../services/toast/toast.service';
 
 /**
- * Each connector lists the tools that need it, and a connected connector with
- * none of them on offers Turn on: connected with every tool off is the case
- * where the agent silently never gets them.
+ * The page speaks of connectors only, never tools. A connected connector with
+ * none of its tools on reads "Connected, turned off" and offers Turn on:
+ * connected with every tool off is the case where the agent silently never
+ * gets them.
  */
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -120,25 +121,19 @@ describe('CustomizeConnectorsPage', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
-  it("lists each connector's tools with how many are on, and links to Tools", async () => {
+  it('never lists tools', async () => {
+    connected = { google: true };
     const el = await render([
       tool('gmail', { displayName: 'Gmail', isEnabled: true }),
-      tool('calendar', { displayName: 'Calendar' }),
       tool('kb_drive', { displayName: 'Campus Drive', alwaysOn: true, isEnabled: true }),
-      tool('web', { displayName: 'Web search', requiresOauthProvider: null, isEnabled: true }),
     ]);
 
     const google = rowFor(el, 'Google');
-    expect(google.textContent).toContain('2 of 3 tools on');
-    const list = google.querySelector('[aria-label="Tools that use Google"]');
-    expect(list?.textContent).toContain('Gmail');
-    expect(list?.textContent).toContain('Calendar');
-    expect(list?.textContent).toContain('always on, set by your organization');
-    expect(list?.textContent).not.toContain('Web search');
-    expect(google.querySelector('a')?.getAttribute('href')).toBe('/customize/tools');
-
-    // A connector no tool needs shows no tools section.
-    expect(rowFor(el, 'Canvas').textContent).not.toContain('tools on');
+    expect(google.textContent).toContain('Connected');
+    expect(google.textContent).not.toContain('turned off');
+    expect(google.textContent).not.toContain('Gmail');
+    expect(google.textContent).not.toMatch(/tools? on/);
+    expect(google.querySelector('a[href="/customize/tools"]')).toBeNull();
   });
 
   it('offers Turn on for a connected connector with none of its tools on, and turns them on', async () => {
@@ -146,15 +141,16 @@ describe('CustomizeConnectorsPage', () => {
     const el = await render([tool('gmail'), tool('calendar')]);
 
     const google = rowFor(el, 'Google');
-    expect(google.textContent).toContain("the agent can't use Google");
+    expect(google.textContent).toContain('Connected, turned off');
+    expect(turnOnButton(google)?.getAttribute('aria-label')).toBe('Turn on Google');
     turnOnButton(google)?.click();
     await settle();
     fixture.detectChanges();
 
     expect(turnOn).toHaveBeenCalledWith('google');
-    expect(toastSuccess).toHaveBeenCalledWith('Turned on 2 tools for Google.');
+    expect(toastSuccess).toHaveBeenCalledWith('Google turned on.');
     expect(turnOnButton(rowFor(el, 'Google'))).toBeUndefined();
-    expect(rowFor(el, 'Google').textContent).toContain('2 of 2 tools on');
+    expect(rowFor(el, 'Google').textContent).not.toContain('turned off');
   });
 
   it('does not offer Turn on before connecting, or once one tool is on', async () => {
@@ -165,10 +161,11 @@ describe('CustomizeConnectorsPage', () => {
     connected = { google: true };
     el = await render([tool('gmail', { isEnabled: true }), tool('calendar')]);
     expect(turnOnButton(rowFor(el, 'Google'))).toBeUndefined();
+    expect(rowFor(el, 'Google').textContent).not.toContain('turned off');
   });
 
-  it('says which tools connecting turned on', async () => {
-    await render([tool('gmail')]);
+  it('marks a connector connected without naming the tools connecting turned on', async () => {
+    const el = await render([tool('gmail')]);
 
     completion.set({
       type: 'agentcore-oauth-complete',
@@ -177,8 +174,12 @@ describe('CustomizeConnectorsPage', () => {
       error: null,
       enabledToolIds: ['gmail'],
     });
+    // The consent service's reload brings the tool back on.
+    tools.set([tool('gmail', { isEnabled: true })]);
     fixture.detectChanges();
 
-    expect(toastSuccess).toHaveBeenCalledWith('Google connected. Turned on 1 tool that uses it.');
+    expect(rowFor(el, 'Google').textContent).toContain('Connected');
+    expect(rowFor(el, 'Google').textContent).not.toContain('turned off');
+    expect(toastSuccess).not.toHaveBeenCalled();
   });
 });
