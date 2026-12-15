@@ -69,6 +69,7 @@ export const environment = {
         proactiveRuns: false,
         standingThreads: false,
         pushNotifications: false,
-        apiKeyGateway: false,
+        // On in our prod (in development, off by default; #1798, #2695).
+        apiKeyGateway: true,
     } satisfies FeatureFlags,
 };
