@@ -128,7 +128,7 @@ No backfill scripts are added, and `seed_bootstrap_data.py` is unchanged.
 
 **After the deploy (production), read-only checks:**
 - **AVIF:** attach an `.avif` in chat and confirm the model describes it.
-- **Kimi K3.1** (admin-only on prod): one turn renders its answer live after the reasoning.
+- **Kimi K3.1** (admin-only on prod): one turn renders its answer live after the reasoning. Run it as an admin **without Gmail connected**. Kimi K3 and K3.1 reject the nested `format: "byte"` in five of the Gmail connector's tool schemas, so every Kimi turn by a user with Gmail fails with "The task request was rejected by the target". This is not new in this release. The fix (#2875 for chat, #2876 for the coding-tool gateway) merged into develop after this cut and ships in the next release.
 - **Fable 5.2:** leave the row disabled. Enabling it is a governance decision (#1845) and needs the account in `aws_review` mode first.
 - **Coding-tool gateway:** prod catalog rows and role grants for Haiku 4.5, Sonnet 4.6 and `global.openai.gpt-5.5` still need to agree before Claude Code and Codex work there (#2695; admin console, not this release).
 
