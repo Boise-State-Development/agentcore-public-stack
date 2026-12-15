@@ -159,6 +159,7 @@ It records a closed set of actions:
 | Roles | Created, updated, deleted, synced, and mutations the guard refused (`app_role.mutation_denied`) |
 | Shared Projects | Lifecycle, membership, instructions, model, tools, skills, knowledge, shared tasks and outputs, memory, schedules |
 | Direct user grants | `user_grant.updated`, `user_grant.deleted` |
+| Users | `user.suspended`, `user.unsuspended`, `user.devices_revoked` |
 | Quota requests and extensions | Approvals, denials, information requests, refused self-decisions, extension grants and revokes, and re-closed chargeback periods |
 | AWS Limits | `aws_limit.increase_requested` |
 | Personal assistant blueprints | `personal_assistant.blueprint_created`, `…blueprint_updated`, `…blueprint_published`, `…roles_changed` |

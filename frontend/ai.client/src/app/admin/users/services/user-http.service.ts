@@ -7,6 +7,7 @@ import {
   UserDetailResponse,
   UserListRequestOptions,
   UserSearchOptions,
+  UserStatusChange,
 } from '../models';
 
 /**
@@ -71,6 +72,19 @@ export class UserHttpService {
    */
   getUserDetail(userId: string): Observable<UserDetailResponse> {
     return this.http.get<UserDetailResponse>(`${this.baseUrl()}/${encodeURIComponent(userId)}`);
+  }
+
+  /**
+   * Suspend a user: every API-key route refuses their key until they are
+   * unsuspended. Web sign-in is not affected. Audited.
+   */
+  suspendUser(userId: string): Observable<UserStatusChange> {
+    return this.http.post<UserStatusChange>(`${this.baseUrl()}/${encodeURIComponent(userId)}/suspend`, {});
+  }
+
+  /** Make a suspended user active again, so their existing API key works. Audited. */
+  unsuspendUser(userId: string): Observable<UserStatusChange> {
+    return this.http.post<UserStatusChange>(`${this.baseUrl()}/${encodeURIComponent(userId)}/unsuspend`, {});
   }
 
   /**

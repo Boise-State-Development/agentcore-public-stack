@@ -84,4 +84,16 @@ describe('UserHttpService', () => {
     expect(req.request.method).toBe('GET');
     req.flush(mockDomains);
   });
+
+  it('suspends and unsuspends a user by POST, encoding the id', () => {
+    service.suspendUser('a/b').subscribe();
+    const suspend = httpMock.expectOne('http://localhost:8000/admin/users/a%2Fb/suspend');
+    expect(suspend.request.method).toBe('POST');
+    suspend.flush({ userId: 'a/b', status: 'suspended', changed: true });
+
+    service.unsuspendUser('a/b').subscribe();
+    const unsuspend = httpMock.expectOne('http://localhost:8000/admin/users/a%2Fb/unsuspend');
+    expect(unsuspend.request.method).toBe('POST');
+    unsuspend.flush({ userId: 'a/b', status: 'active', changed: true });
+  });
 });

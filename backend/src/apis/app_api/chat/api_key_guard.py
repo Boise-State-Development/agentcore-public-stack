@@ -5,7 +5,8 @@ model. It runs, in this order:
 
 1. key validation (401)
 2. per-key rate limit (429, fail-open on errors)
-3. key owner hydration from the Users table (401 when no profile)
+3. key owner hydration from the Users table (401 when no profile, 403 when
+   an admin suspended the owner)
 4. quota (403 with no tier, 429 over the limit; quota *errors* fail open)
 5. model retirement (410, or a redirect to the successor)
 6. RBAC model access (403)
@@ -41,6 +42,7 @@ from apis.shared.models.models import ManagedModel
 from apis.shared.models.retirement import resolve_effective_model, retired_model_message
 from apis.shared.rbac.service import get_app_role_service
 from apis.shared.users import UserRepository
+from apis.shared.users.models import UserStatus
 
 from .bedrock_offload import RETRY_AFTER_SECONDS, CapacityExceeded, get_in_flight_cap
 
@@ -146,7 +148,9 @@ async def _build_user_from_api_key(validated_key) -> User:
     grants.
 
     Fails closed: a key whose owner has no profile row (deprovisioned, or
-    never synced) gets 401 rather than silently degrading to ``default``.
+    never synced) gets 401 rather than silently degrading to ``default``, and
+    a key whose owner an admin suspended gets 403 (GitHub issue #797). The key
+    row is kept, so unsuspending the owner brings the same key back.
     """
     repo = get_user_repository()
     profile = await repo.get_user(validated_key.user_id) if repo else None
@@ -159,6 +163,19 @@ async def _build_user_from_api_key(validated_key) -> User:
         )
         raise ApiKeyCallRefused(
             status.HTTP_401_UNAUTHORIZED, "invalid_key", "Invalid or expired API key"
+        )
+
+    if profile.status != UserStatus.ACTIVE:
+        logger.warning(
+            "API key %s belongs to user %s whose status is %s; refusing request",
+            validated_key.key_id,
+            validated_key.user_id,
+            profile.status.value,
+        )
+        raise ApiKeyCallRefused(
+            status.HTTP_403_FORBIDDEN,
+            "account_suspended",
+            "This API key's owner is suspended. Contact a platform administrator.",
         )
 
     return User(
