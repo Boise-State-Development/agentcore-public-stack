@@ -65,11 +65,6 @@ export interface OAuthCompleteMessage {
               Authorization complete.
             }
           </p>
-          @if (enabledToolCount() > 0) {
-            <p class="subtitle">
-              Turned on {{ enabledToolCount() }} {{ enabledToolCount() === 1 ? 'tool that uses' : 'tools that use' }} it.
-            </p>
-          }
           <p class="hint">{{ dismissHint() }}</p>
         </section>
       } @else {
