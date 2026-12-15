@@ -147,6 +147,6 @@ async def set_skill_scripts_switch(
         raise HTTPException(status_code=422, detail=str(e))
     logger.info(
         "admin skill scripts switch",
-        extra={"event": "skill_scripts_switched", "skill_id": scrub_log(skill_id), "off": body.off},
+        extra={"event": "skill_scripts_switched", "skill_id": scrub_log(skill_id), "off": body.off is True},
     )
     return _detail_out(await _require_detail(skill_id))
