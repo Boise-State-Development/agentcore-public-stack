@@ -92,3 +92,12 @@ class UserDetailResponse(BaseModel):
         default_factory=list,
         alias="recentEvents"
     )
+
+
+class UserStatusResponse(BaseModel):
+    """A user's status after ``POST /admin/users/{id}/suspend`` or ``/unsuspend``."""
+    model_config = ConfigDict(populate_by_name=True, by_alias=True)
+
+    user_id: str = Field(..., alias="userId")
+    status: str
+    changed: bool

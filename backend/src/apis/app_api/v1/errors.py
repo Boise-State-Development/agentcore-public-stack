@@ -35,6 +35,8 @@ class ErrorKind:
 ERROR_KINDS: Dict[str, ErrorKind] = {
     # Guard kinds
     "invalid_key": ErrorKind("authentication_error", "invalid_request_error"),
+    # The key is valid but an admin suspended its owner; only an admin can undo it.
+    "account_suspended": ErrorKind("permission_error", "invalid_request_error", retry=False),
     "rate_limited": ErrorKind("rate_limit_error", "rate_limit_exceeded"),
     "no_quota_tier": ErrorKind("permission_error", "insufficient_quota", retry=False),
     "quota_exceeded": ErrorKind("rate_limit_error", "insufficient_quota", retry=False),

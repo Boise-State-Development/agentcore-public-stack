@@ -272,14 +272,78 @@ class UserRepository:
         existing = await self.get_user(profile.user_id)
 
         if existing:
-            # Preserve createdAt from existing record
-            profile.created_at = existing.created_at
-            await self.update_user(profile)
+            await self._update_keeping_status(profile, existing)
             return profile, False
         else:
             await self.create_user(profile)
             await self._warn_on_email_collision(profile)
             return profile, True
+
+    async def _update_keeping_status(self, profile: UserProfile, existing: UserProfile) -> None:
+        """Write a returning user's profile, keeping ``createdAt`` and ``status``.
+
+        Sign-in builds the profile as ``ACTIVE``; status is the admin's to set,
+        so the stored one wins. The write is conditioned on the status just read,
+        so an admin suspending the user between that read and this write is not
+        overwritten: on a mismatch the row is re-read once and the write retried.
+        """
+        for attempt in range(2):
+            profile.created_at = existing.created_at
+            profile.status = existing.status
+            try:
+                await self._put_if_status(profile, existing.status)
+                return
+            except ClientError as e:
+                if e.response["Error"]["Code"] != "ConditionalCheckFailedException" or attempt:
+                    raise
+            fresh = await self.get_user(profile.user_id)
+            if fresh is None:
+                await self.create_user(profile)
+                return
+            existing = fresh
+
+    async def _put_if_status(self, profile: UserProfile, expected: UserStatus) -> None:
+        condition = "#status = :expected"
+        if expected == UserStatus.ACTIVE:
+            # A legacy row with no ``status`` attribute reads back as active.
+            condition = f"attribute_not_exists(#status) OR {condition}"
+        await asyncio.to_thread(
+            self.table.put_item,
+            Item=self._profile_to_item(profile),
+            ConditionExpression=condition,
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues={":expected": expected.value},
+        )
+        logger.debug(f"Updated user: {profile.user_id}")
+
+    async def set_status(self, user_id: str, new_status: UserStatus) -> Optional[UserProfile]:
+        """Set one user's status (and its ``StatusLoginIndex`` key). The admin write path.
+
+        Returns the updated profile, or ``None`` when the user has no profile row.
+        """
+        if not self._enabled:
+            raise RuntimeError("UserRepository is not enabled - no table configured")
+
+        try:
+            response = await asyncio.to_thread(
+                self.table.update_item,
+                Key={"PK": f"USER#{user_id}", "SK": "PROFILE"},
+                UpdateExpression="SET #status = :status, GSI3PK = :gsi3pk",
+                ConditionExpression="attribute_exists(PK)",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    ":status": new_status.value,
+                    ":gsi3pk": f"STATUS#{new_status.value}",
+                },
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return None
+            logger.error(f"Error setting status for user {user_id}: {e}")
+            raise
+        logger.info(f"Set user {user_id} status to {new_status.value}")
+        return self._item_to_profile(response["Attributes"])
 
     async def _warn_on_email_collision(self, profile: UserProfile) -> None:
         """Log when a brand-new profile's email already belongs to another id.
