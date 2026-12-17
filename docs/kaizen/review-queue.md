@@ -43,86 +43,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Notes**: keep `done` steps and outputs; re-check approval, pins and access as run create does; prompt/checklist steps already claim `open → running` conditionally. Spec as a §8 addition first.
 - **Status**: open
 
-### [2026-12-11] Pin that an MCP App only ever receives the model's own tool arguments
-- **Source**: research/2026-12-11.md ▸ Top 5 #5; https://github.com/pydantic/pydantic-ai/releases/tag/v2.80.0 (GHSA-h696-j8vf-685g); https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.8; https://github.com/anomalyco/opencode/releases/tag/v2.5.1
-- **Surface**: backend tests (MCP Apps host; `ui_tool_input_partial` and the final tool-input relay)
-- **Effort × Impact**: L × M
-- **Subtracts**: no — addition, justified because the leak class shipped elsewhere this week and nothing here pins it; a future hook that rewrites a UI tool's `event.tool_use` would leak silently
-- **Notes**: (a) a hook replacing a UI tool's `tool_use` must not change what the App receives; (b) no `ui://` resource in any model-facing listing.
-- **Status**: open
-
-### [2026-12-11] Spec sync: multi-agent-patterns.md header Related
-- **Source**: research/2026-12-11.md ▸ Spec sync row 1; `994d1443d`; `inference_api/chat/routes.py:5966`
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: no — keeps the spec true
-- **Notes**: stale claim `:17` "the one place a harness degrades instead of blocking"; proposed "where a harness degrades instead of blocking (a personal assistant's copy degrades the same way, personal-assistants.md §5.3)".
-- **Status**: open
-
-### [2026-12-11] Spec sync: multi-agent-patterns.md §6
-- **Source**: research/2026-12-11.md ▸ Spec sync row 2; as above
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: no — keeps the spec true
-- **Notes**: stale claim `:244` "Shared Projects' degrade rule (§9.6) is the one exception"; proposed "Shared Projects' degrade rule (§9.6) and a personal assistant's copy (personal-assistants.md §5.3) are the exceptions".
-- **Status**: open
-
-### [2026-12-11] Spec sync: multi-agent-patterns.md §9 Q2
-- **Source**: research/2026-12-11.md ▸ Spec sync row 3; as above
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: no — keeps the spec true
-- **Notes**: stale claim `:294` "or block like every other agent (Designer D5)?"; proposed "or block like every other shared agent (Designer D5)? (A personal assistant's copy degrades, but only its owner runs it.)".
-- **Status**: open
-
-### [2026-12-11] Spec sync: multi-agent-patterns.md §11.4
-- **Source**: research/2026-12-11.md ▸ Spec sync row 4; `24d92deb5`; `apis/shared/tools/read_only.py:38`
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: no — keeps the spec true
-- **Notes**: stale claim `:413` "(`agents/main_agent/core/tool_concurrency.py`)"; proposed "(`apis/shared/tools/read_only.py`, the one read-only judgement `is_read_only` that `runs_in_parallel` asks)".
-- **Status**: open
-
-### [2026-12-11] Spec sync: agent-handoffs-and-consults.md §4.9
-- **Source**: research/2026-12-11.md ▸ Spec sync row 5; `backend/pyproject.toml:77` (1.65.0); `swarm.py:130` at 1.65.0
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: no — keeps the spec true
-- **Notes**: stale claim `:1053–1054` "`strands-agents==1.63.0`:"; proposed "Checked against `strands-agents==1.63.0` and still true at the pinned 1.65.0 (`SharedContext`, `swarm.py:130`):".
-- **Status**: open
-
-### [2026-12-11] Spec sync: chief-of-staff-thread.md §9.4
-- **Source**: research/2026-12-11.md ▸ Spec sync row 6; `inference_api/chat/routes.py:1392` (`_attach_watch_write_gate`)
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: no — keeps the spec true
-- **Notes**: stale claim `:435` "`inference_api/chat/routes.py:1355`"; proposed "`inference_api/chat/routes.py`, `_attach_watch_write_gate`" (name, not line).
-- **Status**: open
-
-### [2026-12-11] Spec sync: workflow-designer.md header Status (supersedes [2026-12-04] row 8)
-- **Source**: research/2026-12-11.md ▸ Spec sync row 7; `3eea41e98`, `211b41654`, `3b558c3b0`, `19c6fc225`, `acf564f14` (#2785–#2789)
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: no — keeps the spec true
-- **Notes**: stale claim `:3` "version pinning (D.8) built and dev-validated 2026-11-24 …"; proposed append sharing (12-01), and 12-10's Start/View, file-first sheet, description, step cost on frames, share link; the proposed `script` step (full text in research/2026-12-11.md).
-- **Status**: open
-
-### [2026-12-11] Spec sync: personal-assistants.md Status
-- **Source**: research/2026-12-11.md ▸ Spec sync row 8; `11c4a1e91`, `136e20db5`, `447a5d7c6`, `7f208ddc1`
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: no — keeps the spec true
-- **Notes**: stale claim `:3` "PA.7 (clients) and PA.7b (onboarding) built; OL.1, OL.2 and OL.3 built under standing threads."; proposed add PA.6b built and PA.8a–8c built, PA.8d in progress (full text in research/2026-12-11.md).
-- **Status**: open
-
-### [2026-12-11] Spec sync: CLAUDE.md SSE table `agent_notice`
-- **Source**: research/2026-12-11.md ▸ Spec sync row 9; `routes.py:5966,5977`
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: no — keeps the spec true
-- **Notes**: stale claim `:122` "Only a project harness degrades (shared-projects §9.6)"; proposed "A project harness and a personal assistant's copy degrade (shared-projects §9.6, personal-assistants §5.3)" (fold into #2754's rebase).
-- **Status**: open
-
 ### [2026-12-04] Re-price the online-evaluation spec (#2173) on AgentCore Evaluations' new prices
 - **Source**: research/2026-12-04.md ▸ Top 5 #4; https://aws.amazon.com/about-aws/whats-new/2026/12/agentcore-agent-fleet-cost-visibility/; https://github.com/Boise-State-Development/agentcore-public-stack/pull/2173
 - **Surface**: docs (spec) → backend (eval harness, release ledger)
@@ -1306,6 +1226,66 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Status**: open — deferred 4 weeks in reviews/2026-05-15.md (revisit 2026-06-12). Earns its keep when an A2A construct lands.
 
 ## Resolved
+
+### [2026-12-11] Pin that an MCP App only ever receives the model's own tool arguments → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Tests added in #2887 (merged 2026-12-17, `5dd37c772`): a replacing `BeforeToolCallEvent` hook changes the call and nothing the App receives (stream frames, `ui_tool_input_partial`, the `toolUse` block in history); a write into `event.tool_use` is shown to leak, so the check has teeth; no `ui://` in a model-facing spec or `toolConfig`. No relay fix was needed.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Top 5 #5; https://github.com/pydantic/pydantic-ai/releases/tag/v2.80.0 (GHSA-h696-j8vf-685g); https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.8; https://github.com/anomalyco/opencode/releases/tag/v2.5.1
+
+### [2026-12-11] Spec sync: multi-agent-patterns.md header Related → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 1; `994d1443d`; `inference_api/chat/routes.py:5966`
+
+### [2026-12-11] Spec sync: multi-agent-patterns.md §6 → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 2; as above
+
+### [2026-12-11] Spec sync: multi-agent-patterns.md §9 Q2 → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 3; as above
+
+### [2026-12-11] Spec sync: multi-agent-patterns.md §11.4 → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 4; `24d92deb5`; `apis/shared/tools/read_only.py:38`
+
+### [2026-12-11] Spec sync: agent-handoffs-and-consults.md §4.9 → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first. The pin is now 1.69.0 (#2749), so the text says 1.69.0, re-checked: `SharedContext` at `swarm.py:130` and the "Shared knowledge from previous agents" input are unchanged.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 5; `backend/pyproject.toml:77` (1.65.0); `swarm.py:130` at 1.65.0
+
+### [2026-12-11] Spec sync: chief-of-staff-thread.md §9.4 → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 6; `inference_api/chat/routes.py:1392` (`_attach_watch_write_gate`)
+
+### [2026-12-11] Spec sync: workflow-designer.md header Status (supersedes [2026-12-04] row 8) → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 7; `3eea41e98`, `211b41654`, `3b558c3b0`, `19c6fc225`, `acf564f14` (#2785–#2789)
+
+### [2026-12-11] Spec sync: personal-assistants.md Status → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first. PA.8d's readout script also shipped since (#2805), so the line says PA.8a–8d built and the week's readout in progress.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 8; `11c4a1e91`, `136e20db5`, `447a5d7c6`, `7f208ddc1`
+
+### [2026-12-11] Spec sync: CLAUDE.md SSE table `agent_notice` → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first. #2754 merged first, so it went in on its own.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 9; `routes.py:5966,5977`
 
 ### [2026-12-04] Merge #2643: drop the nightly's ephemeral deploy track instead of sweeping its VPCs (supersedes [2026-11-27] "Get the nightly green") → RESOLVED — **SUPERSEDED**
 - **Decision**: replaced by [2026-12-11] "Land #2643's nightly on `main`".

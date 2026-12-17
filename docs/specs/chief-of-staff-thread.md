@@ -432,7 +432,7 @@ The sweep (§7) is not a source. It summarises; it doesn't propose work.
 The worker runs it with `run_agent_headless(session_id=target, message=prompt, handoff_context=…, assistantId=…, run_trigger="task", run_mode="task")`:
 
 - `run_agent_headless` gains `handoff_context`, so acceptance and linking are the target turn's own code (`HandoffTurn`), overlapped with the build as for any first turn. No second copy.
-- **Writes ask.** The Runtime's write gate (`agents/main_agent/session/hooks/watch_write_gate.py`, attached by `_attach_watch_write_gate`, `inference_api/chat/routes.py:1355`) is extended from `run_mode == "watch"` to `"task"`. A task run never inherits a schedule's `actWithoutAsking`; every write-class call pauses. `HeadlessActionAudit` records each call, since the run is unattended.
+- **Writes ask.** The Runtime's write gate (`agents/main_agent/session/hooks/watch_write_gate.py`, attached by `_attach_watch_write_gate` in `inference_api/chat/routes.py`) is extended from `run_mode == "watch"` to `"task"`. A task run never inherits a schedule's `actWithoutAsking`; every write-class call pauses. `HeadlessActionAudit` records each call, since the run is unattended.
 - **A pause** is `needs_user`. The worker writes the `agent_needs_*` inbox row and a `waiting` post; Review is answer-from-inbox, unchanged. Its resume path already runs in the worker.
 - **No `report`, no quiet outcome.** A task run is a normal turn: whatever it ends with is its result.
 - **It never runs on the thread session.** The thread's lease is never taken, so the user can keep talking while it works.
