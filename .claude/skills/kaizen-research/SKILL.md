@@ -93,9 +93,9 @@ Friday early morning (~6am MT). `kaizen-review-prep` runs ~4 hours later (~10am 
    - https://aws.amazon.com/bedrock/pricing/
    - Note any model price/quota changes that could shift architecture choices in this repo (e.g., model selection in `inference_api`).
 
-8. **AgentCore SDK / starter-toolkit issues**
+8. **AgentCore SDK / CLI issues**
    - https://github.com/aws/bedrock-agentcore-sdk-python/issues
-   - https://github.com/aws/bedrock-agentcore-starter-toolkit/issues
+   - https://github.com/aws/agentcore-cli/issues (the starter toolkit's successor; `aws/bedrock-agentcore-starter-toolkit` is archived)
    - Early-signal bugs/limits other users hit before we do.
 
 9. **Community signal (filtered)**
@@ -134,7 +134,7 @@ Friday early morning (~6am MT). `kaizen-review-prep` runs ~4 hours later (~10am 
 
 19. **Version-pin lag.** For each tracked dep, fetch latest release version and compute lag:
     - Backend: `strands-agents`, `boto3`, `botocore`, `fastapi`, `pydantic`, `bedrock-agentcore`, `mcp`
-    - Frontend: `@angular/core`, `@analogjs/platform`, `vitest`
+    - Frontend: `@angular/core`, `vitest`
     - Infrastructure: `aws-cdk-lib`, `constructs`
     - Source files: `backend/pyproject.toml`, `frontend/ai.client/package.json`, `infrastructure/package.json`.
     - `strands-agents` lag above 0 triggers the `strands-release-review` skill (source 2). The Notes column links its readout instead of summarising release notes.
