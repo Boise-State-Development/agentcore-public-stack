@@ -134,3 +134,14 @@ the new context would have to be to re-open it.
 - **Decision**: **Decline turning it on now.** The hook stays built behind `CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED` (#2481), off everywhere.
 - **Reasoning**: three reviews without a pick. Prod is on V1, where the hook doesn't apply, and the hold-`/ping` warm-up still covers dev.
 - **Re-open only if**: a V2 readout for prod, or cold builds on a new snapshot show up on the TTFT map (`docs/specs/turn-path-ttft.md`).
+
+### [2026-12-18] Declined — TTL-timed cache warming replay
+- **Origin**: reviews/2026-11-20.md ▸ #8 (deferred to 12-11, "AWS may change cache TTLs"); reviews/2026-12-11.md ▸ Carried Over (Decline, announced default). **Logged by default in reviews/2026-12-18.md.**
+- **Decision**: **Decline.**
+- **Reasoning**: re:Invent changed no Claude cache TTL, and #2039 sized the lossless idle-return lever at $30–90 over 28 days, well under the cost of a warming replay. The efficiency review keeps the idle-return levers parked.
+- **Re-open only if**: Bedrock changes a Claude cache TTL or prices, or post-expiry spend's lossless share is re-measured above the replay's own cost.
+
+### [2026-12-18] Declined as scoped — #2444, a keepalive on `/chat/api-converse`
+- **Origin**: reviews/2026-12-04.md ▸ #7; reviews/2026-12-11.md ▸ Carried Over (announced default). **Logged by default in reviews/2026-12-18.md.**
+- **Decision**: **Decline as scoped.** `/v1/messages` on the coding-tool gateway (on in prod since #2882) is the supported path for long calls. The reply to the reporter, and closing #2444, are Phil's.
+- **Re-open only if**: a client that can't move to `/v1` needs long calls on `/chat/api-converse`.
