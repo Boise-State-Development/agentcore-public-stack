@@ -375,7 +375,7 @@ class TestCopyMessagesToMemory:
              "createdAt": "2025-06-01T00:00:01Z"},
         ]
 
-        def export_manager(agentcore_memory_config, region_name):
+        def export_manager(agentcore_memory_config, region_name, boto_session=None):
             mgr = FileSessionManager(session_id="sess-new", storage_dir=str(tmp_path))
             mgr.memory_client = SimpleNamespace(gmdp_client=SimpleNamespace(create_event=lambda **_: None))
             if not write_agent_record:
