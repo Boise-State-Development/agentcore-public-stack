@@ -5,6 +5,112 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 ## Open
 <!-- Newest at top. -->
 
+### [2026-12-18] Strands bump to 1.70.0: rewrite two retry tests, decide #6959, delete the GPT developer-message shim
+- **Source**: research/2026-12-18.md ▸ Top 5 #1; scoping/strands-1-70-0-readout.md; https://github.com/strands-agents/harness-sdk/releases/tag/python/v1.70.0
+- **Surface**: backend (`backend/pyproject.toml`, `uv.lock`, `tests/agents/main_agent/core/test_retry_strategy.py:137,245`, `apis/shared/models/bedrock_responses.py:316`, `agents/main_agent/core/agent_factory.py:485–510`)
+- **Effort × Impact**: L × M
+- **Subtracts**: yes: `DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES` (retired by #7054); finished tool results lost on a cancelled batch (#5012); refused partial output kept in history (#6719)
+- **Unlocks**:
+  - `BedrockModel(request_metadata=…)` (#2338; see the 2026-12-18 `request_metadata` entry)
+  - an interruptible `BeforeModelCallEvent` (#4266)
+  - request-wide Graph/Swarm limits (#5476)
+- **Notes**: the golden-request, cache-point and tool-order tests give 40/40 on both wheels (byte-identical Bedrock Claude requests). Gate 1 is test-only: the backoff schedule is unchanged (4/8/16/32/64 s, jitter `none`). Gate 2: #6959 sends a media-limit error into `reduce_context`, which trims history; accept it with a test, or keep it a `stream_error`. Still owed: the `ModelProxy` A/B benchmark, the full suite, and the smoke interrupt/resume rows.
+- **Status**: open
+
+### [2026-12-18] Pass `shared_boto_session()` to app-api's four `AgentCoreMemorySessionManager` constructions (AgentCore SDK #785)
+- **Source**: research/2026-12-18.md ▸ Top 5 #2; https://github.com/aws/bedrock-agentcore-sdk-python/issues/785
+- **Surface**: backend (`apis/shared/sessions/messages.py:488,849`, `apis/app_api/sessions/services/fork_service.py:87`, `apis/app_api/shares/service.py:650`)
+- **Effort × Impact**: L × M
+- **Subtracts**: yes: a boto3 Session plus Memory clients built on every conversation open, fork and share, and the full-GC pauses (hundreds of ms, holding the GIL) their leftovers cause
+- **Notes**: the turn path already does this (`agents/main_agent/session/session_factory.py:422`, under `agent_build_shared_session_enabled()`). We pin `bedrock-agentcore==1.24.2`, before 1.25.0's half-fix (#682). Measure GC pauses on dev before and after a conversation-open loop.
+- **Status**: open
+
+### [2026-12-18] Settle the four month-old PRs: #2173, #2129, #2123, #2122
+- **Source**: research/2026-12-18.md ▸ Top 5 #3; `gh pr list --base develop` (only these four open, 29–30 days old; #2122/#2123 `CONFLICTING`)
+- **Surface**: cross-cutting (online-eval spec, KB ingestion concurrency, eval golden set and quota)
+- **Effort × Impact**: L × L–M
+- **Subtracts**: yes: the whole stale open-PR list, and #2173's re-price, carried by the 12-04 and 12-11 reviews
+- **Notes**: one decision each in one sitting. #2129 is mergeable. Rebase or close #2122/#2123. Re-price #2173 or close it with a recorded decline.
+- **Status**: open
+
+### [2026-12-18] Tag Bedrock calls with `request_metadata` and reconcile the `C#` ledger with AWS Cost Categories
+- **Source**: research/2026-12-18.md ▸ Top 5 #4; Strands #2338 (in 1.70.0); https://aws.amazon.com/about-aws/whats-new/2026/12/aws-cost-categories-amazon-bedrock/
+- **Surface**: backend + ops (`agents/main_agent/core/model_config.py` `to_bedrock_config`, side-call builders)
+- **Effort × Impact**: M × M
+- **Subtracts**: no: addition, justified because the ledger has never been checked against the AWS bill per model or `callKind` (this week's #642 cache-read pricing bugs were found by hand)
+- **Unlocks**:
+  - bill-vs-ledger reconciliation per model and per `callKind`
+  - chargeback evidence for quota extensions from AWS's own numbers
+- **Notes**: needs the 1.70.0 bump first. Keys like `callKind`, Agent id and deployment prefix only, never user or session ids. `requestMetadata` is outside the cached prefix. Confirm which tags reach Cost Explorer and which only reach invocation logs.
+- **Status**: open
+
+### [2026-12-18] Persist MCP App view state (ext-apps v2.2.0 `ui/set-view-state`)
+- **Source**: research/2026-12-18.md ▸ Top 5 #5; https://github.com/modelcontextprotocol/ext-apps/releases/tag/v2.2.0
+- **Surface**: frontend + backend (`frontend/ai.client/src/app/session/services/mcp-apps/mcp-app-bridge.ts`, `mcp-app-protocol.ts`; a row next to `apis/shared/mcp_apps/ui_resource_store.py`)
+- **Effort × Impact**: M × M
+- **Subtracts**: no: addition, justified because an App loses its state on every reload today and the spec now defines how to keep it
+- **Unlocks**:
+  - MCP Apps that survive reload and a device switch
+  - a base for `_meta.ui.entrypoints` and the new display-mode metadata (#845)
+- **Notes**: display-only, so nothing reaches the model. Spec the size cap, `(user, session)` owner scoping and TTL first.
+- **Status**: open
+
+### [2026-12-18] Spec sync: multi-agent-patterns.md §3 (pinned version)
+- **Source**: research/2026-12-18.md ▸ Spec sync row 1; `backend/pyproject.toml:77`; #2749 (`9a015fa43`)
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: `:61` "`strands-agents==1.65.0` ships `strands.multiagent`" → "`strands-agents==1.69.0` ships `strands.multiagent`"
+- **Status**: open
+
+### [2026-12-18] Spec sync: multi-agent-patterns.md §4.2 (pinned version)
+- **Source**: research/2026-12-18.md ▸ Spec sync row 2; `backend/pyproject.toml:77`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: `:137` "In our pinned 1.65.0:" → "In our pinned 1.69.0 (unchanged here since 1.65.0):"
+- **Status**: open
+
+### [2026-12-18] Spec sync: multi-agent-patterns.md §10 (staleness table pin row)
+- **Source**: research/2026-12-18.md ▸ Spec sync row 3; `backend/pyproject.toml:77`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: `:347` "Pinned `strands-agents==1.65.0` / `strands-agents-tools==0.8.8`" → "Pinned `strands-agents==1.69.0` / `strands-agents-tools==0.8.8`"
+- **Status**: open
+
+### [2026-12-18] Spec sync: multi-agent-patterns.md §4.2 (Strands 1.70.0 multi-agent changes; supersedes [2026-11-03] §4 #5306)
+- **Source**: research/2026-12-18.md ▸ Spec sync row 4; harness-sdk #5476, #6922, #4423, #4307, #6417, #6820 (python/v1.70.0)
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: new bullet after `:163` (the §10 trigger at `:349` fired). Text in the research doc's Spec sync table, row 4. The [2026-11-03] entry wrongly credited 1.63.0 with Python Graph/Swarm limits; #5476 is the first Python port, so review-prep can resolve that entry as superseded.
+- **Status**: open
+
+### [2026-12-18] Spec sync: multi-agent-patterns.md §6.3 (tool order)
+- **Source**: research/2026-12-18.md ▸ Spec sync row 5; `0da1a75b2` (`Agent(sort_tools=True)`)
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: `:241–242` "Sub-agent tool specs come from the pinned versions, in a stable order" → "…from the pinned versions, and the factory sends `toolConfig` in tool-name order (Strands `sort_tools`, `0da1a75b2`), so a sub-agent tool keeps its place as long as its name is stable"
+- **Status**: open
+
+### [2026-12-18] Spec sync: agent-handoffs-and-consults.md §11 PR-0.2 (workflow-step refusals)
+- **Source**: research/2026-12-18.md ▸ Spec sync row 6; `apis/shared/handoff/turn.py:505–530`; `inference_api/chat/routes.py:7963–7975`; `83e66720e`, `49578165d` (#2822)
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: append to `:1937–1939`: "Two cases are refused before any model call, both workflow steps: a step whose `agentVersion` is not the run's (`HANDOFF_VERSION_MISMATCH_MESSAGE`), and a step of a locked workflow sent other words than its request or an edited card (`HANDOFF_REQUEST_LOCKED_MESSAGE`, #2822)."
+- **Status**: open
+
+### [2026-12-18] Spec sync: workflow-runs.md §19 W.1 (locked request on approve)
+- **Source**: research/2026-12-18.md ▸ Spec sync row 7; `app_api/handoffs/workflow_runs.py:878`; `workflow-designer.md:247–248`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: append to `:525–526`: "For a run whose workflow locks its request (`requestLocked` on the run's `workflow`, #2822), approve ignores every request edit, shared or per step."
+- **Status**: open
+
+### [2026-12-18] Spec sync: workflow-designer.md header Status (12-11 → 12-14 work)
+- **Source**: research/2026-12-18.md ▸ Spec sync row 8; #2822 (`473f86621`), #2863 (`898e08f6c`), #2862 (`b918c53ef`), #2861 (`fa18bcd35`)
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: `:3`, insert before "A `script` step kind is proposed…": "2026-12-11: a locked request (`request_locked`, #2822), held by run create, approve and `HandoffTurn` acceptance. 2026-12-14: renamed Lock the start, which also locks the chat box until Start (#2863, client only); Share always shares the workflow's Agents (#2862); a new workflow's link is named from its title (#2861)."
+- **Status**: open
+
 ### [2026-12-11] Land #2643's nightly on `main` so the scheduled run stops calling the deleted deploy track (supersedes [2026-12-04] "Merge #2643")
 - **Source**: research/2026-12-11.md ▸ Top 5 #1; nightly run of 12-11 (`scripts/nightly/clear-failed-stack.sh: No such file or directory`, exit 127); default branch is `main`; `origin/main:.github/workflows/nightly.yml:506,526` still call `nightly-deploy-pipeline.yml`
 - **Surface**: CI (`.github/workflows/nightly.yml`, `weekly.yml`, `nightly-deploy-pipeline.yml` on `main`)
