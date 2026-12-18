@@ -111,33 +111,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Notes**: `:3`, insert before "A `script` step kind is proposed…": "2026-12-11: a locked request (`request_locked`, #2822), held by run create, approve and `HandoffTurn` acceptance. 2026-12-14: renamed Lock the start, which also locks the chat box until Start (#2863, client only); Share always shares the workflow's Agents (#2862); a new workflow's link is named from its title (#2861)."
 - **Status**: open
 
-### [2026-12-11] Land #2643's nightly on `main` so the scheduled run stops calling the deleted deploy track (supersedes [2026-12-04] "Merge #2643")
-- **Source**: research/2026-12-11.md ▸ Top 5 #1; nightly run of 12-11 (`scripts/nightly/clear-failed-stack.sh: No such file or directory`, exit 127); default branch is `main`; `origin/main:.github/workflows/nightly.yml:506,526` still call `nightly-deploy-pipeline.yml`
-- **Surface**: CI (`.github/workflows/nightly.yml`, `weekly.yml`, `nightly-deploy-pipeline.yml` on `main`)
-- **Effort × Impact**: L × M
-- **Subtracts**: yes: the ephemeral deploy and teardown jobs still running nightly from `main`, and the 19-night red streak
-- **Notes**: #2643 merged into `develop` 12-05 but scheduled workflows run the default branch's file. Either a small PR into `main` (a process exception, Phil's call) or the next release. Eval Harness (dev) and the test jobs already pass inside the red run. Check the `Analyze Coverage Changes` digest mismatch clears too.
-- **Status**: open
-
-### [2026-12-11] Strands bump to 1.69.0: review and merge #2749 (supersedes [2026-12-04] "Strands bump to 1.69.0")
-- **Source**: research/2026-12-11.md ▸ Top 5 #2; scoping/strands-1-69-0-readout.md; https://github.com/Boise-State-Development/agentcore-public-stack/pull/2749
-- **Surface**: backend (`backend/pyproject.toml`, `uv.lock`, GPT Responses/Mantle models, Ergo `model_info` override)
-- **Effort × Impact**: L × M (the PR exists; mergeable, checks green, TTFT +48 µs accepted 12-08)
-- **Subtracts**: yes: #6218 blank turns, a Stop that waits out a backoff (#6577), one model call after a Stop between rounds; later `text_only_input.py`
-- **Unlocks**:
-  - `searchResult` blocks with native citations (#6652)
-  - GPT reasoning across tool rounds without server-side storage (#6604)
-- **Notes**: no Python release since 1.69.0, so the readout stands. Hold only the prod release on Gate 1's dev probe. 1.70.0 (unreleased) will need a check on #6959 (media-limit errors as context overflow → `reduce_context`, `agent_factory.py:474`), #6999 and #6962.
-- **Status**: done 2026-12-12. #2749 merged to `develop`, and Gate 1's dev probe passed on GPT-6 Sol, GPT-5.6 Sol and Kimi K3.1: the request is accepted, the reasoning is replayed, and every later call was a cache hit (readout ▸ "Gate 1 dev probe"). The bump ships in 1.43.0 with no hold. Read the GPT rows' replay cost in that release's readout.
-
-### [2026-12-11] Rebase and merge #2754 (one line per feature flag in `CLAUDE.md`)
-- **Source**: research/2026-12-11.md ▸ Top 5 #3; https://github.com/Boise-State-Development/agentcore-public-stack/pull/2754 (`CONFLICTING` since 12-08); `CLAUDE.MD` 147,612 bytes, 20 commits this week; carries [2026-12-04] "Move per-flag design prose out of `CLAUDE.md`"
-- **Surface**: docs (`CLAUDE.MD`, the specs, the docs-site flag page)
-- **Effort × Impact**: L × M
-- **Subtracts**: yes: ~60 KB (~15k tokens) of always-loaded context and the conflicts on the repo's hottest line
-- **Notes**: re-fold the flag prose added since 12-08 (personal assistants and others) during the rebase; the conflict grows with every flag PR.
-- **Status**: open
-
 ### [2026-12-11] Resume a stopped workflow run: re-run only its open or stopped steps
 - **Source**: research/2026-12-11.md ▸ Top 5 #4; https://github.com/anthropics/claude-code/releases/tag/v2.1.345; https://github.com/assistant-ui/assistant-ui/releases/tag/%40assistant-ui/react%400.15.40
 - **Surface**: backend + frontend (`apis/shared/handoff/runs.py`, `/sessions/{id}/workflow-runs`, the run card; `docs/specs/workflow-runs.md` §8)
@@ -147,16 +120,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   - recovery from a quota stop, timeout or mistaken Stop partway through a multi-Agent run
   - a base for workflow-runs step 3 (runs on the server), where a restart must resume, not replay
 - **Notes**: keep `done` steps and outputs; re-check approval, pins and access as run create does; prompt/checklist steps already claim `open → running` conditionally. Spec as a §8 addition first.
-- **Status**: open
-
-### [2026-12-04] Re-price the online-evaluation spec (#2173) on AgentCore Evaluations' new prices
-- **Source**: research/2026-12-04.md ▸ Top 5 #4; https://aws.amazon.com/about-aws/whats-new/2026/12/agentcore-agent-fleet-cost-visibility/; https://github.com/Boise-State-Development/agentcore-public-stack/pull/2173
-- **Surface**: docs (spec) → backend (eval harness, release ledger)
-- **Effort × Impact**: L × M–H
-- **Subtracts**: no — addition, justified because the efficiency review's quality pillar has had no eval data since 11-23 and sampled live traffic covers what golden sets can't
-- **Unlocks**:
-  - quality scores on real turns per release, beside the ledger's cost and TTFT
-- **Notes**: built-in evaluators 10× cheaper and custom 3× (no dollar figures announced: take rates from the Price List API); November added multi-dimension judges and `Builtin.FailureAnalysis` on sampled traffic. Decide a sample rate and whether one multi-dimension call replaces several.
 - **Status**: open
 
 ### [2026-12-04] One Activity view: schedules, watchers, waiting runs and open task cards in one list
@@ -210,13 +173,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Surface**: docs
 - **Effort × Impact**: L × L
 - **Notes**: multi-agent-patterns.md §5 (`:190–191`): "A schedule that delivers into an existing conversation, instead of opening a new one, is a pipeline stage that runs on a clock (F2's missing case, noted in §4.8)." → append: "*2026-12:* standing threads built it for watch runs (`postToThread`, posts carried into the next user message), and task cards add the second hop: a scheduled run proposes a handoff that runs headlessly once approved (behind `STANDING_THREADS_ENABLED`, off by default)."
-- **Status**: open
-
-### [2026-12-04] Spec sync: chief-of-staff-thread.md §9.4
-- **Source**: research/2026-12-04.md ▸ Spec sync row 7; `apis/shared/handoff/store.py:273–285` (the row stays `open`; `runClaimedAt` is the guard)
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Notes**: chief-of-staff-thread.md §9.4 (`:399`): "A second Run answers 409 (a conditional claim, `open → accepted`, as answer-from-inbox claims a pause)." → "A second Run answers 409 (a conditional `runClaimedAt` claim; the row stays `open` until the target's first turn accepts it)."
 - **Status**: open
 
 ### [2026-12-04] Spec sync: multi-agent-patterns.md §10 staleness table
@@ -366,65 +322,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Notes**: cover what stays constant in `toolConfig`, where discovered schemas land (history, append-only), how RBAC filters `tool_search`, and how `readOnlyHint` survives for concurrency. Size the prize with `scripts/measure_tool_spec_tokens.py` on a heavy-MCP user.
 - **Status**: open
 
-### [2026-11-20] Spec sync: agent-handoffs-and-consults.md §2 phase table, row 0c (PR-0.5 SPA built)
-- **Source**: research/2026-11-20.md ▸ Spec sync row 1; `dbd59f633`, `b498058e6` (#2180)
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Notes**: "In progress, opt-in: PR-0.5 backend built (§11)" → "Built, opt-in (`HANDOFF_SUGGESTIONS_ENABLED` + the `suggest_handoff` catalog row): PR-0.5 backend and SPA (§11); dev validation not yet recorded". Last week's S2 (rows 0a/0b) is fixed in `919ce5009`; close it.
-- **Status**: open
-
-### [2026-11-20] Spec sync: agent-handoffs-and-consults.md §4.4 (no SPA note for PR-0.5)
-- **Source**: research/2026-11-20.md ▸ Spec sync row 2; `dbd59f633`
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Notes**: after "*Backend built (2026-11-19, PR-0.5).*", append "*SPA built (2026-11-19).* `HandoffSuggestionChipComponent`; see §11 PR-0.5."
-- **Status**: open
-
-### [2026-11-20] Spec sync: multi-agent-patterns.md §11.5 (workflow-runs spec accepted, step 1 built)
-- **Source**: research/2026-11-20.md ▸ Spec sync row 3; #2189, #2195, #2193, #2194
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Notes**: "`docs/specs/workflow-runs.md` (proposal, 2026-11-19)" → "(accepted for step 1 on 2026-11-20; PR-W.1 to W.4a built behind `WORKFLOW_RUNS_ENABLED`, off)"
-- **Status**: open
-
-### [2026-11-20] Spec sync: multi-agent-patterns.md §3 table, Workflow row (no longer "Not proposed")
-- **Source**: research/2026-11-20.md ▸ Spec sync row 4; `apis/shared/handoff/runs.py:1`, `feature_flags.py:880`
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Notes**: change the cross-conversation cell to "Workflow runs (`workflow-runs.md`, step 1 built, off): several Agents as steps under one approval, returned as one delivery with parts"
-- **Status**: open
-
-### [2026-11-20] Spec sync: multi-agent-patterns.md §10 staleness table (add a workflow-runs row)
-- **Source**: research/2026-11-20.md ▸ Spec sync row 5
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Notes**: new row "Workflow runs: step 1 built, flag off; no saved workflows, prompt steps or server runs | §3, §11.5 | A W.4b/W.4c or step 2 PR merges, or the flag defaults on"
-- **Status**: open
-
-### [2026-11-20] Spec sync: multi-agent-patterns.md §4.2 (the default builder passes no hooks or plugins)
-- **Source**: research/2026-11-20.md ▸ Spec sync row 6; https://github.com/strands-agents/harness-sdk/pull/6281
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Notes**: "without one, a child inherits the parent's model and tools" → "…the parent's model and tools (including a plugin-added tool), but not its hooks or plugins (#6281), so our async builder must register our own hooks"
-- **Status**: open
-
-### [2026-11-20] Spec sync: workflow-runs.md §12 (the handoffs spec is edited per step)
-- **Source**: research/2026-11-20.md ▸ Spec sync row 8; `c5a964d74`, `9c996b3ec`, `20bc03ae6`
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Notes**: "The handoffs spec is not edited by this proposal." → "Accepted for step 1. Each built step updates the handoffs spec in the same PR: W.1 run steps (§4.3), W.2 parts (§4.8), W.3 run brief (§4.5)."
-- **Status**: open
-
-### [2026-11-13] Curate Claude Fable 5.2 (Global-first, 0.025× cache read now double-sourced)
-- **Source**: research/2026-11-13.md ▸ Top 5 #2; https://www.anthropic.com/claude-fable-and-mythos-5-2; https://github.com/anthropics/claude-code/releases/tag/v2.1.321; https://github.com/pydantic/pydantic-ai/pull/13037
-- **Surface**: catalog (`curated-models.ts`) + backend (`interrupted_usage.py:85-88`)
-- **Effort × Impact**: L × M
-- **Subtracts**: no: addition, justified because it costs $8/$40 (cheaper than 5.1), is refused until curated (PR 2016), and leads Opus 5.5 on agentic benchmarks
-- **Unlocks**:
-  - the strongest available agentic model for Agent Designer agents and long research turns
-- **Notes**: confirm rates in the Price List API (`AmazonBedrockFoundationModels`, match `servicename`). Run `probe_bedrock_cache_point_support.py` for the real cache minimum. Add `(fable|mythos, 5, 2)` keys to `interrupted_usage.py`. AWS lists it as a "covered model" with required data retention, so the governance owner decides that against #1845 before it's on in prod. Fable 5.2 binds thinking on every account, so re-check #1890's `drop_block`.
-- **Status**: open
-
 ### [2026-11-13] One web-search spike, three arms: Gateway WebSearch vs. direct `InvokeWebSearch` vs. Web Answer
 - **Source**: research/2026-11-13.md ▸ Top 5 #4; https://aws.amazon.com/about-aws/whats-new/2026/11/amazon-bedrock-agentcore-web-search-api/; https://github.com/aws/bedrock-agentcore-sdk-python/releases/tag/v1.26.0
 - **Surface**: backend + infrastructure (Gateway WebSearch target, `WebSearchDefaultsHook`, a candidate direct tool, IAM, catalog metering)
@@ -433,54 +330,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Unlocks**:
   - domain and date filters enforced by the client, which the model can't widen
 - **Notes**: `InvokeWebSearch` costs $7/1K (the same as the Gateway connector), is in six regions including us-west-2, and has no Gateway charge. The SDK's `WebSearchClient` needs bedrock-agentcore 1.26.0 and boto3 ≥ 1.43.127. A new tool name means a one-time `toolConfig` re-write and an RBAC catalog entry, so price both.
-- **Status**: open
-
-### [2026-11-13] Spec sync: agent-handoffs-and-consults.md header (Phase 0 built through PR-0.4a)
-- **Source**: research/2026-11-13.md ▸ Spec sync S1
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: a stale status line
-- **Notes**: `:3` still says "Draft proposal. Not scheduled." PR-0.4 (`06e58c670`, `c86b6abe6`) and PR-0.4a (`817c739b9`, `fe4db1d44`) merged 2026-11-12. Supersedes the [2026-11-06] header row.
-- **Status**: open
-
-### [2026-11-13] Spec sync: agent-handoffs-and-consults.md §3 (`resolve_turn_agent` is extracted)
-- **Source**: research/2026-11-13.md ▸ Spec sync S3
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: a stale "~450-line inline block" claim
-- **Notes**: `:151`, `:162`; `chat/routes.py:4920`, `7891266fc`.
-- **Status**: open
-
-### [2026-11-13] Spec sync: agent-handoffs-and-consults.md §4.3 (send-back route as built)
-- **Source**: research/2026-11-13.md ▸ Spec sync S4
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: a wrong route shape
-- **Notes**: `:534–535` names `POST /sessions/{targetId}/handoffs` with `{kind: "send_back"}`. The routes as built are `/handoffs/send-back` and `/handoffs/{handoffId}/deliver` (`apis/app_api/handoffs/routes.py:464,561`).
-- **Status**: open
-
-### [2026-11-13] Spec sync: agent-handoffs-and-consults.md §4.8 TTFT (one conditional UpdateItem per card, measured)
-- **Source**: research/2026-11-13.md ▸ Spec sync S5
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: a cost claim superseded by the build
-- **Notes**: `:924` says "one `BatchGetItem` and one conditional write". As built it is one conditional `UpdateItem` per card, issued together, measured at 0.1–5 ms (§11 PR-0.4; `delivery.py:284,336`).
-- **Status**: open
-
-### [2026-11-13] Spec sync: multi-agent-patterns.md §8 step 1 and staleness table (handoffs + deliveries built)
-- **Source**: research/2026-11-13.md ▸ Spec sync S6
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: stale "unbuilt" claims
-- **Notes**: `:235`, `:279`. Supersedes the [2026-11-06] §8 row.
-- **Status**: open
-
-### [2026-11-13] Spec sync: multi-agent-patterns.md §2 "Context between agents" (file references)
-- **Source**: research/2026-11-13.md ▸ Spec sync S7
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: an incomplete claim
-- **Notes**: `:44` "Bounded, wrapped text only". PR-0.4a (`817c739b9`) adds read-only file references (`linked_files.py`, handoffs §4.9).
 - **Status**: open
 
 ### [2026-11-06] Design note: single-iframe MCP Apps hosting, so Apps no longer require the mcp-sandbox stack
@@ -499,22 +348,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Effort × Impact**: L × L
 - **Subtracts**: yes: five releases of lag, and the risk of landing on releases whose span flush hangs streams in VPC mode
 - **Notes**: 1.25.4 also preserves guardrail redactions in Memory. Run the smoke turn matrix once on dev for stream close and TTFT.
-- **Status**: open
-
-### [2026-11-06] Spec sync: multi-agent-patterns.md §3 (`strands-agents-tools` deprecated; tools moved to `strands.vended_tools`)
-- **Source**: research/2026-11-06.md ▸ Spec sync row 2
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: a claim that the patterns live in a deprecated package
-- **Notes**: `:58` names `workflow`, `swarm`, `agent_graph`, `use_agent`, `a2a_client` in `strands-agents-tools==0.8.8`. Evidence: tools v0.8.11/0.8.12/0.9.0. Replacement text is in the research doc.
-- **Status**: open
-
-### [2026-11-06] Spec sync: multi-agent-patterns.md §3 Workflow note (`workflow` folds into vended `graph`)
-- **Source**: research/2026-11-06.md ▸ Spec sync row 3
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: a stale description
-- **Notes**: `:84`. Append the one-sentence note from the research doc.
 - **Status**: open
 
 ### [2026-11-03] Opus 5.5: the drop-block recovery cannot engage for us, so a binding 400 still fails the turn on an enforcing account
@@ -569,13 +402,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Status**: open — **cost gate PASSED 2026-11-04** (`scoping/2026-11-04-idle-compaction-cost-replay.md`). Post-gap re-writes are 32.4% of prod spend; replaying 30 days through `backend/scripts/compaction_cost_replay.py`, an idle job at TTL expiry cutting 50k → 20k saves ~$268/month (−8.1%) and stays positive at 4× job cost, while a 1h TTL loses 3.1%. **Quality veto PASSED 2026-11-04** (same doc §5.2–5.3, ~$14 total): with production's summarizer, neither idle arm is worse than production in any family (paired McNemar, every p ≥ 0.25); `idle_50_30` is out (thrashes, 11.8 cuts/session). **Candidate: 75k trigger, 25k floor, ~$227/month (−6.9%).** Next is the build: an off-turn-path idle job behind an in-development flag.
 - **Status 2026-11-13 (review)**: not built. #2039 (`docs/one-pagers/idle-return-context.md`) re-sized the lossless share of the $940/28d post-expiry spend to **~$30–90**, below this entry's $227/month candidate, and found **51% of that spend returns in 5–15 minutes**. reviews/2026-11-13.md ▸ #5 prices TTL-timed cache warming against the same replay before any build. Re-size this entry to #2039's range first.
 
-### [2026-11-03] Spec sync: multi-agent-patterns.md §4 (Strands 1.63.0 request-wide Graph/Swarm limits, #5306)
-- **Source**: research/2026-11-03.md
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes — notes upstream coverage of the hop-budget idea
-- **Status**: open
-
 ### [2026-10-23] Price 1h cache writes from Bedrock's `cacheDetails` — contribute harness-sdk #5257, then delete the inference
 - **Source**: research/2026-10-23.md ▸ Top 5 #3
 - **Surface**: backend + upstream (`strands/models/bedrock.py` usage mapping; `apis/shared/costs/calculator.py:100-106`)
@@ -583,22 +409,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Subtracts**: yes — the read-based inference of the 1h share and the `long_ttl_static_prefix_tokens` plumbing
 - **Unlocks**: exact per-TTL write cost on `C#` rows, for judging the [2026-09-16] PR-5 1h-TTL decision
 - **Notes**: confirm the `cacheDetails` shape on one live dev Converse call first (only seen via LibreChat #17208 and #5257's text).
-- **Status**: open
-
-### [2026-10-23] Spec sync: agent-handoffs-and-consults.md §4.2 step 1 (create response shape)
-- **Source**: research/2026-10-23.md ▸ Spec sync
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes — a response shape missing `prompt` (`:206`)
-- **Notes**: add `prompt` (contextBlock joined to the request by `build_handoff_message`). Evidence `app_api/handoffs/routes.py:79,205`.
-- **Status**: open
-
-### [2026-10-23] Spec sync: agent-handoffs-and-consults.md §4.5 (excerpt tool line, displayText)
-- **Source**: research/2026-10-23.md ▸ Spec sync
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes — "`[tool: list_assignments → 14 items]`" (`:606`) and "User and assistant text blocks go in verbatim." (`:612`)
-- **Notes**: → "`[tool: list_assignments]`"; add that a user message's `displayText` wins over its model text. Evidence `apis/shared/handoff/excerpt.py:14-15,218`.
 - **Status**: open
 
 ### [2026-10-20] Evaluate Strands Decider as a measurement instrument first, starting with the §17.8 grader
@@ -612,46 +422,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   **The socket already exists in our pinned SDK.** `strands/interventions/` carries `InterventionHandler` (`before_tool_call`, `after_tool_call`, …) with `Proceed | Deny | Guide | Confirm | Transform` and a per-handler `on_error`; `strands/vended_interventions/hitl/` carries `HumanInTheLoop` plus a pluggable **`HumanInTheLoopClassifier`** whose default spends a full LLM call per tool call. `Confirm` without a `response` breaks out of the loop for external resume — the interrupt/resume plumbing we already have three times over (`tool_approval_required`, `user_question_required`, `browser_login_required`). That makes per-call approval on write-capable tools (GitHub writes, `my_skill_*`, browser actions) the obvious second use, at `before_tool_call` where the TTFT budget does not apply. Its open question is not latency but the `on_error` policy: unreachable decider → fail open or closed. That is a security decision for Phil, not a default.
   **Two refusals, recorded so they are not re-proposed.** (1) Nothing before the first token — the memory relevance cut (`MEMORY_RELEVANCE_SCORE = 0.4`, `constants.py:150`) looks like an ideal calibration target and is not: the preamble is 22–37 ms and 115–200 ms there is several hundred percent of it. (2) **A decider may gate an action, never compose the prompt** — model routing, compaction choices and context selection all decide what enters the cacheable prefix, and a probabilistic prefix re-writes 30k–150k tokens at the write premium. Both refusals generalize past this model.
   Note the venv on this machine is `strands` 1.57.2 while `pyproject.toml` pins 1.61.1; the intervention modules above were read from 1.57.2, so they are not new in the pin.
-- **Status**: open
-
-### [2026-10-16] Spec sync: multi-agent-patterns.md §6.1 (`Binding.kind` enum)
-- **Source**: research/2026-10-16.md ▸ Spec sync row 1
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes — removes a retired kind from the spec
-- **Notes**: Stale: "`Binding.kind` is an open enum (`'knowledge_base' | 'tool' | 'skill' | 'memory_space' | …`)." Evidence: `044d303e`; `apis/shared/assistants/models.py:10-11`. Replace with: "`Binding.kind` is an open enum (`'knowledge_base' | 'tool' | 'skill' | …`; `memory_space` was retired in 044d303e when memory moved to Projects)."
-- **Status**: open
-
-### [2026-10-16] Spec sync: multi-agent-patterns.md §4 table ("Resolving the sub-agent")
-- **Source**: research/2026-10-16.md ▸ Spec sync row 2
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes
-- **Notes**: Stale: "…project-harness refusal, KB and Memory Space hydration." Evidence: `044d303e`; `inference_api/chat/routes.py:4307-4314`. Replace with: "Access, the published version snapshot for non-owners, RBAC-filtered tools, project-harness refusal, KB search, and, for a project harness only, project memory hydration."
-- **Status**: open
-
-### [2026-10-16] Spec sync: agent-handoffs-and-consults.md §3 (resolution order, step 8)
-- **Source**: research/2026-10-16.md ▸ Spec sync row 3
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes
-- **Notes**: Stale: "8. Memory Space hydration". Evidence: `044d303e`. Replace with: "8. project memory hydration (project harness only; agent Memory Space bindings were retired in 044d303e)".
-- **Status**: open
-
-### [2026-10-16] Spec sync: multi-agent-patterns.md §3 and agent-handoffs-and-consults.md §8.3 (interrupted tool re-runs from the top)
-- **Source**: research/2026-10-16.md ▸ Spec sync row 4
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: no — adds one qualifying sentence
-- **Notes**: Stale: "Strands re-runs an interrupted tool from the top, so an OAuth pause inside the consult would re-run the whole consult on resume." Evidence: harness-sdk #3675 (python/v1.59.0). Append: "As of strands-agents 1.59.0 (#3675), Strands' own agent-as-tool parks the sub-agent's interrupted turn and reinstates it on resume instead of re-running it. A hand-written consult tool, or our 1.57.2 pin, still re-runs from the top."
-- **Status**: open
-
-### [2026-10-16] Spec sync: agent-handoffs-and-consults.md §4.2 ("Inside a Shared Project")
-- **Source**: research/2026-10-16.md ▸ Spec sync row 5
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes — removes a trigger that no longer exists
-- **Notes**: Stale: "A mention in a project task hands off to an ordinary conversation with the Agent." Evidence: `91ebae67` (no `@`-mentions in a project conversation). Replace with: "The SPA doesn't offer `@`-mentions in a project conversation (91ebae67), so Phase 0a has no trigger there. If a handoff from a project task is wanted later, it needs a non-mention entry point, and it would hand off to an ordinary conversation that doesn't inherit `projectId`."
 - **Status**: open
 
 ### [2026-10-08] ⚠️ URGENT Ops: find any AgentCore agent in our accounts that still runs on a default execution role (AgentCorruption)
@@ -1332,6 +1102,180 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Status**: open — deferred 4 weeks in reviews/2026-05-15.md (revisit 2026-06-12). Earns its keep when an A2A construct lands.
 
 ## Resolved
+
+### [2026-12-11] Land #2643's nightly on `main` so the scheduled run stops calling the deleted deploy track (supersedes [2026-12-04] "Merge #2643") → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Release 1.42.0 (#2815) carried #2643 to `main`; the nightly has been green every night 12-12 → 12-18.
+- **Reviewed in**: reviews/2026-12-11.md ▸ #1 (Ship)
+- **Source**: research/2026-12-11.md ▸ Top 5 #1; nightly run of 12-11 (`scripts/nightly/clear-failed-stack.sh: No such file or directory`, exit 127); default branch is `main`; `origin/main:.github/workflows/nightly.yml:506,526` still call `nightly-deploy-pipeline.yml`
+
+### [2026-12-11] Strands bump to 1.69.0: review and merge #2749 (supersedes [2026-12-04] "Strands bump to 1.69.0") → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: #2749 merged 2026-12-12; Gate 1's dev probe passed (#2839); in prod with 1.43.0.
+- **Reviewed in**: reviews/2026-12-11.md ▸ Strands slot (Ship)
+- **Source**: research/2026-12-11.md ▸ Top 5 #2; scoping/strands-1-69-0-readout.md; https://github.com/Boise-State-Development/agentcore-public-stack/pull/2749
+
+### [2026-12-11] Rebase and merge #2754 (one line per feature flag in `CLAUDE.md`) → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Merged 2026-12-12. `CLAUDE.MD` is 90,827 bytes on `develop` (from 147,612).
+- **Reviewed in**: reviews/2026-12-11.md ▸ #2 (Ship)
+- **Source**: research/2026-12-11.md ▸ Top 5 #3; https://github.com/Boise-State-Development/agentcore-public-stack/pull/2754 (`CONFLICTING` since 12-08); `CLAUDE.MD` 147,612 bytes, 20 commits this week; carries [2026-12-04] "Move per-flag design prose out of `CLAUDE.md`"
+
+### [2026-12-04] Re-price the online-evaluation spec (#2173) on AgentCore Evaluations' new prices → RESOLVED — **SUPERSEDED**
+- **Decision**: superseded.
+- **Reasoning**: Folded into [2026-12-18] "Settle the four month-old PRs: #2173, #2129, #2123, #2122"; #2173 untouched since 11-19.
+- **Reviewed in**: reviews/2026-12-18.md ▸ #3
+- **Source**: research/2026-12-04.md ▸ Top 5 #4; https://aws.amazon.com/about-aws/whats-new/2026/12/agentcore-agent-fleet-cost-visibility/; https://github.com/Boise-State-Development/agentcore-public-stack/pull/2173
+
+### [2026-12-04] Spec sync: chief-of-staff-thread.md §9.4 → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Already applied on disk by #2754 (research/2026-12-18.md ▸ Spec sync).
+- **Reviewed in**: reviews/2026-12-18.md
+- **Source**: research/2026-12-04.md ▸ Spec sync row 7; `apis/shared/handoff/store.py:273–285` (the row stays `open`; `runClaimedAt` is the guard)
+
+### [2026-11-20] Spec sync: agent-handoffs-and-consults.md §2 phase table, row 0c (PR-0.5 SPA built) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-20.md ▸ Spec sync row 1; `dbd59f633`, `b498058e6` (#2180)
+
+### [2026-11-20] Spec sync: agent-handoffs-and-consults.md §4.4 (no SPA note for PR-0.5) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-20.md ▸ Spec sync row 2; `dbd59f633`
+
+### [2026-11-20] Spec sync: multi-agent-patterns.md §11.5 (workflow-runs spec accepted, step 1 built) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-20.md ▸ Spec sync row 3; #2189, #2195, #2193, #2194
+
+### [2026-11-20] Spec sync: multi-agent-patterns.md §3 table, Workflow row (no longer "Not proposed") → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-20.md ▸ Spec sync row 4; `apis/shared/handoff/runs.py:1`, `feature_flags.py:880`
+
+### [2026-11-20] Spec sync: multi-agent-patterns.md §10 staleness table (add a workflow-runs row) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-20.md ▸ Spec sync row 5
+
+### [2026-11-20] Spec sync: multi-agent-patterns.md §4.2 (the default builder passes no hooks or plugins) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-20.md ▸ Spec sync row 6; https://github.com/strands-agents/harness-sdk/pull/6281
+
+### [2026-11-20] Spec sync: workflow-runs.md §12 (the handoffs spec is edited per step) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-20.md ▸ Spec sync row 8; `c5a964d74`, `9c996b3ec`, `20bc03ae6`
+
+### [2026-11-13] Curate Claude Fable 5.2 (Global-first, 0.025× cache read now double-sourced) → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: #2083 merged 2026-12-14: the row is curated disabled, with provider-review models marked and forced `tool_choice` guarded.
+- **Reviewed in**: reviews/2026-12-18.md
+- **Source**: research/2026-11-13.md ▸ Top 5 #2; https://www.anthropic.com/claude-fable-and-mythos-5-2; https://github.com/anthropics/claude-code/releases/tag/v2.1.321; https://github.com/pydantic/pydantic-ai/pull/13037
+
+### [2026-11-13] Spec sync: agent-handoffs-and-consults.md header (Phase 0 built through PR-0.4a) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-13.md ▸ Spec sync S1
+
+### [2026-11-13] Spec sync: agent-handoffs-and-consults.md §3 (`resolve_turn_agent` is extracted) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-13.md ▸ Spec sync S3
+
+### [2026-11-13] Spec sync: agent-handoffs-and-consults.md §4.3 (send-back route as built) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-13.md ▸ Spec sync S4
+
+### [2026-11-13] Spec sync: agent-handoffs-and-consults.md §4.8 TTFT (one conditional UpdateItem per card, measured) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-13.md ▸ Spec sync S5
+
+### [2026-11-13] Spec sync: multi-agent-patterns.md §8 step 1 and staleness table (handoffs + deliveries built) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-13.md ▸ Spec sync S6
+
+### [2026-11-13] Spec sync: multi-agent-patterns.md §2 "Context between agents" (file references) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-13.md ▸ Spec sync S7
+
+### [2026-11-06] Spec sync: multi-agent-patterns.md §3 (`strands-agents-tools` deprecated; tools moved to `strands.vended_tools`) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-06.md ▸ Spec sync row 2
+
+### [2026-11-06] Spec sync: multi-agent-patterns.md §3 Workflow note (`workflow` folds into vended `graph`) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-06.md ▸ Spec sync row 3
+
+### [2026-11-03] Spec sync: multi-agent-patterns.md §4 (Strands 1.63.0 request-wide Graph/Swarm limits, #5306) → RESOLVED — **SUPERSEDED**
+- **Decision**: superseded.
+- **Reasoning**: research/2026-12-18.md found the premise wrong (Python had no Graph/Swarm limits until 1.70.0, #5476). Superseded by [2026-12-18] Spec sync: multi-agent-patterns.md §4.2 (Strands 1.70.0 multi-agent changes).
+- **Reviewed in**: reviews/2026-12-18.md ▸ Living Spec Sync
+- **Source**: research/2026-11-03.md
+
+### [2026-10-23] Spec sync: agent-handoffs-and-consults.md §4.2 step 1 (create response shape) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-10-23.md ▸ Spec sync
+
+### [2026-10-23] Spec sync: agent-handoffs-and-consults.md §4.5 (excerpt tool line, displayText) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-10-23.md ▸ Spec sync
+
+### [2026-10-16] Spec sync: multi-agent-patterns.md §6.1 (`Binding.kind` enum) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-10-16.md ▸ Spec sync row 1
+
+### [2026-10-16] Spec sync: multi-agent-patterns.md §4 table ("Resolving the sub-agent") → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-10-16.md ▸ Spec sync row 2
+
+### [2026-10-16] Spec sync: agent-handoffs-and-consults.md §3 (resolution order, step 8) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-10-16.md ▸ Spec sync row 3
+
+### [2026-10-16] Spec sync: multi-agent-patterns.md §3 and agent-handoffs-and-consults.md §8.3 (interrupted tool re-runs from the top) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-10-16.md ▸ Spec sync row 4
+
+### [2026-10-16] Spec sync: agent-handoffs-and-consults.md §4.2 ("Inside a Shared Project") → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-10-16.md ▸ Spec sync row 5
 
 ### [2026-12-11] Pin that an MCP App only ever receives the model's own tool arguments → RESOLVED — **SHIPPED**
 - **Decision**: shipped.
