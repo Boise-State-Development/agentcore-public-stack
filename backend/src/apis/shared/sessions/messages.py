@@ -9,6 +9,7 @@ import logging
 import os
 from typing import Any, Dict, List, Optional, Tuple, TypeVar
 
+from apis.shared.aws_clients import shared_boto_session
 from apis.shared.files.attachment_handle import handle_of, strip_handles_for_display
 from apis.shared.models.assistant_prefill import is_continuation_prompt
 
@@ -484,8 +485,13 @@ async def get_messages_from_cloud(
         enable_prompt_caching=False,  # Not needed for reading
     )
 
-    # Create session manager
-    session_manager = AgentCoreMemorySessionManager(agentcore_memory_config=config, region_name=aws_region)
+    # On the process-wide session: a manager built without one builds a fresh
+    # boto3 Session and clients per conversation open, and that garbage is
+    # freed only by a full GC that stalls every stream in the process
+    # (AgentCore SDK #785).
+    session_manager = AgentCoreMemorySessionManager(
+        agentcore_memory_config=config, region_name=aws_region, boto_session=shared_boto_session()
+    )
 
     logger.info(f"Retrieving messages from AgentCore Memory - Session: {session_id}, User: {user_id}")
 
@@ -847,7 +853,9 @@ def list_stored_messages(session_id: str, user_id: str) -> List[Dict[str, Any]]:
         enable_prompt_caching=False,
     )
     session_manager = AgentCoreMemorySessionManager(
-        agentcore_memory_config=config, region_name=os.environ.get("AWS_REGION", "us-west-2")
+        agentcore_memory_config=config,
+        region_name=os.environ.get("AWS_REGION", "us-west-2"),
+        boto_session=shared_boto_session(),
     )
     stored: List[Dict[str, Any]] = []
     for msg in session_manager.list_messages(session_id, "default"):

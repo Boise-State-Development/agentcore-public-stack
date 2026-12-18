@@ -20,6 +20,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from apis.shared.audit import TARGET_PROJECT, AuditAction, AuditService, get_audit_service
+from apis.shared.aws_clients import shared_boto_session
 from apis.shared.auth.models import User
 from apis.shared.feature_flags import projects_enabled
 from apis.shared.notifications.service import NotificationService
@@ -102,6 +103,31 @@ def _strip_media_from_tool_result(tool_result: Any) -> Any:
     return {**tool_result, "content": content}
 
 
+class _CreateEventOverride:
+    """One manager's view of its data-plane client, with ``create_event`` replaced.
+
+    The copy managers are built on the process-wide session
+    (``shared_boto_session``), whose ``client()`` hands every caller the same
+    ``bedrock-agentcore`` client. Assigning ``create_event`` on that client
+    would make every later write in the process skip extraction and wait on
+    this copy's pace, stacking one wrapper per copy. A per-manager proxy scopes
+    the change to this manager, as ``_SkipExtractionClient`` does on the turn
+    path.
+    """
+
+    def __init__(self, client: Any, create_event: Callable[..., Any]) -> None:
+        self._client = client
+        self.create_event = create_event
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
+
+
+def _wrap_create_event(mgr: Any, create_event: Callable[..., Any]) -> None:
+    memory_client = mgr.memory_client
+    memory_client.gmdp_client = _CreateEventOverride(memory_client.gmdp_client, create_event)
+
+
 def _skip_long_term_extraction(mgr: Any) -> None:
     """Make every event ``mgr`` writes skip long-term memory extraction.
 
@@ -110,17 +136,15 @@ def _skip_long_term_extraction(mgr: Any) -> None:
     ``MemoryClient.create_event`` and oversized blob events) end in the data
     plane client's ``create_event``. Wrapping that one call on this manager's
     own client sets ``extractionMode="SKIP"`` without copying the SDK's
-    message conversion. The manager is built per fork, so nothing else shares
-    the wrapped client.
+    message conversion.
     """
-    gmdp = mgr.memory_client.gmdp_client
-    original = gmdp.create_event
+    original = mgr.memory_client.gmdp_client.create_event
 
     def create_event(**kwargs: Any) -> Any:
         kwargs.setdefault("extractionMode", "SKIP")
         return original(**kwargs)
 
-    gmdp.create_event = create_event
+    _wrap_create_event(mgr, create_event)
 
 
 def _pace_create_events(
@@ -139,8 +163,7 @@ def _pace_create_events(
     interval = _COPY_MIN_EVENT_INTERVAL_SECONDS if min_interval is None else min_interval
     now = clock or time.monotonic
     wait_for = sleep or time.sleep
-    gmdp = mgr.memory_client.gmdp_client
-    original = gmdp.create_event
+    original = mgr.memory_client.gmdp_client.create_event
     lock = threading.Lock()
     next_start = 0.0
 
@@ -153,7 +176,7 @@ def _pace_create_events(
             next_start = now() + interval
         return original(**kwargs)
 
-    gmdp.create_event = create_event
+    _wrap_create_event(mgr, create_event)
 
 
 def configure_copy_writes(mgr: Any) -> None:
@@ -648,7 +671,7 @@ class ShareService:
             enable_prompt_caching=False,
         )
         mgr = AgentCoreMemorySessionManager(
-            agentcore_memory_config=config, region_name=aws_region
+            agentcore_memory_config=config, region_name=aws_region, boto_session=shared_boto_session()
         )
         configure_copy_writes(mgr)
 
