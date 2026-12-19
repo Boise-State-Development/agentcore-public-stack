@@ -4,7 +4,9 @@ import {
   ADMIN_CHROME,
   isAdminChromeRoute,
   isMinimalChromeRoute,
+  isSettingsChromeRoute,
   MINIMAL_CHROME,
+  SETTINGS_CHROME,
   resolveRouteChrome,
 } from './route-chrome';
 
@@ -91,6 +93,19 @@ describe('isAdminChromeRoute', () => {
 
     expect([isAdminChromeRoute(admin), isMinimalChromeRoute(admin)]).toEqual([true, false]);
     expect([isAdminChromeRoute(minimal), isMinimalChromeRoute(minimal)]).toEqual([false, true]);
+  });
+});
+
+describe('isSettingsChromeRoute', () => {
+  it('inherits the parent /settings flag onto a child page', () => {
+    const tree = node({}, node({ chrome: SETTINGS_CHROME }, node({})));
+    expect(isSettingsChromeRoute(tree)).toBe(true);
+    expect(isAdminChromeRoute(tree)).toBe(false);
+  });
+
+  it('is false on a chat or admin route', () => {
+    expect(isSettingsChromeRoute(node({}, node({})))).toBe(false);
+    expect(isSettingsChromeRoute(node({ chrome: ADMIN_CHROME }, node({})))).toBe(false);
   });
 });
 

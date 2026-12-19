@@ -398,6 +398,10 @@ export const routes: Routes = [
         loadComponent: () => import('./settings/settings.page').then(m => m.SettingsPage),
         canActivate: [authGuard],
         loadChildren: () => import('./settings/settings.routes').then(m => m.settingsRoutes),
+        // Like `/admin`: the sidenav's body becomes the settings nav and the
+        // content box drops its cap, so settings pages get the room their own
+        // nav column used to take (`SETTINGS_CHROME`).
+        data: { chrome: 'settings' },
     },
     {
         path: 'fine-tuning',

@@ -46,14 +46,14 @@
   <!-- The sidebar's stand-in while it is out of view: one capsule, drawn
        once, in the same corner on every page. Below lg the sidebar is an
        overlay, so the capsule shows whenever that overlay is closed; from lg
-       up it shows while the sidebar is collapsed. The admin console carries
-       its own small-screen bar with an opener (AdminLayout), so the capsule
-       stays out of its way there. The conversation header leaves room for
+       up it shows while the sidebar is collapsed. The admin console and
+       settings carry their own small-screen bar with an opener (AdminLayout,
+       SettingsPage), so the capsule stays out of their way there. The conversation header leaves room for
        it with the reserve variable from styles.css. -->
   @if (!chromeHidden()) {
     <app-shell-controls
       class="fixed top-2.5 left-(--shell-controls-inset) z-50"
-      [class.max-lg:hidden]="sidenavService.isVisible() || adminChrome()"
+      [class.max-lg:hidden]="sidenavService.isVisible() || sectionChrome()"
       [class.lg:hidden]="!sidenavService.isCollapsed()" />
   }
 
@@ -71,12 +71,12 @@
       <div id="app-scroll-container" class="flex-1 overflow-y-auto">
         <!-- A minimal-chrome route (e.g. a shared artifact) opts out of
              the centred, padded content box so its own layout can fill
-             the shell edge to edge. An admin-chrome route keeps the shell
-             but drops the box too: the console owns its own padding, and
+             the shell edge to edge. An admin- or settings-chrome route keeps
+             the shell but drops the box too: the console owns its own padding, and
              its widest surfaces are the point of the page. -->
         <div
           [class]="
-            minimalChrome() || adminChrome()
+            minimalChrome() || sectionChrome()
               ? 'h-full'
               : 'mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10'
           "

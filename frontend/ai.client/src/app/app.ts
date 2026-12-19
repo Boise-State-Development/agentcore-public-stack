@@ -12,7 +12,7 @@ import { ShellControlsComponent } from './components/shell-controls/shell-contro
 import { SessionService } from './auth/session.service';
 import { SessionService as SessionListService } from './session/services/session/session.service';
 import { DockedPaneService } from './session/services/docked-pane/docked-pane.service';
-import { isAdminChromeRoute, isMinimalChromeRoute } from './shared/utils/route-chrome';
+import { isAdminChromeRoute, isMinimalChromeRoute, isSettingsChromeRoute } from './shared/utils/route-chrome';
 import { BrandingService } from '../branding/branding.service';
 import { FEATURES } from './services/features';
 import { KeyboardShortcutsService } from './components/shortcuts/keyboard-shortcuts.service';
@@ -83,6 +83,19 @@ export class App {
     this.navigated();
     return isAdminChromeRoute(this.router.routerState.snapshot.root);
   });
+
+  /**
+   * True inside user settings. Same treatment as the admin console: the
+   * sidenav shows the settings nav, and `SettingsPage` owns its own padding,
+   * width and small-screen bar.
+   */
+  protected readonly settingsChrome = computed(() => {
+    this.navigated();
+    return isSettingsChromeRoute(this.router.routerState.snapshot.root);
+  });
+
+  /** Admin and settings: a section nav in the sidenav, and a page that lays itself out. */
+  protected readonly sectionChrome = computed(() => this.adminChrome() || this.settingsChrome());
 
   /**
    * Whether the sidenav and its floating controls are suppressed —
