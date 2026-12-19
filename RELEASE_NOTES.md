@@ -15,6 +15,7 @@
 **For everyone:**
 - **Kimi K3 and K3.1 work again with the Gmail connector connected.** Every turn failed for those users before, in chat and through the coding-tool gateway.
 - **The Connectors page speaks of connectors only.** No tool lists or counts; a connector is connected, turned off, or not connected.
+- **Settings has the whole page, and the API Keys page is redesigned.** The settings menu now sits in the sidebar, where the chat list is, and the API Keys page shows your key's status, lifetime and last use at the top.
 
 **Action required (our prod):** set `CDK_API_KEY_GATEWAY_ENABLED=true` on the `production` GitHub environment before this release's `platform.yml` runs, or hold it knowingly (Manual steps). The production SPA now shows the "Use with coding tools" section, and without the variable its `/v1` routes answer 404. Other deployments: none. No new tables, GSIs, backfills, CDK resources or flags, and the AgentCore Runtime's environment does not change.
 
@@ -47,6 +48,8 @@ Curated rows are offered in the admin catalog; none is added to a deployment's c
 ## Smaller changes
 
 - **Customize › Connectors speaks of connectors only** (#2883, #2884). The page no longer lists the tools behind each connector, counts them, or links to Tools, and the connect-complete page no longer says how many tools came on. A connected connector with none of its tools on reads **Connected, turned off** with a **Turn on** button, matching the iOS app. Connecting still turns a connector's tools on server-side, and every open tab still re-reads its tool list.
+- **The API Keys page is redesigned** (#2899, #2900). It is one full-width column. A key card at the top shows the key's status, its 90-day lifetime and when it was last used, with create, rotate and delete in place; rotate and delete confirm in the shared confirmation dialog, replacing a hand-built overlay and `window.confirm()`. Below it are three tabs: **Get started**, **Coding tools** and **API examples**. Get started's last step ticks itself off when the key's first request arrives, re-checking when the window regains focus. The Coding tools tab still follows `features.apiKeyGateway`.
+- **The settings menu moves into the sidebar** (#2899, #2900). On any `/settings` page the settings menu replaces the sidebar's chat list and the page drops its own menu column, the same pattern as the admin console. The route declares `data: { chrome: 'settings' }`, read by both `Sidenav` and `App` through `route-chrome.ts`, never by a URL test. Below `lg` the settings page has its own bar with a button that opens the sidebar. Frontend only.
 - **The coding-tool gateway's tab is on in our production SPA** (#2882). See Feature flags.
 
 ## 🐛 Bug fixes
@@ -104,6 +107,7 @@ No backfill scripts are added, and `seed_bootstrap_data.py` is unchanged.
 - **Suspend, read-only check:** open a user in Admin → Users and confirm the **Suspend API access** button is there. To test it end to end, suspend a test user, confirm their key gets 403 `account_suspended`, then unsuspend.
 - **Kimi K3.1** (admin-only on prod): one turn as a user **with Gmail connected** answers. This is the check 1.44.0 could not run.
 - **Connectors page:** Customize › Connectors shows no tool names or counts.
+- **Settings:** open Settings → API Keys. The settings menu is in the sidebar, the key card shows at the top, and the three tabs open. This redesign merged the day of the cut and had not been checked on dev.
 
 ## 🚀 Deployment notes
 

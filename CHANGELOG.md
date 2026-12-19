@@ -6,7 +6,7 @@ For narrative release notes written for operators and product owners, see [RELEA
 
 ## [1.45.0] - 2026-12-19
 
-Admins can suspend a user's API access, which refuses that user's API keys at once on `/chat/api-converse` and the `/v1` coding-tool gateway. Kimi K3 and K3.1 work again for users with the Gmail connector, in chat and through the gateway. Gemini cached tokens are no longer counted twice, and admins can enter cache prices for direct OpenAI and Gemini models. Grok 4.6, Grok 4.3 and Gemma 4 31B are curated on Mantle. The Connectors page speaks of connectors only. The coding-tool gateway's tab is on in our prod SPA; the flag is still off by default. No new tables, GSIs, backfills, CDK resources or flags.
+Admins can suspend a user's API access, which refuses that user's API keys at once on `/chat/api-converse` and the `/v1` coding-tool gateway. Kimi K3 and K3.1 work again for users with the Gmail connector, in chat and through the gateway. Gemini cached tokens are no longer counted twice, and admins can enter cache prices for direct OpenAI and Gemini models. Grok 4.6, Grok 4.3 and Gemma 4 31B are curated on Mantle. The Connectors page speaks of connectors only. The API Keys page is redesigned, and on any settings page the settings menu takes the sidebar's place, as the admin console's does. The coding-tool gateway's tab is on in our prod SPA; the flag is still off by default. No new tables, GSIs, backfills, CDK resources or flags.
 
 ### 🚀 Added
 - **Admins can suspend a user's API access:** `POST /admin/users/{id}/suspend` and `/unsuspend` (`admin.users` scope), with **Suspend API access** / **Unsuspend** on the admin user detail page. A suspended owner's API key is refused with 403 `account_suspended` on `/chat/api-converse` and every `/v1` route; the key is kept, so unsuspending brings it back. Audited as `user.suspended` / `user.unsuspended` (#797, #2885)
@@ -15,6 +15,8 @@ Admins can suspend a user's API access, which refuses that user's API keys at on
 
 ### ✨ Improved
 - **Customize › Connectors speaks of connectors only:** no tool names, tool counts or link to Tools. A connected connector with none of its tools on reads "Connected, turned off" with a **Turn on** button, as in the iOS app (#2883, #2884)
+- **The API Keys settings page is redesigned:** a key card with status, the 90-day lifetime and last use, then three tabs (Get started, Coding tools, API examples). Get started ticks its last step off when the key's first request arrives; rotate and delete confirm in the shared dialog (#2899, #2900)
+- **The settings menu replaces the sidebar's chat list on any `/settings` page** (`data.chrome: 'settings'`), and the page uses the whole content area. Below `lg` the settings page has its own bar that opens the sidebar (#2899, #2900)
 - **Admins can enter cache prices for direct OpenAI and Gemini models;** the model form hid the caching block for both, so their cached tokens priced at $0. The form's caching hint now depends on the provider (#642, #2873)
 - A spec fails when a curated model caches without both cache rates, carries rates with caching off, or has caching off on a provider that always caches (#642, #2873)
 
