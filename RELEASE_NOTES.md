@@ -1,3 +1,127 @@
+# Release Notes — v1.45.0
+
+**Release Date:** December 19, 2026
+**Previous Release:** v1.44.0 (December 14, 2026)
+
+---
+
+## Highlights
+
+**For admins:**
+- **You can suspend a user's API access.** One button on the user's detail page refuses every API key that user owns, at once, on `/chat/api-converse` and the coding-tool gateway. Before this a key stayed valid until its own 90-day expiry, whatever happened to its owner.
+- **Grok 4.6, Grok 4.3 and Gemma 4 31B are in the curated catalog** on Mantle, with cache pricing that matches what each one actually does.
+- **Cached tokens are priced correctly on Gemini and direct OpenAI.** Gemini's were counted twice, and neither provider's cache prices could be entered in the model form.
+
+**For everyone:**
+- **Kimi K3 and K3.1 work again with the Gmail connector connected.** Every turn failed for those users before, in chat and through the coding-tool gateway.
+- **The Connectors page speaks of connectors only.** No tool lists or counts; a connector is connected, turned off, or not connected.
+
+**Action required (our prod):** set `CDK_API_KEY_GATEWAY_ENABLED=true` on the `production` GitHub environment before this release's `platform.yml` runs, or hold it knowingly (Manual steps). The production SPA now shows the "Use with coding tools" section, and without the variable its `/v1` routes answer 404. Other deployments: none. No new tables, GSIs, backfills, CDK resources or flags, and the AgentCore Runtime's environment does not change.
+
+---
+
+## Suspending a user's API access
+
+An API key used to stay valid until its own `expiresAt`, 90 days out, whatever its owner's account state. `UserProfile.status` had no write path, so cutting off a departed user's key meant hand-deleting DynamoDB rows (#797, #2885).
+
+- **Admin routes.** `POST /admin/users/{id}/suspend` and `/unsuspend`, under the `admin.users` scope, set the status through `UserRepository.set_status`, which also updates the `StatusLoginIndex` key. Each change is audited as `user.suspended` or `user.unsuspended` with the status before and after. A call that changes nothing writes no audit record.
+- **Enforcement.** `api_key_guard` refuses a key whose owner is not active with **403 `account_suspended`**, marked no-retry. That covers `/chat/api-converse` and every `/v1` gateway route. The key row is kept, so unsuspending brings the same key back.
+- **Sign-in keeps the status.** Every sign-in used to write `ACTIVE`. `upsert_user` now copies the stored status and makes its write conditional on it; if an admin changes the status between sign-in's read and its write, the row is re-read once and the write retried.
+- **SPA.** The admin user detail page has **Suspend API access** and **Unsuspend**, each behind a confirmation.
+
+What it does not do: web, terminal and phone sessions are not affected. Disabling the account in the identity provider ends those. Suspended users drop out of people pickers, which already list only active users. The docs site covers it under Admin → Users.
+
+## Cache accounting and new Mantle models
+
+This closes the remaining work on per-provider caching (#642, #2873). There is no runtime change to what is sent to any provider.
+
+- **Gemini cached tokens were counted twice.** Gemini's `prompt_token_count` includes the cached tokens and Strands also reports them as `cacheReadInputTokens`, so a 5,000-token prompt read from cache was counted as 9,000 input tokens. `GeminiModel` now gets the same usage-normalizing wrapper as the OpenAI models (`agent_factory.py`). A contract test runs the real Gemini SDK types, so a Strands change that starts subtracting upstream fails loudly.
+- **Admins can enter cache prices for direct OpenAI and Gemini.** Both cache implicitly, but the model form hid their caching block, so cached tokens priced at $0. `openai` and `gemini` join the caching-capable providers; neither is a caching default. **If your catalog has direct OpenAI or Gemini rows, add their cache-read prices** (Manual steps).
+- **The caching hint depends on the provider.** For anything but Bedrock Converse, unchecking caching only decides whether cache rates are kept; nothing is sent either way. `ModelConfig.caching_enabled` documents this per provider.
+- **Grok 4.6 and Grok 4.3** (`xai.grok-4.6`, `xai.grok-4.3`): caching on, with their own cache-read rates ($0.55 and $0.20 per million, which is 0.25× and 0.16× of input, not the 0.1× default) and a cache-write rate of 0, because there is no write SKU. A live probe read a repeated ~3,300-token prompt from cache on the second call with 0 writes on both.
+- **Gemma 4 31B** (`google.gemma-4-31b`): caching off. Its card lists implicit caching, but the Price List has no cache-read SKU and a live probe read 0 cached tokens.
+- **Every new model gets a caching decision.** `curated-caching.spec.ts` fails when a curated model caches without both cache rates, carries rates with caching off, or has caching off on a provider that always caches. `.kiro/steering/model-caching.md` is the checklist.
+
+Curated rows are offered in the admin catalog; none is added to a deployment's catalog or granted to a role by this release.
+
+## Smaller changes
+
+- **Customize › Connectors speaks of connectors only** (#2883, #2884). The page no longer lists the tools behind each connector, counts them, or links to Tools, and the connect-complete page no longer says how many tools came on. A connected connector with none of its tools on reads **Connected, turned off** with a **Turn on** button, matching the iOS app. Connecting still turns a connector's tools on server-side, and every open tab still re-reads its tool list.
+- **The coding-tool gateway's tab is on in our production SPA** (#2882). See Feature flags.
+
+## 🐛 Bug fixes
+
+- **Every Kimi K3 or K3.1 turn failed for a user with Gmail connected.** Google's Gmail MCP server marks `Attachment.content` as `format: "byte"` on five tools (`create_draft`, `update_draft`, `send_message`, `reply`, `forward`). Kimi rejects nested string formats it doesn't know, so Bedrock answered 200 and then failed the stream with "The task request was rejected by the target", with no usage recorded. For the `moonshotai.kimi-k3` family only, the Bedrock Responses transport now drops the formats Kimi refuses and keeps the ones measured as accepted. The original spec is never mutated and the output is deterministic, so `toolConfig` stays byte-stable between turns. GPT-6.x, Ergo and Kimi K2.5 get their schemas unchanged (#2874, #2875).
+- **The same rejection on the coding-tool gateway.** `/v1/chat/completions` and `/v1/responses` call the same sanitizer, which reads both OpenAI tool shapes. The client's own body is never mutated (#2874, #2876).
+- **Sign-in overwrote a user's status with `ACTIVE`** (see Suspending a user's API access) (#797, #2885).
+
+## 🔧 CI/CD and 📚 Docs
+
+- **An MCP App only receives the model's own tool arguments.** New tests run a real Strands agent with a `BeforeToolCallEvent` hook that replaces a UI tool's input, and pin that the injected value reaches the tool but never the SSE frames, the healed `ui_tool_input_partial` frames or the `toolUse` block in history. They also pin that a `ui://` resource never reaches the model. Nothing rewrites a UI tool's input today; the tests are there so the first hook that does can't leak a credential or a server-side default to the App (GHSA-h696-j8vf-685g in pydantic-ai) (#2886, #2887).
+- **Bedrock smart routing design spec** (`docs/specs/bedrock-smart-routing.md`). Design only (#2896).
+- The 2026-12-11 spec-sync rows, the weekly kaizen research and review and the efficiency review for 2026-12-18, with the Strands 1.70.0 readout (#2889, #2890, #2891, #2892).
+
+## 🚩 Feature flags
+
+**New flags:** none.
+
+**Turned on in our prod this release:**
+
+| Flag | Default | Set on | Kind | What on does |
+|---|---|---|---|---|
+| `API_KEY_GATEWAY_ENABLED` / `CDK_API_KEY_GATEWAY_ENABLED` / `features.apiKeyGateway` | **OFF** (in development; only `"true"` enables) | app-api, and the SPA build. Both sides should match; if they drift, the tab shows and the routes 404 | Feature switch once finished | People use their platform API key from coding tools (Claude Code, Codex, OpenCode) through the `/v1` routes, metered against their quota, with a "Use with coding tools" section on the API keys page. The routes also 404 while quota enforcement is off |
+
+The SPA half is in this release (`environment.production.ts`). The backend half is a variable on the `production` GitHub environment, set by hand (Manual steps). The rest of the prod rollout is #2695.
+
+**Default changes:** none.
+
+**Retired:** none.
+
+**Still opt-in, on in our prod** (#1798). This release promotes none. Each promotion is its own PR into `develop`.
+- `apiKeyGateway` with `API_KEY_GATEWAY_ENABLED`: on from this release; still in development, and its before-prod list (#2695) is open.
+- `quotaRequests` with `QUOTA_REQUESTS_ENABLED`: on since 1.43.0; promotion waits two weeks in prod, and is also a product choice each deployment may make.
+- **Past two weeks in prod; eligible for their own promotion PR:**
+  - `releaseLedger` with `RELEASE_LEDGER_ENABLED`, `projectFileReadiness` with `PROJECT_FILE_READINESS_ENABLED`, and `CONCURRENT_TOOL_EXECUTION_ENABLED` (on since 1.39.0, 2026-11-23);
+  - `skillBundleImport` with `SKILL_BUNDLE_IMPORT_ENABLED`, and `CODE_SANDBOX_ENABLED` (on since 1.40.0, 2026-11-24);
+  - `organizeLists` with `ORGANIZE_LISTS_ENABLED`, and `skillVersionHistory` with `SKILL_VERSION_HISTORY_ENABLED` (on since 1.41.0, 2026-11-28).
+- `knowledgeBaseMode` with `AGENT_KNOWLEDGE_FILES_ENABLED`, and `CONVERSE_DOCUMENTS_AS_TEXT_ENABLED`: promotion waits on its own PR.
+- `WEB_SEARCH_DEFAULT_MAX_RESULTS_ENABLED`: promotion waits on its readout.
+- `WORD_SKILL_SCRIPTS_ENABLED`: the Word tools still run the script trust verdict in shadow, so promotion waits for enforcement.
+- `attachmentCards`: UI only, still landing.
+- `attachmentPlan` with `ATTACHMENT_PLAN_ENABLED`: a rollout switch that retires in its spec's phase 6.
+- `sessionPrewarm`: waits on the Runtime V2 readout of what turnless warms cost.
+- `attachmentKb`, `CONVERSATION_INDEX_ENABLED` and `CODE_SANDBOX_OFFICE_ENABLED`: a cost or retention decision each deployment makes.
+
+## 🛠️ Manual steps
+
+No backfill scripts are added, and `seed_bootstrap_data.py` is unchanged.
+
+**Before `platform.yml` runs (production):**
+- **Set `CDK_API_KEY_GATEWAY_ENABLED=true` on the `production` GitHub environment.** Without it the "Use with coding tools" section shows in prod and the `/v1` routes 404. The drift is cosmetic, but it is a visible dead end. Claude Code and Codex also need the prod catalog rows and role grants to agree (Haiku 4.5, Sonnet 4.6, `global.openai.gpt-5.5`; #2695, admin console).
+
+**After the deploy (production):**
+- **Cache prices on direct OpenAI and Gemini rows:** if the catalog has any, open each in Admin → Models and enter its cache-read price. Until then their cached tokens still price at $0.
+- **Suspend, read-only check:** open a user in Admin → Users and confirm the **Suspend API access** button is there. To test it end to end, suspend a test user, confirm their key gets 403 `account_suspended`, then unsuspend.
+- **Kimi K3.1** (admin-only on prod): one turn as a user **with Gmail connected** answers. This is the check 1.44.0 could not run.
+- **Connectors page:** Customize › Connectors shows no tool names or counts.
+
+## 🚀 Deployment notes
+
+**Order: `platform.yml`, then `backend.yml`, then `frontend-deploy.yml`.**
+
+- **Platform:** no new resource, no IAM change and no Runtime environment change. Once `CDK_API_KEY_GATEWAY_ENABLED` is set, app-api's task definition gains that one variable.
+- **Backend before frontend.** The suspend routes are in the app-api image and the buttons ship in `frontend-deploy.yml`. If the SPA lands first, the buttons fail until app-api rolls: cosmetic, and short.
+- **The backend deploy rolls the Runtime image**, so live Runtime sessions start on a new version. It also replaces the app-api tasks, which cuts off any in-flight coding-tool session (#2695).
+- **Prompt-cache impact:** none for Claude, GPT or Ergo sessions; their tool schemas are byte-identical. A Kimi K3 or K3.1 session whose tools carried a refused format re-writes its prefix once, and those sessions were failing before.
+- **Cost reporting:** Gemini input tokens read lower from this deploy on, because cached tokens are no longer in both buckets. Earlier rows are not restated.
+- **Watch after deploy:**
+  - 403 `account_suspended` on the API-key routes (zero until an admin suspends someone);
+  - `stream_error` on Kimi turns ("rejected by the target" should stop);
+  - `/v1` 404s, which mean the SPA flag is on and the backend variable is not;
+  - `UnmeteredModelCall` and `model_retry`.
+
+---
+
 # Release Notes — v1.44.0
 
 **Release Date:** December 14, 2026

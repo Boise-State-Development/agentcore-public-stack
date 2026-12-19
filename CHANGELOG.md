@@ -4,6 +4,39 @@ All notable changes to this project are documented in this file. Format follows 
 
 For narrative release notes written for operators and product owners, see [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
+## [1.45.0] - 2026-12-19
+
+Admins can suspend a user's API access, which refuses that user's API keys at once on `/chat/api-converse` and the `/v1` coding-tool gateway. Kimi K3 and K3.1 work again for users with the Gmail connector, in chat and through the gateway. Gemini cached tokens are no longer counted twice, and admins can enter cache prices for direct OpenAI and Gemini models. Grok 4.6, Grok 4.3 and Gemma 4 31B are curated on Mantle. The Connectors page speaks of connectors only. The coding-tool gateway's tab is on in our prod SPA; the flag is still off by default. No new tables, GSIs, backfills, CDK resources or flags.
+
+### 🚀 Added
+- **Admins can suspend a user's API access:** `POST /admin/users/{id}/suspend` and `/unsuspend` (`admin.users` scope), with **Suspend API access** / **Unsuspend** on the admin user detail page. A suspended owner's API key is refused with 403 `account_suspended` on `/chat/api-converse` and every `/v1` route; the key is kept, so unsuspending brings it back. Audited as `user.suspended` / `user.unsuspended` (#797, #2885)
+- **Grok 4.6 and Grok 4.3** in the curated catalog on Mantle (`xai.grok-4.6`, `xai.grok-4.3`), caching on with their own cache-read rates and a cache-write rate of 0 (#642, #2873)
+- **Gemma 4 31B** in the curated catalog on Mantle (`google.gemma-4-31b`), caching off: no cache-read SKU and a live probe read 0 cached tokens (#642, #2873)
+
+### ✨ Improved
+- **Customize › Connectors speaks of connectors only:** no tool names, tool counts or link to Tools. A connected connector with none of its tools on reads "Connected, turned off" with a **Turn on** button, as in the iOS app (#2883, #2884)
+- **Admins can enter cache prices for direct OpenAI and Gemini models;** the model form hid the caching block for both, so their cached tokens priced at $0. The form's caching hint now depends on the provider (#642, #2873)
+- A spec fails when a curated model caches without both cache rates, carries rates with caching off, or has caching off on a provider that always caches (#642, #2873)
+
+### ⚠️ Changed
+- **`features.apiKeyGateway` is on in the production SPA build** (our prod). `API_KEY_GATEWAY_ENABLED` is still off by default; the `/v1` routes need `CDK_API_KEY_GATEWAY_ENABLED=true` on the environment (#2695, #2882)
+
+### 🐛 Fixed
+- **Kimi K3 and K3.1 turns no longer fail for users whose tools carry a nested string `format` Kimi refuses** (the Gmail connector's `format: "byte"` on five tools ended every turn with "The task request was rejected by the target"). Refused formats are dropped for the `moonshotai.kimi-k3` family only, copy-on-write and byte-stable (#2874, #2875)
+- **The coding-tool gateway strips the same formats** for Kimi K3 and K3.1 on `/v1/chat/completions` and `/v1/responses`; GPT and Kimi K2.5 tools go upstream unchanged (#2874, #2876)
+- **Gemini cached tokens are no longer counted twice.** `prompt_token_count` includes them and Strands also reports them as cache reads; `GeminiModel` now gets the same usage normalization as the OpenAI models (#642, #2873)
+- **Sign-in keeps a user's stored status;** every sign-in used to write `ACTIVE` (#797, #2885)
+
+### 🔧 CI/CD
+- Tests pin that an MCP App only receives the tool arguments the model wrote, even when a `BeforeToolCallEvent` hook replaces the tool's input, and that a `ui://` resource never reaches the model (#2886, #2887)
+- A contract test runs the real Gemini SDK usage types, so a Strands change that starts subtracting cached tokens upstream fails loudly (#2873)
+
+### 📚 Docs
+- Bedrock smart routing design spec (`docs/specs/bedrock-smart-routing.md`) (#2896)
+- Model caching checklist for adding a model or provider (`.kiro/steering/model-caching.md`); `ModelConfig.caching_enabled` documents what it does on each provider (#642, #2873)
+- Admin docs: suspending API access (`admin/users.md`, the audit table, `features/api-keys.md`) (#2885)
+- 2026-12-11 spec-sync rows applied; weekly kaizen research and review and the efficiency review for 2026-12-18, with the Strands 1.70.0 readout (#2889, #2890, #2891, #2892)
+
 ## [1.44.0] - 2026-12-14
 
 New knowledge bases are born managed by default (`CDK_MANAGED_KB_NEW_DEFAULT` now defaults on; `=false` opts out), which also lets Project Files work on deployments that never set it. Claude Fable 5.2 is curated, added disabled, and models whose provider keeps conversations for review now carry a notice that admins acknowledge and users confirm before a turn runs. Chat accepts AVIF images, converted at upload. `run_code` can hand back a `.zip`. `toolConfig` is sent in tool-name order. Saved workflows (in development) lock the chat box until a locked workflow starts, always share their Agents, and name their links from a real title. No new tables, GSIs, backfills, CDK resources or flags.
