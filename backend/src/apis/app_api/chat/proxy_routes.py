@@ -604,6 +604,8 @@ class PrewarmRequest(BaseModel):
     prepare: Optional[bool] = None
     model_id: Optional[str] = None
     temperature: Optional[float] = None
+    # None -> the managed model's supportsCaching. Changes requests on the
+    # Bedrock Converse path only; see ModelConfig.caching_enabled.
     caching_enabled: Optional[bool] = None
     enabled_tools: Optional[List[str]] = None
     provider: Optional[str] = None

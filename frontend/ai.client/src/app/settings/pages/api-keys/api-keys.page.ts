@@ -5,13 +5,17 @@ import {
   computed,
   inject,
 } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { Dialog } from '@angular/cdk/dialog';
+import { firstValueFrom } from 'rxjs';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
   heroKey, heroPlus, heroTrash, heroClipboardDocument,
   heroCheck, heroChevronDown, heroChevronUp, heroShieldCheck,
-  heroExclamationTriangle, heroInformationCircle, heroCpuChip,
+  heroExclamationTriangle, heroCpuChip, heroArrowPath,
   heroCodeBracket, heroCommandLine, heroClock, heroXMark,
-  heroQuestionMarkCircle, heroWrenchScrewdriver,
+  heroWrenchScrewdriver, heroRocketLaunch, heroArrowRight,
+  heroCheckCircle, heroSignal,
 } from '@ng-icons/heroicons/outline';
 import { ToastService } from '../../../services/toast/toast.service';
 import { ConfigService } from '../../../services/config.service';
@@ -21,454 +25,503 @@ import { parseIso } from '../../../utils/date';
 import { SpinnerComponent } from '../../../components/spinner/spinner.component';
 import { FEATURES } from '../../../services/features';
 import { CodingToolsSetupComponent } from './coding-tools-setup.component';
+import {
+  ConfirmationDialogComponent,
+  ConfirmationDialogData,
+} from '../../../components/confirmation-dialog';
 
 type ResponseType = 'non-streaming' | 'streaming';
 type ExampleFormat = 'simple' | 'conversation';
 type ExampleLanguage = 'curl' | 'python' | 'javascript';
-type TooltipField = 'responseType' | 'exampleFormat' | 'optionalParams' | null;
-type ExampleView = 'api' | 'coding-tools';
+type PageTab = 'start' | 'coding-tools' | 'api';
+/** `expiring` is the last two weeks, when the card starts asking for a rotation. */
+type KeyState = 'active' | 'expiring' | 'expired';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const EXPIRING_DAYS = 14;
+
+const FOCUS_RING =
+  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary-accessible dark:focus-visible:outline-secondary-accessible-dark';
+const PRIMARY_BUTTON =
+  'inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-secondary-accessible px-4 py-2 text-sm/6 font-semibold text-white shadow-xs transition-colors hover:bg-secondary-accessible/90 disabled:cursor-not-allowed disabled:opacity-50 ' +
+  FOCUS_RING;
+const SECONDARY_BUTTON =
+  'inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-gray-300 bg-white px-4 py-2 text-sm/6 font-semibold text-gray-700 transition-colors hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700 ' +
+  FOCUS_RING;
+const CARD = 'rounded-lg border border-gray-200 bg-white dark:border-white/10 dark:bg-gray-800';
+const INPUT =
+  'block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm/6 text-gray-900 placeholder-gray-400 focus:border-secondary-accessible focus:outline-hidden focus:ring-2 focus:ring-secondary-accessible/30 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-900 dark:text-white dark:placeholder-gray-500';
 
 @Component({
   selector: 'app-api-keys',
-  imports: [NgIcon, SpinnerComponent, CodingToolsSetupComponent],
+  imports: [NgIcon, NgTemplateOutlet, SpinnerComponent, CodingToolsSetupComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   providers: [
     provideIcons({
       heroKey, heroPlus, heroTrash, heroClipboardDocument,
       heroCheck, heroChevronDown, heroChevronUp, heroShieldCheck,
-      heroExclamationTriangle, heroInformationCircle, heroCpuChip,
+      heroExclamationTriangle, heroCpuChip, heroArrowPath,
       heroCodeBracket, heroCommandLine, heroClock, heroXMark,
-      heroQuestionMarkCircle, heroWrenchScrewdriver,
+      heroWrenchScrewdriver, heroRocketLaunch, heroArrowRight,
+      heroCheckCircle, heroSignal,
     }),
   ],
-  host: { class: 'block' },
+  host: {
+    class: 'block',
+    // Coming back from a terminal is when a first request has just been made.
+    '(window:focus)': 'onWindowFocus()',
+  },
   template: `
-    <div>
+    <div class="flex flex-col gap-6">
+      <header>
+        <h2 class="text-lg/7 font-semibold text-gray-900 dark:text-white">API Keys</h2>
+        <p class="mt-1 text-sm/6 text-gray-500 dark:text-gray-400">
+          {{ gatewayEnabled
+            ? 'One key for the chat API and for coding tools like Claude Code and Codex.'
+            : 'Programmatic access to the chat API.' }}
+        </p>
+      </header>
+
+      <!-- ── Key card ─────────────────────────────────────────────── -->
+      <section aria-labelledby="api-key-card-title" data-testid="api-key-card">
+        <h3 id="api-key-card-title" class="sr-only">Your API key</h3>
+        @if (loading()) {
+          <span role="status" class="sr-only">Loading your API key</span>
+          <div [class]="card + ' animate-pulse p-5 motion-reduce:animate-none'" aria-hidden="true">
+            <div class="flex items-center gap-4">
+              <div class="size-12 rounded-lg bg-gray-200 dark:bg-gray-700"></div>
+              <div class="flex-1">
+                <div class="h-5 w-40 rounded-xs bg-gray-200 dark:bg-gray-700"></div>
+                <div class="mt-2 h-4 w-64 rounded-xs bg-gray-200 dark:bg-gray-700"></div>
+              </div>
+            </div>
+            <div class="mt-5 h-2 w-full rounded-full bg-gray-200 dark:bg-gray-700"></div>
+          </div>
+        } @else if (createdKeySecret(); as secret) {
+          <!-- The one moment the secret exists in the page. -->
+          <div class="rounded-lg border border-state-success-300 bg-state-success-50 p-5 dark:border-state-success-700/50 dark:bg-state-success-950/30" data-testid="api-key-reveal">
+            <div class="flex items-start gap-3">
+              <ng-icon name="heroShieldCheck" class="mt-0.5 size-6 shrink-0 text-state-success-700 dark:text-state-success-400" aria-hidden="true" />
+              <div class="min-w-0 flex-1">
+                <p class="text-base/7 font-semibold text-state-success-900 dark:text-state-success-100">Your new key is ready</p>
+                <p class="text-sm/6 text-state-success-800 dark:text-state-success-200">Copy it now and keep it somewhere safe. You won't be able to see it again.</p>
+                <div class="mt-3 flex flex-col gap-2 sm:flex-row sm:items-stretch">
+                  <code class="block min-w-0 flex-1 break-all rounded-lg border border-state-success-200 bg-white px-3 py-2.5 font-mono text-sm/6 text-gray-900 select-all dark:border-state-success-800 dark:bg-gray-900 dark:text-gray-100">{{ secret }}</code>
+                  <button type="button" (click)="copyToClipboard(secret, 'secret')" [class]="primaryButton" aria-label="Copy API key">
+                    <ng-icon [name]="copiedField() === 'secret' ? 'heroCheck' : 'heroClipboardDocument'" class="size-4" aria-hidden="true" />
+                    {{ copiedField() === 'secret' ? 'Copied' : 'Copy key' }}
+                  </button>
+                </div>
+                <div class="mt-4 flex flex-wrap items-center gap-2">
+                  <span class="text-sm/6 font-medium text-state-success-900 dark:text-state-success-100">Next:</span>
+                  @if (gatewayEnabled) {
+                    <button type="button" (click)="finishCreate('coding-tools')" [class]="secondaryButton">
+                      <ng-icon name="heroWrenchScrewdriver" class="size-4" aria-hidden="true" /> Set up a coding tool
+                    </button>
+                  }
+                  <button type="button" (click)="finishCreate('api')" [class]="secondaryButton">
+                    <ng-icon name="heroCodeBracket" class="size-4" aria-hidden="true" /> Call the API from code
+                  </button>
+                  <button type="button" (click)="closeCreateDialog()" class="min-h-11 rounded-2xl px-3 text-sm/6 font-medium text-state-success-800 hover:underline dark:text-state-success-200 {{ focusRing }}">
+                    Done
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        } @else if (showCreateDialog()) {
+          <form [class]="card + ' p-5'" (submit)="$event.preventDefault(); createKey()" data-testid="api-key-create-form">
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <label for="key-name" class="text-base/7 font-semibold text-gray-900 dark:text-white">Name your key</label>
+                <p class="text-sm/6 text-gray-500 dark:text-gray-400">A name helps you recognise it later, like "laptop" or "grading-script". It lasts 90 days.</p>
+              </div>
+              <button type="button" (click)="closeCreateDialog()" class="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200 {{ focusRing }}" aria-label="Cancel creating a key">
+                <ng-icon name="heroXMark" class="size-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div class="mt-3 flex flex-col gap-2 sm:flex-row">
+              <input id="key-name" type="text" placeholder="e.g. laptop" autocomplete="off"
+                [value]="newKeyName()" (input)="newKeyName.set($any($event.target).value)"
+                [disabled]="creating()" [class]="input + ' sm:flex-1'" />
+              <button type="submit" [disabled]="!newKeyName().trim() || creating()" [class]="primaryButton">
+                @if (creating()) {
+                  <app-spinner size="sm" variant="on-solid" label="Generating" /> Generating…
+                } @else {
+                  Generate key
+                }
+              </button>
+            </div>
+          </form>
+        } @else if (apiKey(); as key) {
+          <div [class]="card + ' p-5 ' + keyCardBorder()">
+            <div class="flex flex-col gap-4 sm:flex-row sm:items-start">
+              <div class="flex min-w-0 flex-1 items-start gap-4">
+                <div class="flex size-12 shrink-0 items-center justify-center rounded-lg {{ keyIconTile() }}">
+                  <ng-icon name="heroKey" class="size-6" aria-hidden="true" />
+                </div>
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <p class="truncate text-base/7 font-semibold text-gray-900 dark:text-white" data-testid="api-key-name">{{ key.name }}</p>
+                    <span class="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs/5 font-medium {{ statusPill() }}" data-testid="api-key-status">
+                      <span class="size-1.5 rounded-full {{ statusDot() }}" aria-hidden="true"></span>
+                      {{ statusLabel() }}
+                    </span>
+                  </div>
+                  <p class="mt-0.5 text-sm/6 text-gray-500 dark:text-gray-400">
+                    Created {{ formatDay(key.created_at) }}
+                    <span aria-hidden="true">·</span>
+                    @if (key.last_used_at) {
+                      Last used {{ relativeTime(key.last_used_at) }}
+                    } @else {
+                      Not used yet
+                    }
+                  </p>
+                </div>
+              </div>
+              <div class="flex shrink-0 items-center gap-2">
+                <button type="button" (click)="handleCreateClick()" [class]="keyState() === 'active' ? secondaryButton : primaryButton" data-testid="api-key-rotate">
+                  @if (keyState() === 'expired') {
+                    <ng-icon name="heroPlus" class="size-4" aria-hidden="true" /> Create new key
+                  } @else {
+                    <ng-icon name="heroArrowPath" class="size-4" aria-hidden="true" /> Rotate key
+                  }
+                </button>
+                <button type="button" (click)="deleteKey()" [disabled]="deleting()"
+                  class="inline-flex size-11 items-center justify-center rounded-2xl text-gray-400 transition-colors hover:bg-state-danger-50 hover:text-state-danger-600 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-state-danger-950/30 dark:hover:text-state-danger-400 {{ focusRing }}"
+                  [attr.aria-label]="'Delete key ' + key.name">
+                  @if (deleting()) {
+                    <app-spinner size="md" variant="danger" label="Deleting" />
+                  } @else {
+                    <ng-icon name="heroTrash" class="size-5" aria-hidden="true" />
+                  }
+                </button>
+              </div>
+            </div>
+
+            <!-- Lifetime bar: how much of the 90 days is left. -->
+            <div class="mt-5">
+              <div class="flex items-baseline justify-between gap-3 text-xs/5">
+                <span class="font-medium text-gray-700 dark:text-gray-300" data-testid="api-key-days-left">
+                  @if (keyState() === 'expired') {
+                    Expired {{ formatDay(key.expires_at) }}
+                  } @else {
+                    {{ daysLeft() }} of {{ lifetimeDays() }} days left
+                  }
+                </span>
+                @if (keyState() !== 'expired') {
+                  <span class="text-gray-500 dark:text-gray-400">Expires {{ formatDay(key.expires_at) }}</span>
+                }
+              </div>
+              <div class="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-white/10"
+                role="progressbar" aria-label="Key lifetime remaining"
+                [attr.aria-valuenow]="daysLeft()" aria-valuemin="0" [attr.aria-valuemax]="lifetimeDays()"
+                [attr.aria-valuetext]="daysLeft() + ' days left'">
+                <div class="h-full rounded-full transition-[width] duration-500 ease-out motion-reduce:transition-none {{ barColor() }}" [style.width.%]="lifePercent()"></div>
+              </div>
+              @if (keyState() === 'expiring') {
+                <p class="mt-3 flex items-start gap-2 text-sm/6 text-state-warning-800 dark:text-state-warning-200">
+                  <ng-icon name="heroClock" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  Rotate it before {{ formatDay(key.expires_at) }}. On that day every tool and script using this key stops working.
+                </p>
+              } @else if (keyState() === 'expired') {
+                <p class="mt-3 flex items-start gap-2 text-sm/6 text-state-danger-700 dark:text-state-danger-300">
+                  <ng-icon name="heroExclamationTriangle" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  This key no longer works. Create a new one to keep going.
+                </p>
+              }
+            </div>
+          </div>
+        } @else {
+          <div [class]="card + ' flex flex-col items-start gap-4 p-6 sm:flex-row sm:items-center'" data-testid="api-key-empty">
+            <div class="flex size-12 shrink-0 items-center justify-center rounded-lg bg-secondary-50 text-secondary-accessible dark:bg-secondary-900/30 dark:text-secondary-accessible-dark">
+              <ng-icon name="heroKey" class="size-6" aria-hidden="true" />
+            </div>
+            <div class="min-w-0 flex-1">
+              <p class="text-base/7 font-semibold text-gray-900 dark:text-white">You don't have an API key yet</p>
+              <p class="text-sm/6 text-gray-500 dark:text-gray-400">
+                {{ gatewayEnabled
+                  ? 'Create one to use your models from Claude Code, Codex, an SDK or your own scripts.'
+                  : 'Create one to call the chat API from your own scripts and apps.' }}
+                It lasts 90 days.
+              </p>
+            </div>
+            <button type="button" (click)="handleCreateClick()" [class]="primaryButton" data-testid="api-key-create">
+              <ng-icon name="heroPlus" class="size-4" aria-hidden="true" /> Create API key
+            </button>
+          </div>
+        }
+      </section>
+
+      <!-- ── Tabs ─────────────────────────────────────────────────── -->
       <div>
-        <div class="mb-6">
-          <h2 class="text-lg/7 font-semibold text-gray-900 dark:text-white">API Keys</h2>
-          <p class="mt-1 text-sm/6 text-gray-500 dark:text-gray-400">Programmatic access to the chat API</p>
+        <div role="tablist" aria-label="API key guides" (keydown)="onTabKeydown($event)"
+          class="flex gap-6 overflow-x-auto border-b border-gray-200 dark:border-white/10">
+          @for (t of tabs(); track t.id) {
+            <button type="button" role="tab"
+              [id]="'api-keys-view-' + t.id"
+              [attr.aria-selected]="tab() === t.id"
+              [attr.aria-controls]="tab() === t.id ? 'api-keys-panel-' + t.id : null"
+              [tabindex]="tab() === t.id ? 0 : -1"
+              (click)="selectTab(t.id)"
+              [class]="(tab() === t.id
+                ? 'border-secondary-accessible text-gray-900 dark:border-secondary-accessible-dark dark:text-white'
+                : 'border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700 dark:text-gray-400 dark:hover:border-gray-500 dark:hover:text-gray-200')
+                + ' -mb-px inline-flex min-h-11 shrink-0 items-center gap-2 border-b-2 px-1 py-3 text-sm/6 font-medium whitespace-nowrap transition-colors ' + focusRing">
+              <ng-icon [name]="t.icon" class="size-4" aria-hidden="true" /> {{ t.label }}
+              @if (t.id === 'start' && setupComplete()) {
+                <ng-icon name="heroCheckCircle" class="size-4 text-state-success-600 dark:text-state-success-400" aria-hidden="true" />
+                <span class="sr-only">(done)</span>
+              }
+            </button>
+          }
         </div>
 
-        <div class="grid grid-cols-1 gap-8 xl:grid-cols-2">
-          <!-- LEFT COLUMN -->
-          <div class="flex flex-col gap-5">
-
-            @if (loading()) {
-              <!-- Loading skeleton -->
-              <div class="animate-pulse">
-                <div class="rounded-sm border-2 border-dashed border-gray-200 bg-gray-50 px-4 py-3 dark:border-gray-700 dark:bg-gray-800/50">
-                  <div class="mx-auto h-5 w-40 rounded-xs bg-gray-200 dark:bg-gray-700"></div>
-                </div>
-                <div class="mt-5 rounded-sm border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
-                  <div class="p-4">
-                    <div class="h-5 w-32 rounded-xs bg-gray-200 dark:bg-gray-700"></div>
-                    <div class="mt-2 h-4 w-24 rounded-xs bg-gray-200 dark:bg-gray-700"></div>
-                  </div>
-                  <div class="border-t border-gray-100 px-4 py-3 dark:border-gray-800">
-                    <div class="flex flex-col gap-2">
-                      <div class="h-4 w-48 rounded-xs bg-gray-200 dark:bg-gray-700"></div>
-                      <div class="h-4 w-44 rounded-xs bg-gray-200 dark:bg-gray-700"></div>
-                      <div class="h-4 w-36 rounded-xs bg-gray-200 dark:bg-gray-700"></div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            } @else if (!showCreateDialog()) {
-              <button (click)="handleCreateClick()"
-                class="flex items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-secondary-300 bg-white px-4 py-3 text-sm/6 font-semibold text-secondary-600 transition-colors hover:border-secondary-400 hover:bg-secondary-50 focus-visible:ring-2 focus-visible:ring-secondary-500 focus-visible:ring-offset-2 dark:border-secondary-600/40 dark:bg-gray-800 dark:text-secondary-400 dark:hover:border-secondary-500 dark:hover:bg-secondary-950/30">
-                <ng-icon name="heroPlus" class="size-4" /> Create New API Key
-              </button>
-            } @else {
-              <div class="rounded-sm border border-secondary-300 bg-white p-5 shadow-sm dark:border-secondary-700/50 dark:bg-gray-800">
-                <div class="flex items-center justify-between">
-                  <h3 class="text-sm/6 font-semibold text-gray-900 dark:text-white">New API Key</h3>
-                  <button (click)="closeCreateDialog()" class="rounded-xs p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200" aria-label="Close">
-                    <ng-icon name="heroXMark" class="size-4" />
-                  </button>
-                </div>
-                @if (!createdKeySecret()) {
-                  <div class="mt-3 flex gap-2">
-                    <input id="key-name" type="text" placeholder="Key name, e.g. my-app"
-                      [value]="newKeyName()" (input)="newKeyName.set($any($event.target).value)" (keydown.enter)="createKey()"
-                      [disabled]="creating()"
-                      class="block flex-1 rounded-sm border border-gray-300 bg-white px-3 py-2 text-sm/6 text-gray-900 placeholder-gray-400 focus:border-secondary-500 focus:outline-hidden focus:ring-2 focus:ring-secondary-500/30 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:placeholder-gray-500" />
-                    <button (click)="createKey()" [disabled]="!newKeyName().trim() || creating()"
-                      class="inline-flex shrink-0 items-center gap-2 rounded-sm bg-secondary-500 px-4 py-2 text-sm/6 font-semibold text-white transition-colors hover:bg-secondary-600 focus-visible:ring-2 focus-visible:ring-secondary-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50">
-                      @if (creating()) {
-                        <app-spinner size="sm" variant="on-solid" label="Generating" />
-                        Generating...
+        <div class="pt-6">
+          @switch (tab()) {
+            @case ('start') {
+              <div id="api-keys-panel-start" role="tabpanel" aria-labelledby="api-keys-view-start" class="flex flex-col gap-6">
+                <ol role="list" [class]="card + ' divide-y divide-gray-100 dark:divide-white/5'" data-testid="get-started-steps">
+                  <!-- 1. Create -->
+                  <li class="flex gap-4 p-5">
+                    <ng-container [ngTemplateOutlet]="stepMarker" [ngTemplateOutletContext]="{ $implicit: 1, done: hasUsableKey() }" />
+                    <div class="min-w-0 flex-1">
+                      <p class="text-sm/6 font-semibold text-gray-900 dark:text-white">Create your key</p>
+                      @if (hasUsableKey()) {
+                        <p class="text-sm/6 text-gray-500 dark:text-gray-400">Done. Your key "{{ apiKey()!.name }}" is active for {{ daysLeft() }} more days.</p>
                       } @else {
-                        Generate
+                        <p class="text-sm/6 text-gray-500 dark:text-gray-400">Use the button on the card above. You'll see the key once, right after you create it, so have somewhere ready to paste it.</p>
                       }
-                    </button>
-                  </div>
-                } @else {
-                  <div class="mt-3 rounded-sm border border-state-success-300 bg-state-success-50 p-4 dark:border-state-success-700/50 dark:bg-state-success-950/30">
-                    <div class="flex items-start gap-2">
-                      <ng-icon name="heroShieldCheck" class="mt-0.5 size-5 shrink-0 text-state-success-600 dark:text-state-success-400" />
-                      <div class="min-w-0 flex-1">
-                        <p class="text-sm/6 font-semibold text-state-success-800 dark:text-state-success-200">Copy your key now — you won't see it again</p>
-                        <div class="mt-2 flex items-center gap-2">
-                          <code class="block flex-1 truncate rounded-xs bg-state-success-100 px-2 py-1 font-mono text-xs text-state-success-900 dark:bg-state-success-900/40 dark:text-state-success-100">{{ createdKeySecret() }}</code>
-                          <button (click)="copyToClipboard(createdKeySecret()!, 'secret')"
-                            class="shrink-0 rounded-xs p-1.5 text-state-success-700 hover:bg-state-success-200 focus-visible:ring-2 focus-visible:ring-state-success-500 dark:text-state-success-300 dark:hover:bg-state-success-800" aria-label="Copy API key">
-                            <ng-icon [name]="copiedField() === 'secret' ? 'heroCheck' : 'heroClipboardDocument'" class="size-4" />
+                    </div>
+                  </li>
+                  <!-- 2. Choose -->
+                  <li class="flex gap-4 p-5">
+                    <ng-container [ngTemplateOutlet]="stepMarker" [ngTemplateOutletContext]="{ $implicit: 2, done: firstUseSeen() }" />
+                    <div class="min-w-0 flex-1">
+                      <p class="text-sm/6 font-semibold text-gray-900 dark:text-white">Choose where you'll use it</p>
+                      <div [class]="gatewayEnabled ? 'mt-3 grid gap-3 sm:grid-cols-2' : 'mt-3 grid gap-3'">
+                        @if (gatewayEnabled) {
+                          <button type="button" (click)="selectTab('coding-tools')" class="group flex items-start gap-3 rounded-lg border border-gray-200 p-4 text-left transition-colors hover:border-secondary-accessible hover:bg-secondary-50/50 dark:border-white/10 dark:hover:border-secondary-accessible-dark dark:hover:bg-secondary-900/10 {{ focusRing }}" data-testid="choose-coding-tools">
+                            <ng-icon name="heroWrenchScrewdriver" class="mt-0.5 size-5 shrink-0 text-secondary-accessible dark:text-secondary-accessible-dark" aria-hidden="true" />
+                            <span class="min-w-0 flex-1">
+                              <span class="block text-sm/6 font-semibold text-gray-900 dark:text-white">A coding tool</span>
+                              <span class="block text-sm/6 text-gray-500 dark:text-gray-400">Claude Code, Codex, OpenCode, Cursor, Cline, Continue or an SDK. Copy-paste settings for each.</span>
+                            </span>
+                            <ng-icon name="heroArrowRight" class="mt-0.5 size-4 shrink-0 text-gray-400 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
                           </button>
-                        </div>
+                        }
+                        <button type="button" (click)="selectTab('api')" class="group flex items-start gap-3 rounded-lg border border-gray-200 p-4 text-left transition-colors hover:border-secondary-accessible hover:bg-secondary-50/50 dark:border-white/10 dark:hover:border-secondary-accessible-dark dark:hover:bg-secondary-900/10 {{ focusRing }}" data-testid="choose-api">
+                          <ng-icon name="heroCodeBracket" class="mt-0.5 size-5 shrink-0 text-secondary-accessible dark:text-secondary-accessible-dark" aria-hidden="true" />
+                          <span class="min-w-0 flex-1">
+                            <span class="block text-sm/6 font-semibold text-gray-900 dark:text-white">Your own code</span>
+                            <span class="block text-sm/6 text-gray-500 dark:text-gray-400">A ready-to-run request in cURL, Python or JavaScript, built for the model you pick.</span>
+                          </span>
+                          <ng-icon name="heroArrowRight" class="mt-0.5 size-4 shrink-0 text-gray-400 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
+                        </button>
                       </div>
                     </div>
-                  </div>
-                  <div class="mt-3 flex justify-end">
-                    <button (click)="closeCreateDialog()" class="rounded-sm bg-gray-100 px-3 py-1.5 text-sm/6 font-medium text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700">Done</button>
-                  </div>
-                }
-              </div>
-            }
-
-            <!-- Confirm replace modal -->
-            @if (showConfirmReplace()) {
-              <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50" (click)="showConfirmReplace.set(false)">
-                <div class="mx-4 w-full max-w-sm rounded-sm border border-gray-200 bg-white p-6 shadow-xl dark:border-gray-700 dark:bg-gray-800" (click)="$event.stopPropagation()">
-                  <div class="flex items-start gap-3">
-                    <div class="flex size-10 shrink-0 items-center justify-center rounded-full bg-secondary-100 dark:bg-secondary-900/30">
-                      <ng-icon name="heroExclamationTriangle" class="size-5 text-secondary-600 dark:text-secondary-400" />
-                    </div>
-                    <div>
-                      <h3 class="text-base/6 font-semibold text-gray-900 dark:text-white">Replace existing key?</h3>
-                      <p class="mt-2 text-sm/6 text-gray-600 dark:text-gray-400">
-                        Creating a new API key will <span class="font-semibold text-state-danger-600 dark:text-state-danger-400">permanently delete</span> your current key. Any integrations using the old key will stop working immediately.
-                      </p>
-                    </div>
-                  </div>
-                  <div class="mt-5 flex justify-end gap-3">
-                    <button (click)="showConfirmReplace.set(false)" class="rounded-sm px-3 py-1.5 text-sm/6 font-medium text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white">Cancel</button>
-                    <button (click)="confirmCreateKey()" class="rounded-sm bg-secondary-500 px-4 py-1.5 text-sm/6 font-semibold text-white transition-colors hover:bg-secondary-600 focus-visible:ring-2 focus-visible:ring-secondary-500 focus-visible:ring-offset-2">Replace Key</button>
-                  </div>
-                </div>
-              </div>
-            }
-
-            <!-- Current key -->
-            @if (loading()) {
-              <!-- handled above -->
-            } @else if (apiKey(); as key) {
-              <div class="rounded-sm border bg-white shadow-xs dark:bg-gray-800"
-                [class]="!isExpired() ? 'border-gray-200 dark:border-gray-700' : 'border-state-danger-200 dark:border-state-danger-900/50'">
-                <div class="flex items-start justify-between p-4">
-                  <div class="min-w-0">
-                    <h3 class="truncate text-base/6 font-semibold text-gray-900 dark:text-white">{{ key.name }}</h3>
-                    @if (!isExpired()) {
-                      <div class="mt-1 flex items-center gap-1.5">
-                        <span class="inline-block size-2 rounded-full bg-state-success-500"></span>
-                        <span class="text-sm/5 font-medium text-state-success-700 dark:text-state-success-400">Expires {{ daysUntil(key.expires_at) }}</span>
-                      </div>
-                    } @else {
-                      <div class="mt-1 flex items-center gap-1.5">
-                        <span class="inline-block size-2 rounded-full bg-state-danger-500"></span>
-                        <span class="text-sm/5 font-medium text-state-danger-600 dark:text-state-danger-400">Expired</span>
-                      </div>
-                    }
-                  </div>
-                  <button (click)="deleteKey()" [disabled]="deleting()"
-                    class="shrink-0 rounded-sm p-2 text-gray-400 transition-colors hover:bg-state-danger-50 hover:text-state-danger-600 focus-visible:ring-2 focus-visible:ring-state-danger-500 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-state-danger-950/30 dark:hover:text-state-danger-400"
-                    [attr.aria-label]="'Delete key ' + key.name">
-                    @if (deleting()) {
-                      <app-spinner size="md" variant="danger" label="Deleting" />
-                    } @else {
-                      <ng-icon name="heroTrash" class="size-5" />
-                    }
-                  </button>
-                </div>
-                <div class="border-t border-gray-100 px-4 py-3 dark:border-gray-800">
-                  <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm/6">
-                    <dt class="text-gray-500 dark:text-gray-400">Created</dt>
-                    <dd class="text-gray-900 dark:text-gray-200">{{ formatDate(key.created_at) }}</dd>
-                    <dt class="text-gray-500 dark:text-gray-400">Expires</dt>
-                    <dd class="text-gray-900 dark:text-gray-200">{{ formatDate(key.expires_at) }}</dd>
-                    <dt class="text-gray-500 dark:text-gray-400">Last Used</dt>
-                    <dd class="text-gray-900 dark:text-gray-200">{{ key.last_used_at ? formatDate(key.last_used_at) : 'Never' }}</dd>
-                  </dl>
-                </div>
-              </div>
-            } @else if (!showCreateDialog()) {
-              <div class="rounded-sm border border-dashed border-gray-300 bg-white p-8 text-center dark:border-gray-700 dark:bg-gray-800">
-                <ng-icon name="heroKey" class="mx-auto size-10 text-gray-300 dark:text-gray-600" />
-                <p class="mt-3 text-sm/6 font-medium text-gray-900 dark:text-white">No API key yet</p>
-                <p class="mt-1 text-sm/6 text-gray-500 dark:text-gray-400">Create your first key to get started with the API.</p>
-              </div>
-            }
-
-            <!-- Available Models -->
-            <div class="overflow-hidden rounded-sm border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
-              <button (click)="modelsExpanded.set(!modelsExpanded())"
-                class="flex w-full items-center justify-between p-4 text-left focus-visible:ring-2 focus-visible:ring-secondary-500 focus-visible:ring-offset-2"
-                [attr.aria-expanded]="modelsExpanded()">
-                <div class="flex items-center gap-3">
-                  <div class="flex size-8 items-center justify-center rounded-xs bg-tertiary-100 text-tertiary-600 dark:bg-tertiary-900/30 dark:text-tertiary-400">
-                    <ng-icon name="heroCpuChip" class="size-4" />
-                  </div>
-                  <div>
-                    <h2 class="text-sm/6 font-semibold text-gray-900 dark:text-white">Available Models</h2>
-                    <p class="text-xs/5 text-gray-500 dark:text-gray-400">{{ availableModels().length }} model{{ availableModels().length === 1 ? '' : 's' }} you can use via API</p>
-                  </div>
-                </div>
-                <ng-icon [name]="modelsExpanded() ? 'heroChevronUp' : 'heroChevronDown'" class="size-5 text-gray-400" />
-              </button>
-              @if (modelsExpanded()) {
-                <div class="border-t border-gray-200 dark:border-gray-700">
-                  @if (modelService.modelsLoading()) {
-                    <!-- phase-3-outlier-colors: intentional border-t-secondary-500 spinner - API Keys page uses orange as section accent throughout (see orange-300 border, orange-500 text, orange-50 bg); documented exception to raw-color rule -->
-                    <div class="flex items-center justify-center p-6">
-                      <div class="size-6 animate-spin rounded-full border-2 border-gray-300 border-t-secondary-500"></div>
-                    </div>
-                  } @else {
-                    <div class="divide-y divide-gray-100 dark:divide-gray-800">
-                      @for (model of availableModels(); track model.id) {
-                        <div class="flex items-center justify-between gap-3 px-4 py-3">
-                          <div class="min-w-0">
-                            <p class="text-sm/6 font-medium text-gray-900 dark:text-white">{{ model.modelName }}</p>
-                            <p class="text-xs/5 text-gray-500 dark:text-gray-400">{{ model.providerName }}</p>
-                          </div>
-                          <div class="flex shrink-0 items-center gap-1.5">
-                            <code class="max-w-48 truncate rounded-xs bg-gray-100 px-2 py-0.5 font-mono text-xs text-gray-600 dark:bg-gray-800 dark:text-gray-300">{{ model.modelId }}</code>
-                            <button (click)="copyToClipboard(model.modelId, model.modelId)"
-                              class="rounded-xs p-1 text-gray-400 hover:text-gray-600 focus-visible:ring-2 focus-visible:ring-secondary-500 dark:hover:text-gray-200"
-                              [attr.aria-label]="'Copy model ID ' + model.modelId">
-                              <ng-icon [name]="copiedField() === model.modelId ? 'heroCheck' : 'heroClipboardDocument'" class="size-3.5" />
-                            </button>
-                          </div>
-                        </div>
+                  </li>
+                  <!-- 3. First request -->
+                  <li class="flex gap-4 p-5" data-testid="first-request-step">
+                    <ng-container [ngTemplateOutlet]="stepMarker" [ngTemplateOutletContext]="{ $implicit: 3, done: firstUseSeen() }" />
+                    <div class="min-w-0 flex-1">
+                      <p class="text-sm/6 font-semibold text-gray-900 dark:text-white">Make your first request</p>
+                      @if (firstUseSeen()) {
+                        <p class="text-sm/6 text-state-success-700 dark:text-state-success-400">Your key works. Its last request was {{ relativeTime(apiKey()!.last_used_at!) }}.</p>
+                      } @else if (hasUsableKey()) {
+                        <p class="text-sm/6 text-gray-500 dark:text-gray-400">Send one request with your key and this step ticks itself off. We check again whenever you come back to this tab.</p>
+                        <button type="button" (click)="checkForFirstUse()" [disabled]="checking()" [class]="secondaryButton + ' mt-3'">
+                          @if (checking()) {
+                            <app-spinner size="sm" label="Checking" /> Checking…
+                          } @else {
+                            <ng-icon name="heroSignal" class="size-4" aria-hidden="true" /> Check now
+                          }
+                        </button>
+                      } @else {
+                        <p class="text-sm/6 text-gray-500 dark:text-gray-400">Once you have a key, this step ticks itself off when your first request arrives.</p>
                       }
                     </div>
-                  }
-                </div>
-              }
-            </div>
+                  </li>
+                </ol>
 
-            <!-- Important Information -->
-            <div class="overflow-hidden rounded-sm border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
-              <button (click)="infoExpanded.set(!infoExpanded())"
-                class="flex w-full items-center justify-between p-4 text-left focus-visible:ring-2 focus-visible:ring-secondary-500 focus-visible:ring-offset-2"
-                [attr.aria-expanded]="infoExpanded()">
-                <div class="flex items-center gap-3">
-                  <div class="flex size-8 items-center justify-center rounded-xs bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400">
-                    <ng-icon name="heroInformationCircle" class="size-4" />
-                  </div>
-                  <div>
-                    <h2 class="text-sm/6 font-semibold text-gray-900 dark:text-white">Important Information</h2>
-                    <p class="text-xs/5 text-gray-500 dark:text-gray-400">Key policies and usage guidelines</p>
-                  </div>
-                </div>
-                <ng-icon [name]="infoExpanded() ? 'heroChevronUp' : 'heroChevronDown'" class="size-5 text-gray-400" />
-              </button>
-              @if (infoExpanded()) {
-                <div class="border-t border-gray-200 px-4 pb-4 pt-3 dark:border-gray-700">
-                  <div class="space-y-3 text-sm/6 text-gray-600 dark:text-gray-300">
-                    <div class="flex gap-3">
-                      <ng-icon name="heroClock" class="mt-0.5 size-4 shrink-0 text-gray-400 dark:text-gray-500" />
-                      <div><span class="font-semibold text-gray-900 dark:text-white">Expiration — </span>Keys expire 90 days after creation. Generate a new key before expiry to maintain access.</div>
-                    </div>
-                    <div class="flex gap-3">
-                      <ng-icon name="heroCpuChip" class="mt-0.5 size-4 shrink-0 text-gray-400 dark:text-gray-500" />
-                      <div><span class="font-semibold text-gray-900 dark:text-white">Quota &amp; Rate Limits — </span>API usage counts against your monthly quota. The same limits apply as the web interface.</div>
-                    </div>
-                    <div class="flex gap-3">
-                      <ng-icon name="heroShieldCheck" class="mt-0.5 size-4 shrink-0 text-gray-400 dark:text-gray-500" />
-                      <div><span class="font-semibold text-gray-900 dark:text-white">Security — </span>Treat your API key like a password. Never commit it to source control or share it publicly.</div>
-                    </div>
-                    <div class="flex gap-3">
-                      <ng-icon name="heroKey" class="mt-0.5 size-4 shrink-0 text-gray-400 dark:text-gray-500" />
-                      <div><span class="font-semibold text-gray-900 dark:text-white">Authentication — </span>Include your key in the <code class="rounded-xs bg-gray-100 px-1 font-mono text-xs dark:bg-gray-800">X-API-Key</code> header with every request.</div>
-                    </div>
-                  </div>
-                </div>
-              }
-            </div>
-          </div>
-
-          <!-- RIGHT COLUMN -->
-          <div class="flex flex-col gap-5">
-            @if (gatewayEnabled) {
-              <div role="tablist" aria-label="Examples" class="flex gap-1 rounded-sm border border-gray-200 bg-white p-1 dark:border-gray-700 dark:bg-gray-800">
-                @for (view of exampleViews; track view.id) {
-                  <button type="button" role="tab"
-                    [id]="'api-keys-view-' + view.id"
-                    [attr.aria-selected]="exampleView() === view.id"
-                    [attr.aria-controls]="exampleView() === view.id ? 'api-keys-panel-' + view.id : null"
-                    [tabindex]="exampleView() === view.id ? 0 : -1"
-                    (click)="exampleView.set(view.id)"
-                    (keydown.arrowRight)="toggleExampleView()" (keydown.arrowLeft)="toggleExampleView()"
-                    [class]="(exampleView() === view.id
-                      ? 'bg-secondary-accessible text-white shadow-xs'
-                      : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-white')
-                      + ' inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xs px-3 py-2 text-sm/6 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary-accessible dark:focus-visible:outline-secondary-accessible-dark'">
-                    <ng-icon [name]="view.icon" class="size-4" aria-hidden="true" /> {{ view.label }}
-                  </button>
-                }
+                <section aria-labelledby="good-to-know">
+                  <h3 id="good-to-know" class="text-sm/6 font-semibold text-gray-900 dark:text-white">Good to know</h3>
+                  <ul role="list" class="mt-3 grid gap-3 sm:grid-cols-2">
+                    @for (fact of facts; track fact.title) {
+                      <li [class]="card + ' flex gap-3 p-4'">
+                        <ng-icon [name]="fact.icon" class="mt-0.5 size-5 shrink-0 text-gray-400 dark:text-gray-500" aria-hidden="true" />
+                        <div class="text-sm/6">
+                          <p class="font-semibold text-gray-900 dark:text-white">{{ fact.title }}</p>
+                          <p class="text-gray-600 dark:text-gray-300">{{ fact.text }}</p>
+                        </div>
+                      </li>
+                    }
+                  </ul>
+                </section>
               </div>
             }
-            @if (gatewayEnabled && exampleView() === 'coding-tools') {
+
+            @case ('coding-tools') {
               <app-coding-tools-setup id="api-keys-panel-coding-tools" role="tabpanel" aria-labelledby="api-keys-view-coding-tools" [baseUrl]="apiBaseUrl()" [modelIds]="availableModelIds()" />
-            } @else {
-            <!-- A tab panel only while the tablist above exists (gateway flag on). -->
-            <div id="api-keys-panel-api" class="flex flex-col gap-5"
-              [attr.role]="gatewayEnabled ? 'tabpanel' : null"
-              [attr.aria-labelledby]="gatewayEnabled ? 'api-keys-view-api' : null">
-            <div class="rounded-sm border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-800">
-              <p class="text-xs/5 font-semibold uppercase tracking-wider text-secondary-500 dark:text-secondary-400">Interactive examples with your available models</p>
-              <div class="mt-2 flex items-center gap-3">
-                <ng-icon name="heroCodeBracket" class="size-6 text-secondary-500" />
-                <h2 class="text-xl/7 font-bold tracking-tight text-gray-900 dark:text-white">Usage Examples</h2>
-              </div>
-              <div class="mt-4 flex flex-col gap-3">
-                <div>
-                  <label for="model-select" class="block text-xs/5 font-medium text-gray-500 dark:text-gray-400">Select Model</label>
-                  <select id="model-select" (change)="selectedModelId.set($any($event.target).value)"
-                    class="mt-1 block w-full rounded-sm border border-gray-300 bg-white px-3 py-2 text-sm/6 text-gray-900 focus:border-secondary-500 focus:outline-hidden focus:ring-2 focus:ring-secondary-500/30 dark:border-gray-600 dark:bg-gray-800 dark:text-white">
-                    @for (model of availableModels(); track model.id) {
-                      <option [value]="model.modelId" [selected]="model.modelId === selectedModelId()">{{ model.modelName }} ({{ model.modelId }})</option>
-                    }
-                  </select>
-                </div>
-                <!-- Response Type -->
-                <div>
-                  <div class="flex items-center gap-1.5">
-                    <label for="response-type" class="text-xs/5 font-medium text-gray-500 dark:text-gray-400">Response Type</label>
-                    <div class="relative">
-                      <button (mouseenter)="activeTooltip.set('responseType')" (mouseleave)="activeTooltip.set(null)"
-                        (focus)="activeTooltip.set('responseType')" (blur)="activeTooltip.set(null)"
-                        class="rounded-full text-gray-400 hover:text-secondary-500 focus-visible:ring-2 focus-visible:ring-secondary-500 dark:hover:text-secondary-400"
-                        aria-label="Response type information" type="button">
-                        <ng-icon name="heroQuestionMarkCircle" class="size-3.5" />
-                      </button>
-                      @if (activeTooltip() === 'responseType') {
-                        <div class="absolute bottom-full left-1/2 z-10 mb-2 w-64 -translate-x-1/2 rounded-sm border border-gray-200 bg-white p-3 shadow-lg dark:border-gray-600 dark:bg-gray-800" role="tooltip">
-                          <p class="text-xs/5 font-semibold text-gray-900 dark:text-white">Non-Streaming</p>
-                          <p class="text-xs/4 text-gray-600 dark:text-gray-300">Returns the complete response at once as JSON. Best for batch processing and simple integrations.</p>
-                          <p class="mt-2 text-xs/5 font-semibold text-gray-900 dark:text-white">Streaming (SSE)</p>
-                          <p class="text-xs/4 text-gray-600 dark:text-gray-300">Returns the response as Server-Sent Events. Ideal for real-time UIs and chat interfaces.</p>
-                          <div class="absolute left-1/2 top-full -translate-x-1/2 border-4 border-transparent border-t-white dark:border-t-gray-800"></div>
-                        </div>
-                      }
-                    </div>
-                  </div>
-                  <select id="response-type" (change)="selectedResponseType.set($any($event.target).value)"
-                    class="mt-1 block w-full rounded-sm border border-gray-300 bg-white px-3 py-2 text-sm/6 text-gray-900 focus:border-secondary-500 focus:outline-hidden focus:ring-2 focus:ring-secondary-500/30 dark:border-gray-600 dark:bg-gray-800 dark:text-white">
-                    <option value="non-streaming" [selected]="selectedResponseType() === 'non-streaming'">Non-Streaming (Complete)</option>
-                    <option value="streaming" [selected]="selectedResponseType() === 'streaming'">Streaming (SSE)</option>
-                  </select>
-                </div>
-                <!-- Example Format -->
-                <div>
-                  <div class="flex items-center gap-1.5">
-                    <label for="example-format" class="text-xs/5 font-medium text-gray-500 dark:text-gray-400">Example Format</label>
-                    <div class="relative">
-                      <button (mouseenter)="activeTooltip.set('exampleFormat')" (mouseleave)="activeTooltip.set(null)"
-                        (focus)="activeTooltip.set('exampleFormat')" (blur)="activeTooltip.set(null)"
-                        class="rounded-full text-gray-400 hover:text-secondary-500 focus-visible:ring-2 focus-visible:ring-secondary-500 dark:hover:text-secondary-400"
-                        aria-label="Example format information" type="button">
-                        <ng-icon name="heroQuestionMarkCircle" class="size-3.5" />
-                      </button>
-                      @if (activeTooltip() === 'exampleFormat') {
-                        <div class="absolute bottom-full left-1/2 z-10 mb-2 w-64 -translate-x-1/2 rounded-sm border border-gray-200 bg-white p-3 shadow-lg dark:border-gray-600 dark:bg-gray-800" role="tooltip">
-                          <p class="text-xs/5 font-semibold text-gray-900 dark:text-white">Simple Message</p>
-                          <p class="text-xs/4 text-gray-600 dark:text-gray-300">Single message without history. Perfect for one-off Q&A requests.</p>
-                          <p class="mt-2 text-xs/5 font-semibold text-gray-900 dark:text-white">Conversation History</p>
-                          <p class="text-xs/4 text-gray-600 dark:text-gray-300">Includes previous messages for multi-turn conversations with full context.</p>
-                          <div class="absolute left-1/2 top-full -translate-x-1/2 border-4 border-transparent border-t-white dark:border-t-gray-800"></div>
-                        </div>
-                      }
-                    </div>
-                  </div>
-                  <select id="example-format" (change)="selectedFormat.set($any($event.target).value)"
-                    class="mt-1 block w-full rounded-sm border border-gray-300 bg-white px-3 py-2 text-sm/6 text-gray-900 focus:border-secondary-500 focus:outline-hidden focus:ring-2 focus:ring-secondary-500/30 dark:border-gray-600 dark:bg-gray-800 dark:text-white">
-                    <option value="simple" [selected]="selectedFormat() === 'simple'">Simple Message</option>
-                    <option value="conversation" [selected]="selectedFormat() === 'conversation'">Conversation History</option>
-                  </select>
-                </div>
-                <!-- Optional Parameters -->
-                <div>
-                  <div class="relative flex items-center py-1">
-                    <div class="grow border-t border-gray-200 dark:border-gray-700"></div>
-                    <button (click)="optionalParamsExpanded.set(!optionalParamsExpanded())"
-                      class="mx-3 flex shrink-0 items-center gap-1.5 text-xs/5 font-medium text-gray-400 transition-colors hover:text-secondary-500 focus-visible:ring-2 focus-visible:ring-secondary-500 focus-visible:ring-offset-2 dark:text-gray-500 dark:hover:text-secondary-400"
-                      [attr.aria-expanded]="optionalParamsExpanded()" type="button">
-                      {{ optionalParamsExpanded() ? 'Hide' : 'Show' }} optional parameters
-                      <ng-icon [name]="optionalParamsExpanded() ? 'heroChevronUp' : 'heroChevronDown'" class="size-3.5" />
-                    </button>
-                    <div class="grow border-t border-gray-200 dark:border-gray-700"></div>
-                  </div>
-                  @if (optionalParamsExpanded()) {
-                    <div class="flex flex-col gap-3 pt-2">
-                      <div class="grid grid-cols-2 gap-3">
-                        <div>
-                          <label for="param-temperature" class="block text-xs/5 font-medium text-gray-500 dark:text-gray-400">Temperature</label>
-                          <input id="param-temperature" type="text" placeholder="0.7"
-                            [value]="paramTemperature()" (input)="paramTemperature.set($any($event.target).value)"
-                            class="mt-1 block w-full rounded-sm border border-gray-300 bg-white px-3 py-1.5 font-mono text-sm/6 text-gray-900 placeholder-gray-400 focus:border-secondary-500 focus:outline-hidden focus:ring-2 focus:ring-secondary-500/30 dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:placeholder-gray-500" />
-                          <p class="mt-0.5 text-xs/4 text-gray-400 dark:text-gray-500">0.0 – 1.0</p>
-                        </div>
-                        <div>
-                          <label for="param-max-tokens" class="block text-xs/5 font-medium text-gray-500 dark:text-gray-400">Max Tokens</label>
-                          <input id="param-max-tokens" type="text" placeholder="4096"
-                            [value]="paramMaxTokens()" (input)="paramMaxTokens.set($any($event.target).value)"
-                            class="mt-1 block w-full rounded-sm border border-gray-300 bg-white px-3 py-1.5 font-mono text-sm/6 text-gray-900 placeholder-gray-400 focus:border-secondary-500 focus:outline-hidden focus:ring-2 focus:ring-secondary-500/30 dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:placeholder-gray-500" />
-                          <p class="mt-0.5 text-xs/4 text-gray-400 dark:text-gray-500">1 – model max</p>
-                        </div>
-                      </div>
-                      <div>
-                        <label for="param-top-p" class="block text-xs/5 font-medium text-gray-500 dark:text-gray-400">Top P</label>
-                        <input id="param-top-p" type="text" placeholder="(default)"
-                          [value]="paramTopP()" (input)="paramTopP.set($any($event.target).value)"
-                          class="mt-1 block w-full rounded-sm border border-gray-300 bg-white px-3 py-1.5 font-mono text-sm/6 text-gray-900 placeholder-gray-400 focus:border-secondary-500 focus:outline-hidden focus:ring-2 focus:ring-secondary-500/30 dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:placeholder-gray-500" />
-                        <p class="mt-0.5 text-xs/4 text-gray-400 dark:text-gray-500">Nucleus sampling, 0.0 – 1.0</p>
-                      </div>
-                      <div>
-                        <label for="param-system-prompt" class="block text-xs/5 font-medium text-gray-500 dark:text-gray-400">System Prompt</label>
-                        <textarea id="param-system-prompt" rows="2" placeholder="(none)"
-                          [value]="paramSystemPrompt()" (input)="paramSystemPrompt.set($any($event.target).value)"
-                          class="mt-1 block w-full resize-y rounded-sm border border-gray-300 bg-white px-3 py-1.5 text-sm/6 text-gray-900 placeholder-gray-400 focus:border-secondary-500 focus:outline-hidden focus:ring-2 focus:ring-secondary-500/30 dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:placeholder-gray-500"></textarea>
-                        <p class="mt-0.5 text-xs/4 text-gray-400 dark:text-gray-500">Instructions for the model's behavior</p>
-                      </div>
-                    </div>
-                  }
-                </div>
-              </div>
-            </div>
-
-            <!-- Code examples -->
-            <div class="flex flex-col gap-3">
-              <div class="flex gap-1 rounded-sm border border-gray-200 bg-white p-1 dark:border-gray-700 dark:bg-gray-800">
-                @for (lang of languages; track lang.id) {
-                  <button (click)="selectedLanguage.set(lang.id)"
-                    [class]="selectedLanguage() === lang.id
-                      ? 'flex-1 rounded-xs bg-secondary-500 px-3 py-2 text-sm/6 font-medium text-white shadow-sm'
-                      : 'flex-1 rounded-xs px-3 py-2 text-sm/6 font-medium text-gray-600 transition-colors hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'">
-                    <div class="flex items-center justify-center gap-2">
-                      <ng-icon [name]="lang.icon" class="size-4" /> {{ lang.label }}
-                    </div>
-                  </button>
-                }
-              </div>
-              <div class="overflow-hidden rounded-sm border border-gray-700 shadow-sm">
-                <div class="flex items-center justify-between bg-gray-800 px-4 py-2">
-                  <span class="text-xs/5 font-medium text-gray-400">{{ currentLanguageLabel() }}</span>
-                  <button (click)="copyToClipboard(codeExample(), 'code')"
-                    class="flex items-center gap-1.5 rounded-xs px-2 py-1 text-xs/5 font-medium text-secondary-400 hover:bg-gray-700 focus-visible:ring-2 focus-visible:ring-secondary-500">
-                    <ng-icon [name]="copiedField() === 'code' ? 'heroCheck' : 'heroClipboardDocument'" class="size-3.5" />
-                    {{ copiedField() === 'code' ? 'Copied' : 'Copy' }}
-                  </button>
-                </div>
-                <pre class="overflow-x-auto bg-gray-950 p-4 text-sm/6"><code class="font-mono text-gray-300">{{ codeExample() }}</code></pre>
-              </div>
-            </div>
-            </div>
             }
-          </div>
+
+            @case ('api') {
+              <div id="api-keys-panel-api" role="tabpanel" aria-labelledby="api-keys-view-api"
+                class="grid grid-cols-1 gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]">
+                <!-- Controls -->
+                <div [class]="card + ' flex flex-col gap-5 self-start p-5'">
+                  <div>
+                    <h3 class="text-base/7 font-semibold text-gray-900 dark:text-white">Usage Examples</h3>
+                    <p class="text-sm/6 text-gray-500 dark:text-gray-400">Pick a model and options; the code updates as you go.</p>
+                  </div>
+
+                  <div>
+                    <label for="model-select" class="block text-xs/5 font-medium text-gray-700 dark:text-gray-300">Model</label>
+                    @if (modelService.modelsLoading()) {
+                      <div class="mt-1 h-10 animate-pulse rounded-lg bg-gray-100 motion-reduce:animate-none dark:bg-gray-700" aria-hidden="true"></div>
+                      <span role="status" class="sr-only">Loading models</span>
+                    } @else if (availableModels().length) {
+                      <select id="model-select" (change)="selectedModelId.set($any($event.target).value)" [class]="input + ' mt-1'">
+                        @for (model of availableModels(); track model.id) {
+                          <option [value]="model.modelId" [selected]="model.modelId === selectedModelForExample()">{{ model.modelName }} · {{ model.providerName }}</option>
+                        }
+                      </select>
+                      <div class="mt-1.5 flex items-center gap-1.5">
+                        <code class="min-w-0 flex-1 truncate font-mono text-xs/5 text-gray-500 dark:text-gray-400" data-testid="selected-model-id">{{ selectedModelForExample() }}</code>
+                        <button type="button" (click)="copyToClipboard(selectedModelForExample(), 'model-id')"
+                          class="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs/5 font-medium text-secondary-accessible hover:bg-gray-100 dark:text-secondary-accessible-dark dark:hover:bg-gray-700 {{ focusRing }}"
+                          aria-label="Copy model ID">
+                          <ng-icon [name]="copiedField() === 'model-id' ? 'heroCheck' : 'heroClipboardDocument'" class="size-3.5" aria-hidden="true" />
+                          {{ copiedField() === 'model-id' ? 'Copied' : 'Copy ID' }}
+                        </button>
+                      </div>
+                      <p class="mt-1 text-xs/5 text-gray-500 dark:text-gray-400">{{ availableModels().length }} model{{ availableModels().length === 1 ? '' : 's' }} available to you.</p>
+                    } @else {
+                      <p class="mt-1 text-sm/6 text-gray-500 dark:text-gray-400">No models are available to your role yet.</p>
+                    }
+                  </div>
+
+                  <fieldset>
+                    <legend class="text-xs/5 font-medium text-gray-700 dark:text-gray-300">Response</legend>
+                    <div class="mt-1 grid grid-cols-2 gap-1 rounded-lg bg-gray-100 p-1 dark:bg-gray-900">
+                      @for (opt of responseOptions; track opt.id) {
+                        <label class="relative">
+                          <input type="radio" name="response-type" class="peer sr-only" [value]="opt.id"
+                            [checked]="selectedResponseType() === opt.id" (change)="selectedResponseType.set(opt.id)" />
+                          <span class="flex min-h-9 cursor-pointer items-center justify-center rounded-md px-2 text-sm/6 font-medium text-gray-600 transition-colors peer-checked:bg-white peer-checked:text-gray-900 peer-checked:shadow-xs peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-secondary-accessible dark:text-gray-400 dark:peer-checked:bg-gray-700 dark:peer-checked:text-white">{{ opt.label }}</span>
+                        </label>
+                      }
+                    </div>
+                    <p class="mt-1.5 text-xs/5 text-gray-500 dark:text-gray-400">{{ responseHint() }}</p>
+                  </fieldset>
+
+                  <fieldset>
+                    <legend class="text-xs/5 font-medium text-gray-700 dark:text-gray-300">Messages</legend>
+                    <div class="mt-1 grid grid-cols-2 gap-1 rounded-lg bg-gray-100 p-1 dark:bg-gray-900">
+                      @for (opt of formatOptions; track opt.id) {
+                        <label class="relative">
+                          <input type="radio" name="example-format" class="peer sr-only" [value]="opt.id"
+                            [checked]="selectedFormat() === opt.id" (change)="selectedFormat.set(opt.id)" />
+                          <span class="flex min-h-9 cursor-pointer items-center justify-center rounded-md px-2 text-sm/6 font-medium text-gray-600 transition-colors peer-checked:bg-white peer-checked:text-gray-900 peer-checked:shadow-xs peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-secondary-accessible dark:text-gray-400 dark:peer-checked:bg-gray-700 dark:peer-checked:text-white">{{ opt.label }}</span>
+                        </label>
+                      }
+                    </div>
+                    <p class="mt-1.5 text-xs/5 text-gray-500 dark:text-gray-400">{{ formatHint() }}</p>
+                  </fieldset>
+
+                  <div class="border-t border-gray-100 pt-4 dark:border-white/5">
+                    <button type="button" (click)="optionalParamsExpanded.set(!optionalParamsExpanded())"
+                      class="flex w-full items-center justify-between rounded-lg text-sm/6 font-medium text-gray-700 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white {{ focusRing }}"
+                      [attr.aria-expanded]="optionalParamsExpanded()" aria-controls="optional-params">
+                      Optional parameters
+                      <ng-icon [name]="optionalParamsExpanded() ? 'heroChevronUp' : 'heroChevronDown'" class="size-4 text-gray-400" aria-hidden="true" />
+                    </button>
+                    @if (optionalParamsExpanded()) {
+                      <div id="optional-params" class="mt-3 flex flex-col gap-3">
+                        <div class="grid grid-cols-2 gap-3">
+                          <div>
+                            <label for="param-temperature" class="block text-xs/5 font-medium text-gray-700 dark:text-gray-300">Temperature</label>
+                            <input id="param-temperature" type="text" inputmode="decimal" placeholder="0.7" aria-describedby="param-temperature-hint"
+                              [value]="paramTemperature()" (input)="paramTemperature.set($any($event.target).value)" [class]="input + ' mt-1 font-mono'" />
+                            <p id="param-temperature-hint" class="mt-0.5 text-xs/4 text-gray-500 dark:text-gray-400">0.0 – 1.0</p>
+                          </div>
+                          <div>
+                            <label for="param-max-tokens" class="block text-xs/5 font-medium text-gray-700 dark:text-gray-300">Max tokens</label>
+                            <input id="param-max-tokens" type="text" inputmode="numeric" placeholder="4096" aria-describedby="param-max-tokens-hint"
+                              [value]="paramMaxTokens()" (input)="paramMaxTokens.set($any($event.target).value)" [class]="input + ' mt-1 font-mono'" />
+                            <p id="param-max-tokens-hint" class="mt-0.5 text-xs/4 text-gray-500 dark:text-gray-400">1 – model max</p>
+                          </div>
+                        </div>
+                        <div>
+                          <label for="param-top-p" class="block text-xs/5 font-medium text-gray-700 dark:text-gray-300">Top P</label>
+                          <input id="param-top-p" type="text" inputmode="decimal" placeholder="(default)" aria-describedby="param-top-p-hint"
+                            [value]="paramTopP()" (input)="paramTopP.set($any($event.target).value)" [class]="input + ' mt-1 font-mono'" />
+                          <p id="param-top-p-hint" class="mt-0.5 text-xs/4 text-gray-500 dark:text-gray-400">Nucleus sampling, 0.0 – 1.0</p>
+                        </div>
+                        <div>
+                          <label for="param-system-prompt" class="block text-xs/5 font-medium text-gray-700 dark:text-gray-300">System prompt</label>
+                          <textarea id="param-system-prompt" rows="3" placeholder="(none)"
+                            [value]="paramSystemPrompt()" (input)="paramSystemPrompt.set($any($event.target).value)" [class]="input + ' mt-1 resize-y'"></textarea>
+                        </div>
+                      </div>
+                    }
+                  </div>
+                </div>
+
+                <!-- Code -->
+                <div class="flex min-w-0 flex-col gap-3 lg:sticky lg:top-6 lg:self-start">
+                  <div class="overflow-hidden rounded-lg border border-gray-700 shadow-sm">
+                    <div class="flex flex-wrap items-center justify-between gap-2 bg-gray-800 px-2 py-1.5">
+                      <div role="tablist" aria-label="Language" (keydown)="onLanguageKeydown($event)" class="flex gap-1">
+                        @for (lang of languages; track lang.id) {
+                          <button type="button" role="tab" [id]="'api-lang-' + lang.id"
+                            [attr.aria-selected]="selectedLanguage() === lang.id" [tabindex]="selectedLanguage() === lang.id ? 0 : -1"
+                            aria-controls="api-code-panel" (click)="selectedLanguage.set(lang.id)"
+                            [class]="(selectedLanguage() === lang.id ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white')
+                              + ' inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 text-xs/5 font-medium transition-colors ' + focusRing">
+                            <ng-icon [name]="lang.icon" class="size-3.5" aria-hidden="true" /> {{ lang.label }}
+                          </button>
+                        }
+                      </div>
+                      <button type="button" (click)="copyToClipboard(codeExample(), 'code')"
+                        class="inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 text-xs/5 font-medium text-secondary-accessible-dark hover:bg-gray-700 {{ focusRing }}"
+                        [attr.aria-label]="'Copy ' + currentLanguageLabel() + ' example'">
+                        <ng-icon [name]="copiedField() === 'code' ? 'heroCheck' : 'heroClipboardDocument'" class="size-3.5" aria-hidden="true" />
+                        {{ copiedField() === 'code' ? 'Copied' : 'Copy' }}
+                      </button>
+                    </div>
+                    <div id="api-code-panel" role="tabpanel" [attr.aria-labelledby]="'api-lang-' + selectedLanguage()">
+                      <div class="flex items-center gap-2 border-y border-gray-800 bg-gray-900 px-4 py-2 font-mono text-xs/5">
+                        <span class="rounded-sm bg-state-success-900/60 px-1.5 py-0.5 font-semibold text-state-success-300">POST</span>
+                        <span class="min-w-0 truncate text-gray-300">{{ apiBaseUrl() }}/chat/api-converse</span>
+                      </div>
+                      <pre class="max-h-[70dvh] overflow-auto bg-gray-950 p-4 text-sm/6"><code class="font-mono text-gray-300" data-testid="api-code-example">{{ codeExample() }}</code></pre>
+                    </div>
+                  </div>
+                  <p class="text-xs/5 text-gray-500 dark:text-gray-400">
+                    Replace <code class="rounded-xs bg-gray-100 px-1 font-mono text-gray-900 dark:bg-gray-800 dark:text-gray-100">YOUR_API_KEY</code> with your key, or read it from an environment variable so it never lands in your code.
+                  </p>
+                </div>
+              </div>
+            }
+          }
         </div>
       </div>
+
+      <span class="sr-only" aria-live="polite">{{ copiedField() ? 'Copied' : '' }}</span>
     </div>
+
+    <ng-template #stepMarker let-n let-done="done">
+      @if (done) {
+        <span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-state-success-600 text-white dark:bg-state-success-500" aria-hidden="true">
+          <ng-icon name="heroCheck" class="size-4" />
+        </span>
+        <span class="sr-only">Step {{ n }}, done:</span>
+      } @else {
+        <span class="flex size-8 shrink-0 items-center justify-center rounded-full border-2 border-gray-300 text-sm/6 font-semibold text-gray-500 dark:border-gray-600 dark:text-gray-400" aria-hidden="true">{{ n }}</span>
+        <span class="sr-only">Step {{ n }}:</span>
+      }
+    </ng-template>
   `,
 })
 export class ApiKeysPage {
@@ -479,20 +532,57 @@ export class ApiKeysPage {
   /** The "Use with coding tools" tab; backend: API_KEY_GATEWAY_ENABLED (`/v1` 404s while off). */
   readonly gatewayEnabled = inject(FEATURES).apiKeyGateway;
 
-  readonly exampleViews = [
+  private dialog = inject(Dialog);
+
+  protected readonly focusRing = FOCUS_RING;
+  protected readonly primaryButton = PRIMARY_BUTTON;
+  protected readonly secondaryButton = SECONDARY_BUTTON;
+  protected readonly card = CARD;
+  protected readonly input = INPUT;
+
+  /** Coding tools only while the gateway is on; Get started always leads. */
+  readonly tabs = computed(() => [
+    { id: 'start' as const, label: 'Get started', icon: 'heroRocketLaunch' },
+    ...(this.gatewayEnabled
+      ? [{ id: 'coding-tools' as const, label: 'Coding tools', icon: 'heroWrenchScrewdriver' }]
+      : []),
     { id: 'api' as const, label: 'API examples', icon: 'heroCodeBracket' },
-    { id: 'coding-tools' as const, label: 'Use with coding tools', icon: 'heroWrenchScrewdriver' },
-  ];
-  readonly exampleView = signal<ExampleView>('api');
+  ]);
+  readonly tab = signal<PageTab>('start');
+  /** Once the user picks a tab, loading the key never moves them. */
+  private tabChosen = false;
 
   readonly showCreateDialog = signal(false);
-  readonly showConfirmReplace = signal(false);
   readonly newKeyName = signal('');
   readonly createdKeySecret = signal<string | null>(null);
   readonly copiedField = signal<string | null>(null);
-  readonly modelsExpanded = signal(false);
-  readonly infoExpanded = signal(false);
-  readonly activeTooltip = signal<TooltipField>(null);
+  readonly checking = signal(false);
+
+  readonly responseOptions = [
+    { id: 'non-streaming' as const, label: 'Complete' },
+    { id: 'streaming' as const, label: 'Streaming' },
+  ];
+  readonly formatOptions = [
+    { id: 'simple' as const, label: 'Single' },
+    { id: 'conversation' as const, label: 'Conversation' },
+  ];
+  readonly responseHint = computed(() =>
+    this.selectedResponseType() === 'streaming'
+      ? 'Server-Sent Events as the model writes. Best for chat UIs.'
+      : 'One JSON response when the model finishes. Best for scripts.',
+  );
+  readonly formatHint = computed(() =>
+    this.selectedFormat() === 'conversation'
+      ? 'Sends earlier turns so the model has the context.'
+      : 'One question, no history.',
+  );
+
+  readonly facts = [
+    { icon: 'heroClock', title: 'Lasts 90 days', text: 'Rotate it before it expires; the old key stops working the moment you create a new one.' },
+    { icon: 'heroCpuChip', title: 'Counts against your quota', text: 'API and coding-tool use share your monthly limit with the web app.' },
+    { icon: 'heroShieldCheck', title: 'Treat it like a password', text: 'Never commit it to source control or paste it into a shared document.' },
+    { icon: 'heroKey', title: 'Send it on every request', text: 'Put it in the X-API-Key header (coding tools use Authorization: Bearer).' },
+  ];
 
   readonly selectedModelId = signal('');
   readonly selectedResponseType = signal<ResponseType>('non-streaming');
@@ -515,6 +605,58 @@ export class ApiKeysPage {
     return parseIso(key.expires_at).getTime() < Date.now();
   });
 
+  readonly daysLeft = computed(() => {
+    const key = this.apiKey();
+    if (!key) return 0;
+    return Math.max(0, Math.ceil((parseIso(key.expires_at).getTime() - Date.now()) / DAY_MS));
+  });
+  readonly lifetimeDays = computed(() => {
+    const key = this.apiKey();
+    if (!key) return 90;
+    const days = Math.round(
+      (parseIso(key.expires_at).getTime() - parseIso(key.created_at).getTime()) / DAY_MS,
+    );
+    return days > 0 ? days : 90;
+  });
+  readonly lifePercent = computed(() =>
+    Math.min(100, Math.max(0, (this.daysLeft() / this.lifetimeDays()) * 100)),
+  );
+  readonly keyState = computed<KeyState>(() => {
+    if (this.isExpired()) return 'expired';
+    return this.daysLeft() <= EXPIRING_DAYS ? 'expiring' : 'active';
+  });
+  readonly hasUsableKey = computed(() => !!this.apiKey() && !this.isExpired());
+  readonly firstUseSeen = computed(() => this.hasUsableKey() && !!this.apiKey()?.last_used_at);
+  readonly setupComplete = this.firstUseSeen;
+
+  readonly statusLabel = computed(() => {
+    const state = this.keyState();
+    if (state === 'expired') return 'Expired';
+    if (state === 'expiring') return `Expires in ${this.daysLeft()} day${this.daysLeft() === 1 ? '' : 's'}`;
+    return 'Active';
+  });
+  readonly statusPill = computed(() => ({
+    active: 'bg-state-success-50 text-state-success-800 dark:bg-state-success-900/30 dark:text-state-success-300',
+    expiring: 'bg-state-warning-50 text-state-warning-800 dark:bg-state-warning-900/30 dark:text-state-warning-300',
+    expired: 'bg-state-danger-50 text-state-danger-700 dark:bg-state-danger-900/30 dark:text-state-danger-300',
+  })[this.keyState()]);
+  readonly statusDot = computed(() => ({
+    active: 'bg-state-success-500',
+    expiring: 'bg-state-warning-500',
+    expired: 'bg-state-danger-500',
+  })[this.keyState()]);
+  readonly barColor = this.statusDot;
+  readonly keyIconTile = computed(() => ({
+    active: 'bg-secondary-50 text-secondary-accessible dark:bg-secondary-900/30 dark:text-secondary-accessible-dark',
+    expiring: 'bg-state-warning-50 text-state-warning-700 dark:bg-state-warning-900/30 dark:text-state-warning-300',
+    expired: 'bg-state-danger-50 text-state-danger-600 dark:bg-state-danger-900/30 dark:text-state-danger-400',
+  })[this.keyState()]);
+  readonly keyCardBorder = computed(() => ({
+    active: '',
+    expiring: 'border-state-warning-300! dark:border-state-warning-700/60!',
+    expired: 'border-state-danger-300! dark:border-state-danger-800/60!',
+  })[this.keyState()]);
+
   constructor() {
     this.loadKey();
   }
@@ -525,9 +667,72 @@ export class ApiKeysPage {
       next: (key: ApiKey | null) => {
         this.apiKey.set(key);
         this.loading.set(false);
+        // Someone whose key already works came for a guide, not the checklist.
+        if (!this.tabChosen && key?.last_used_at && parseIso(key.expires_at).getTime() > Date.now()) {
+          this.tab.set(this.gatewayEnabled ? 'coding-tools' : 'api');
+        }
       },
       error: () => this.loading.set(false),
     });
+  }
+
+  selectTab(id: PageTab): void {
+    this.tabChosen = true;
+    this.tab.set(id);
+  }
+
+  /** WAI-ARIA tabs: arrows move and select, Home/End jump. */
+  onTabKeydown(event: KeyboardEvent): void {
+    const ids = this.tabs().map((t) => t.id);
+    const at = ids.indexOf(this.tab());
+    let next: number;
+    if (event.key === 'ArrowRight') next = (at + 1) % ids.length;
+    else if (event.key === 'ArrowLeft') next = (at - 1 + ids.length) % ids.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = ids.length - 1;
+    else return;
+    event.preventDefault();
+    this.selectTab(ids[next]);
+    document.getElementById('api-keys-view-' + ids[next])?.focus();
+  }
+
+  onLanguageKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    const ids = this.languages.map((l) => l.id);
+    const step = event.key === 'ArrowRight' ? 1 : -1;
+    const next = ids[(ids.indexOf(this.selectedLanguage()) + step + ids.length) % ids.length];
+    event.preventDefault();
+    this.selectedLanguage.set(next);
+    document.getElementById('api-lang-' + next)?.focus();
+  }
+
+  onWindowFocus(): void {
+    if (this.hasUsableKey() && !this.apiKey()?.last_used_at) this.checkForFirstUse(true);
+  }
+
+  /** Re-reads the key without the skeleton, and celebrates the first request it finds. */
+  checkForFirstUse(quiet = false): void {
+    if (this.checking()) return;
+    this.checking.set(!quiet);
+    const wasUnused = !this.apiKey()?.last_used_at;
+    this.apiKeyService.getKey().subscribe({
+      next: (key: ApiKey | null) => {
+        this.apiKey.set(key);
+        this.checking.set(false);
+        if (wasUnused && key?.last_used_at) {
+          this.toast.success('Your key works', 'We saw its first request.');
+        } else if (!quiet) {
+          this.toast.info('No requests yet', 'Send one with your key, then check again.');
+        }
+      },
+      error: () => this.checking.set(false),
+    });
+  }
+
+  /** Leaves the reveal for the guide the user picked. */
+  finishCreate(next: PageTab): void {
+    this.closeCreateDialog();
+    this.selectTab(next);
   }
 
   readonly availableModels = computed(() => this.modelService.availableModels());
@@ -583,23 +788,18 @@ export class ApiKeysPage {
     return this.buildJsExample(model, conversation, streaming, opts, baseUrl);
   });
 
-  toggleExampleView(): void {
-    const next: ExampleView = this.exampleView() === 'api' ? 'coding-tools' : 'api';
-    this.exampleView.set(next);
-    document.getElementById('api-keys-view-' + next)?.focus();
-  }
-
-  handleCreateClick(): void {
+  /** Replacing a working key breaks every tool that uses it, so that asks first. */
+  async handleCreateClick(): Promise<void> {
     const current = this.apiKey();
     if (current && !this.isExpired()) {
-      this.showConfirmReplace.set(true);
-    } else {
-      this.openCreateDialog();
+      const ok = await this.confirm({
+        title: 'Rotate your API key?',
+        message: `Creating a new key deletes "${current.name}" right away. Every tool and script using it stops working until you give it the new key.`,
+        confirmText: 'Create new key',
+        destructive: true,
+      });
+      if (!ok) return;
     }
-  }
-
-  confirmCreateKey(): void {
-    this.showConfirmReplace.set(false);
     this.openCreateDialog();
   }
 
@@ -607,6 +807,8 @@ export class ApiKeysPage {
     this.showCreateDialog.set(true);
     this.newKeyName.set('');
     this.createdKeySecret.set(null);
+    // The form renders on the next tick; put the cursor in its only field.
+    setTimeout(() => document.getElementById('key-name')?.focus());
   }
 
   closeCreateDialog(): void {
@@ -630,7 +832,7 @@ export class ApiKeysPage {
         });
         this.createdKeySecret.set(res.key);
         this.creating.set(false);
-        this.toast.success('API Key Created', `Key "${name}" has been generated.`);
+        this.toast.success('API key created', `Copy "${name}" now; it won't be shown again.`);
       },
       error: () => {
         this.creating.set(false);
@@ -639,10 +841,16 @@ export class ApiKeysPage {
     });
   }
 
-  deleteKey(): void {
+  async deleteKey(): Promise<void> {
     const key = this.apiKey();
     if (!key || this.deleting()) return;
-    if (!confirm(`Delete API key "${key.name}"? This action cannot be undone.`)) return;
+    const ok = await this.confirm({
+      title: 'Delete your API key?',
+      message: `"${key.name}" stops working immediately, in every tool and script that uses it. This can't be undone.`,
+      confirmText: 'Delete key',
+      destructive: true,
+    });
+    if (!ok) return;
     this.deleting.set(true);
     this.apiKeyService.deleteKey(key.key_id).subscribe({
       next: () => {
@@ -664,19 +872,34 @@ export class ApiKeysPage {
     });
   }
 
-  daysUntil(dateStr: string): string {
-    const diff = Math.ceil((parseIso(dateStr).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
-    if (diff <= 0) return 'today';
-    return `in ${diff} day${diff === 1 ? '' : 's'}`;
-  }
-
-  formatDate(dateStr: string): string {
+  formatDay(dateStr: string): string {
     return parseIso(dateStr).toLocaleDateString(undefined, {
-      month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
+      month: 'short', day: 'numeric', year: 'numeric',
     });
   }
 
+  /** "just now", "5 minutes ago", "3 days ago"; past a month, the date. */
+  relativeTime(dateStr: string): string {
+    const seconds = Math.round((Date.now() - parseIso(dateStr).getTime()) / 1000);
+    if (seconds < 60) return 'just now';
+    const units: [number, Intl.RelativeTimeFormatUnit][] = [
+      [60 * 60, 'minute'],
+      [24 * 60 * 60, 'hour'],
+      [30 * 24 * 60 * 60, 'day'],
+    ];
+    const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+    let divisor = 60;
+    for (const [limit, unit] of units) {
+      if (seconds < limit) return rtf.format(-Math.floor(seconds / divisor), unit);
+      divisor = limit;
+    }
+    return 'on ' + this.formatDay(dateStr);
+  }
 
+  private async confirm(data: ConfirmationDialogData): Promise<boolean> {
+    const ref = this.dialog.open<boolean>(ConfirmationDialogComponent, { data });
+    return (await firstValueFrom(ref.closed)) === true;
+  }
 
   private buildOptionalFields(prefix: string, opts: { temperature: string; maxTokens: string; topP: string; systemPrompt: string }, format: 'json' | 'python' | 'js'): string {
     const lines: string[] = [];

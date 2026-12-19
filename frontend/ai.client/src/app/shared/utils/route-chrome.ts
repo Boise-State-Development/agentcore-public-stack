@@ -22,6 +22,16 @@ export const MINIMAL_CHROME = 'minimal';
 export const ADMIN_CHROME = 'admin';
 
 /**
+ * Route `data` flag the settings area sets on its parent route.
+ *
+ * Same shape as the admin console: the sidenav's body becomes the settings
+ * navigation, and the page drops its own nav column. Settings used to draw
+ * that column inside the `max-w-7xl` box, beside the chat sidenav, so a page
+ * like API Keys got about two thirds of the screen.
+ */
+export const SETTINGS_CHROME = 'settings';
+
+/**
  * The chrome the *deepest route that declares one* asks for, or `null`.
  *
  * The walk to the leaf matters two ways. `data` is declared on the route
@@ -66,4 +76,11 @@ export function isAdminChromeRoute(
   root: ActivatedRouteSnapshot | null | undefined,
 ): boolean {
   return resolveRouteChrome(root) === ADMIN_CHROME;
+}
+
+/** Whether the active route is inside user settings. */
+export function isSettingsChromeRoute(
+  root: ActivatedRouteSnapshot | null | undefined,
+): boolean {
+  return resolveRouteChrome(root) === SETTINGS_CHROME;
 }

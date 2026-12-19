@@ -69,6 +69,9 @@ __all__ = [
     "apply_explicit_prompt_cache",
     "move_system_prompt_to_developer_message",
     "sends_system_prompt_as_developer_message",
+    "sanitizes_tool_schema_formats",
+    "sanitize_request_tool_formats",
+    "strip_unsupported_schema_formats",
     "build_bedrock_responses_model",
     "build_prompt_cache_key",
     "explicit_prompt_cache_enabled",
@@ -309,6 +312,7 @@ _CACHE_BREAKPOINT = {"mode": "explicit"}
 #
 # Matched as a family after any inference-profile prefix: ``gpt-6.2-sol``,
 # ``gpt-6.2-astra`` and ``gpt-6.3-astra``, not ``gpt-6.21`` or ``gpt-6.31``.
+# Adding a model? Its caching decision checklist is .kiro/steering/model-caching.md.
 DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES = ("openai.gpt-6.2", "openai.gpt-6.3")
 
 
@@ -340,6 +344,123 @@ def move_system_prompt_to_developer_message(request: Dict[str, Any]) -> Dict[str
     }
     request.pop("instructions", None)
     request["input"] = [developer_message, *(request.get("input") or [])]
+    return request
+
+
+# Kimi on bedrock-runtime rejects a request whose tool schema carries a string
+# ``format`` it does not know anywhere below the root's own properties: the
+# HTTP response is 200 and the stream then fails with "The task request was
+# rejected by the target", before any token. Google's Gmail MCP server puts
+# ``format: "byte"`` on ``Attachment.content`` (a ``$defs`` entry reached from
+# ``create_draft``, ``update_draft``, ``send_message``, ``reply`` and
+# ``forward``), so every turn of a user with Gmail connected failed.
+#
+# Measured on dev (us-west-2, 2026-12-14) against ``us.moonshotai.kimi-k3.1``,
+# one nested string property per request: the formats below pass; ``byte``,
+# ``binary``, ``int64`` on a string, ``idn-email``, ``idn-hostname``,
+# ``uri-reference``, ``iri``, ``iri-reference``, ``uri-template``,
+# ``json-pointer``, ``relative-json-pointer``, ``regex`` and a made-up value
+# fail, as does an untyped node or an ``anyOf`` branch carrying one. The
+# accepted set is OpenAI's strict-mode list plus ``uri``. Integer and number
+# formats (``int32``, ``int64``, ``double``) pass. GPT-6.2 Sol, GPT-6.3 Astra
+# and Ergo 1.0 accept every one of these, so only this family is rewritten.
+#
+# A ``format`` is an annotation the model reads as a hint; nothing validates
+# arguments against it, so dropping one loses no behaviour. Matched as a family
+# after any inference-profile prefix: ``kimi-k3`` and ``kimi-k3.1``, which both
+# refuse (Chat Completions as well as Responses), not ``kimi-k2.5``, which
+# accepts ``byte`` on Mantle.
+TOOL_SCHEMA_FORMAT_SANITIZED_FAMILIES = ("moonshotai.kimi-k3",)
+
+_TOOL_SCHEMA_FORMAT_PATTERNS = tuple(
+    re.compile(r"(?:^|\.)" + re.escape(family) + r"(?:[.-]|$)") for family in TOOL_SCHEMA_FORMAT_SANITIZED_FAMILIES
+)
+
+_KEPT_STRING_FORMATS = frozenset(
+    {"date-time", "date", "time", "duration", "email", "hostname", "ipv4", "ipv6", "uri", "uuid"}
+)
+_KEPT_NUMERIC_FORMATS = frozenset({"int32", "int64", "float", "double"})
+_NUMERIC_TYPES = frozenset({"integer", "number"})
+
+# Keywords whose values are data, not subschemas: a ``format`` key inside one
+# is an example value, never an annotation, and must be left alone.
+_SCHEMA_DATA_KEYWORDS = frozenset({"enum", "const", "default", "examples", "example"})
+
+
+def sanitizes_tool_schema_formats(model_id: Optional[str]) -> bool:
+    """Whether ``model_id``'s tool schemas lose the ``format`` values it refuses."""
+    mid = (model_id or "").strip().lower()
+    return any(pattern.search(mid) for pattern in _TOOL_SCHEMA_FORMAT_PATTERNS)
+
+
+def _keeps_format(node: Dict[str, Any], value: str) -> bool:
+    if value in _KEPT_STRING_FORMATS:
+        return True
+    types = node.get("type")
+    type_set = {types} if isinstance(types, str) else set(types or ())
+    return bool(type_set) and type_set <= _NUMERIC_TYPES and value in _KEPT_NUMERIC_FORMATS
+
+
+def strip_unsupported_schema_formats(schema: Any) -> Any:
+    """Return ``schema`` without the ``format`` values Kimi refuses.
+
+    Copy-on-write: the input is never mutated (it is the registry's own tool
+    spec, shared across turns), and a schema with nothing to drop comes back as
+    the same object. Deterministic, so the converted ``toolConfig`` is
+    byte-stable between turns.
+    """
+    if isinstance(schema, list):
+        items = [strip_unsupported_schema_formats(item) for item in schema]
+        return schema if all(new is old for new, old in zip(items, schema)) else items
+    if not isinstance(schema, dict):
+        return schema
+
+    changed = False
+    result: Dict[str, Any] = {}
+    for key, value in schema.items():
+        if key == "format" and isinstance(value, str) and not _keeps_format(schema, value):
+            changed = True
+            continue
+        if key in _SCHEMA_DATA_KEYWORDS:
+            result[key] = value
+            continue
+        new_value = strip_unsupported_schema_formats(value)
+        changed = changed or new_value is not value
+        result[key] = new_value
+    return result if changed else schema
+
+
+def _sanitized_tool(tool: Any) -> Any:
+    """One function tool without refused formats, in either OpenAI wire shape.
+
+    Responses puts ``parameters`` on the tool; Chat Completions nests it under
+    ``function``. Anything else (a built-in such as ``web_search``) is returned
+    as is.
+    """
+    if not isinstance(tool, dict) or tool.get("type") != "function":
+        return tool
+    if isinstance(tool.get("parameters"), dict):
+        parameters = strip_unsupported_schema_formats(tool["parameters"])
+        return tool if parameters is tool["parameters"] else {**tool, "parameters": parameters}
+    function = tool.get("function")
+    if isinstance(function, dict) and isinstance(function.get("parameters"), dict):
+        parameters = strip_unsupported_schema_formats(function["parameters"])
+        if parameters is not function["parameters"]:
+            return {**tool, "function": {**function, "parameters": parameters}}
+    return tool
+
+
+def sanitize_request_tool_formats(request: Dict[str, Any]) -> Dict[str, Any]:
+    """Strip refused ``format`` values from every function tool in ``request``.
+
+    Takes a Responses or a Chat Completions body. Replaces ``request["tools"]``
+    with a new list (the formatter's list may alias configured built-in tools,
+    and a gateway body is the client's own) and only the tools that changed.
+    """
+    tools = request.get("tools")
+    if not isinstance(tools, list) or not tools:
+        return request
+    request["tools"] = [_sanitized_tool(tool) for tool in tools]
     return request
 
 
@@ -506,6 +627,8 @@ def _bedrock_responses_model_cls() -> type:
             so both forms have to work.
             """
             request = super()._format_request(messages, tool_specs, system_prompt, *args, **kwargs)
+            if sanitizes_tool_schema_formats(self._bedrock_model_id):
+                sanitize_request_tool_formats(request)
             if explicit_prompt_cache_enabled(self._bedrock_model_id):
                 return apply_explicit_prompt_cache(
                     request, system_prompt=system_prompt, tool_specs=tool_specs

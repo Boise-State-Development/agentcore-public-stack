@@ -17,6 +17,8 @@ describe('UserStateService', () => {
       searchUsers: vi.fn(),
       listDomains: vi.fn(),
       getUserDetail: vi.fn(),
+      suspendUser: vi.fn(),
+      unsuspendUser: vi.fn(),
     };
 
     TestBed.configureTestingModule({
@@ -245,5 +247,44 @@ describe('UserStateService', () => {
     expect(service.statusFilter()).toBe('all');
     expect(service.totalCount()).toBeNull();
     expect(service.error()).toBeNull();
+  });
+
+  describe('setSelectedUserSuspended', () => {
+    const detail = {
+      profile: { userId: 'u1', email: 'a@example.edu', name: 'A', roles: [], emailDomain: 'example.edu', createdAt: '', lastLoginAt: '', status: 'active' },
+      costSummary: { totalCost: 0, totalRequests: 0, totalInputTokens: 0, totalOutputTokens: 0, cacheSavings: 0 },
+      quotaStatus: { currentUsage: 0, usagePercentage: 0, hasActiveOverride: false },
+      recentEvents: [],
+    } as any;
+
+    it('suspends the selected user and shows the new status on the page and in the list', async () => {
+      service.selectedUser.set(detail);
+      service.users.set([{ userId: 'u1', email: 'a@example.edu', name: 'A', status: 'active', lastLoginAt: '' }]);
+      httpService.suspendUser.mockReturnValue(of({ userId: 'u1', status: 'suspended', changed: true }));
+
+      await service.setSelectedUserSuspended(true);
+
+      expect(httpService.suspendUser).toHaveBeenCalledWith('u1');
+      expect(service.selectedUser()?.profile.status).toBe('suspended');
+      expect(service.users()[0].status).toBe('suspended');
+    });
+
+    it('unsuspends through the unsuspend call', async () => {
+      service.selectedUser.set({ ...detail, profile: { ...detail.profile, status: 'suspended' } });
+      httpService.unsuspendUser.mockReturnValue(of({ userId: 'u1', status: 'active', changed: true }));
+
+      await service.setSelectedUserSuspended(false);
+
+      expect(httpService.unsuspendUser).toHaveBeenCalledWith('u1');
+      expect(service.selectedUser()?.profile.status).toBe('active');
+    });
+
+    it('rejects and leaves the status alone when the call fails', async () => {
+      service.selectedUser.set(detail);
+      httpService.suspendUser.mockReturnValue(throwError(() => new Error('500')));
+
+      await expect(service.setSelectedUserSuspended(true)).rejects.toThrow();
+      expect(service.selectedUser()?.profile.status).toBe('active');
+    });
   });
 });

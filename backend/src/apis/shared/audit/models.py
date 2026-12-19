@@ -164,6 +164,12 @@ class AuditAction:
     # user's headless grant kept a token. A user signing out their own device
     # is not an admin mutation and writes no record.
     USER_DEVICES_REVOKED = "user.devices_revoked"
+    # An admin suspended or unsuspended a user (GitHub issue #797), target
+    # ``user`` keyed by the user id. A suspended user's API key is refused by
+    # every key route. ``before``/``after`` hold the status; a call that changes
+    # nothing (already suspended) writes no record.
+    USER_SUSPENDED = "user.suspended"
+    USER_UNSUSPENDED = "user.unsuspended"
 
     # Personal-assistant blueprints (docs/specs/personal-assistants.md §3.3), target
     # ``personal_assistant_blueprint`` keyed by the blueprint id. Ids, version numbers,

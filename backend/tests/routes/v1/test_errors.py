@@ -42,4 +42,6 @@ def test_both_renderers_shape_every_kind(kind):
     }
     assert openai.headers["retry-after"] == "7"
     should_retry = openai.headers.get("x-should-retry")
-    assert (should_retry == "false") == (kind in {"quota_exceeded", "no_quota_tier", "model_notice_required"})
+    assert (should_retry == "false") == (
+        kind in {"quota_exceeded", "no_quota_tier", "model_notice_required", "account_suspended"}
+    )

@@ -6,7 +6,16 @@ from enum import Enum
 
 
 class UserStatus(str, Enum):
-    """User account status"""
+    """User account status.
+
+    Only an admin sets it (``UserRepository.set_status``, from
+    ``POST /admin/users/{id}/suspend`` and ``/unsuspend``); sign-in keeps
+    whatever is stored. What reads it: the API-key guard refuses every key
+    whose owner isn't ``ACTIVE`` (``api_key_guard._build_user_from_api_key``),
+    and the people directory lists only ``ACTIVE`` users. Web, terminal and
+    phone sessions do not read it: disabling the account in the identity
+    provider is what ends those (GitHub issue #797).
+    """
     ACTIVE = "active"
     INACTIVE = "inactive"
     SUSPENDED = "suspended"

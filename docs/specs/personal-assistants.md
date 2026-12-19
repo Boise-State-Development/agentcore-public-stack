@@ -1,6 +1,6 @@
 # Personal Assistants: A Chief of Staff for Every User, Set Up by an Admin
 
-**Status:** In progress. PA.1 (flag and blueprints), PA.2 (the copy), PA.3 (memory), PA.4 (sources), PA.5 (schedules), PA.6 (notes and memory split), PA.7 (clients) and PA.7b (onboarding) built; OL.1, OL.2 and OL.3 built under standing threads.
+**Status:** In progress. PA.1 (flag and blueprints), PA.2 (the copy), PA.3 (memory), PA.4 (sources), PA.5 (schedules), PA.6 (notes and memory split), PA.7 (clients), PA.7b (onboarding) and PA.6b (loop sources) built; PA.8's eval world, simulated users, simulator, eval family and readout script (PA.8a–8d, §14.1–14.5) built, and the week's readout in progress. OL.1, OL.2 and OL.3 built under standing threads.
 **Date:** 2026-12-03
 **Targets branch:** `develop`
 **Builds on:** `docs/specs/chief-of-staff-thread.md` (standing threads, the notes sweep), `docs/specs/quiet-watcher.md` (watch runs, `report`), `docs/specs/quiet-watcher-triage.md` (replaying read-only calls), `docs/specs/proactive-trust.md` (budgets, standing instructions, the action audit), `docs/specs/hold-for-brief-and-daily-limit.md` (`includeHeld`, urgency), `docs/specs/user-markdown-memory.md` (Memory Spaces and their templates), `docs/specs/shared-projects.md` §9.6 (degrade with notice)

@@ -39,6 +39,9 @@ Things worth knowing:
 - **Keys expire after 90 days.** The expiry is fixed; there is no setting for
   it. An expired key gets `401 Invalid or expired API key`. Create a new key
   before the old one runs out.
+- **An admin can suspend your API access.** A suspended account's key gets
+  `403` on every key route until an admin unsuspends it; the key itself is
+  kept, so it works again afterwards (see [Users](/admin/users/#suspending-api-access)).
 - Treat the key like a password: anyone holding it can spend your quota.
 
 The same operations are available as `POST`, `GET` and `DELETE /auth/api-keys`.
@@ -201,7 +204,7 @@ is not cached and costs the normal rate.
 |---|---|
 | `400` | Empty `messages`, or Bedrock rejected the request (model id, message format or content policy) |
 | `401` | Missing, unknown or expired key |
-| `403` | Your roles do not grant the model, the model is not available, or you have no quota tier |
+| `403` | Your roles do not grant the model, the model is not available, you have no quota tier, or an admin suspended your account |
 | `410` | The model is retired and has no successor |
 | `429` | Rate limit, in-flight cap, quota exceeded, or the model is throttling (see below) |
 | `502` | The model call failed |

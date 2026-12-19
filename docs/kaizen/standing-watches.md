@@ -86,6 +86,12 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
      SDK half alone after a pin bump.
    - Movement on #3546 / #4617 / #4618, and whether #4193 has reached a release.
      All of them change what our cost math may assume.
+   - **Status 2026-12-18:** python/v1.70.0 (12-15) ships **#7054**, so the `DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES` row
+     above now meets its retire condition (6.3 Astra has `systemPromptPlacement: "message"`; #7066's `gpt-6*` pattern is
+     still open, so GPT-6 / 6.1 are unchanged). #7171 caches tools by default under `CacheConfig`, inert for us because
+     `model_config.py:757` always passes `tools_ttl`; #6917 drops cache points over four, inert (we place at most three
+     kinds). Golden-request + cache-point + tool-order tests: 40/40 on both wheels. #4618: no `Usage` change in 1.70.0;
+     not re-checked beyond the wheel diff. See `scoping/strands-1-70-0-readout.md`.
    - **Status 2026-12-11:** no Python release since 1.69.0, so no new bump gate; #4618 not re-checked beyond that.
      GLM 5.4 (GA 12-04) publishes a cache write labelled **30m** ($1.75 Global / $1.925 US per MTok), which matches
      neither our 5m nor 1h TTL in `cache_ttl_seconds_for()`: probe it before curating. Claude Code 2.1.339 fixed a side
@@ -189,6 +195,17 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
    item with **Surface: docs**. This skill still never edits the specs; the sync lands
    in its own small PR after review, like every other idea. An empty week says
    "no drift found" explicitly, so silence is distinguishable from not checking.
+
+   **Upstream signals to track (2026-12-18):** python/v1.70.0 (12-15) is the first release since #6093/#6281 to change
+   `strands/multiagent/`: #5476 request-wide `limits=` on Graph/Swarm (the [2026-11-03] row wrongly credited 1.63.0),
+   #6922 Graph order follows `add_node`, #4423 a cancelled child raises instead of a false `COMPLETED`, #4307 agent tools
+   receive the parent's `invocation_state`, #6417 vends `programmatic_tool_caller` (nested approvals still refused).
+   Around them: #6820 deep-copies interrupt state in snapshots, #4266 makes `BeforeModelCallEvent` interruptible, and
+   #4797/#6847 deprecate repository session managers and conversation managers (removal in v2.0.0). Our pin is 1.69.0,
+   so §4.2 hasn't moved for us; neither verify-first has an answer; no §4 row retires. Our code: #2822 adds the first
+   `HandoffTurn` refusals for workflow steps; `sort_tools` (`0da1a75b2`). 8 new Spec sync rows; the 9 from 12-11 applied
+   (#2888); [2026-12-04] chief §9.4 already applied; 40 earlier rows open. Claude Code 2.1.352 resumes workflow agents
+   after a usage-limit reset (third week of resume-without-rerun); opencode 2.6.0 lets sessions message sessions.
 
    **Upstream signals to track (2026-12-11):** no Python release in the window. Unreleased on main: #6922 makes
    Graph fan-in input, ready batches, interrupt-resume order and saved state follow `add_node` order (was

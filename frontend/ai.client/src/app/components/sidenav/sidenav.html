@@ -48,7 +48,7 @@
     </div>
 
     <!--
-        Body: the chat navigation, or the admin console's.
+        Body: the chat navigation, the admin console's, or settings'.
 
         The admin console used to render its own nav as a second column inside
         the page, which left an admin page squeezed between two navigations —
@@ -62,6 +62,8 @@
     -->
     @if (isAdminChrome()) {
         <app-admin-nav />
+    } @else if (isSettingsChrome()) {
+        <app-settings-nav />
     } @else {
         <!--
             New Session is the only part of the chat body pinned in place; the

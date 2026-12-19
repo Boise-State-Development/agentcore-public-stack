@@ -33,6 +33,10 @@ import {
   ExtendQuotaDialogData,
   ExtendQuotaDialogResult,
 } from '../../../quota-requests/components/extend-quota-dialog.component';
+import {
+  ConfirmationDialogComponent,
+  ConfirmationDialogData,
+} from '../../../../components/confirmation-dialog/confirmation-dialog.component';
 import { UserQuotaExtensionsComponent } from '../../../quota-requests/components/user-quota-extensions.component';
 import {
   QuotaRequestsAdminService,
@@ -131,13 +135,18 @@ import {
         </div>
 
         <!-- Status Badge -->
-        <div>
+        <div class="flex max-w-xs flex-col items-end gap-2 text-right">
           <span
             class="px-3 py-1 text-sm rounded-sm"
             [class]="getStatusClass(detail.profile.status)"
           >
             {{ detail.profile.status }}
           </span>
+          @if (detail.profile.status !== 'active') {
+            <p class="text-sm/6 text-gray-600 dark:text-gray-400">
+              Their API key is refused until they are unsuspended. Web sign-in is not affected.
+            </p>
+          }
         </div>
       </div>
 
@@ -314,6 +323,10 @@ import {
         </div>
       }
 
+      @if (statusNotice(); as notice) {
+        <p role="status" class="mt-6 text-sm/6 text-gray-700 dark:text-gray-300">{{ notice }}</p>
+      }
+
       @if (extendNotice(); as notice) {
         <p role="status" class="mt-6 text-sm/6 text-gray-700 dark:text-gray-300">{{ notice }}</p>
       }
@@ -340,6 +353,25 @@ import {
         >
           Assign Tier
         </button>
+        @if (detail.profile.status === 'active') {
+          <button
+            type="button"
+            (click)="setSuspended(true)"
+            [disabled]="statusBusy()"
+            class="px-4 py-2 border border-state-danger-300 text-state-danger-700 rounded-2xl hover:bg-state-danger-50 disabled:opacity-50 dark:border-state-danger-800 dark:text-state-danger-300 dark:hover:bg-state-danger-900/20"
+          >
+            Suspend API access
+          </button>
+        } @else {
+          <button
+            type="button"
+            (click)="setSuspended(false)"
+            [disabled]="statusBusy()"
+            class="px-4 py-2 border border-gray-300 rounded-2xl hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:hover:bg-gray-800"
+          >
+            Unsuspend
+          </button>
+        }
       </div>
     }
   `,
@@ -369,6 +401,8 @@ export class UserDetailPage implements OnInit {
   private quotaRequests = inject(QuotaRequestsAdminService);
   private quotaExtensions = viewChild(UserQuotaExtensionsComponent);
   readonly extendNotice = signal<string | null>(null);
+  readonly statusNotice = signal<string | null>(null);
+  readonly statusBusy = signal(false);
 
   ngOnInit(): void {
     const userId = this.route.snapshot.paramMap.get('userId');
@@ -414,6 +448,47 @@ export class UserDetailPage implements OnInit {
     if (result?.kind !== 'created') return;
     this.extendNotice.set('Quota extended. They have been notified.');
     await this.quotaExtensions()?.reload();
+  }
+
+  /**
+   * Suspend or unsuspend the user (GitHub issue #797). Suspending blocks their
+   * API key on every key route; it keeps the key, so unsuspending brings it back.
+   */
+  async setSuspended(suspended: boolean): Promise<void> {
+    const profile = this.user()?.profile;
+    if (!profile || this.statusBusy()) return;
+    const who = profile.name || profile.email;
+    const ref = this.dialog.open<boolean>(ConfirmationDialogComponent, {
+      data: (suspended
+        ? {
+            title: `Suspend API access for ${who}?`,
+            message:
+              'Their API key stops working at once, for scripts and coding tools alike. The key is kept, so unsuspending brings it back. Web sign-in is not affected: disable the account in your identity provider to end that.',
+            confirmText: 'Suspend',
+            cancelText: 'Cancel',
+            destructive: true,
+          }
+        : {
+            title: `Unsuspend ${who}?`,
+            message: 'Their existing API key works again until it expires.',
+            confirmText: 'Unsuspend',
+            cancelText: 'Cancel',
+          }) satisfies ConfirmationDialogData,
+    });
+    if ((await firstValueFrom(ref.closed)) !== true) return;
+
+    this.statusNotice.set(null);
+    this.statusBusy.set(true);
+    try {
+      await this.state.setSelectedUserSuspended(suspended);
+      this.statusNotice.set(suspended ? 'API access suspended.' : 'API access restored.');
+    } catch {
+      this.statusNotice.set(
+        suspended ? 'Could not suspend this user. Please try again.' : 'Could not unsuspend this user. Please try again.',
+      );
+    } finally {
+      this.statusBusy.set(false);
+    }
   }
 
   assignTier(): void {

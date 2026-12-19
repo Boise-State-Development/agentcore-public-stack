@@ -102,6 +102,7 @@ EXPLICIT_CACHE_ENABLED_ENV = "BEDROCK_RESPONSES_EXPLICIT_CACHE_ENABLED"
 # Models that cache only in explicit mode, matched on the id after the
 # inference-profile prefix (`moonshotai.kimi-k3.1` is a different model and
 # must NOT match).
+# Adding a model? Its caching decision checklist is .kiro/steering/model-caching.md.
 EXPLICIT_CACHE_REQUIRED_MODELS = ("moonshotai.kimi-k3",)
 
 

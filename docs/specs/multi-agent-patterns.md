@@ -14,7 +14,8 @@ against this doc and queues "Spec sync" items for `kaizen-review-prep` (§10)
 - `docs/specs/agent-designer.md`: palette / canvas / engine (the three roles), the `Agent` record and its open
   `Binding.kind` enum, D5 block-on-missing
 - `docs/specs/agent-version-snapshots.md`: immutable published versions, which any composition must pin
-- `docs/specs/shared-projects.md` §9.6: the one place a harness degrades instead of blocking
+- `docs/specs/shared-projects.md` §9.6: where a harness degrades instead of blocking (a personal assistant's copy
+  degrades the same way, `personal-assistants.md` §5.3)
 - `docs/specs/structured-extraction.md` and `docs/specs/decision-primitive.md`: the side-call fan-out that §11's
   worked example leans on instead of a sub-agent runner
 - `docs/specs/workflow-runs.md`: a proposal to group handoffs into runs the user approves once (§11.5)
@@ -241,8 +242,8 @@ canvas, it should reuse that component and that rule.
   stable order, and change only when a new composition version is published. That keeps the prompt-cache contract
   for agent-as-tool.
 - **Runnability is all-or-nothing by default.** Designer D5 blocks a run when a binding is missing; a composition
-  is runnable for a user only if every node is. Shared Projects' degrade rule (§9.6) is the one exception, and
-  whether it should extend to compositions is open (§9).
+  is runnable for a user only if every node is. Shared Projects' degrade rule (§9.6) and a personal assistant's copy
+  (`personal-assistants.md` §5.3) are the exceptions, and whether the rule should extend to compositions is open (§9).
 - **Limits are part of the record.** A Swarm without `max_handoffs` or a Graph cycle without
   `max_node_executions` has unbounded cost. The Designer should not save a composition without them, and should
   show an estimate from the node models' rates.
@@ -291,7 +292,8 @@ runner, so it can be built before or after any step above.
 1. **Layer per composition, or per node?** Can one composition mix in-turn nodes and conversation nodes (a Graph
    whose last node is a handoff), or does each composition pick a layer?
 2. **Degrade or block?** Should a composition shared with someone missing one node's tool degrade like a project
-   harness, or block like every other agent (Designer D5)?
+   harness, or block like every other shared agent (Designer D5)? (A personal assistant's copy degrades, but only its
+   owner runs it.)
 3. **Who may compose whose agents?** May an author bind someone else's published agent as a node? If so, whose
    instructions does the excerpt reach, and does the node owner see that their agent is used?
 4. **Skills vs. agent nodes.** The Designer spec already asks whether Skills become reusable binding bundles. A
@@ -410,7 +412,7 @@ Nothing in this section is scheduled.
 - **G1. Several field sets over one document.** `document_extract(upload_ids, field_set, pages?)` takes one set. The
   audit is 15 sets over one document, so today it is 15 tool calls. They would not overlap even with
   `CONCURRENT_TOOL_EXECUTION_ENABLED` on, because `document_extract` is not in `PARALLEL_SAFE_TOOLS`
-  (`agents/main_agent/core/tool_concurrency.py`), and each call writes its own artifact and workbook. Merging the
+  (`apis/shared/tools/read_only.py`, the one read-only judgement `is_read_only` that `runs_in_parallel` asks), and each call writes its own artifact and workbook. Merging the
   sets is not an option: 114 fields is far past the 14 Bedrock will compile.
   *2026-11-22:* `workflow-designer.md` §22 plans checklist steps that run several field sets on one step, one call
   per set over a shared cached document, which answers this for workflows without changing `document_extract`.

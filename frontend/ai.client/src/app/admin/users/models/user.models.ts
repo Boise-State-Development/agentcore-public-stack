@@ -88,6 +88,16 @@ export interface UserDetailResponse {
   recentEvents: QuotaEventSummary[];
 }
 
+// ========== Status change ==========
+
+/** Answer of `POST /admin/users/{id}/suspend` and `/unsuspend`. */
+export interface UserStatusChange {
+  userId: string;
+  status: UserStatus;
+  /** False when the user already had that status (nothing was written or audited). */
+  changed: boolean;
+}
+
 // ========== Request Options ==========
 
 export interface UserListRequestOptions {

@@ -102,7 +102,8 @@ class BaseAgent(ABC):
             model_id: Model ID to use (format depends on provider)
             temperature: Legacy. Folded into ``inference_params['temperature']`` if set.
             system_prompt: System prompt text
-            caching_enabled: Whether to enable prompt caching (Bedrock only)
+            caching_enabled: Prompt caching flag. Changes requests on the
+                Bedrock Converse path only; see ``ModelConfig.caching_enabled``.
             provider: LLM provider ("bedrock", "openai", or "gemini")
             max_tokens: Legacy. Folded into ``inference_params['max_tokens']`` if set.
             inference_params: Canonical-name -> value map for inference params

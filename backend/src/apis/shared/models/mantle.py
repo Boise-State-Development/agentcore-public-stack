@@ -138,9 +138,11 @@ def build_mantle_model(
 
     # Wrapped so the model reports Bedrock-Converse token-bucket semantics:
     # OpenAI's `input_tokens` is inclusive of the cache buckets, and Strands
-    # drops `cache_write_tokens` outright. Applied here — the single OpenAI-
-    # family construction seam both consumers share — so no downstream reader
-    # of the usage dict needs to know which provider produced it.
+    # passes it through beside `cacheReadInputTokens` and
+    # `cacheWriteInputTokens` (both mapped upstream since 1.57.2). Applied
+    # here — the single OpenAI-family construction seam both consumers share —
+    # so no downstream reader of the usage dict needs to know which provider
+    # produced it.
     model_cls = usage_normalized(
         OpenAIResponsesModel
         if api_mode == MantleApiMode.RESPONSES
