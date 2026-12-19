@@ -28,7 +28,7 @@ import {
 const FOCUS_RING =
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary-accessible dark:focus-visible:outline-secondary-accessible-dark';
 
-const CARD = 'rounded-sm border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-800';
+const CARD = 'rounded-lg border border-gray-200 bg-white p-5 dark:border-white/10 dark:bg-gray-800';
 
 /**
  * "Use with coding tools": copy-only setup for the API-key gateway (`/v1`), shown on
@@ -69,7 +69,7 @@ const CARD = 'rounded-sm border border-gray-200 bg-white p-5 dark:border-gray-70
     </ng-template>
 
     <ng-template #codeBlock let-caption="caption" let-code="code" let-copyId="copyId">
-      <div class="overflow-hidden rounded-sm border border-gray-700 shadow-sm">
+      <div class="overflow-hidden rounded-lg border border-gray-700 shadow-sm">
         <div class="flex items-center justify-between gap-2 bg-gray-800 px-4 py-1">
           <span class="min-w-0 break-all font-mono text-xs/5 font-medium text-gray-300">{{
             caption
@@ -96,30 +96,36 @@ const CARD = 'rounded-sm border border-gray-200 bg-white p-5 dark:border-gray-70
       </div>
     </ng-template>
 
-    <div class="flex flex-col gap-5">
-      <div [class]="card">
-        <p
-          class="text-xs/5 font-semibold uppercase tracking-wider text-secondary-accessible dark:text-secondary-accessible-dark"
-        >
-          Claude Code, Codex, OpenCode, SDKs and editor extensions
-        </p>
-        <div class="mt-2 flex items-center gap-3">
-          <ng-icon
-            name="heroWrenchScrewdriver"
-            class="size-6 text-secondary-accessible dark:text-secondary-accessible-dark"
-            aria-hidden="true"
-          />
-          <h2 class="text-xl/7 font-bold tracking-tight text-gray-900 dark:text-white">
-            Use with coding tools
-          </h2>
-        </div>
-        <p class="mt-2 text-sm/6 text-gray-600 dark:text-gray-300">
-          Point a coding tool at this address and give it your API key. Usage counts against your
-          quota, like the web app. Follow the three steps below; each tool has a settings snippet, a
-          way to check it works, and fixes for the problems people hit.
-        </p>
+    <!-- A numbered marker for a step heading. -->
+    <ng-template #stepNumber let-n>
+      <span
+        class="flex size-7 shrink-0 items-center justify-center rounded-full bg-secondary-accessible text-sm/6 font-semibold text-white dark:bg-secondary-accessible-dark dark:text-gray-950"
+        aria-hidden="true"
+        >{{ n }}</span
+      >
+    </ng-template>
 
-        <dl class="mt-4 flex flex-col gap-3">
+    <div class="flex flex-col gap-6">
+      <div [class]="card">
+        <div class="flex items-start gap-3">
+          <div
+            class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary-50 text-secondary-accessible dark:bg-secondary-900/30 dark:text-secondary-accessible-dark"
+          >
+            <ng-icon name="heroWrenchScrewdriver" class="size-5" aria-hidden="true" />
+          </div>
+          <div>
+            <h3 class="text-base/7 font-semibold text-gray-900 dark:text-white">
+              Use with coding tools
+            </h3>
+            <p class="text-sm/6 text-gray-600 dark:text-gray-300">
+              Claude Code, Codex, OpenCode, SDKs and editor extensions all work. Point the tool at
+              one of these addresses and give it your API key; usage counts against your quota, like
+              the web app.
+            </p>
+          </div>
+        </div>
+
+        <dl class="mt-4 grid gap-4 md:grid-cols-2">
           @for (url of baseUrls(); track url.id) {
             <div>
               <dt
@@ -132,13 +138,13 @@ const CARD = 'rounded-sm border border-gray-200 bg-white p-5 dark:border-gray-70
                 <code
                   [attr.data-testid]="'gateway-base-url-' + url.id"
                   [attr.aria-labelledby]="'gateway-url-label-' + url.id"
-                  class="block min-w-0 flex-1 break-all rounded-xs bg-gray-100 px-3 py-2 font-mono text-sm/6 text-gray-900 dark:bg-gray-900 dark:text-gray-100"
+                  class="block min-w-0 flex-1 break-all rounded-lg bg-gray-100 px-3 py-2 font-mono text-sm/6 text-gray-900 dark:bg-gray-900 dark:text-gray-100"
                   >{{ url.value }}</code
                 >
                 <button
                   type="button"
                   (click)="copy(url.value, 'base-url-' + url.id)"
-                  class="inline-flex size-11 shrink-0 items-center justify-center rounded-sm text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-white {{
+                  class="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-white {{
                     focusRing
                   }}"
                   [attr.aria-label]="'Copy ' + url.label + ' base URL'"
@@ -155,7 +161,7 @@ const CARD = 'rounded-sm border border-gray-200 bg-white p-5 dark:border-gray-70
             </div>
           }
         </dl>
-        <p class="mt-2 text-xs/5 text-gray-500 dark:text-gray-400">
+        <p class="mt-3 text-xs/5 text-gray-500 dark:text-gray-400">
           Claude Code, the Anthropic SDK and Cline's Anthropic provider add
           <code class="font-mono">/v1</code> themselves, so they take the first address. OpenCode
           and the OpenAI-format tools take the second.
@@ -165,73 +171,38 @@ const CARD = 'rounded-sm border border-gray-200 bg-white p-5 dark:border-gray-70
         }}</span>
       </div>
 
-      <ul
-        role="list"
-        class="flex flex-col gap-3 rounded-sm border border-state-warning-200 bg-state-warning-50 p-4 text-sm/6 text-state-warning-900 dark:border-state-warning-800 dark:bg-state-warning-900/20 dark:text-state-warning-100"
-      >
-        <li class="flex gap-3">
-          <ng-icon
-            name="heroKey"
-            class="mt-0.5 size-4 shrink-0 text-state-warning-700 dark:text-state-warning-300"
-            aria-hidden="true"
-          />
-          <div>
-            <span class="font-semibold">Use the same key in every tool.</span> You have one API key.
-            Creating a new key turns off the old one everywhere at once. With the key file below,
-            you only update that one file.
-          </div>
-        </li>
-        <li class="flex gap-3">
-          <ng-icon
-            name="heroClock"
-            class="mt-0.5 size-4 shrink-0 text-state-warning-700 dark:text-state-warning-300"
-            aria-hidden="true"
-          />
-          <div>
-            <span class="font-semibold">Keys expire after 90 days.</span> On that day every tool set
-            up with the key stops working. Create a new key and save it to the key file again.
-          </div>
-        </li>
-        <li class="flex gap-3">
-          <ng-icon
-            name="heroScale"
-            class="mt-0.5 size-4 shrink-0 text-state-warning-700 dark:text-state-warning-300"
-            aria-hidden="true"
-          />
-          <div>
-            <span class="font-semibold">Coding tools use quota fast.</span> They resend your whole
-            project context on every step. A heavy model such as Opus can use up a day's quota in
-            one long session, so start on a lighter model.
-          </div>
-        </li>
-        <li class="flex gap-3">
-          <ng-icon
-            name="heroCpuChip"
-            class="mt-0.5 size-4 shrink-0 text-state-warning-700 dark:text-state-warning-300"
-            aria-hidden="true"
-          />
-          <div>
-            <span class="font-semibold">Keep Claude Code's background model on Haiku 4.5.</span>
-            Claude Code runs small background tasks on a second model, and the setup below pins it.
-            Don't use Claude Haiku 5.5 there: it bills 5× its normal rate once a prompt passes 100K
-            tokens, and Claude Code's prompts often do.
-          </div>
-        </li>
-      </ul>
-
       <section [class]="card" aria-labelledby="coding-tools-step-key">
         <h3
           id="coding-tools-step-key"
-          class="text-base/7 font-semibold text-gray-900 dark:text-white"
+          class="flex items-center gap-3 text-base/7 font-semibold text-gray-900 dark:text-white"
         >
-          1. Save your key in one file
+          <ng-container [ngTemplateOutlet]="stepNumber" [ngTemplateOutletContext]="{ $implicit: 1 }" />
+          Save your key in one file
         </h3>
-        <p class="mt-1 text-sm/6 text-gray-600 dark:text-gray-300">
+        <p class="mt-2 text-sm/6 text-gray-600 dark:text-gray-300">
           Every setup below reads your key from
           <code class="font-mono text-gray-900 dark:text-gray-100">{{ keyFile }}</code>, so the key
           never sits in a settings file you might share. Paths on this page are for macOS and Linux.
         </p>
-        <div class="mt-3">
+        <ul role="list" class="mt-3 grid gap-3 text-sm/6 text-gray-700 sm:grid-cols-2 dark:text-gray-300">
+          <li class="flex gap-2.5">
+            <ng-icon name="heroKey" class="mt-0.5 size-4 shrink-0 text-gray-400" aria-hidden="true" />
+            <div>
+              <span class="font-semibold text-gray-900 dark:text-white">Use the same key in every tool.</span>
+              You have one API key, and a new one turns the old one off everywhere at once. With the
+              key file, you only update that one file.
+            </div>
+          </li>
+          <li class="flex gap-2.5">
+            <ng-icon name="heroClock" class="mt-0.5 size-4 shrink-0 text-gray-400" aria-hidden="true" />
+            <div>
+              <span class="font-semibold text-gray-900 dark:text-white">Keys expire after 90 days.</span>
+              On that day every tool set up with the key stops working. Create a new key and save it
+              to the key file again.
+            </div>
+          </li>
+        </ul>
+        <div class="mt-4">
           <ng-container
             [ngTemplateOutlet]="codeBlock"
             [ngTemplateOutletContext]="{
@@ -246,14 +217,15 @@ const CARD = 'rounded-sm border border-gray-200 bg-white p-5 dark:border-gray-70
       <section [class]="card" aria-labelledby="coding-tools-step-route">
         <h3
           id="coding-tools-step-route"
-          class="text-base/7 font-semibold text-gray-900 dark:text-white"
+          class="flex items-center gap-3 text-base/7 font-semibold text-gray-900 dark:text-white"
         >
-          2. Check which models your tool can use
+          <ng-container [ngTemplateOutlet]="stepNumber" [ngTemplateOutletContext]="{ $implicit: 2 }" />
+          Check which models your tool can use
         </h3>
-        <p class="mt-1 text-sm/6 text-gray-600 dark:text-gray-300">
+        <p class="mt-2 text-sm/6 text-gray-600 dark:text-gray-300">
           Each tool speaks one of three formats, and the format decides the models.
         </p>
-        <div class="mt-3 overflow-x-auto rounded-sm border border-gray-200 dark:border-gray-700">
+        <div class="mt-3 overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700">
           <table class="block min-w-full text-left text-sm/6 sm:table" data-testid="gateway-routes">
             <!-- Below sm each row stacks, so three columns are not squeezed onto a phone. -->
             <thead
@@ -294,11 +266,25 @@ const CARD = 'rounded-sm border border-gray-200 bg-white p-5 dark:border-gray-70
             </tbody>
           </table>
         </div>
+        <p
+          class="mt-3 flex gap-2.5 rounded-lg bg-state-warning-50 p-3 text-sm/6 text-state-warning-900 dark:bg-state-warning-900/20 dark:text-state-warning-100"
+        >
+          <ng-icon
+            name="heroScale"
+            class="mt-0.5 size-4 shrink-0 text-state-warning-700 dark:text-state-warning-300"
+            aria-hidden="true"
+          />
+          <span>
+            <span class="font-semibold">Coding tools use quota fast.</span> They resend your whole
+            project context on every step. A heavy model such as Opus can use up a day's quota in one
+            long session, so start on a lighter model.
+          </span>
+        </p>
         <p class="mt-3 text-sm/6 text-gray-600 dark:text-gray-300">
           Take model IDs from
           <code class="font-mono text-gray-900 dark:text-gray-100">/v1/models</code>: it lists what
-          your role allows on the gateway. The Available Models list on the API tab can include
-          models the gateway does not serve.
+          your role allows on the gateway. The model list on the API examples tab can include models
+          the gateway does not serve.
         </p>
         <div class="mt-3">
           <ng-container
@@ -315,15 +301,16 @@ const CARD = 'rounded-sm border border-gray-200 bg-white p-5 dark:border-gray-70
       <section class="flex flex-col gap-3" aria-labelledby="coding-tools-step-tool">
         <h3
           id="coding-tools-step-tool"
-          class="text-base/7 font-semibold text-gray-900 dark:text-white"
+          class="flex items-center gap-3 text-base/7 font-semibold text-gray-900 dark:text-white"
         >
-          3. Set up your tool
+          <ng-container [ngTemplateOutlet]="stepNumber" [ngTemplateOutletContext]="{ $implicit: 3 }" />
+          Set up your tool
         </h3>
         <div
           role="tablist"
           aria-label="Coding tools"
           (keydown)="onTabKeydown($event)"
-          class="flex flex-wrap gap-1 rounded-sm border border-gray-200 bg-white p-1 dark:border-gray-700 dark:bg-gray-800"
+          class="grid grid-cols-2 gap-2 sm:grid-cols-4"
         >
           @for (tool of guides(); track tool.id) {
             <button
@@ -336,13 +323,31 @@ const CARD = 'rounded-sm border border-gray-200 bg-white p-5 dark:border-gray-70
               (click)="selectedId.set(tool.id)"
               [class]="
                 (selectedId() === tool.id
-                  ? 'bg-secondary-accessible text-white shadow-xs'
-                  : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-white') +
-                ' inline-flex min-h-11 grow items-center justify-center gap-2 rounded-xs px-3 py-2 text-sm/6 font-medium transition-colors ' +
+                  ? 'border-secondary-accessible bg-secondary-50 ring-1 ring-secondary-accessible dark:border-secondary-accessible-dark dark:bg-secondary-900/20 dark:ring-secondary-accessible-dark'
+                  : 'border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50 dark:border-white/10 dark:bg-gray-800 dark:hover:border-white/20 dark:hover:bg-gray-700/50') +
+                ' flex min-h-16 flex-col items-start justify-center rounded-lg border px-3 py-2 text-left transition-colors ' +
                 focusRing
               "
             >
-              {{ tool.label }}
+              <span
+                data-testid="coding-tool-label"
+                class="text-sm/6 font-semibold text-gray-900 dark:text-white"
+                >{{ tool.label }}</span
+              >
+              <span
+                class="inline-flex items-center gap-1 text-xs/5"
+                [class]="
+                  tool.testedWith
+                    ? 'text-state-success-700 dark:text-state-success-400'
+                    : 'text-gray-500 dark:text-gray-400'
+                "
+              >
+                @if (tool.testedWith) {
+                  <ng-icon name="heroCheckCircle" class="size-3.5" aria-hidden="true" /> Tested
+                } @else {
+                  Not tested yet
+                }
+              </span>
             </button>
           }
         </div>
@@ -384,6 +389,24 @@ const CARD = 'rounded-sm border border-gray-200 bg-white p-5 dark:border-gray-70
                 [ngTemplateOutletContext]="{ $implicit: tool.intro }"
               />
             </p>
+
+            @if (tool.id === 'claude-code') {
+              <p
+                class="flex gap-2.5 rounded-lg bg-state-warning-50 p-3 text-sm/6 text-state-warning-900 dark:bg-state-warning-900/20 dark:text-state-warning-100"
+              >
+                <ng-icon
+                  name="heroCpuChip"
+                  class="mt-0.5 size-4 shrink-0 text-state-warning-700 dark:text-state-warning-300"
+                  aria-hidden="true"
+                />
+                <span>
+                  <span class="font-semibold">Keep Claude Code's background model on Haiku 4.5.</span>
+                  Claude Code runs small background tasks on a second model, and the setup below
+                  pins it. Don't use Claude Haiku 5.5 there: it bills 5× its normal rate once a
+                  prompt passes 100K tokens, and Claude Code's prompts often do.
+                </span>
+              </p>
+            }
 
             @for (block of tool.files; track block.caption; let i = $index) {
               <ng-container

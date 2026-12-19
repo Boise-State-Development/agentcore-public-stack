@@ -21,7 +21,7 @@ describe('CodingToolsSetupComponent', () => {
 
   it('shows the key-file step, the routes table and the /v1/models command', () => {
     const { el } = build();
-    expect(el.textContent).toContain('1. Save your key in one file');
+    expect(el.querySelector('#coding-tools-step-key')!.textContent).toContain('Save your key in one file');
     expect(el.textContent).toContain(KEY_FILE);
     const rows = el.querySelectorAll('[data-testid="gateway-routes"] tbody tr');
     expect(rows.length).toBe(3);
