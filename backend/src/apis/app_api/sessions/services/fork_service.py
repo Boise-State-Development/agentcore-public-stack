@@ -80,6 +80,7 @@ def _copy_messages(session_id: str, user_id: str, messages: List[Dict[str, Any]]
     from strands.types.session import SessionAgent, SessionMessage
 
     from apis.app_api.shares.service import configure_copy_writes
+    from apis.shared.aws_clients import shared_boto_session
 
     memory_id = os.environ.get("AGENTCORE_MEMORY_ID")
     if not memory_id:
@@ -89,6 +90,7 @@ def _copy_messages(session_id: str, user_id: str, messages: List[Dict[str, Any]]
             memory_id=memory_id, session_id=session_id, actor_id=user_id, enable_prompt_caching=False
         ),
         region_name=os.environ.get("AWS_REGION", "us-west-2"),
+        boto_session=shared_boto_session(),
     )
     configure_copy_writes(mgr)
     # Must name the class the runtime builds, or restore raises on the mismatch
