@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file. Format follows 
 
 For narrative release notes written for operators and product owners, see [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
+## [Unreleased]
+
+### ⚠️ Changed
+- Backend: `strands-agents` and `strands-agents[bidi]` 1.69.0 → 1.70.0 (also in the scheduled-runs Lambda requirements). No Bedrock Claude request changes byte for byte. Our GPT-6.2/6.3 system-prompt mover stays the only one, so GPT conversations keep their cached prefix
+
+### 🐛 Fixed
+- **A request over the model's image or document count is no longer met by trimming the conversation.** Strands 1.70.0 reports Bedrock's "too many images and documents" errors as context overflow, which would drop the oldest turns and retry. They now end the turn with a message saying to attach fewer files, as before
+- **A request the model declines still reloads with our notice.** Strands 1.70.0 replaces a refused answer with its own "stopped by a safety filter" placeholder before it is saved; the placeholder is swapped for the same notice the live stream shows. A refused partial answer is no longer kept in the conversation
+
 ## [1.45.0] - 2026-12-19
 
 Admins can suspend a user's API access, which refuses that user's API keys at once on `/chat/api-converse` and the `/v1` coding-tool gateway. Kimi K3 and K3.1 work again for users with the Gmail connector, in chat and through the gateway. Gemini cached tokens are no longer counted twice, and admins can enter cache prices for direct OpenAI and Gemini models. Grok 4.6, Grok 4.3 and Gemma 4 31B are curated on Mantle. The Connectors page speaks of connectors only. The API Keys page is redesigned, and on any settings page the settings menu takes the sidebar's place, as the admin console's does. The coding-tool gateway's tab is on in our prod SPA; the flag is still off by default. No new tables, GSIs, backfills, CDK resources or flags.

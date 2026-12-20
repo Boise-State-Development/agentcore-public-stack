@@ -24,6 +24,7 @@ from botocore.exceptions import (
 )
 from google.genai import errors as genai_errors
 from strands import ModelRetryStrategy
+from strands.retry import BackoffContext
 from strands.models import OpenAIResponsesModel
 from strands.models.openai import OpenAIModel
 from strands.types.exceptions import ModelThrottledException
@@ -129,14 +130,21 @@ class TestBedrockErrorCode:
         assert bedrock_error_code(err) is None
 
 
+def _schedule(strategy: ModelRetryStrategy, retries: int = 5) -> list[float]:
+    """The delays before each retry, from the strategy's own backoff (``strands.retry``, 1.70.0+)."""
+    return [strategy._backoff.next_delay(BackoffContext(attempt=i + 1, elapsed=0)) for i in range(retries)]
+
+
 class TestBackoffInheritedUnchanged:
     def test_delay_schedule_matches_stock_strategy(self):
         """Only the predicate is overridden; backoff policy is inherited."""
         widened = TransientModelRetryStrategy(max_attempts=4, initial_delay=2, max_delay=16)
         stock = ModelRetryStrategy(max_attempts=4, initial_delay=2, max_delay=16)
-        assert [widened._calculate_delay(i) for i in range(5)] == [
-            stock._calculate_delay(i) for i in range(5)
-        ]
+        assert _schedule(widened) == _schedule(stock) == [2, 4, 8, 16, 16]
+
+    def test_default_schedule_is_deterministic(self):
+        """No jitter: ``model_retry``'s ``delaySeconds`` stays the stock 4/8/16/32/64 s."""
+        assert _schedule(TransientModelRetryStrategy()) == [4, 8, 16, 32, 64]
 
 
 class TestFactoryWiring:
@@ -242,7 +250,7 @@ class TestOpenAIFaults:
     def test_backoff_inherited_unchanged(self):
         ours = TransientModelRetryStrategy(max_attempts=4, initial_delay=2, max_delay=16)
         stock = ModelRetryStrategy(max_attempts=4, initial_delay=2, max_delay=16)
-        assert [ours._calculate_delay(i) for i in range(5)] == [stock._calculate_delay(i) for i in range(5)]
+        assert _schedule(ours) == _schedule(stock)
 
 
 class TestIsTransientOpenAIFault:

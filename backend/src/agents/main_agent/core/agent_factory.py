@@ -17,6 +17,7 @@ from agents.main_agent.config.constants import EnvVars, Defaults
 from apis.shared.models.bedrock_responses import build_bedrock_responses_model
 from apis.shared.models.mantle import build_mantle_model
 from apis.shared.models.stream_output import tag_partial_output
+from apis.shared.errors import is_media_limit_error
 from apis.shared.feature_flags import converse_document_cap_enabled
 from apis.shared.files.attachment_plan import documents_as_text
 from apis.shared.models.document_cap import CONVERSE_MAX_NON_PDF_DOCUMENTS, UNCAPPED, converse_document_cap
@@ -29,6 +30,43 @@ logger = logging.getLogger(__name__)
 # Models whose client is an AsyncOpenAI built from ``client_args`` per request,
 # so ``max_retries`` there controls the transport layer.
 _OPENAI_FAMILY_MODELS = (OpenAIModel, OpenAIResponsesModel)
+
+
+class MediaLimitAwareConversationManager(SlidingWindowConversationManager):
+    """``SlidingWindowConversationManager`` that never trims history for a media-count limit.
+
+    strands-agents 1.70.0 (harness-sdk #6959) reports Bedrock's "too many images
+    and documents" family as a ``ContextWindowOverflowException``, so the stock
+    recovery would blank the oldest tool result, then drop the oldest turns, and
+    retry until the error cleared. That loses conversation silently, re-writes
+    the cached prefix on every retry, moves the list our compaction checkpoint
+    is expressed in, and cannot help when the media is in the newest message.
+    Such an error is re-raised untouched instead, so it reaches the user as a
+    ``stream_error`` (``media_limit_message``), as it did before 1.70.0. Every
+    other overflow keeps the stock recovery.
+
+    Its persisted state keeps the parent's name. ``restore_from_session``
+    refuses a state whose ``__name__`` is not the class's own, and every
+    existing session row says ``SlidingWindowConversationManager``.
+    """
+
+    _STATE_NAME = SlidingWindowConversationManager.__name__
+
+    def get_state(self) -> dict[str, Any]:
+        state = super().get_state()
+        state["__name__"] = self._STATE_NAME
+        return state
+
+    def restore_from_session(self, state: dict[str, Any]) -> Optional[list]:
+        if state.get("__name__") == self._STATE_NAME:
+            state = {**state, "__name__": type(self).__name__}
+        return super().restore_from_session(state)
+
+    def reduce_context(self, agent: Agent, e: Optional[Exception] = None, **kwargs: Any) -> None:
+        if e is not None and is_media_limit_error(str(e).lower()):
+            logger.warning("Media-count limit reported as context overflow; not trimming history")
+            raise e
+        super().reduce_context(agent, e=e, **kwargs)
 
 
 class AgentFactory:
@@ -507,4 +545,4 @@ class AgentFactory:
         except ValueError:
             window = Defaults.CONVERSATION_WINDOW_MESSAGES
         window = max(2, window)
-        return SlidingWindowConversationManager(window_size=window, should_truncate_results=True)
+        return MediaLimitAwareConversationManager(window_size=window, should_truncate_results=True)
