@@ -150,7 +150,9 @@ class TestBidiProviderContract:
         # typed `SessionManager[LocalAgent]`. We deliberately stay on `hooks=`:
         # it is the one spelling that worked across all three versions, and
         # switching now would be a behaviour change riding in on a bump.
-        assert "hooks: list[HookProvider] | None = None" in init
+        # 1.70.0 widened the element type to `HookProvider | HookCallback`;
+        # a HookProvider still fits.
+        assert "hooks: list[HookProvider" in init
         assert "AgentInitializedEvent" in source and "MessageAddedEvent" in source
 
         create = inspect.getsource(va.VoiceAgent._create_agent)
