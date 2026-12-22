@@ -6,6 +6,9 @@ For narrative release notes written for operators and product owners, see [RELEA
 
 ## [Unreleased]
 
+### 🚀 Added
+- **Custom connectors can choose how the client secret is sent:** a **Client authentication method** on the connector form (`client_authentication_method` on `/admin/oauth-providers`), passed to AgentCore Identity as `clientAuthenticationMethod`. Vendors whose token endpoint accepts only `client_secret_post`, such as Smartsheet, refused AgentCore's default Basic header. Unset, a connector sends what it did before (#2906)
+
 ### ⚠️ Changed
 - Backend: `strands-agents` and `strands-agents[bidi]` 1.69.0 → 1.70.0 (also in the scheduled-runs Lambda requirements). No Bedrock Claude request changes byte for byte. Our GPT-6.2/6.3 system-prompt mover stays the only one, so GPT conversations keep their cached prefix
 
