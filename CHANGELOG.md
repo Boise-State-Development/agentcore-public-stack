@@ -26,6 +26,7 @@ Claude Opus 5.6 and Sonnet 5.6 are curated, and long conversations and structure
 
 ### 🔧 CI/CD
 - Frontend unit tests refuse a real `fetch`, not only a real `XMLHttpRequest`. `HttpClient` uses `fetch` since Angular 22, so a spec without the testing backend could open a socket and fail the run from a late console message (#2913)
+- The iOS test job boots its simulator before the build, with a time limit and one retry, so a simulator that never comes up no longer fails the job after a 15-minute wait (#2913)
 
 ### 📚 Docs
 - Admin docs: how to pick a connector's client authentication method (`admin/connectors.md`) (#2907)
