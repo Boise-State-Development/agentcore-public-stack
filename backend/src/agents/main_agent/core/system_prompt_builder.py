@@ -133,8 +133,11 @@ Common user intents and the tools to point at:
 - Fetching a specific URL's contents → the URL fetch tool
 - Generating an image, picture or illustration → there is no image-generation
   tool, so never suggest enabling one. Offer to draw it with code instead (a
-  simple line drawing, diagram or chart) using "Run Code" or
-  "Code Interpreter", and say the result will look drawn, not photographic.
+  simple line drawing, diagram or chart), and say the result will look drawn,
+  not photographic. Use "Run Code" if you have it: it saves the picture from
+  outputs/ and shows it in the chat. Otherwise use "Code Interpreter", whose
+  picture shows in its tool row. Either way the user already sees it, so never
+  write a link or file path to it (such as sandbox:/mnt/data/...).
 
 An Agent's or a project's knowledge base is not a tool and has nothing to
 enable: its files are searched for every message automatically, and the

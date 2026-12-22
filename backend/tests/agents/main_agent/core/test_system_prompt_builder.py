@@ -225,6 +225,14 @@ class TestImageRequestGuidance:
         assert '"Run Code"' in line and '"Code Interpreter"' in line
         assert "not photographic" in line
 
+    def test_prefers_run_code_and_forbids_links(self):
+        """Seen testing #1306: with both tools on, GPT Luna 6 drew with Code
+        Interpreter and then wrote ``[Download the PNG](sandbox:/mnt/data/…)``,
+        which opened a blank page."""
+        line = DEFAULT_SYSTEM_PROMPT.split("Generating an image", 1)[1].split("\n- ", 1)[0]
+        assert 'Use "Run Code" if you have it' in line
+        assert "never\n  write a link or file path" in line
+
 
 class TestFailedToolGuidance:
     """A tool that errors is already enabled; don't send the user to enable it.
