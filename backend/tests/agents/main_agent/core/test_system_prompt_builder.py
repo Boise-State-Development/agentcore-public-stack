@@ -213,25 +213,35 @@ class TestImageRequestGuidance:
     There is no image-generation tool (issue #1306). The missing-tools section
     tells the model to name the capability and send the user to Customize →
     Tools, so with no intent line for images it named one that does not exist.
-    Run Code and Code Interpreter can only draw an image with code.
+    Testing on dev (2026-12-22) showed what else the line must say: GPT Luna 6
+    skipped the "no image generation" sentence, pasted SVG instead of naming
+    the drawing tools when it had neither, saved Run Code's PNG outside
+    outputs/, and linked a Code Interpreter PNG as ``sandbox:/mnt/data/…``.
     """
 
+    @staticmethod
+    def _line() -> str:
+        return DEFAULT_SYSTEM_PROMPT.split("Generating an image", 1)[1].split("\n- ", 1)[0]
+
     def test_says_there_is_no_image_generation_tool(self):
-        assert "there is no image-generation" in DEFAULT_SYSTEM_PROMPT
-        assert "never suggest enabling one" in DEFAULT_SYSTEM_PROMPT
+        assert "there is no image-generation" in self._line()
+        assert "Never suggest enabling an image-generation tool" in self._line()
 
-    def test_points_at_the_code_tools(self):
-        line = DEFAULT_SYSTEM_PROMPT.split("Generating an image", 1)[1].split("\n- ", 1)[0]
-        assert '"Run Code"' in line and '"Code Interpreter"' in line
-        assert "not photographic" in line
+    def test_tells_the_user_first(self):
+        assert "Start your reply by telling the user" in self._line()
+        assert "not photographic" in self._line()
 
-    def test_prefers_run_code_and_forbids_links(self):
-        """Seen testing #1306: with both tools on, GPT Luna 6 drew with Code
-        Interpreter and then wrote ``[Download the PNG](sandbox:/mnt/data/…)``,
-        which opened a blank page."""
-        line = DEFAULT_SYSTEM_PROMPT.split("Generating an image", 1)[1].split("\n- ", 1)[0]
-        assert 'Use "Run Code" if you have it' in line
-        assert "never\n  write a link or file path" in line
+    def test_run_code_writes_under_outputs(self):
+        line = self._line()
+        assert 'If you have "Run Code"' in line
+        assert "outputs/drawing.png" in line
+
+    def test_without_either_tool_it_names_both(self):
+        line = self._line()
+        assert 'If you have neither, suggest enabling "Run Code" or "Code Interpreter"' in " ".join(line.split())
+
+    def test_forbids_links_to_a_drawn_picture(self):
+        assert "never write a link or" in " ".join(self._line().split())
 
 
 class TestFailedToolGuidance:
