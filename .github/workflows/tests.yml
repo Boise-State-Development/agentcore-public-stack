@@ -274,6 +274,26 @@ jobs:
             exit 1
           fi
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      - name: Boot the simulator
+        # Before the build, not during it: left to xcodebuild, a simulator that
+        # never came up cost 15 minutes and failed the job with "The test
+        # runner hung before establishing connection". `bootstatus -b` boots it
+        # and returns once it is usable; perl's alarm bounds it because macOS
+        # has no `timeout`. A new device's first boot can take almost 4 minutes,
+        # so allow 7. A stuck one is erased and tried once more.
+        env:
+          SIM_UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          for attempt in 1 2; do
+            if perl -e 'alarm shift; exec @ARGV' 420 xcrun simctl bootstatus "$SIM_UDID" -b; then
+              exit 0
+            fi
+            echo "::warning::simulator $SIM_UDID did not boot (attempt $attempt)"
+            xcrun simctl shutdown "$SIM_UDID" || true
+            xcrun simctl erase "$SIM_UDID"
+          done
+          echo "::error::simulator $SIM_UDID did not boot in two attempts"
+          exit 1
       - name: Build and test (simulator, unsigned)
         env:
           SIM_UDID: ${{ steps.sim.outputs.udid }}
