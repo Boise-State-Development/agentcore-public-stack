@@ -12,7 +12,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from apis.shared.timestamps import utc_now_iso
@@ -82,6 +82,12 @@ def normalize_tenant_id(value: Optional[str]) -> Optional[str]:
             "verified domain such as contoso.onmicrosoft.com"
         )
     return cleaned
+
+
+# How a custom provider's token endpoint wants the client credentials: in a
+# Basic header (AgentCore's default) or in the request body. AgentCore picks
+# this itself for its built-in vendors. `""` means unset.
+ClientAuthenticationMethod = Literal["CLIENT_SECRET_BASIC", "CLIENT_SECRET_POST", ""]
 
 
 class OAuthProviderType(str, Enum):
@@ -198,6 +204,10 @@ class OAuthProvider:
     # leaves AgentCore's vendor default. Cached here because AgentCore's
     # update API needs the full config re-sent on every credential rotation.
     tenant_id: Optional[str] = None
+    # Custom/Canvas only — AgentCore's `clientAuthenticationMethod`. None
+    # leaves AgentCore's default (Basic). Cached for the same reason as
+    # `tenant_id`: a rotation that omitted it would reset it to the default.
+    client_authentication_method: Optional[str] = None
     # Vendor-specific OAuth parameters forwarded verbatim into AgentCore
     # Identity's `customParameters` at request time. The delivered vendors
     # don't add these on their own, so a Google connector must set
@@ -248,6 +258,7 @@ class OAuthProvider:
             "oauthDiscoveryUrl": self.oauth_discovery_url,
             "authorizationServerMetadata": self.authorization_server_metadata,
             "tenantId": self.tenant_id,
+            "clientAuthenticationMethod": self.client_authentication_method,
             "customParameters": self.custom_parameters,
             "fileSourceAdapterId": self.file_source_adapter_id,
             "exportTargetAdapterId": self.export_target_adapter_id,
@@ -271,6 +282,7 @@ class OAuthProvider:
             oauth_discovery_url=item.get("oauthDiscoveryUrl"),
             authorization_server_metadata=item.get("authorizationServerMetadata"),
             tenant_id=item.get("tenantId"),
+            client_authentication_method=item.get("clientAuthenticationMethod"),
             custom_parameters=item.get("customParameters"),
             file_source_adapter_id=item.get("fileSourceAdapterId"),
             export_target_adapter_id=item.get("exportTargetAdapterId"),
@@ -296,7 +308,7 @@ def _strip_credential(value: Any) -> Any:
     return value.strip() if isinstance(value, str) else value
 
 
-_CUSTOM_TYPES = {OAuthProviderType.CUSTOM, OAuthProviderType.CANVAS}
+CUSTOM_PROVIDER_TYPES = {OAuthProviderType.CUSTOM, OAuthProviderType.CANVAS}
 
 
 class OAuthProviderCreate(BaseModel):
@@ -322,6 +334,8 @@ class OAuthProviderCreate(BaseModel):
     authorization_server_metadata: Optional[Dict[str, Any]] = None
     # Microsoft only: the Entra directory (tenant) ID or verified domain.
     tenant_id: Optional[str] = None
+    # Custom/Canvas only; unset leaves AgentCore's default (Basic).
+    client_authentication_method: Optional[ClientAuthenticationMethod] = None
     custom_parameters: Optional[Dict[str, str]] = None
     # Adapter key that makes this connector a file source. Validated against
     # the adapter registry in the admin route.
@@ -351,7 +365,7 @@ class OAuthProviderCreate(BaseModel):
 
     @model_validator(mode="after")
     def _validate_discovery(self) -> "OAuthProviderCreate":
-        if self.provider_type in _CUSTOM_TYPES:
+        if self.provider_type in CUSTOM_PROVIDER_TYPES:
             if bool(self.oauth_discovery_url) == bool(self.authorization_server_metadata):
                 raise ValueError(
                     "Custom providers require exactly one of "
@@ -378,6 +392,12 @@ class OAuthProviderCreate(BaseModel):
         if self.tenant_id and self.provider_type != OAuthProviderType.MICROSOFT:
             raise ValueError(
                 f"tenant_id is only valid for microsoft providers; "
+                f"provider_type={self.provider_type.value} does not accept it"
+            )
+        self.client_authentication_method = self.client_authentication_method or None
+        if self.client_authentication_method and self.provider_type not in CUSTOM_PROVIDER_TYPES:
+            raise ValueError(
+                f"client_authentication_method is only valid for custom/canvas providers; "
                 f"provider_type={self.provider_type.value} does not accept it"
             )
         self.icon_data = validate_icon_data(self.icon_data)
@@ -409,6 +429,9 @@ class OAuthProviderUpdate(BaseModel):
     # default); `None` leaves it unchanged. Like discovery config, a real
     # change has to ride a credential rotation.
     tenant_id: Optional[str] = None
+    # Custom/Canvas only. `""` goes back to AgentCore's default; `None` leaves
+    # it unchanged. A real change has to ride a credential rotation.
+    client_authentication_method: Optional[ClientAuthenticationMethod] = None
     custom_parameters: Optional[Dict[str, str]] = None
     # `""` clears the file-source mapping (the connector stops being a file
     # source); a populated adapter key sets it; `None` leaves it unchanged.
@@ -454,6 +477,7 @@ class OAuthProviderResponse(BaseModel):
     oauth_discovery_url: Optional[str] = None
     authorization_server_metadata: Optional[Dict[str, Any]] = None
     tenant_id: Optional[str] = None
+    client_authentication_method: Optional[str] = None
     custom_parameters: Optional[Dict[str, str]] = None
     file_source_adapter_id: Optional[str] = None
     export_target_adapter_id: Optional[str] = None
@@ -476,6 +500,7 @@ class OAuthProviderResponse(BaseModel):
             oauth_discovery_url=provider.oauth_discovery_url,
             authorization_server_metadata=provider.authorization_server_metadata,
             tenant_id=provider.tenant_id,
+            client_authentication_method=provider.client_authentication_method,
             custom_parameters=provider.custom_parameters,
             file_source_adapter_id=provider.file_source_adapter_id,
             export_target_adapter_id=provider.export_target_adapter_id,

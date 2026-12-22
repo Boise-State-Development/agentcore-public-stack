@@ -210,6 +210,92 @@ describe('ConnectorFormPage Entra tenant', () => {
   });
 });
 
+const CUSTOM_CONNECTOR = {
+  ...CONNECTOR,
+  providerId: 'smartsheet',
+  displayName: 'Smartsheet',
+  providerType: 'custom',
+  oauthDiscoveryUrl: 'https://idp.example.com/.well-known/oauth-authorization-server',
+  clientAuthenticationMethod: 'CLIENT_SECRET_POST',
+} as Connector;
+
+// Some token endpoints take the secret only in the request body, while
+// AgentCore sends a Basic header unless a custom provider says otherwise.
+describe('ConnectorFormPage client authentication method', () => {
+  it('offers the method only for custom providers, and drops it on a type change', () => {
+    const fixture = setup(null);
+    const page = fixture.componentInstance;
+    fixture.detectChanges();
+    page.selectConnectorType('custom');
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('#clientAuthenticationMethod')).not.toBeNull();
+
+    page.connectorForm.controls.clientAuthenticationMethod.setValue('CLIENT_SECRET_POST');
+    page.selectConnectorType('google');
+    fixture.detectChanges();
+
+    expect(el.querySelector('#clientAuthenticationMethod')).toBeNull();
+    expect(page.connectorForm.controls.clientAuthenticationMethod.value).toBe('');
+  });
+
+  it.each([
+    ['CLIENT_SECRET_POST', 'CLIENT_SECRET_POST'],
+    ['', undefined],
+  ] as const)('sends %j as %j on create', async (chosen, sent) => {
+    const fixture = setup(null);
+    fixture.detectChanges();
+    const page = fixture.componentInstance;
+    page.selectConnectorType('custom');
+    page.connectorForm.patchValue({
+      providerId: 'smartsheet',
+      displayName: 'Smartsheet',
+      clientId: 'cid',
+      clientSecret: 'sec',
+      oauthDiscoveryUrl: 'https://idp.example.com/.well-known/oauth-authorization-server',
+      clientAuthenticationMethod: chosen,
+    });
+
+    await page.onSubmit();
+
+    const body = fixture.service.createConnector.mock.calls[0][0];
+    expect(body.clientAuthenticationMethod).toBe(sent);
+  });
+
+  it('loads the stored method and omits it when unchanged', async () => {
+    const fixture = await loadEdit(CUSTOM_CONNECTOR);
+    const page = fixture.componentInstance;
+    const select = (fixture.nativeElement as HTMLElement).querySelector<HTMLSelectElement>(
+      '#clientAuthenticationMethod',
+    )!;
+    expect(select.value).toBe('CLIENT_SECRET_POST');
+    page.connectorForm.controls.displayName.setValue('Smartsheet (dev)');
+
+    await page.onSubmit();
+
+    expect('clientAuthenticationMethod' in fixture.service.updateConnector.mock.calls[0][1]).toBe(
+      false,
+    );
+  });
+
+  it('sends an empty string to go back to the default', async () => {
+    const fixture = await loadEdit(CUSTOM_CONNECTOR);
+    const page = fixture.componentInstance;
+    page.connectorForm.patchValue({
+      clientAuthenticationMethod: '',
+      clientId: 'cid',
+      clientSecret: 'sec',
+    });
+
+    await page.onSubmit();
+
+    expect(fixture.service.updateConnector.mock.calls[0][1]).toMatchObject({
+      clientAuthenticationMethod: '',
+      clientId: 'cid',
+    });
+  });
+});
+
 // A secret stored with the whitespace a paste picked up makes the provider
 // refuse AgentCore's token exchange, which surfaces only as an unexplained
 // connect failure after the user has already authorized.

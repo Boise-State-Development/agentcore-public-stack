@@ -262,6 +262,80 @@ class TestCreateCredentialProvider:
             )
         boto_client.create_oauth2_credential_provider.assert_not_called()
 
+    _DISCOVERY = "https://idp.example.edu/.well-known/oauth-authorization-server"
+
+    def test_custom_sends_client_authentication_method(self, registrar, boto_client):
+        boto_client.create_oauth2_credential_provider.return_value = _create_response()
+
+        registrar.create_credential_provider(
+            provider_id="smartsheet",
+            provider_type=OAuthProviderType.CUSTOM,
+            client_id="cid",
+            client_secret="sec",
+            discovery_url=self._DISCOVERY,
+            client_authentication_method="CLIENT_SECRET_POST",
+        )
+
+        call = boto_client.create_oauth2_credential_provider.call_args.kwargs
+        assert call["oauth2ProviderConfigInput"] == {
+            "customOauth2ProviderConfig": {
+                "clientId": "cid",
+                "clientSecret": "sec",
+                "oauthDiscovery": {"discoveryUrl": self._DISCOVERY},
+                "clientAuthenticationMethod": "CLIENT_SECRET_POST",
+            }
+        }
+
+    def test_custom_without_a_method_omits_the_key(self, registrar, boto_client):
+        """Connectors that never set one keep sending exactly what they did."""
+        boto_client.create_oauth2_credential_provider.return_value = _create_response()
+
+        registrar.create_credential_provider(
+            provider_id="p",
+            provider_type=OAuthProviderType.CUSTOM,
+            client_id="cid",
+            client_secret="sec",
+            discovery_url=self._DISCOVERY,
+        )
+
+        config = boto_client.create_oauth2_credential_provider.call_args.kwargs[
+            "oauth2ProviderConfigInput"
+        ]["customOauth2ProviderConfig"]
+        assert set(config) == {"clientId", "clientSecret", "oauthDiscovery"}
+
+    def test_built_in_vendor_rejects_client_authentication_method(
+        self, registrar, boto_client
+    ):
+        with pytest.raises(ValueError, match="client_authentication_method"):
+            registrar.create_credential_provider(
+                provider_id="p",
+                provider_type=OAuthProviderType.GOOGLE,
+                client_id="cid",
+                client_secret="sec",
+                client_authentication_method="CLIENT_SECRET_POST",
+            )
+        boto_client.create_oauth2_credential_provider.assert_not_called()
+
+    def test_method_and_metadata_auth_methods_are_mutually_exclusive(
+        self, registrar, boto_client
+    ):
+        """AgentCore refuses both, so say which two fields collide."""
+        with pytest.raises(InvalidCustomProviderConfigError, match="not both"):
+            registrar.create_credential_provider(
+                provider_id="p",
+                provider_type=OAuthProviderType.CUSTOM,
+                client_id="cid",
+                client_secret="sec",
+                authorization_server_metadata={
+                    "issuer": "https://idp.example.edu",
+                    "authorizationEndpoint": "https://idp.example.edu/authorize",
+                    "tokenEndpoint": "https://idp.example.edu/token",
+                    "tokenEndpointAuthMethods": ["client_secret_post"],
+                },
+                client_authentication_method="CLIENT_SECRET_POST",
+            )
+        boto_client.create_oauth2_credential_provider.assert_not_called()
+
     def test_surfaces_client_id_when_echoed(self, registrar, boto_client):
         boto_client.create_oauth2_credential_provider.return_value = _create_response(
             config_output={"googleOauth2ProviderConfig": {"clientId": "cid"}},
