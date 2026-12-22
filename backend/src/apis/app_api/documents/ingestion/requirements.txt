@@ -4,8 +4,15 @@
 # The Dockerfile uses requirements.lock (not this file) for installation.
 #
 # To regenerate the lockfile with pinned versions and hashes:
-#   uv pip compile requirements.txt -o requirements.lock --generate-hashes --python-version 3.12 \
+#   uv pip compile requirements.txt -o requirements.lock --override overrides.txt \
+#     --generate-hashes --python-version 3.12 --python-platform x86_64-manylinux_2_28 \
 #     --no-emit-package torch --no-emit-package torchvision
+#
+# uv keeps every version already in the lock; to move one, add
+# `--upgrade-package <name>==<version>`. overrides.txt says why pillow is
+# overridden. The platform is fixed so the result does not depend on the machine
+# that runs it (on a Mac, uv would add macOS-only packages). The hashes cover
+# every platform's wheels, including the arm64 ones the Lambda installs.
 #
 # torch and torchvision are excluded because the Dockerfile installs torch+cpu
 # from the PyTorch index separately (step 4). Including them here would cause
