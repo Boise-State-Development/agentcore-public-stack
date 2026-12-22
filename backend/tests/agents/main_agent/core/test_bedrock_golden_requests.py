@@ -65,6 +65,24 @@ CASES = [
         "",
         "true",
     ),
+    # Same contract again (probed 2026-12-22). Here the binding is what keeps a
+    # compacted conversation from being a 400.
+    (
+        "opus56-thinking",
+        "us.anthropic.claude-opus-5-6",
+        {"max_tokens": 64000, "effort": "medium"},
+        True,
+        "",
+        "true",
+    ),
+    (
+        "sonnet56-thinking",
+        "us.anthropic.claude-sonnet-5-6",
+        {"max_tokens": 128000, "effort": "medium"},
+        True,
+        "",
+        "true",
+    ),
     # Thinks by default with display "omitted"; gets the summarized adaptive
     # dict and no binding (model_config._apply_summarized_display).
     (

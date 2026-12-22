@@ -402,6 +402,8 @@ class TestThinkingBinding:
             "us.anthropic.claude-haiku-5-5",
             "us.anthropic.claude-opus-5-5",
             "us.anthropic.claude-sonnet-5-5",
+            "us.anthropic.claude-opus-5-6",
+            "us.anthropic.claude-sonnet-5-6",
             # By contract (Bedrock's preserved-thinking page): dev can't call them yet.
             "us.anthropic.claude-fable-5-2",
             "us.anthropic.claude-mythos-5-2",
@@ -425,6 +427,8 @@ class TestThinkingBinding:
         [
             "global.anthropic.claude-haiku-5-5",
             "global.anthropic.claude-opus-5-5",
+            "global.anthropic.claude-opus-5-6",
+            "global.anthropic.claude-sonnet-5-6",
             "global.anthropic.claude-fable-5-2",
         ],
     )

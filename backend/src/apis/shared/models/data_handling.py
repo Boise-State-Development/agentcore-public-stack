@@ -52,13 +52,20 @@ NOTICE_MAX_LENGTH = 1_000
 # `aws_review` or `provider_data_share` (re-read 2026-11-16). A later release in
 # either line is assumed to be covered until its card says otherwise: wrongly
 # showing the notice costs a click, wrongly hiding it costs the disclosure.
-_COVERED_MODEL_ID = re.compile(r"claude-(fable|mythos)-(\d+)")
+# Opus joined the list at 5.6 (Anthropic's Covered Models list and Bedrock data
+# retention page, read 2026-12-22); Opus 5.5 and every Sonnet are not on it.
+# A date stamp is not read as a minor version.
+_COVERED_MODEL_ID = re.compile(r"claude-(fable|mythos|opus)-(\d+)(?:-(\d{1,2}))?(?!\d)")
+_FIRST_COVERED = {"fable": (5, 0), "mythos": (5, 0), "opus": (5, 6)}
 
 
 def requires_provider_review(model_id: Optional[str]) -> bool:
     """Whether ``model_id`` names a covered model, in any Bedrock spelling."""
     match = _COVERED_MODEL_ID.search((model_id or "").lower())
-    return match is not None and int(match.group(2)) >= 5
+    if match is None:
+        return False
+    version = (int(match.group(2)), int(match.group(3) or 0))
+    return version >= _FIRST_COVERED[match.group(1)]
 
 
 def resolve_data_handling(model_id: Optional[str], requested: Optional[DataHandling]) -> DataHandling:

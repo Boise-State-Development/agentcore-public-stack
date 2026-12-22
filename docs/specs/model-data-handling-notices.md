@@ -1,6 +1,6 @@
 # Model data-handling notices
 
-Status: built (Fable 5.2 curation PR, #2083). Fable and Mythos stay off everywhere until governance answers issue #1845.
+Status: built (Fable 5.2 curation PR, #2083). Covered models stay off in prod until governance answers issue #1845.
 
 ## 1. Why
 
@@ -8,6 +8,7 @@ Most catalog models are **standard**: Bedrock keeps no prompts or responses. A f
 
 - Every Fable 5.x card requires the account's Bedrock data-retention mode to be `aws_review`.
 - Mythos 5.1 and 5.2 require `aws_review` or `provider_data_share`.
+- Opus 5.6 is the first Opus on the list (Anthropic's Covered Models list and Bedrock data retention page, read 2026-12-22). Opus 5.5 and Sonnet 5.6 are not on it.
 
 In those modes Bedrock keeps all of the model's traffic for up to 30 days for automated abuse detection, and AWS staff may read traffic its classifiers flag (Bedrock user guide, "Abuse detection", and each card's "Data Retention" section, read 2026-11-16). Under any other mode every request fails with a 400 before inference.
 
@@ -18,8 +19,8 @@ That is a different privacy promise from the rest of the catalog. For a universi
 `apis/shared/models/data_handling.py`.
 
 - A catalog row has `dataHandling`, `standard` or `provider_review`, and an optional `dataHandlingNotice` (at most 1,000 chars).
-- **The floor.** A row whose id names Fable or Mythos 5+ (`claude-(fable|mythos)-N`, N ≥ 5) is `provider_review` whatever the write asked for. The read applies the same floor (`effectiveDataHandling`), so a row written before the field existed is still marked.
-  - A later release in either line is assumed covered until its card says otherwise. Wrongly showing the notice costs a click; wrongly hiding it costs the disclosure.
+- **The floor.** A row whose id names Fable or Mythos 5+, or Opus 5.6+, is `provider_review` whatever the write asked for. The read applies the same floor (`effectiveDataHandling`), so a row written before the field existed is still marked.
+  - A later release in any of the three lines is assumed covered until its card says otherwise. Wrongly showing the notice costs a click; wrongly hiding it costs the disclosure.
   - An admin can mark any other model `provider_review`, but cannot unmark a covered one.
 - The API returns `dataHandlingNoticeText` (the row's notice, else `DEFAULT_PROVIDER_REVIEW_NOTICE`) and `dataHandlingNoticeDigest` (16 hex chars of SHA-256 over that text).
 - The default wording is generic on purpose, because other organizations deploy this stack. Governance owns the final text (#1845). An admin can set it per row, and a reworded notice gets a new digest, so every user is asked again.
@@ -95,4 +96,4 @@ The picker can only ask users who open it. Every path below reaches the model wi
 3. Bind the same model to a private test Agent. Reword the row's notice so the stored digest goes stale. Send a turn to the Agent. Expect the `model_notice_required` refusal with **Review notice**; confirming resends, and the turn runs.
 4. Put the row back to "Standard" with no notice, and delete the test Agent.
 
-Fable and Mythos rows stay disabled, and no account's data-retention mode changes (`PutAccountDataRetention`), until #1845 is answered.
+Dev opted in to `aws_review` on 2026-12-15, so Fable 5.2 and Opus 5.6 run there. In prod, covered-model rows stay disabled and the data-retention mode does not change (`PutAccountDataRetention`) until #1845 is answered.

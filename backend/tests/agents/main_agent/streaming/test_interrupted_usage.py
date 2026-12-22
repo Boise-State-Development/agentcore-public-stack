@@ -94,6 +94,8 @@ class TestMinCacheablePrefixTokens:
             ("anthropic.claude-opus-4-8", 1_024),
             ("us.anthropic.claude-sonnet-4-5-20250929-v1:0", 1_024),
             ("anthropic.claude-sonnet-5-5", 512),
+            ("us.anthropic.claude-opus-5-6", 512),
+            ("us.anthropic.claude-sonnet-5-6", 512),
             ("anthropic.claude-haiku-5-5", 512),
             ("anthropic.claude-opus-5", 512),
             ("anthropic.claude-fable-5", 512),

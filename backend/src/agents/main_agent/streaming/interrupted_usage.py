@@ -78,6 +78,9 @@ METHOD_PRIOR_PROMPT = "prior_call_prompt"     # the last call's billed prompt + 
 #: Keyed ``(family, major, minor)``, with ``minor`` ``None`` for a model that
 #: has none (``claude-sonnet-5``).
 _MIN_CACHEABLE_PREFIX_TOKENS: Dict[Tuple[str, int, Optional[int]], int] = {
+    # 5.6: measured on dev 2026-12-22.
+    ("opus", 5, 6): 512,
+    ("sonnet", 5, 6): 512,
     ("opus", 5, 5): 512,
     ("opus", 5, None): 512,
     ("sonnet", 5, 5): 512,

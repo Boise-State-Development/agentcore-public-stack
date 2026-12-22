@@ -12,6 +12,10 @@ For narrative release notes written for operators and product owners, see [RELEA
 ### 🐛 Fixed
 - **A request over the model's image or document count is no longer met by trimming the conversation.** Strands 1.70.0 reports Bedrock's "too many images and documents" errors as context overflow, which would drop the oldest turns and retry. They now end the turn with a message saying to attach fewer files, as before
 - **A request the model declines still reloads with our notice.** Strands 1.70.0 replaces a refused answer with its own "stopped by a safety filter" placeholder before it is saved; the placeholder is swapped for the same notice the live stream shows. A refused partial answer is no longer kept in the conversation
+- **Long conversations no longer fail on Claude Opus 5.6 and Sonnet 5.6.** Both refuse a request whose history changed ahead of an earlier thinking block, which is what compaction does. They now get the `drop_block` setting the 5.5 models already send. Structured extraction also works on both (#2908)
+
+### 🚀 Added
+- **Claude Opus 5.6 and Sonnet 5.6** in the curated Bedrock catalog, at the 5.5 rates and not featured. Opus 5.6 is an AWS covered model: it is added disabled, always marked "Kept for review", and runs only in an account whose Bedrock data-retention mode is `aws_review` (#2908)
 
 ## [1.45.0] - 2026-12-19
 
