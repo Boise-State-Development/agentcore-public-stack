@@ -831,6 +831,11 @@ async def _run_in_sandbox(
         lines.append("Saved to this chat's Files (a download card is already shown for each; do not write links):\n" + "\n".join(saved))
     if skipped:
         lines.append("Written but not saved:\n" + "\n".join(skipped))
+    if not saved and not skipped:
+        lines.append(
+            "Nothing was written under outputs/, so no file was saved to the chat "
+            "and the user sees none. To show a file, write it under outputs/."
+        )
     if image_lines:
         lines.append("Images:\n" + "\n".join(image_lines))
 

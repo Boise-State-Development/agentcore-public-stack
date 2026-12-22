@@ -96,3 +96,27 @@ def test_policy_does_not_short_circuit_valid_chart_code() -> None:
     text = result["content"][0]["text"].lower()
     assert "policy" not in text
     assert "code interpreter id not found" in text
+
+
+def test_success_text_forbids_a_link(monkeypatch) -> None:
+    """MUTATION GUARD: fails if the success text stops telling the model the
+    image is already on screen. Seen testing #1306: without it GPT Luna 6
+    wrote ``[Download the PNG](sandbox:/mnt/data/…)``, a link that opened a
+    blank page."""
+    from unittest.mock import MagicMock
+
+    ci = MagicMock()
+    ci.invoke.side_effect = lambda op, _args: {
+        "executeCode": {"stream": [{"result": {"isError": False}}]},
+        "readFiles": {"stream": [{"result": {"content": [{"data": b"\x89PNG"}]}}]},
+    }[op]
+    monkeypatch.setenv("AGENTCORE_CODE_INTERPRETER_ID", "ci-test")
+    src = "import matplotlib.pyplot as plt\nplt.plot([1, 2])\nplt.savefig('d.png')\n"
+    with patch("bedrock_agentcore.tools.code_interpreter_client.CodeInterpreter", return_value=ci):
+        result = _call(generate_diagram_and_validate, python_code=src, diagram_filename="d.png")
+
+    assert result["status"] == "success"
+    text = result["content"][0]["text"]
+    assert "already sees it" in text
+    assert "do not write a link or file path" in text
+    assert result["content"][1]["image"]["source"]["bytes"] == b"\x89PNG"

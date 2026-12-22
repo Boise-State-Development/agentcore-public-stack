@@ -272,7 +272,10 @@ plt.savefig('{diagram_filename}', dpi=300, bbox_inches='tight')
         return {
             "content": [
                 {
-                    "text": f"✅ Diagram generated successfully: {diagram_filename} ({file_size_kb:.1f} KB)"
+                    "text": (
+                        f"✅ Diagram generated successfully: {diagram_filename} ({file_size_kb:.1f} KB). "
+                        "The user already sees it in this tool's row; do not write a link or file path to it."
+                    )
                 },
                 {
                     "image": {

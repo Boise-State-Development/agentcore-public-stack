@@ -205,3 +205,54 @@ class TestMissingToolsGuidance:
 
     def test_forbids_relaying_to_an_administrator(self):
         assert "relay" in DEFAULT_SYSTEM_PROMPT and "administrator" in DEFAULT_SYSTEM_PROMPT
+
+
+class TestImageRequestGuidance:
+    """Image requests must point at code-drawn images, not an invented tool.
+
+    There is no image-generation tool (issue #1306). The missing-tools section
+    tells the model to name the capability and send the user to Customize →
+    Tools, so with no intent line for images it named one that does not exist.
+    Testing on dev (2026-12-22) showed what else the line must say: GPT Luna 6
+    skipped the "no image generation" sentence, pasted SVG instead of naming
+    the drawing tools when it had neither, saved Run Code's PNG outside
+    outputs/, and linked a Code Interpreter PNG as ``sandbox:/mnt/data/…``.
+    """
+
+    @staticmethod
+    def _line() -> str:
+        return DEFAULT_SYSTEM_PROMPT.split("Generating an image", 1)[1].split("\n- ", 1)[0]
+
+    def test_says_there_is_no_image_generation_tool(self):
+        assert "there is no image-generation" in self._line()
+        assert "Never suggest enabling an image-generation tool" in self._line()
+
+    def test_tells_the_user_first(self):
+        assert "Start your reply by telling the user" in self._line()
+        assert "not photographic" in self._line()
+
+    def test_run_code_writes_under_outputs(self):
+        line = self._line()
+        assert 'If you have "Run Code"' in line
+        assert "outputs/drawing.png" in line
+
+    def test_without_either_tool_it_names_both(self):
+        line = self._line()
+        assert 'If you have neither, suggest enabling "Run Code" or "Code Interpreter"' in " ".join(line.split())
+
+    def test_forbids_links_to_a_drawn_picture(self):
+        assert "never write a link or" in " ".join(self._line().split())
+
+
+class TestFailedToolGuidance:
+    """A tool that errors is already enabled; don't send the user to enable it.
+
+    Seen while testing #1306: Code Interpreter was on and failed to start, and
+    the reply told the user to enable Code Interpreter under Customize → Tools.
+    """
+
+    def test_separates_a_failed_tool_from_a_missing_one(self):
+        section = DEFAULT_SYSTEM_PROMPT.split("HANDLING MISSING TOOLS:", 1)[1]
+        section = section.split("Common user intents", 1)[0]
+        assert "If a tool you have returns an" in section
+        assert "do not tell the user to enable it" in section
