@@ -84,6 +84,26 @@ class TestRetrieval:
         # The user's own words stay last.
         assert event.agent.messages[-1]["content"][-1] == {"text": "what is my name?"}
 
+    def test_the_block_says_its_records_come_from_earlier_conversations(self, make_session_manager):
+        """A record about an earlier file must not read as a description of the
+        file attached now: Claude Sonnet 5.6 answered from it without opening
+        the attachment."""
+        from agents.main_agent.session.turn_based_session_manager import MEMORY_CONTEXT_LABEL
+
+        client = FakeRetrievalClient(results={
+            "/strategies/sem-1/actors/test-actor": [_record("User has an attached deck named smoke.pptx.")],
+        })
+        mgr = _manager(make_session_manager, client)
+        mgr.config.actor_id = "test-actor"
+        event = _event()
+
+        mgr.retrieve_customer_context(event)
+
+        assert "earlier conversations" in MEMORY_CONTEXT_LABEL
+        assert event.agent.messages[-1]["content"][0]["text"] == (
+            f"<user_context>{MEMORY_CONTEXT_LABEL}\nUser has an attached deck named smoke.pptx.</user_context>"
+        )
+
     def test_relevance_filter_applies(self, make_session_manager):
         client = FakeRetrievalClient(results={
             "/strategies/pref-1/actors/test-actor": [_record("weak", score=0.2), _record("strong", score=0.95)],
