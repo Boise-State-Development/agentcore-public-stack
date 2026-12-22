@@ -75,7 +75,7 @@ describe('ToolFormPage — Gateway target (protocol=mcp)', () => {
     expect(cfg.credentialProviderArn).toBeNull();
     expect(cfg.awsService).toBeNull();
     expect(cfg.tools).toEqual([
-      { name: 'get_forecast', needsApproval: true, alwaysOn: false, description: null },
+      { name: 'get_forecast', needsApproval: true, alwaysOn: false, readOnly: false, writes: false, description: null },
     ]);
   });
 

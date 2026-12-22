@@ -11,13 +11,17 @@ import {
   heroAdjustmentsHorizontal,
   heroChevronRight,
   heroClock,
-  heroDocumentText,
+  heroDocumentDuplicate,
   heroFolderOpen,
+  heroRectangleGroup,
   heroSparkles,
 } from '@ng-icons/heroicons/outline';
 import { SessionList } from './components/session-list/session-list';
+import { ThreadListComponent } from '../../threads/components/thread-list.component';
+import { AssistantEntryComponent } from '../../personal-assistant/components/assistant-entry.component';
 import { AdminNav } from '../../admin/admin-nav';
-import { isAdminChromeRoute } from '../../shared/utils/route-chrome';
+import { SettingsNav } from '../../settings/settings-nav';
+import { isAdminChromeRoute, isSettingsChromeRoute } from '../../shared/utils/route-chrome';
 import { SessionService } from '../../session/services/session/session.service';
 import { UserService } from '../../auth/user.service';
 import { SessionService as BffSessionService } from '../../auth/session.service';
@@ -36,7 +40,10 @@ import { EditSidebarDialogComponent } from './components/edit-sidebar-dialog.com
   selector: 'app-sidenav',
   imports: [
     SessionList,
+    ThreadListComponent,
+    AssistantEntryComponent,
     AdminNav,
+    SettingsNav,
     UserDropdownComponent,
     NotificationBellComponent,
     TooltipDirective,
@@ -54,8 +61,9 @@ import { EditSidebarDialogComponent } from './components/edit-sidebar-dialog.com
       heroAdjustmentsHorizontal,
       heroChevronRight,
       heroClock,
-      heroDocumentText,
+      heroDocumentDuplicate,
       heroFolderOpen,
+      heroRectangleGroup,
       heroSparkles,
     }),
   ],
@@ -118,6 +126,12 @@ export class Sidenav {
   protected readonly isAdminChrome = computed(() => {
     this.navigated();
     return isAdminChromeRoute(this.router.routerState.snapshot.root);
+  });
+
+  /** Whether the active route is in user settings, whose nav replaces the chat one the same way. */
+  protected readonly isSettingsChrome = computed(() => {
+    this.navigated();
+    return isSettingsChromeRoute(this.router.routerState.snapshot.root);
   });
 
   /** Whether the active page is one of the entries waiting under More. */

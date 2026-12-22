@@ -206,6 +206,17 @@ class TestPdf:
         assert result.bytes_returned == len(b"Page 4 alpha beta") * 2
 
     @pytest.mark.asyncio
+    async def test_pdf_as_text_page_range_returns_text_and_no_document_block(self, stored):
+        # A model that reads images but refuses PDFs (the GPT-6.2 family)
+        # 400s on a native PDF block, so the range comes back as text too.
+        stored(_meta(), build_pdf(PAGES))
+        result = await dr.read_document("u1", "s1", "up-1", page_range="4-5", pdf_as_text=True)
+
+        assert result.mode == "pages_text"
+        assert result.document_block is None
+        assert [p["page"] for p in result.payload["page_texts"]] == [4, 5]
+
+    @pytest.mark.asyncio
     async def test_text_only_page_range_keeps_the_max_pages_cap(self, stored):
         stored(_meta(), build_pdf(PAGES))
         result = await dr.read_document("u1", "s1", "up-1", page_range="1-12", max_pages=3, text_only=True)
@@ -622,6 +633,14 @@ class TestImages:
         with pytest.raises(dr.DocumentReadError, match="text only"):
             await dr.read_document("u1", "s1", "img-1", text_only=True)
         assert reads == []
+
+    @pytest.mark.asyncio
+    async def test_pdf_as_text_still_returns_an_image(self, monkeypatch):
+        """Only PDFs go as text for a model that refuses them: it reads images."""
+        meta = _image_meta()
+        patch_objects(monkeypatch, meta, {meta.s3_key: b"orig"})
+        result = await dr.read_document("u1", "s1", "img-1", pdf_as_text=True)
+        assert result.mode == "image"
 
     @pytest.mark.asyncio
     async def test_an_image_past_the_rounds_budget_or_bedrocks_limit_is_refused(self, monkeypatch):

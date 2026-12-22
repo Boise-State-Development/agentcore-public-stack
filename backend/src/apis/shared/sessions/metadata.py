@@ -23,6 +23,7 @@ session's rows by prefix):
 respectively. Only ``C#`` / ``D#`` / ``F#`` rows carry a ``ttl``.
 """
 
+import asyncio
 import logging
 import json
 import math
@@ -32,8 +33,13 @@ from dataclasses import dataclass
 
 from apis.shared.aws_clients import get_dynamodb_table
 from apis.shared.build_info import build_stamp
-from apis.shared.sessions.ledger_rollups import LEDGERED, live_ledger_writes_on
-from typing import Iterable, List, Literal, Optional, Tuple, Any, Dict
+from apis.shared.sessions.ledger_rollups import (
+    LEDGERED,
+    PREFIX_UNRELATED_CALL_KINDS,
+    live_ledger_writes_on,
+)
+from apis.shared.sessions.ledger_rollups import call_kind as ledger_call_kind
+from typing import Any, Dict, Iterable, List, Literal, Mapping, Optional, Tuple
 from decimal import Decimal
 
 # Relative imports from shared sessions module
@@ -45,6 +51,7 @@ from .models import ExportReceipt, MessageMetadata, PausedTurnSnapshot, PendingI
 # The headless delivery path (ensure_session_metadata_exists) calls
 # is_preview_session, so a lazy import would only defer the crash.
 from .preview import is_preview_session
+from apis.shared.feature_flags import standing_threads_enabled
 from .rewind import RewindState
 
 # Stdlib-only normalizer for the conversation-search attributes written beside
@@ -59,8 +66,10 @@ logger = logging.getLogger(__name__)
 # small enough to stay a single cheap GSI query. When the same-prefix predecessor
 # falls outside this window we classify conservatively as `miss_ttl_expired`
 # rather than guessing, so widening it can only ever recover under-reported
-# waste, never manufacture it.
-_CACHE_PREDECESSOR_LOOKBACK = 10
+# waste, never manufacture it. Side-call rows (a tool summary per tool batch,
+# `PREFIX_UNRELATED_CALL_KINDS`) share the window and are dropped after the
+# read, so it is twice the depth the chat rows alone need.
+_CACHE_PREDECESSOR_LOOKBACK = 20
 
 
 def _convert_floats_to_decimal(obj: Any) -> Any:
@@ -428,16 +437,36 @@ def _extract_cache_usage(message_metadata: MessageMetadata) -> Tuple[int, int]:
     )
 
 
+def _usage_dict(message_metadata: MessageMetadata) -> Dict[str, int]:
+    """The call's token usage in the calculator's camelCase shape."""
+    usage = message_metadata.token_usage
+    if usage is None:
+        return {}
+    return {
+        "inputTokens": usage.input_tokens or 0,
+        "outputTokens": usage.output_tokens or 0,
+        "cacheReadInputTokens": usage.cache_read_input_tokens or 0,
+        "cacheWriteInputTokens": usage.cache_write_input_tokens or 0,
+    }
+
+
 def _extract_pricing_dict(message_metadata: MessageMetadata) -> Optional[Dict[str, Any]]:
-    """Return the pricingSnapshot as a camelCase dict, or None."""
+    """Return the rates this call was billed at, as a camelCase dict, or None.
+
+    The row's ``pricingSnapshot`` passed through ``CostCalculator.rates_for_call``,
+    so a call over its model's long-context threshold prices its ``wastedUsd`` at
+    the long-context rates its cost was charged at.
+    """
     if not message_metadata.model_info:
         return None
     pricing = message_metadata.model_info.pricing_snapshot
     if pricing is None:
         return None
     if hasattr(pricing, "model_dump"):
-        return pricing.model_dump(by_alias=True)
-    return pricing
+        pricing = pricing.model_dump(by_alias=True)
+    from apis.shared.costs.calculator import CostCalculator
+
+    return CostCalculator.rates_for_call(_usage_dict(message_metadata), pricing)
 
 
 def _derive_cache_observability(
@@ -465,6 +494,10 @@ def _derive_cache_observability(
       different Agent / model than the previous call — an explained re-write
       (an ``@``-mention, a mid-conversation model switch). The waste stays in
       ``wastedUsd``; the flags let readers subtract it.
+    - ``compactionRewrite`` / ``documentRewrite``: set when the call's own
+      ``compactionEvents`` show the session manager changed its bytes on
+      purpose before it was sent (a compaction cut; a document offload,
+      rehydrate or image restore). Same discipline as the switches.
     - ``rewound``: set on the first call after a rewind (its ``rewindEpoch``
       is newer than the previous call's), the same kind of explanation.
 
@@ -491,9 +524,11 @@ def _derive_cache_observability(
 
         from apis.shared.observability import (
             CacheStatus,
+            RewriteCause,
             cache_ttl_seconds_for,
             classify_cache_status,
             compute_wasted_usd,
+            deliberate_rewrite_cause,
             prompt_cache_observability_enabled,
         )
 
@@ -519,6 +554,12 @@ def _derive_cache_observability(
         if (message_metadata.model_extra or {}).get("usageEstimated"):
             return {"cacheStatus": CacheStatus.ESTIMATED.value, "wastedUsd": 0.0}
 
+        # A side call (a title, a tool summary, a compaction summary, an
+        # extraction) shares no prefix with the turn, so there is nothing to
+        # classify, and its row must never be a chat call's predecessor (below).
+        if _is_prefix_unrelated(_call_kind(message_metadata), message_metadata.model_extra):
+            return {}
+
         # Recent cost rows for this session, newest first (GSI_SK = C#<timestamp>
         # sorts chronologically). We need a window rather than just the previous
         # call: the TTL question is "was the entry this call could have HIT still
@@ -533,7 +574,11 @@ def _derive_cache_observability(
             ScanIndexForward=False,
             Limit=_CACHE_PREDECESSOR_LOOKBACK,
         )
-        prev_items = [_convert_decimal_to_float(item) for item in response.get("Items", [])]
+        prev_items = [
+            row
+            for row in (_convert_decimal_to_float(item) for item in response.get("Items", []))
+            if not _is_prefix_unrelated(row.get("callKind"), row)
+        ]
         prev_row = prev_items[0] if prev_items else None
 
         try:
@@ -619,13 +664,18 @@ def _derive_cache_observability(
 
         # The TTL is the serving model's, not a module constant: Bedrock is a
         # ~5-minute sliding window, the OpenAI Responses API on bedrock-runtime
-        # holds entries for 30 minutes. Using 5 minutes for the latter calls a
-        # live entry expired, which downgrades `partial_miss` to `hit` and
-        # `miss_avoidable` to `miss_ttl_expired` — both zeroing `wastedUsd`.
+        # holds entries for 30 minutes when the request asks for them (explicit
+        # mode) and about 10 best-effort otherwise (measured, `prompt_cache`).
+        # Using 5 minutes for the latter calls a live entry expired, which
+        # downgrades `partial_miss` to `hit` and `miss_avoidable` to
+        # `miss_ttl_expired` — both zeroing `wastedUsd`.
         model_info = message_metadata.model_info
+        provider = getattr(model_info, "provider", None)
+        model_id = getattr(model_info, "model_id", None)
         ttl_seconds = cache_ttl_seconds_for(
-            provider=getattr(model_info, "provider", None),
-            model_id=getattr(model_info, "model_id", None),
+            provider=provider,
+            model_id=model_id,
+            explicit_cache=_sent_explicit_cache(provider, model_id),
         )
 
         status = classify_cache_status(
@@ -692,6 +742,19 @@ def _derive_cache_observability(
         if prev_row is not None and own_model and prev_model and own_model != prev_model:
             result["modelSwitched"] = True
 
+        # And for the session manager's own mutations: a compaction cut or a
+        # document offload / rehydrate / image restore changed this call's
+        # bytes before it was sent, on purpose. Read from the call's own
+        # `compactionEvents` (already on the row, no read), with the same
+        # rule the release ledger applies to stored rows
+        # (`deliberate_rewrite_cause`). Same discipline: the spend stays in
+        # `wastedUsd`, the flag says it was explained.
+        cause = deliberate_rewrite_cause((message_metadata.model_extra or {}).get("compactionEvents"))
+        if cause is RewriteCause.COMPACTION:
+            result["compactionRewrite"] = True
+        elif cause is RewriteCause.DOCUMENT:
+            result["documentRewrite"] = True
+
         # `cacheGapSeconds` keeps its original meaning — seconds since the
         # previous call — because the anatomy page and its consumers read it as
         # a plain chronology. When the call that actually determined the verdict
@@ -735,6 +798,28 @@ def _derive_cache_observability(
         return {}
 
 
+def _sent_explicit_cache(provider: Optional[str], model_id: Optional[str]) -> bool:
+    """Whether an OpenAI Responses call sent explicit cache controls, by the transport's own rule.
+
+    An env read and a name match, no I/O. Only asked for ``bedrock-responses``;
+    every other provider has one window whatever this says.
+    """
+    if (provider or "").lower() != "bedrock-responses":
+        return False
+    from apis.shared.observability.prompt_cache import explicit_prompt_cache_enabled
+
+    return explicit_prompt_cache_enabled(model_id)
+
+
+def _is_prefix_unrelated(kind: Any, row: Optional[Mapping[str, Any]]) -> bool:
+    """Whether a call shares no cached prefix with the turn (``PREFIX_UNRELATED_CALL_KINDS``).
+
+    The ledger's own classification, so a ``document_extract`` row, which carries no
+    ``callKind``, is named by its ``extract:`` message id.
+    """
+    return ledger_call_kind({**(row or {}), "callKind": kind}) in PREFIX_UNRELATED_CALL_KINDS
+
+
 def _emit_cache_metrics(
     session_id: str,
     message_metadata: MessageMetadata,
@@ -742,6 +827,8 @@ def _emit_cache_metrics(
 ) -> None:
     """Emit per-call EMF metrics for the fleet cache dashboard. Never raises."""
     try:
+        if _is_prefix_unrelated(_call_kind(message_metadata), message_metadata.model_extra):
+            return
         from apis.shared.observability import (
             CacheStatus,
             emit_prompt_cache_metrics,
@@ -789,7 +876,6 @@ async def _update_project_rollup_async(
     if not project_id:
         return
     try:
-        import asyncio
         from datetime import datetime, timezone
 
         from apis.shared.projects.repository import ProjectRepository
@@ -883,6 +969,10 @@ async def _update_cost_summary_async(
                         pricing_dict = pricing.model_dump(by_alias=True)
                     else:
                         pricing_dict = pricing
+                    # A long-context call saved against long-context rates.
+                    from apis.shared.costs.calculator import CostCalculator
+
+                    pricing_dict = CostCalculator.rates_for_call(_usage_dict(message_metadata), pricing_dict)
 
                     logger.debug(f"🔍 Pricing dict: {pricing_dict}")
 
@@ -1006,8 +1096,6 @@ async def _update_system_rollups_async(
         provider: LLM provider
         ledger_row: The stored ``C#`` item, for the release ledger; None skips it.
     """
-    import asyncio
-
     from apis.shared.sessions.ledger_rollups import bump_ledger_for_row
 
     await asyncio.gather(
@@ -1169,7 +1257,6 @@ async def _store_session_metadata_cloud(
     - Direct session lookup via GSI
     """
     try:
-        from botocore.exceptions import ClientError
         from datetime import datetime, timezone
 
         table = get_dynamodb_table(table_name)
@@ -1527,6 +1614,63 @@ async def ensure_session_metadata_exists(
         # self-heals by retrying this call once if the row is missing post-stream.
         logger.error(f"ensure_session_metadata_exists failed: {e}", exc_info=True)
         return False
+
+
+def create_session_row(
+    session_id: str,
+    user_id: str,
+    *,
+    title: str,
+    preferences: Optional[Dict[str, Any]] = None,
+    extra: Optional[Mapping[str, Any]] = None,
+) -> bool:
+    """Create a conversation's row before its first turn, as the worker does for a standing
+    thread's daily session (chief-of-staff-thread.md §4.2, §6.2). Blocking.
+
+    The same shape :func:`ensure_session_metadata_exists` writes, plus the caller's
+    ``preferences`` (an Agent's or project's binding, so a reply from any client runs where
+    the thread runs) and ``extra`` attributes. Conditional on the static key, so a second
+    create of the same id writes nothing. Returns whether this call created it.
+    """
+    from botocore.exceptions import ClientError
+    from datetime import datetime, timezone
+
+    sessions_metadata_table = os.environ.get("DYNAMODB_SESSIONS_METADATA_TABLE_NAME")
+    if not sessions_metadata_table:
+        raise RuntimeError("DYNAMODB_SESSIONS_METADATA_TABLE_NAME environment variable is required")
+    now = datetime.now(timezone.utc).isoformat()
+    prefs = {k: v for k, v in (preferences or {}).items() if v is not None}
+    item: Dict[str, Any] = {
+        "PK": f"USER#{user_id}",
+        "SK": _static_session_sk(session_id),
+        "GSI_PK": f"SESSION#{session_id}",
+        "GSI_SK": "META",
+        **_recency_gsi_keys(user_id, session_id, now, is_active=True),
+        **_project_gsi_keys(user_id, session_id, now, prefs.get("projectId"), is_active=True),
+        "sessionId": session_id,
+        "userId": user_id,
+        "title": title or "New Conversation",
+        "status": "active",
+        "createdAt": now,
+        "lastMessageAt": now,
+        "messageCount": 0,
+        "starred": False,
+        "tags": [],
+    }
+    if prefs:
+        item["preferences"] = prefs
+    for key, value in (extra or {}).items():
+        if value is not None and key not in item:
+            item[key] = value
+    try:
+        get_dynamodb_table(sessions_metadata_table).put_item(
+            Item=item, ConditionExpression="attribute_not_exists(PK)"
+        )
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return False
+        raise
+    return True
 
 
 async def update_session_title(
@@ -2058,7 +2202,6 @@ async def load_session_meta(session_id: str, user_id: str) -> SessionMetaSnapsho
         return empty
 
     try:
-        import boto3
         from boto3.dynamodb.conditions import Key
 
         table = get_dynamodb_table(sessions_metadata_table)
@@ -2127,7 +2270,6 @@ async def session_owned_by_other_user(session_id: str, user_id: str) -> bool:
         return False
 
     try:
-        import boto3
         from boto3.dynamodb.conditions import Key
 
         table = get_dynamodb_table(sessions_metadata_table)
@@ -2145,6 +2287,46 @@ async def session_owned_by_other_user(session_id: str, user_id: str) -> bool:
     except Exception as e:
         logger.debug(f"Session ownership probe failed, allowing: {e}")
         return False
+
+
+def _owned_session_row(items: List[Dict[str, Any]], session_id: str, user_id: str) -> Optional[dict]:
+    """The caller's META row among a SessionLookupIndex query's items, or None."""
+    if not items:
+        return None
+
+    # Scan ALL matching rows for this user's, rather than trusting items[0].
+    #
+    # A session id is supposed to have exactly one META row, but a
+    # cross-user fork could create a second one (see
+    # `session_owned_by_other_user`, and prod session 5f34d2b0 where it
+    # actually happened). Both rows share GSI_PK/GSI_SK, so DynamoDB
+    # returns them in an unspecified order — reading items[0] meant the
+    # rightful owner's own session could resolve to the other row, fail
+    # the ownership check, and look "not found" to every marker helper
+    # that routes through here. Matching by userId makes the lookup
+    # deterministic even where a fork already exists in the table.
+    for item in items:
+        if item.get('userId') == user_id:
+            return _convert_decimal_to_float(item)
+
+    logger.warning(f"Session {session_id} belongs to different user")
+    return None
+
+
+def _get_session_by_gsi_sync(session_id: str, user_id: str, table) -> Optional[dict]:
+    """``_get_session_by_gsi`` for a caller off the event loop (``soft_delete.soft_delete_session_row``).
+
+    Blocking (one Query). Same lookup and the same row choice; errors raise
+    rather than read as "not found", so a delete never mistakes an outage for
+    a missing row.
+    """
+    from boto3.dynamodb.conditions import Key
+
+    response = table.query(
+        IndexName='SessionLookupIndex',
+        KeyConditionExpression=Key('GSI_PK').eq(f'SESSION#{session_id}') & Key('GSI_SK').eq('META')
+    )
+    return _owned_session_row(response.get('Items', []), session_id, user_id)
 
 
 async def _get_session_by_gsi(session_id: str, user_id: str, table) -> Optional[dict]:
@@ -2169,27 +2351,7 @@ async def _get_session_by_gsi(session_id: str, user_id: str, table) -> Optional[
             KeyConditionExpression=Key('GSI_PK').eq(f'SESSION#{session_id}') & Key('GSI_SK').eq('META')
         )
 
-        items = response.get('Items', [])
-        if not items:
-            return None
-
-        # Scan ALL matching rows for this user's, rather than trusting items[0].
-        #
-        # A session id is supposed to have exactly one META row, but a
-        # cross-user fork could create a second one (see
-        # `session_owned_by_other_user`, and prod session 5f34d2b0 where it
-        # actually happened). Both rows share GSI_PK/GSI_SK, so DynamoDB
-        # returns them in an unspecified order — reading items[0] meant the
-        # rightful owner's own session could resolve to the other row, fail
-        # the ownership check, and look "not found" to every marker helper
-        # that routes through here. Matching by userId makes the lookup
-        # deterministic even where a fork already exists in the table.
-        for item in items:
-            if item.get('userId') == user_id:
-                return _convert_decimal_to_float(item)
-
-        logger.warning(f"Session {session_id} belongs to different user")
-        return None
+        return _owned_session_row(response.get('Items', []), session_id, user_id)
 
     except Exception as e:
         # JUSTIFICATION: GSI lookup is a fallback mechanism for finding sessions.
@@ -2293,6 +2455,7 @@ async def _bump_session_aggregates(
 
         values: Dict[str, Any] = {":c": Decimal(str(cost_value))}
         update_parts_set: List[str] = []
+        update_parts_remove: List[str] = []
         # A call that is not a turn (``callKind``, e.g. a handoff brief) reads the history plus
         # its own instruction, so its input is not the conversation's context size. It adds to
         # the cost and cache rollups, and leaves the context meter to the turns.
@@ -2302,6 +2465,17 @@ async def _bump_session_aggregates(
             if context_window:
                 update_parts_set.append("contextWindow = :w")
                 values[":w"] = int(context_window)
+            # The model's long-context pricing line, last-write-wins beside the
+            # window, so a reloaded conversation's meter names it too. A turn on
+            # a model with no line removes it, so a switch away from Haiku 5.5
+            # never leaves its 100K on the row.
+            extra = getattr(message_metadata, "model_extra", None)
+            threshold = extra.get("longContextThreshold") if isinstance(extra, dict) else None
+            if isinstance(threshold, int) and threshold > 0:
+                update_parts_set.append("longContextThreshold = :lct")
+                values[":lct"] = threshold
+            elif context_window:
+                update_parts_remove.append("longContextThreshold")
 
         # Per-session cache-efficiency rollups (next to totalCost). Zero
         # deltas are added unconditionally so the attributes exist (as 0)
@@ -2366,6 +2540,8 @@ async def _bump_session_aggregates(
         update_expression = "ADD " + ", ".join(update_parts_add)
         if update_parts_set:
             update_expression += " SET " + ", ".join(update_parts_set)
+        if update_parts_remove:
+            update_expression += " REMOVE " + ", ".join(update_parts_remove)
 
         response = table.update_item(
             Key={"PK": f"USER#{user_id}", "SK": sk},
@@ -2595,7 +2771,16 @@ async def _backfill_session_aggregates(
         logger.warning("backfill_session_aggregates failed for %s: %s", session_id, e)
 
 
-def set_session_spawned_from(session_id: str, user_id: str, source_session_id: str, handoff_id: str) -> bool:
+def set_session_spawned_from(
+    session_id: str,
+    user_id: str,
+    source_session_id: str,
+    handoff_id: str,
+    run_id: Optional[str] = None,
+    run_steps: Optional[int] = None,
+    *,
+    pinned_agent_version: Optional[int] = None,
+) -> bool:
     """Record on a handoff's target conversation where it came from (handoffs spec §4.2).
 
     ``spawnedFrom: {sessionId, handoffId}`` on the target's ``META`` row. It is how every later
@@ -2603,18 +2788,38 @@ def set_session_spawned_from(session_id: str, user_id: str, source_session_id: s
     B1 snapshot, with no extra read. A field-level ``SET`` on the static SK, so the full-row
     writes elsewhere (which only ``SET`` their own fields) never remove it. Synchronous: callers
     run it in a worker thread, after the first token. Returns False when the row is missing.
+
+    A workflow run's step also gets ``runId`` (workflow-runs spec §19 PR-W.4c), in this same
+    write, so the session list can nest the step under its source with no read of its own, and
+    ``runSteps``, the run's kept step count, so the sidebar can tell a finished run from one with a
+    step still to start (§20.4).
+
+    A pinned step (workflow-designer §23.3) also gets ``pinnedAgentVersion``, top level, in this
+    same write: the Agent version every later turn of the step conversation runs, read from the row
+    those turns already read. Top level rather than inside ``spawnedFrom`` so settling the handoff
+    (``settle_session_spawned_from``) can never touch it.
     """
     from botocore.exceptions import ClientError
 
     table_name = os.environ.get('DYNAMODB_SESSIONS_METADATA_TABLE_NAME')
     if not table_name:
         return False
+    spawned: Dict[str, Any] = {"sessionId": source_session_id, "handoffId": handoff_id}
+    if run_id:
+        spawned["runId"] = run_id
+        if run_steps and run_steps > 0:
+            spawned["runSteps"] = run_steps
+    update = "SET spawnedFrom = :sf"
+    values: Dict[str, Any] = {":sf": spawned}
+    if pinned_agent_version is not None and pinned_agent_version >= 1:
+        update += ", pinnedAgentVersion = :pv"
+        values[":pv"] = int(pinned_agent_version)
     try:
         get_dynamodb_table(table_name).update_item(
             Key={"PK": f"USER#{user_id}", "SK": _static_session_sk(session_id)},
-            UpdateExpression="SET spawnedFrom = :sf",
+            UpdateExpression=update,
             ConditionExpression="attribute_exists(PK)",
-            ExpressionAttributeValues={":sf": {"sessionId": source_session_id, "handoffId": handoff_id}},
+            ExpressionAttributeValues=values,
         )
         return True
     except ClientError as e:
@@ -2627,7 +2832,9 @@ def settle_session_spawned_from(session_id: str, user_id: str) -> None:
     """Mark a target's ``spawnedFrom`` settled: its handoff is done and stops following its turns.
 
     Without it, every later turn of a finished handoff's target would make a status write that the
-    row refuses (``done`` is frozen). The link itself stays; Phase 2 reads it.
+    row refuses (``done`` is frozen). The link itself stays; Phase 2 reads it. So does a pinned
+    step's ``pinnedAgentVersion`` (workflow-designer §23.3): the step conversation keeps running its
+    version after the handoff settles.
     """
     from botocore.exceptions import ClientError
 
@@ -2727,7 +2934,6 @@ async def session_exists_for_other_user(session_id: str, current_user_id: str) -
         raise RuntimeError("DYNAMODB_SESSIONS_METADATA_TABLE_NAME environment variable is required")
 
     try:
-        import boto3
         from boto3.dynamodb.conditions import Key
 
         table = get_dynamodb_table(sessions_metadata_table)
@@ -2793,7 +2999,6 @@ async def _get_all_message_metadata_cloud(session_id: str, user_id: str, table_n
         Dictionary mapping message_id (str) to metadata dict
     """
     try:
-        import boto3
         from boto3.dynamodb.conditions import Key
 
         table = get_dynamodb_table(table_name)
@@ -2908,7 +3113,6 @@ async def _get_session_metadata_cloud(
     This allows looking up sessions by ID without knowing the timestamp.
     """
     try:
-        import boto3
         from boto3.dynamodb.conditions import Key
 
         table = get_dynamodb_table(table_name)
@@ -3060,6 +3264,17 @@ async def list_user_sessions(
     )
 
 
+#: ``runMode`` on a conversation's row: the scheduled-runs worker creates a quiet watcher run's
+#: row itself, before the run starts, with this value (quiet-watcher.md), so the row says what
+#: it is from its first write.
+WATCH_RUN_MODE = "watch"
+
+
+def is_watch_run_row(item: Mapping[str, Any]) -> bool:
+    """Whether a session row is a quiet watcher's run: the worker stamped it ``runMode: "watch"``."""
+    return item.get("runMode") == WATCH_RUN_MODE
+
+
 def _item_to_session_metadata(item: Dict[str, Any]) -> Optional[SessionMetadata]:
     """Parse one DynamoDB item into SessionMetadata, or None if it should be skipped.
 
@@ -3073,6 +3288,17 @@ def _item_to_session_metadata(item: Dict[str, Any]) -> Optional[SessionMetadata]
 
         # Skip preview sessions - they should not appear in user's session list
         if is_preview_session(item.get('sessionId', '')):
+            return None
+
+        # A run that posted into a standing thread is reached from its post, not the
+        # sidebar (chief-of-staff-thread.md §4.3 step 5). Gated by the flag, so a
+        # deployment that turns threads off sees those runs listed again.
+        if item.get('threadRun') and standing_threads_enabled():
+            return None
+
+        # Every quiet watcher run is left out too, threaded or not: it is reached from the
+        # bell's inbox row or the schedule's run history, never the sidebar.
+        if is_watch_run_row(item):
             return None
 
         if "pendingInterrupts" in item:
@@ -3201,7 +3427,6 @@ async def _list_user_sessions_cloud(
     Kept until the migration completes; Phase 3 collapses this to GSI-only.
     """
     try:
-        import boto3
         from boto3.dynamodb.conditions import Key
         from botocore.exceptions import ClientError
 
@@ -3740,14 +3965,166 @@ async def get_paused_turn(session_id: str, user_id: str) -> Optional[PausedTurnS
     return metadata.paused_turn
 
 
+#: How long a resume's claim on its pause holds before another answer may take it. A resume's
+#: stream ends within 600 s, and the scheduled-runs worker that drives an inbox resume times out
+#: at 15 minutes, so a claim this old belongs to a resume that died without releasing it.
+PAUSED_TURN_CLAIM_STALE_SECONDS = 15 * 60
+
+#: The claim's field inside ``pausedTurn``. Nested so that writing the next pause
+#: (``set_paused_turn`` replaces the whole map) or ending this one (``clear_paused_turn``)
+#: drops it with no write of its own. ``PausedTurnSnapshot`` ignores the extra key.
+_RESUME_CLAIM_FIELD = "resumeClaim"
+
+
+@dataclass(frozen=True)
+class PausedTurnClaim:
+    """What a resume found when it claimed its pause (``claim_paused_turn``).
+
+    ``claimed``: this resume holds the pause and may run it, from ``snapshot``.
+    ``taken``: another resume of the same pause holds it, so this one must not run.
+    ``missing``: no pause is left (answered and finished, superseded, or never written).
+    ``unguarded``: no row to claim on (no table, or the preamble read none), so the
+    snapshot was read as before and nothing is held.
+    """
+
+    outcome: Literal["claimed", "taken", "missing", "unguarded"]
+    snapshot: Optional[PausedTurnSnapshot] = None
+    owner: Optional[str] = None
+    session_id: Optional[str] = None
+    user_id: Optional[str] = None
+
+
+async def claim_paused_turn(
+    session_id: str, user_id: str, meta: "SessionMetaSnapshot"
+) -> PausedTurnClaim:
+    """Claim a session's pause for one resume, and return its snapshot.
+
+    Two answers to one pause (the bell and the conversation, two tabs, a phone) each send a
+    resume, and a resume takes the session lease with ``force`` so that nothing blocks it.
+    Without a claim both would run the paused turn, each writing its own result for the one
+    paused tool call (#2486). The claim is one conditional ``UpdateItem`` on the ``META`` row
+    the preamble already read: it stamps an owner on ``pausedTurn`` unless a live claim is
+    there, and returns the row, so it **replaces** the snapshot read a resume made before and
+    adds no round trip. Whichever answer arrives first wins, by whichever path.
+
+    The claim lasts until the pause ends (the resume finishes and clears ``pausedTurn``, or
+    pauses again and replaces it), or until the resume releases it
+    (``release_paused_turn_claim``), or until it is ``PAUSED_TURN_CLAIM_STALE_SECONDS`` old.
+
+    Fails open, like the session lease: any error other than a lost condition reads the
+    snapshot without a claim (``unguarded``), so a DynamoDB fault never blocks a resume.
+    """
+    import time
+    import uuid
+
+    from botocore.exceptions import ClientError
+
+    table_name = os.environ.get("DYNAMODB_SESSIONS_METADATA_TABLE_NAME")
+    row = meta.row if meta is not None else None
+    sk = row.get("SK") if row else None
+    if not table_name or not sk:
+        return PausedTurnClaim("unguarded", snapshot=await get_paused_turn(session_id, user_id))
+
+    table = get_dynamodb_table(table_name)
+    owner = uuid.uuid4().hex
+    now = int(time.time())
+    # One retry, for a row whose SK moved (it carries `last_message_at`) after the preamble read.
+    for _ in range(2):
+        try:
+            response = await asyncio.to_thread(
+                table.update_item,
+                Key={"PK": f"USER#{user_id}", "SK": sk},
+                UpdateExpression="SET #pt.#rc = :claim",
+                ConditionExpression=(
+                    "attribute_exists(#pt) AND "
+                    "(attribute_not_exists(#pt.#rc) OR #pt.#rc.#at < :stale)"
+                ),
+                ExpressionAttributeNames={"#pt": "pausedTurn", "#rc": _RESUME_CLAIM_FIELD, "#at": "at"},
+                ExpressionAttributeValues={
+                    ":claim": {"owner": owner, "at": now},
+                    ":stale": now - PAUSED_TURN_CLAIM_STALE_SECONDS,
+                },
+                ReturnValues="ALL_NEW",
+                ReturnValuesOnConditionCheckFailure="ALL_OLD",
+            )
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                logger.warning("Could not claim the paused turn of %s; resuming unguarded", session_id, exc_info=True)
+                return PausedTurnClaim("unguarded", snapshot=await get_paused_turn(session_id, user_id))
+            old = e.response.get("Item")
+            if old is not None:
+                return PausedTurnClaim("taken" if "pausedTurn" in old else "missing")
+            fresh = await _get_session_by_gsi(session_id, user_id, table)
+            fresh_sk = fresh.get("SK") if fresh else None
+            if not fresh_sk or fresh_sk == sk:
+                return PausedTurnClaim("missing")
+            sk = fresh_sk
+            continue
+        except Exception:
+            logger.warning("Could not claim the paused turn of %s; resuming unguarded", session_id, exc_info=True)
+            return PausedTurnClaim("unguarded", snapshot=await get_paused_turn(session_id, user_id))
+        item = _convert_decimal_to_float(response.get("Attributes") or {})
+        try:
+            snapshot = PausedTurnSnapshot.model_validate(item.get("pausedTurn") or {})
+        except Exception:
+            logger.error("Claimed an unreadable paused turn for %s", session_id, exc_info=True)
+            snapshot = None
+        logger.info("Claimed the paused turn of %s (owner=%s)", session_id, owner)
+        return PausedTurnClaim("claimed", snapshot=snapshot, owner=owner, session_id=session_id, user_id=user_id)
+    return PausedTurnClaim("missing")
+
+
+async def release_paused_turn_claim(session_id: str, user_id: str, owner: str) -> None:
+    """Give a pause back after a resume that didn't end it, so the next answer can run it.
+
+    Called when a claimed resume ends without finishing or re-pausing the turn: a refusal (an
+    unknown interrupt id), an error before the stream, or a stream that stopped early. Removes
+    only this owner's claim. Reads the row first and writes nothing when the claim is already
+    gone, which is the usual case: a finished resume cleared ``pausedTurn``, and a re-paused one
+    replaced it. Runs after the stream, never before the first token. Best-effort.
+    """
+    table_name = os.environ.get("DYNAMODB_SESSIONS_METADATA_TABLE_NAME")
+    if not table_name or not owner:
+        return
+    try:
+        table = get_dynamodb_table(table_name)
+        existing = await _get_session_by_gsi(session_id, user_id, table)
+        sk = existing.get("SK") if existing else None
+        claim = ((existing or {}).get("pausedTurn") or {}).get(_RESUME_CLAIM_FIELD) or {}
+        if not sk or claim.get("owner") != owner:
+            return
+        await asyncio.to_thread(
+            table.update_item,
+            Key={"PK": f"USER#{user_id}", "SK": sk},
+            UpdateExpression="REMOVE #pt.#rc",
+            ConditionExpression="#pt.#rc.#o = :owner",
+            ExpressionAttributeNames={"#pt": "pausedTurn", "#rc": _RESUME_CLAIM_FIELD, "#o": "owner"},
+            ExpressionAttributeValues={":owner": owner},
+        )
+        logger.info("Released the paused-turn claim of %s (owner=%s)", session_id, owner)
+    except Exception as e:
+        code = getattr(e, "response", {}).get("Error", {}).get("Code")
+        if code != "ConditionalCheckFailedException":
+            logger.warning("Could not release the paused-turn claim of %s", session_id, exc_info=True)
+
+
 async def clear_paused_turn(
-    session_id: str, user_id: str, snapshot: Optional["SessionMetaSnapshot"] = None
+    session_id: str,
+    user_id: str,
+    snapshot: Optional["SessionMetaSnapshot"] = None,
+    *,
+    watch_resume_report: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Drop the paused-turn snapshot for a session.
 
     Called on successful resume completion, on explicit dismiss, and at the
     start of a non-resume invocation so a stale snapshot from an abandoned
     turn doesn't poison a fresh one.
+
+    ``watch_resume_report`` is a finished watch-run resume's ``report``
+    (``scheduled_prompts.conversation_resume``), written in the **same** update
+    that removes the pause: the scheduled-runs worker treats "pause gone" as
+    "the resume is over", so a record written after the clear could be missed.
     """
     sessions_metadata_table = os.environ.get("DYNAMODB_SESSIONS_METADATA_TABLE_NAME")
     if not sessions_metadata_table:
@@ -3774,11 +4151,21 @@ async def clear_paused_turn(
         if "pausedTurn" not in existing:
             return  # Already clear
 
-        table.update_item(
-            Key={"PK": f"USER#{user_id}", "SK": sk},
-            UpdateExpression="REMOVE #pt",
-            ExpressionAttributeNames={"#pt": "pausedTurn"},
-        )
+        if watch_resume_report is not None:
+            from apis.shared.scheduled_prompts.conversation_resume import WATCH_RESUME_REPORT_ATTR
+
+            table.update_item(
+                Key={"PK": f"USER#{user_id}", "SK": sk},
+                UpdateExpression="REMOVE #pt SET #wr = :wr",
+                ExpressionAttributeNames={"#pt": "pausedTurn", "#wr": WATCH_RESUME_REPORT_ATTR},
+                ExpressionAttributeValues={":wr": _convert_floats_to_decimal(watch_resume_report)},
+            )
+        else:
+            table.update_item(
+                Key={"PK": f"USER#{user_id}", "SK": sk},
+                UpdateExpression="REMOVE #pt",
+                ExpressionAttributeNames={"#pt": "pausedTurn"},
+            )
         logger.info("Cleared paused_turn for session %s", session_id)
     except Exception as e:
         logger.error("Failed to clear paused_turn: %s", e, exc_info=True)

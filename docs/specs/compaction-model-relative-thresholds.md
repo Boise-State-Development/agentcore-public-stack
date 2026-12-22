@@ -174,6 +174,57 @@ cache economics, no, not upward. Why:
   `AGENTCORE_MEMORY_COMPACTION_MODEL_RELATIVE_ENABLED=false` reverts to the
   fixed 100k threshold and the legacy turn-count cut exactly.
 
+### 3.1a The thresholds rise over a large fixed prefix (2026-12-11)
+
+The ceiling bounds the whole prompt, but a cut only removes history: the
+system prompt and the tool schemas stay. When those alone leave less than two
+floors of room under the ceiling, a cut that lands history at the floor cannot
+bring the prompt back under it. The trigger then fires on the next turn, the
+hysteresis never re-arms (the input never drops under the ceiling), and every
+later cut is `forced` at the hard ceiling. Each one keeps only the newest
+turns, re-writes the history segment and, on a model with no native token
+count, calibrates its estimates against the whole input, so the history
+looked as large as the tools and the tail bound shrank it to one turn.
+
+Seen on dev 2026-12-11: a Haiku 5.5 session (ceiling 50k, floor 12.5k, hard
+70k) with 21 tool families wrote a 201k first-call prefix on a two-line
+conversation and cut on every later turn, `forced` from the second cut on,
+with `floor_unreachable` reporting 185k "retained" against a history of a
+few thousand tokens. On prod (Oct 1 – Dec 11, 3,055 cuts in 1,096
+sessions), 1,317 cuts (43%) were in sessions whose *smallest* call was
+already over half the ceiling, and they hold 775 of the 1,237 forced cuts.
+For 1.41.0 that is 409 of 774 cuts and 260 of 335 forced ones. 245 of those
+1.41.0 cuts (154 forced) ran with under two floors of history growth since
+the session's smallest call, which is what this rule stops.
+
+`CompactionPolicy.over_fixed_prefix(prefix)` raises the ceiling to at least
+`prefix + 2 × floor` and keeps the hard ceiling the same distance above it.
+The floor, a history target, does not change. A prefix under
+`ceiling − 2 × floor` (half the ceiling at the default ratios) changes
+nothing, so the usual 30–35k prefix under Sonnet 5.5's 100k ceiling is
+untouched; under Haiku 5.5's 50k it gets 25k of history before a cut, where
+it had 15–19k and each cut removed only a few thousand tokens.
+
+The prefix is `input − history` when the turn has a measured split (the
+context breakdown's `messages` partition). Without one, the stream
+coordinator passes a chars/4 estimate of the system prompt and tool specs
+(memoized per agent, after the turn's last call), and the policy caps it at
+the input less a chars/4 estimate of the live history, so neither estimate
+can over-count the prefix and hold back a cut the history needs. In that case
+the cut also calibrates its per-message estimates against `input − prefix`
+rather than the whole input. Nothing runs before the first token, nothing
+reaches the prompt, and the checkpoint still only moves forward: the rule
+only declines cuts.
+
+The raised thresholds are persisted on the policy snapshot with
+`prefixTokens`, `baseCeiling` and `baseHardCeiling`, so the next turn's
+ceiling offload judges the same ceilings, and each such turn logs
+`compaction_prefix_bound`. Rollout switch
+`AGENTCORE_MEMORY_COMPACTION_PREFIX_AWARE_ENABLED=false` judges the whole
+prompt against the window-only ceiling; it retires after one production
+release plus two weeks unflipped, with the `compaction_prefix_bound` count
+and the release ledger's `forcedCompactionRate` recorded.
+
 ### 3.2 A floor-seeking, token-aware checkpoint
 
 When the trigger fires, the cut is chosen to land the retained history **at
@@ -261,14 +312,32 @@ immediately as PR-1/2 did; legacy mode is always immediate):
   second over-ceiling turn while a cut is parked is a no-op
   (`compaction_pending_waiting`); it never cuts deeper.
 - **Head of turn decides.** The stream coordinator calls
-  `apply_pending_compaction(agent, prefix_key="<model>|<agent>")` before the
-  first model call of every turn, on cached and freshly restored agents
-  alike. It applies when, in this order: `cache_expired` (more than
-  `cache_ttl_seconds` since the previous turn's save — the entry is gone and
-  the next call re-writes the prefix regardless), `prefix_changed` (the
+  `apply_pending_compaction(agent, prefix_key="<model>|<agent>", model_id=…,
+  model_provider=…)` before the first model call of every turn, on cached and
+  freshly restored agents alike. It applies when, in this order:
+  `cache_expired` (more than the turn's model's cache TTL since the previous
+  turn's save — the entry is gone and the next call re-writes the prefix
+  regardless), `prefix_changed` (the
   model|agent key differs from the persisted `lastPrefixKey` — the cached
   prefix is already invalid), or `hard_ceiling` (the previous turn's input
   reached the hard ceiling the cut was computed under). Otherwise it waits.
+  The TTL is `cache_ttl_seconds_for` the turn's provider
+  (`apis/shared/observability/prompt_cache.py`): an OpenAI Responses
+  (`bedrock-responses`) entry lasts ~600 s in implicit mode and 1,800 s in
+  explicit mode, and every other model keeps the configured
+  `cache_ttl_seconds` (Bedrock's 300 s). The document offload reads the same
+  TTL (`_cache_ttl_seconds`), so the two never disagree about a live cache
+  (issue 2559). The restore's truncation-anchor advance
+  (`_maybe_advance_truncation_anchor`, run when the agent is built, before
+  any head of turn) reads it too: `BaseAgent` passes its `ModelConfig`'s id
+  and provider to `SessionFactory.create_session_manager`, and the manager
+  records that model's window at construction. Before this, prod slid the
+  anchor on nine `bedrock-responses` restores at 311–564 s gaps
+  (2026-09-20 to 2026-11-28), each one re-writing a live cache.
+  At the head of the turn, document offload runs right after the cut and
+  waits for the same threshold (`_offload_ceiling`, #2547), so between the ceiling and the hard ceiling
+  neither re-writes a warm prefix, and at the hard ceiling both land on one
+  re-write.
 - **Applied in place.** `messages[:] = [first_with_summary] + messages[k+1:]`
   where `k = pendingCheckpoint − _live_offset`; then `_live_offset` moves to
   the checkpoint and the state is promoted (`checkpoint`, `truncation_anchor`,
@@ -349,7 +418,7 @@ The original design sketch, kept for the record:
   `to_bedrock_config` (a valid `BedrockConfig` key in 1.55), so Strands'
   own `estimate_utilization` and our policy agree on the window, and the
   eventual v2 engine swap inherits it.
-- **Per-section cache TTL** (PR-5) — BUILT, **default off**. `AGENTCORE_PROMPT_CACHE_STATIC_PREFIX_TTL=1h`
+- **Per-section cache TTL** (PR-5) — BUILT, **default off** deployment-wide; since 2026-11-30 also applied per agent to quiet watchers whose next run lands inside the hour (`ModelConfig.static_prefix_ttl`, `quiet-watcher.md` §6.2, with the six-model probe). `AGENTCORE_PROMPT_CACHE_STATIC_PREFIX_TTL=1h`
   makes `ModelConfig.to_bedrock_config` emit
   `CacheConfig(system_prompt_ttl="1h", tools_ttl="1h")`; upstream rewrites
   the hand-placed TTL-less system point and gives the tools point its own,

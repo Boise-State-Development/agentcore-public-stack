@@ -1,4 +1,29 @@
 import { Message } from '../models/message.model';
+import {
+  readElicitationOutcome,
+  type McpElicitationOutcome,
+} from '../../../services/mcp-elicitation/elicitation-outcome';
+
+/**
+ * A tool result's MCP `_meta`, which Strands carries as `metadata`, when it is
+ * a non-empty plain object; otherwise undefined. An MCP App may render from
+ * it (Atlassian's widgets read their site and account context there), so it
+ * must reach the App with the result.
+ */
+export function toolResultMetadata(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return Object.keys(value).length > 0 ? (value as Record<string, unknown>) : undefined;
+}
+
+/**
+ * Whether a message is the user-role message that carries a tool round's
+ * results and nothing else. The server stores one after every tool round, so
+ * it holds a message index; it is protocol scaffolding, not something a person
+ * said, so nothing renders it and nothing treats it as the start of a turn.
+ */
+export function isToolResultMessage(message: Message): boolean {
+  return message.role === 'user' && message.content.every((block) => block.type === 'toolResult');
+}
 
 /**
  * Match tool results from user messages to their corresponding tool uses in assistant messages.
@@ -17,7 +42,13 @@ export function matchToolResultsToToolUses(messages: Message[]): Message[] {
   // Create a map of toolUseId -> tool result for quick lookup
   const toolResultMap = new Map<
     string,
-    { content: any[]; status: 'success' | 'error'; structuredContent?: unknown }
+    {
+      content: any[];
+      status: 'success' | 'error';
+      structuredContent?: unknown;
+      metadata?: Record<string, unknown>;
+      elicitation?: McpElicitationOutcome;
+    }
   >();
 
   // First pass: collect all tool results from user messages
@@ -59,12 +90,18 @@ export function matchToolResultsToToolUses(messages: Message[]): Message[] {
               }
             }
 
+            const metadata = toolResultMetadata(toolResult.metadata);
+            const elicitation = readElicitationOutcome(toolResult.elicitation);
             toolResultMap.set(toolUseId, {
               content: toolResult.content || [],
               status: status,
               ...(toolResult.structuredContent !== undefined
                 ? { structuredContent: toolResult.structuredContent }
                 : {}),
+              ...(metadata ? { metadata } : {}),
+              // What the user did with an MCP server's form, so a declined
+              // one still reads as declined after a reload.
+              ...(elicitation ? { elicitation } : {}),
             });
           }
         }

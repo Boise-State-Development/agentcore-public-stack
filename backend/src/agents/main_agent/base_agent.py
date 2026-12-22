@@ -17,12 +17,14 @@ from agents.main_agent.session.hooks import (
     AnalyzeSandboxHook,
     ContextLedgerHook,
     ToolCensusHook,
+    ToolLoopGuardHook,
     DisplayTextHook,
     SteeringHook,
     StopHook,
     OAuthConsentHook,
     MCPExternalApprovalHook,
     MCPSessionHealHook,
+    McpAppRenderedNoteHook,
     ContextAttributionHook,
     PrefixFingerprintHook,
     WebSearchDefaultsHook,
@@ -34,6 +36,7 @@ from agents.main_agent.tools import (
 )
 from agents.main_agent.multimodal import PromptBuilder
 from agents.main_agent.streaming import StreamCoordinator
+from agents.main_agent.streaming.stream_coordinator import _model_provider_value
 from apis.shared.tools.scoped_ids import base_tool_id
 
 from apis.shared.observability.build_stages import mark_stage, record_detail
@@ -81,6 +84,7 @@ class BaseAgent(ABC):
         memory_extraction: bool = True,
         knowledge_context: Optional[str] = None,
         client_surface: Optional[str] = None,
+        static_prefix_ttl: Optional[str] = None,
     ):
         """
         Initialize base agent with shared infrastructure.
@@ -98,7 +102,8 @@ class BaseAgent(ABC):
             model_id: Model ID to use (format depends on provider)
             temperature: Legacy. Folded into ``inference_params['temperature']`` if set.
             system_prompt: System prompt text
-            caching_enabled: Whether to enable prompt caching (Bedrock only)
+            caching_enabled: Prompt caching flag. Changes requests on the
+                Bedrock Converse path only; see ``ModelConfig.caching_enabled``.
             provider: LLM provider ("bedrock", "openai", or "gemini")
             max_tokens: Legacy. Folded into ``inference_params['max_tokens']`` if set.
             inference_params: Canonical-name -> value map for inference params
@@ -115,6 +120,9 @@ class BaseAgent(ABC):
                 full-context mode (``apis.shared.assistants.kb_full_context``).
                 Sent at the end of the system prompt, inside the system cache
                 segment. Not snapshotted: see ``get_agent``.
+            static_prefix_ttl: ``"1h"`` gives this agent's tools and system
+                cachePoints the 1h TTL (a quiet watcher's run, quiet-watcher
+                spec §6.2). Not snapshotted: a resume sends the default bytes.
         """
         # Basic state
         self.session_id = session_id
@@ -143,6 +151,7 @@ class BaseAgent(ABC):
             mantle_api_mode=mantle_api_mode,
             mantle_region=mantle_region,
             text_only=text_only_model,
+            static_prefix_ttl=static_prefix_ttl,
         )
 
         # Frozen snapshot of agent-construction params, used when the turn
@@ -238,6 +247,11 @@ class BaseAgent(ABC):
             caching_enabled=self.model_config.caching_enabled,
             memory_retrieval=memory_retrieval,
             memory_extraction=memory_extraction,
+            # The restore's truncation-anchor advance judges cache expiry
+            # against this model's window (an OpenAI Responses entry outlives
+            # Bedrock's 5 minutes). Read off the config, no I/O.
+            model_id=self.model_config.model_id,
+            model_provider=_model_provider_value(self.model_config),
         )
         # Conversation restore from AgentCore Memory happens in here, so this
         # is a prime suspect for the cold build and has never been timed.
@@ -411,6 +425,13 @@ class BaseAgent(ABC):
         # for nothing; a healthy call pays one session probe.
         hooks.append(MCPSessionHealHook())
 
+        # Tells the model a successful MCP App tool result is also on screen
+        # as the App, so it answers around the view instead of re-listing it
+        # (an Atlassian Jira search came back as the widget and a duplicate
+        # table). One constant sentence appended after the offloader runs;
+        # inert unless the host can frame Apps.
+        hooks.append(McpAppRenderedNoteHook())
+
         # AgentCore Web Search returns 10 results (~5.3k tokens) unless asked
         # for fewer; fill in maxResults=5 when the model leaves it out. Hands
         # Strands a copy of the tool use, so the model's request in history is
@@ -454,6 +475,15 @@ class BaseAgent(ABC):
         # COST_DIAGNOSTICS_ENABLED=false.
         self.tool_census_hook = ToolCensusHook()
         hooks.append(self.tool_census_hook)
+
+        # Ends a turn whose model keeps calling tools without converging: at
+        # 200 tool rounds, or at 10 rounds in a row that repeat the previous
+        # round exactly. Strands chains cycles by recursion, so an unbounded
+        # loop otherwise runs (and bills) until "maximum recursion depth
+        # exceeded" at about 316. Held on the wrapper so the stream coordinator
+        # can stream its notice and a `tool_loop_limit` stream_error. No I/O.
+        self.tool_loop_guard_hook = ToolLoopGuardHook()
+        hooks.append(self.tool_loop_guard_hook)
 
         # A call the provider declined (stop reason content_filtered or
         # guardrail_intervened, no text) gets a platform notice in its message
@@ -521,13 +551,70 @@ class BaseAgent(ABC):
             return set()
 
         owner_id = self.user_id
+        session_id = getattr(self, "session_id", None)
 
         async def approval_details_lookup(tool_name: str, tool_input: object):
-            return await describe_for_approval(owner_id, tool_name, tool_input)
+            return await describe_for_approval(owner_id, tool_name, tool_input, session_id)
 
         return MCPExternalApprovalHook(
             approval_names_lookup=approval_names_lookup,
             approval_details_lookup=approval_details_lookup,
+        )
+
+    def tool_facts(self) -> "ToolFacts":
+        """What the action audit classifies this agent's calls by (proactive-trust §7.1).
+
+        The same sources the approval gate reads (``needs_approval`` per MCP client or
+        Gateway client, and the skill-authoring writes), plus the catalog's ``writes``
+        marker and the catalog id behind each tool. Every lookup reads a set or a map
+        the build already filled, so a call is classified with no I/O. Read per call:
+        the Gateway client is built after the plugins.
+        """
+        from agents.builtin_tools.skill_authoring.approval import (
+            APPROVAL_TOOL_NAMES as SKILL_AUTHORING_APPROVAL_NAMES,
+        )
+        from agents.main_agent.core.action_audit import ToolFacts
+        from agents.main_agent.integrations.external_mcp_client import (
+            get_external_mcp_integration,
+        )
+        from strands.tools.mcp import MCPAgentTool
+
+        integration = get_external_mcp_integration()
+        owner = self
+
+        def _gateway_for(client: object):
+            gateway = getattr(owner, "gateway_integration", None)
+            return gateway if gateway is not None and client is getattr(gateway, "client", None) else None
+
+        def approval_names(tool: object) -> set[str]:
+            if isinstance(tool, MCPAgentTool):
+                gateway = _gateway_for(tool.mcp_client)
+                if gateway is not None:
+                    return set(gateway.approval_names_for_client(tool.mcp_client))
+                return set(integration.approval_names_for_client(tool.mcp_client))
+            return set()
+
+        def write_names(tool: object) -> set[str]:
+            if isinstance(tool, MCPAgentTool):
+                gateway = _gateway_for(tool.mcp_client)
+                if gateway is not None:
+                    return set(gateway.write_names_for_client(tool.mcp_client))
+                return set(integration.write_names_for_client(tool.mcp_client))
+            return set()
+
+        def tool_id(tool: object):
+            if isinstance(tool, MCPAgentTool):
+                gateway = _gateway_for(tool.mcp_client)
+                if gateway is not None:
+                    return gateway.tool_id_for_name(tool.mcp_client, getattr(tool, "tool_name", ""))
+                return integration.tool_id_for_client(tool.mcp_client)
+            return getattr(tool, "tool_name", None)
+
+        return ToolFacts(
+            approval_names=approval_names,
+            write_names=write_names,
+            tool_id=tool_id,
+            skill_write_names=frozenset(SKILL_AUTHORING_APPROVAL_NAMES),
         )
 
     def _build_oauth_consent_hook(self) -> OAuthConsentHook:
@@ -655,6 +742,9 @@ class BaseAgent(ABC):
                 resolution.runtime_ids,
                 auth_token=self.auth_token,
                 approval_names=resolution.approval_names,
+                write_names=getattr(resolution, "write_names", None),
+                tool_ids=getattr(resolution, "tool_ids", None),
+                read_only_names=getattr(resolution, "read_only_names", None),
             )
             if gateway_client:
                 local_tools = self.gateway_integration.add_to_tool_list(local_tools)

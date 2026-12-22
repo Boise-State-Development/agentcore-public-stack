@@ -103,6 +103,11 @@ export class ScheduleService {
     this.schedules.update((current) => current.filter((s) => s.scheduleId !== scheduleId));
   }
 
+  /** Take a copy the server returned from another route (an accepted suggestion) into the list. */
+  applyServerCopy(schedule: ScheduledPrompt): void {
+    this.replaceInList(schedule);
+  }
+
   async getSchedule(scheduleId: string): Promise<ScheduledPrompt | undefined> {
     const cached = this.schedules().find((s) => s.scheduleId === scheduleId);
     if (cached) {

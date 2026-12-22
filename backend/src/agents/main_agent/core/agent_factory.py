@@ -17,9 +17,11 @@ from agents.main_agent.config.constants import EnvVars, Defaults
 from apis.shared.models.bedrock_responses import build_bedrock_responses_model
 from apis.shared.models.mantle import build_mantle_model
 from apis.shared.models.stream_output import tag_partial_output
+from apis.shared.errors import is_media_limit_error
 from apis.shared.feature_flags import converse_document_cap_enabled
 from apis.shared.files.attachment_plan import documents_as_text
 from apis.shared.models.document_cap import CONVERSE_MAX_NON_PDF_DOCUMENTS, UNCAPPED, converse_document_cap
+from apis.shared.models.native_pdf import no_native_pdf_input, reads_native_pdf
 from apis.shared.models.text_only_input import text_only_input
 from apis.shared.models.usage_normalization import usage_normalized
 
@@ -30,8 +32,98 @@ logger = logging.getLogger(__name__)
 _OPENAI_FAMILY_MODELS = (OpenAIModel, OpenAIResponsesModel)
 
 
+class MediaLimitAwareConversationManager(SlidingWindowConversationManager):
+    """``SlidingWindowConversationManager`` that never trims history for a media-count limit.
+
+    strands-agents 1.70.0 (harness-sdk #6959) reports Bedrock's "too many images
+    and documents" family as a ``ContextWindowOverflowException``, so the stock
+    recovery would blank the oldest tool result, then drop the oldest turns, and
+    retry until the error cleared. That loses conversation silently, re-writes
+    the cached prefix on every retry, moves the list our compaction checkpoint
+    is expressed in, and cannot help when the media is in the newest message.
+    Such an error is re-raised untouched instead, so it reaches the user as a
+    ``stream_error`` (``media_limit_message``), as it did before 1.70.0. Every
+    other overflow keeps the stock recovery.
+
+    Its persisted state keeps the parent's name. ``restore_from_session``
+    refuses a state whose ``__name__`` is not the class's own, and every
+    existing session row says ``SlidingWindowConversationManager``.
+    """
+
+    _STATE_NAME = SlidingWindowConversationManager.__name__
+
+    def get_state(self) -> dict[str, Any]:
+        state = super().get_state()
+        state["__name__"] = self._STATE_NAME
+        return state
+
+    def restore_from_session(self, state: dict[str, Any]) -> Optional[list]:
+        if state.get("__name__") == self._STATE_NAME:
+            state = {**state, "__name__": type(self).__name__}
+        return super().restore_from_session(state)
+
+    def reduce_context(self, agent: Agent, e: Optional[Exception] = None, **kwargs: Any) -> None:
+        if e is not None and is_media_limit_error(str(e).lower()):
+            logger.warning("Media-count limit reported as context overflow; not trimming history")
+            raise e
+        super().reduce_context(agent, e=e, **kwargs)
+
+
 class AgentFactory:
     """Factory for creating configured Strands Agent instances with multi-provider support"""
+
+    @staticmethod
+    def _project_model_history(model: Any, model_config: ModelConfig, provider: ModelProvider) -> Any:
+        """Install the per-call history projections the model needs, in order.
+
+        The order is part of the contract: the documents-as-text projection is
+        installed last, so it runs first and renders a document as text before
+        the text-only projection would replace it with a note.
+        """
+        # A text-only model rejects the whole request over one image or
+        # document block, and history can carry them from a turn that ran on
+        # a vision model. Projected per call, never in place: the message list
+        # is shared with every other agent serving this session.
+        if model_config.text_only:
+            model = text_only_input(model)
+        elif not reads_native_pdf(model_config.model_id):
+            # A model that reads images but refuses PDFs (the GPT-6.2 family)
+            # rejects the whole request over one PDF block a warm session
+            # carried from another model. Same per-call projection: the PDF
+            # becomes a one-line note, images and other documents are kept.
+            model = no_native_pdf_input(model)
+
+        # Converse rejects a request with more than five non-PDF documents in
+        # it, history and tool results included. The composer caps a message
+        # at five, not a conversation, so a later turn's attachments can tip a
+        # warm session over. Same per-call projection: past the fifth, a
+        # document is sent as its text (apis/shared/models/document_cap.py).
+        # When the planner's profile says so (CONVERSE_DOCUMENTS_AS_TEXT_ENABLED
+        # in the legacy profile, always in the token profile) every non-PDF
+        # document it can render goes as text, not only the overflow.
+        if provider == ModelProvider.BEDROCK:
+            capped = converse_document_cap_enabled()
+            as_text = documents_as_text()
+            if capped or as_text:
+                model = converse_document_cap(
+                    model,
+                    limit=CONVERSE_MAX_NON_PDF_DOCUMENTS if capped else UNCAPPED,
+                    as_text=as_text,
+                )
+        else:
+            # Every other provider is an OpenAI-shaped or Gemini Strands model
+            # (OpenAIModel, OpenAIResponsesModel, GeminiModel). Strands formats
+            # a document block for them as a base64 file part whose MIME type
+            # comes from `mimetypes` on the format: docx has no entry there, so
+            # it goes as application/octet-stream, and Chat Completions' file
+            # part reads PDFs only. Text is the one shape all of them accept,
+            # so every non-PDF document they get is sent as its text, the
+            # projection's documents-as-text mode. There is no five-document
+            # limit off Converse, so nothing is capped. PDFs and images keep
+            # their native parts, which each of these formatters maps (Strands
+            # 1.63.0: `image_url`, `input_image`, `inline_data`).
+            model = converse_document_cap(model, limit=UNCAPPED, as_text=True)
+        return model
 
     @staticmethod
     def _create_bedrock_model(model_config: ModelConfig) -> BedrockModel:
@@ -189,7 +281,11 @@ class AgentFactory:
         client_args = {"api_key": api_key}
 
         logger.info(f"Creating Gemini model with model_id={model_config.model_id}")
-        return GeminiModel(client_args=client_args, **gemini_config)
+        # Wrapped for Bedrock-Converse token-bucket semantics — Gemini's
+        # `prompt_token_count` includes the cached tokens, which Strands also
+        # reports as `cacheReadInputTokens`. Unwrapped, every cached token is
+        # priced twice. See apis/shared/models/usage_normalization.py.
+        return usage_normalized(GeminiModel)(client_args=client_args, **gemini_config)
 
     @staticmethod
     def create_agent(
@@ -241,43 +337,7 @@ class AgentFactory:
         else:
             raise ValueError(f"Unsupported model provider: {provider}")
 
-        # A text-only model rejects the whole request over one image or
-        # document block, and history can carry them from a turn that ran on
-        # a vision model. Projected per call, never in place: the message list
-        # is shared with every other agent serving this session.
-        if model_config.text_only:
-            model = text_only_input(model)
-
-        # Converse rejects a request with more than five non-PDF documents in
-        # it, history and tool results included. The composer caps a message
-        # at five, not a conversation, so a later turn's attachments can tip a
-        # warm session over. Same per-call projection: past the fifth, a
-        # document is sent as its text (apis/shared/models/document_cap.py).
-        # When the planner's profile says so (CONVERSE_DOCUMENTS_AS_TEXT_ENABLED
-        # in the legacy profile, always in the token profile) every non-PDF
-        # document it can render goes as text, not only the overflow.
-        if provider == ModelProvider.BEDROCK:
-            capped = converse_document_cap_enabled()
-            as_text = documents_as_text()
-            if capped or as_text:
-                model = converse_document_cap(
-                    model,
-                    limit=CONVERSE_MAX_NON_PDF_DOCUMENTS if capped else UNCAPPED,
-                    as_text=as_text,
-                )
-        else:
-            # Every other provider is an OpenAI-shaped or Gemini Strands model
-            # (OpenAIModel, OpenAIResponsesModel, GeminiModel). Strands formats
-            # a document block for them as a base64 file part whose MIME type
-            # comes from `mimetypes` on the format: docx has no entry there, so
-            # it goes as application/octet-stream, and Chat Completions' file
-            # part reads PDFs only. Text is the one shape all of them accept,
-            # so every non-PDF document they get is sent as its text, the
-            # projection's documents-as-text mode. There is no five-document
-            # limit off Converse, so nothing is capped. PDFs and images keep
-            # their native parts, which each of these formatters maps (Strands
-            # 1.63.0: `image_url`, `input_image`, `inline_data`).
-            model = converse_document_cap(model, limit=UNCAPPED, as_text=True)
+        model = AgentFactory._project_model_history(model, model_config, provider)
 
         # Reasoning blocks a model would reject are dropped by Strands itself
         # since 1.61.1 (#5166), in `BedrockModel._format_bedrock_messages` via
@@ -396,6 +456,15 @@ class AgentFactory:
         # put user conversation content in the logs and glued unterminated text
         # onto the front of EMF lines. Nothing here consumes callback events:
         # the stream processor reads agent.stream_async() directly.
+        #
+        # sort_tools=True sends toolConfig in name order, on every request and
+        # on every reader of the registry (count tokens, the prefix
+        # fingerprint, context attribution, the handoff brief), so all of them
+        # see the order the model saw. toolConfig is the first segment of the
+        # cached prefix, and registration order let an MCP server's
+        # tools/list order reach it. With a sort, no server, builder or
+        # registration change can reorder it; only adding or removing a tool
+        # changes it.
         agent = Agent(
             model=model,
             system_prompt=agent_system_prompt,
@@ -407,6 +476,7 @@ class AgentFactory:
             plugins=plugins if plugins else None,
             retry_strategy=retry_strategy,
             callback_handler=None,
+            sort_tools=True,
         )
 
         return agent
@@ -475,4 +545,4 @@ class AgentFactory:
         except ValueError:
             window = Defaults.CONVERSATION_WINDOW_MESSAGES
         window = max(2, window)
-        return SlidingWindowConversationManager(window_size=window, should_truncate_results=True)
+        return MediaLimitAwareConversationManager(window_size=window, should_truncate_results=True)

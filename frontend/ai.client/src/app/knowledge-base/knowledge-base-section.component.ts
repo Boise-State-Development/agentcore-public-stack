@@ -892,14 +892,16 @@ export class KnowledgeBaseSectionComponent implements OnDestroy {
     return minted;
   }
 
-  async onFileSelected(event: Event): Promise<void> {
-    const input = event.target as HTMLInputElement;
-    const file = input.files?.[0];
-
-    if (!file) {
-      return;
-    }
-
+  /**
+   * The one path a file takes, whether it was picked or dropped: the knowledge
+   * base's per-file size gate, a record for it to hang off, then the upload.
+   *
+   * Returns false when the file never reached the upload — too large, or the
+   * draft record could not be minted. The reason is already in
+   * {@link currentUpload}, which is a single slot, so a caller holding more
+   * files must stop rather than overwrite a message nobody has read yet.
+   */
+  private async acceptFile(file: File): Promise<boolean> {
     // The knowledge base's per-file limit, from the API. Unknown (a draft with no
     // record yet) leaves it to the server, whose 413 carries the same sentence.
     const maxFileBytes = this.maxFileBytes();
@@ -910,8 +912,7 @@ export class KnowledgeBaseSectionComponent implements OnDestroy {
         status: 'error',
         error: fileTooLargeMessage(maxFileBytes, file.size),
       });
-      input.value = '';
-      return;
+      return false;
     }
 
     // Ensure we have a record id (create draft if in create mode)
@@ -926,15 +927,59 @@ export class KnowledgeBaseSectionComponent implements OnDestroy {
         status: 'error',
         error: errorMessage,
       });
-      input.value = '';
-      return;
+      return false;
     }
 
     // Upload the document
     await this.uploadDocument(file, recordId);
+    return true;
+  }
+
+  async onFileSelected(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+
+    if (!file) {
+      return;
+    }
+
+    await this.acceptFile(file);
 
     // Clear the input to allow re-selecting the same file
     input.value = '';
+  }
+
+  /**
+   * Dropping files anywhere in the section uploads them instead of letting the
+   * browser navigate the tab to the file it was handed, which took the form,
+   * and any unsaved edits, with it.
+   *
+   * Bound to both `dragenter` and `dragover`. Cancelling their default is what
+   * makes the section a drop target at all; without it `drop` never fires and
+   * the browser opens the PDF.
+   */
+  onDragOver(event: DragEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  async onDrop(event: DragEvent): Promise<void> {
+    event.preventDefault();
+    event.stopPropagation();
+
+    const files = event.dataTransfer?.files;
+    if (!files || files.length === 0) {
+      return;
+    }
+
+    // One at a time: `currentUpload` is a single progress slot, so parallel
+    // uploads would race over one progress bar. A refused file ends the run
+    // with its message still on screen instead of buried under the next file's.
+    for (const file of Array.from(files)) {
+      if (!(await this.acceptFile(file))) {
+        return;
+      }
+    }
   }
 
   /**
@@ -1208,9 +1253,14 @@ export class KnowledgeBaseSectionComponent implements OnDestroy {
       // Step 5: Start polling for document processing status
       this.startPollingDocument(uploadUrlResponse.documentId, recordId);
 
-      // Clear upload state after a short delay
+      // Clear upload state after a short delay, but only if the slot is still
+      // this file's: a drop of several files starts the next upload immediately,
+      // so an unguarded clear would blank the next file's progress mid-upload
+      // and re-enable "Replace with a newer version" while it runs.
       setTimeout(() => {
-        this.currentUpload.set(null);
+        if (this.currentUpload()?.file === file) {
+          this.currentUpload.set(null);
+        }
       }, 2000);
     } catch (error) {
       const errorMessage =

@@ -32,6 +32,7 @@ import {
   DEFAULT_FALLBACK_GREETINGS,
   DEFAULT_GREETING_TEMPLATES,
   DEFAULT_LOGO,
+  DEFAULT_NATIVE_APP_NAME,
   DEFAULT_PAGE_TITLE,
   DEFAULT_SURFACES,
   DEFAULT_TIME_OF_DAY_FALLBACK_GREETINGS,
@@ -485,6 +486,37 @@ export function normalizePageTitle(value: unknown, errors: BrandConfigError[]): 
     reason: 'pageTitle must be a non-empty string of 1-200 characters',
   });
   return DEFAULT_PAGE_TITLE;
+}
+
+/**
+ * `nativeAppName`: what an xcconfig value can carry safely. No `/` (a `//`
+ * starts a comment there) and no `$` (it expands a build setting), and no
+ * leading or trailing space, which xcconfig trims.
+ */
+const NATIVE_APP_NAME_PATTERN = /^[\p{L}\p{N}.'’&+-](?:[\p{L}\p{N} .'’&+-]{0,28}[\p{L}\p{N}.'’&+-])?$/u;
+
+/**
+ * Normalize `nativeAppName`, the iOS app's name under its icon.
+ *
+ * Valid: 1-30 characters of letters, digits, spaces and `. ' ’ & + -`, not
+ * starting or ending with a space. Absent means the default, with no error;
+ * anything else invalid falls back to DEFAULT_NATIVE_APP_NAME with an error.
+ */
+export function normalizeNativeAppName(value: unknown, errors: BrandConfigError[]): string {
+  if (value === undefined) {
+    return DEFAULT_NATIVE_APP_NAME;
+  }
+  if (typeof value === 'string' && NATIVE_APP_NAME_PATTERN.test(value)) {
+    return value;
+  }
+
+  errors.push({
+    field: 'nativeAppName',
+    value: typeof value === 'string' ? value : undefined,
+    reason:
+      "nativeAppName must be 1-30 characters of letters, digits, spaces and . ' & + -, not starting or ending with a space",
+  });
+  return DEFAULT_NATIVE_APP_NAME;
 }
 
 /**

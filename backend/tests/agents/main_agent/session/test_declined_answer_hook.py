@@ -94,3 +94,56 @@ def test_a_real_strands_agent_keeps_the_notice_in_its_conversation():
     assert result.stop_reason == "content_filtered"
     assert agent.messages[-1]["role"] == "assistant"
     assert agent.messages[-1]["content"] == [{"text": DECLINED_NOTICE}]
+
+
+def _refusing_agent(chunks, **agent_kwargs):
+    from typing import Any, AsyncIterator
+
+    from strands import Agent
+    from strands.models import Model
+
+    class RefusingModel(Model):
+        def update_config(self, **model_config: Any) -> None:
+            pass
+
+        def get_config(self) -> Any:
+            return {}
+
+        async def structured_output(self, *args: Any, **kwargs: Any):  # pragma: no cover - unused
+            raise NotImplementedError
+            yield
+
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs) -> AsyncIterator[dict]:
+            yield {"messageStart": {"role": "assistant"}}
+            if chunks:
+                yield {"contentBlockStart": {"start": {}}}
+                for chunk in chunks:
+                    yield {"contentBlockDelta": {"delta": {"text": chunk}}}
+                yield {"contentBlockStop": {}}
+            yield {"messageStop": {"stopReason": "content_filtered"}}
+            yield {"metadata": {"usage": {"inputTokens": 10, "outputTokens": 3, "totalTokens": 13},
+                                "metrics": {"latencyMs": 1}}}
+
+    return Agent(model=RefusingModel(), hooks=[DeclinedAnswerHook()], callback_handler=None, **agent_kwargs)
+
+
+def test_a_refusal_after_partial_text_keeps_the_notice_not_the_partial_answer():
+    """Strands 1.70.0 (#6719) drops refused partial output; history gets the notice in its place."""
+    import asyncio
+
+    agent = _refusing_agent(["Here is how you"])
+    asyncio.run(agent.invoke_async("hello"))
+    assert agent.messages[-1]["content"] == [{"text": DECLINED_NOTICE}]
+
+
+def test_the_notice_is_what_the_session_manager_persists(tmp_path):
+    """The swap must run before ``append_message``, or a reload shows Strands' placeholder."""
+    import asyncio
+
+    from strands.session.file_session_manager import FileSessionManager
+
+    manager = FileSessionManager(session_id="s1", storage_dir=str(tmp_path))
+    agent = _refusing_agent([], session_manager=manager)
+    asyncio.run(agent.invoke_async("hello"))
+    stored = manager.list_messages("s1", agent.agent_id)
+    assert stored[-1].message["content"] == [{"text": DECLINED_NOTICE}]

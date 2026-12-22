@@ -1,21 +1,21 @@
-"""Seed the RBAC role the nightly E2E user runs under.
+"""Seed the RBAC role the weekly E2E user runs under.
 
-The nightly stack never runs the bootstrap data seeding, so its ``default``
-role is the auto-seeded one that grants nothing. That is fine for the
-Playwright suite, which exercises chrome and a tool-free chat turn, but the
-turn-path smoke matrix (``scripts/nightly/turn-smoke.sh``) needs two tools —
-``calculator`` for the tool rows and ``ask_user_question`` for the
-interrupt/resume row — and a model to run them on.
+The E2E user signs in to the development deployment from weekly.yml. Whatever
+dev's ``default`` role happens to grant, this role gives the user every model
+(the Playwright chat spec picks Haiku by name) and the two tools the turn-path
+smoke matrix (``scripts/nightly/turn-smoke.sh``) needs when it is pointed at
+this user: ``calculator`` for the tool rows and ``ask_user_question`` for the
+interrupt/resume row.
 
 This writes one ``e2e_user`` role through ``AppRoleRepository`` (the same
 writer the admin console uses, so the DEFINITION row, the ``JWT_MAPPING#``
 row the resolver's GSI reads, and the ``TOOL_GRANT#`` / ``MODEL_GRANT#`` rows
-all land together), mapped to the Cognito group ``scripts/nightly/seed-e2e-users.sh``
+all land together), mapped to the Cognito group ``scripts/weekly/seed-e2e-user.sh``
 puts the regular E2E user in. Idempotent: create on first run, update after.
 
 Usage (from ``backend/``, with credentials for the stack's account):
 
-    uv run python scripts/seed_e2e_role.py --prefix nightly-e2e-develop
+    uv run python scripts/seed_e2e_role.py --prefix dev-boisestateai-v2
     uv run python scripts/seed_e2e_role.py --prefix <prefix> --dry-run   # print, write nothing
 
 The table name comes from ``DYNAMODB_APP_ROLES_TABLE_NAME`` when set, else the
@@ -54,8 +54,8 @@ def build_role(*, group: str, tools: List[str], models: List[str]):
         role_id=ROLE_ID,
         display_name="E2E Test User",
         description=(
-            "Nightly end-to-end test account. Grants the tools the turn-path smoke "
-            "matrix exercises and every model; seeded by scripts/nightly/seed-e2e-users.sh."
+            "Weekly end-to-end test account. Grants the tools the turn-path smoke "
+            "matrix exercises and every model; seeded by scripts/weekly/seed-e2e-user.sh."
         ),
         jwt_role_mappings=[group],
         inherits_from=[],

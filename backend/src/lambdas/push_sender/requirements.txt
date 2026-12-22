@@ -1,0 +1,18 @@
+# push-sender Lambda image dependencies (backend/Dockerfile.push-sender).
+# Exact pins per repo policy; versions match backend/uv.lock.
+boto3==1.43.103
+botocore==1.43.103
+pydantic==2.12.5
+# APNs over HTTP/2 (docs/specs/push-notifications.md §2).
+httpx==0.28.1
+httpcore==1.0.9
+# Pinned for the same advisories as backend/pyproject.toml.
+anyio==4.14.2
+certifi==2026.10.19
+idna==3.20
+h2==4.4.1
+hpack==4.2.0
+hyperframe==6.1.0
+# The ES256 provider token.
+pyjwt==2.15.0
+cryptography==50.0.1

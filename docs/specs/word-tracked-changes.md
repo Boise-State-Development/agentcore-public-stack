@@ -551,9 +551,10 @@ itself.
 
 `WORD_TRACKED_CHANGES_ENABLED` / `CDK_WORD_TRACKED_CHANGES_ENABLED` /
 `wordTrackedChanges.enabled`. Default on, with a kill switch: only `"false"`
-disables it. CDK sets it on app-api always and on the AgentCore Runtime only
-while off, so the default spends nothing from the Runtime's environment budget.
-Both services must agree, because the upload digest built on app-api has to
+disables it. CDK sets it on app-api and the large-document prepare Lambda
+always, and on the AgentCore Runtime only while off, so the default spends
+nothing from the Runtime's environment budget. All three must agree, because
+the upload digest built on app-api and the prepare Lambda's text layer have to
 number paragraphs the way `document_read` does on the Runtime. There is no SPA
 flag: the redline comes back on the existing download card.
 

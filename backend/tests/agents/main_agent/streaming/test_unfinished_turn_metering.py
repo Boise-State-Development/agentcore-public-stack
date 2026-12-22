@@ -202,6 +202,8 @@ async def _run(
     recorded: Optional[_Recorded] = None,
     caching: bool = False,
     prior_usage: Optional[Dict[str, Any]] = None,
+    tool_loop_stop: Any = None,
+    agent_messages: Optional[List[Dict[str, Any]]] = None,
 ) -> _Recorded:
     monkeypatch.setenv("DYNAMODB_SESSIONS_METADATA_TABLE_NAME", "fake-sessions-metadata")
     recorded = recorded or _Recorded()
@@ -229,14 +231,21 @@ async def _run(
     ):
         session_manager = _SessionManager()
 
+        fake_agent = _FakeAgent(events, session_manager, tail_role, prior_usage)
+        if agent_messages is not None:
+            fake_agent.messages = agent_messages
+        wrapper = _wrapper(caching)
+        if tool_loop_stop is not None:
+            wrapper.tool_loop_guard_hook = SimpleNamespace(stopped=tool_loop_stop)
+
         async def _drive() -> None:
             async for _sse in coordinator.stream_response(
-                agent=_FakeAgent(events, session_manager, tail_role, prior_usage),
+                agent=fake_agent,
                 prompt="look this up",
                 session_manager=session_manager,
                 session_id=SESSION_ID,
                 user_id=USER_ID,
-                main_agent_wrapper=_wrapper(caching),
+                main_agent_wrapper=wrapper,
             ):
                 recorded.sse.append(_sse)
 
@@ -1049,3 +1058,105 @@ async def test_a_declined_call_that_already_said_something_gets_no_notice(monkey
 async def test_an_ordinary_empty_final_call_is_still_an_empty_answer(monkeypatch):
     recorded = await _run([*_completed_call("looking"), *_empty_call()], monkeypatch)
     assert recorded.cost_rows[-1].get("emptyAnswer") is True
+
+
+# ---------------------------------------------------------------------------
+# The tool-loop guard ended the turn (agents/main_agent/session/hooks/
+# tool_loop_guard.py): Strands appended its notice without streaming it, so the
+# coordinator streams it as the final message plus a `tool_loop_limit`
+# stream_error, and the turn is an error, never an empty answer.
+# ---------------------------------------------------------------------------
+
+
+def _guard_stop():
+    from agents.main_agent.session.hooks.tool_loop_guard import ToolLoopStop
+
+    return ToolLoopStop(reason="repeated_call", rounds=10, limit=10, tool_name="calculator")
+
+
+def _tool_round() -> List[Dict[str, Any]]:
+    return [
+        {"event": {"messageStart": {"role": "assistant"}}},
+        {"event": {"messageStop": {"stopReason": "tool_use"}}},
+        {"event": {"metadata": {"usage": dict(CALL_USAGE), "metrics": {"latencyMs": 100}}}},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_guard_stop_streams_its_notice_and_a_tool_loop_limit_error(monkeypatch):
+    stop = _guard_stop()
+    recorded = await _run(
+        [*_tool_round(), *_tool_round()],
+        monkeypatch,
+        tool_loop_stop=stop,
+        agent_messages=[{"role": "assistant", "content": [{"text": stop.notice}]}],
+    )
+
+    stream = "".join(recorded.sse)
+    notice_at = stream.index(json.dumps(stop.notice))
+    error_at = stream.index("event: stream_error")
+    assert stream.rindex("event: message_start", 0, notice_at) > stream.rindex("event: metadata", 0, notice_at)
+    assert notice_at < error_at < stream.index("event: done")
+    error = json.loads(stream[error_at:].split("data: ", 1)[1].split("\n", 1)[0])
+    assert error["code"] == "tool_loop_limit"
+    assert error["recoverable"] is True
+    assert error["metadata"]["reason"] == "repeated_call"
+    assert error["metadata"]["toolName"] == "calculator"
+
+    rows = recorded.cost_rows
+    assert len(rows) == 2  # both model calls metered, nothing for the notice
+    assert rows[-1]["outcome"] == "error" and rows[-1]["toolLoopStop"] == "repeated_call"
+    assert "emptyAnswer" not in rows[-1] and "toolLoopStop" not in rows[0]
+
+
+@pytest.mark.asyncio
+async def test_a_guard_stop_whose_notice_is_not_the_last_message_streams_nothing(monkeypatch):
+    """The guard set end_turn on a batch that then paused: Strands never appended it."""
+    stop = _guard_stop()
+    recorded = await _run(
+        [*_tool_round()],
+        monkeypatch,
+        tool_loop_stop=stop,
+        agent_messages=[{"role": "user", "content": [{"toolResult": {"toolUseId": "t", "content": []}}]}],
+    )
+
+    stream = "".join(recorded.sse)
+    assert json.dumps(stop.notice) not in stream
+    assert "tool_loop_limit" not in stream
+    assert "toolLoopStop" not in recorded.cost_rows[-1]
+
+
+# strands-agents 1.66.0 (#6218): a reply that stops on `tool_use` with no
+# toolUse block is retried twice, and the third miss force-stops the turn with
+# a ValueError. Before, it ended as a completed turn with nothing in it. Each
+# attempt streams its own metadata, so each is billed and must be metered.
+_EMPTY_TOOL_USE_FORCE_STOP = {
+    "force_stop": True,
+    "force_stop_reason": (
+        'Model returned stop_reason "tool_use" but the response contains no toolUse block in 3 attempts. '
+        "The reply was discarded rather than reported as a completed turn."
+    ),
+}
+
+
+def _empty_tool_use_call() -> List[Dict[str, Any]]:
+    return [
+        {"event": {"messageStart": {"role": "assistant"}}},
+        {"event": {"messageStop": {"stopReason": "tool_use"}}},
+        {"event": {"metadata": {"usage": dict(CALL_USAGE), "metrics": {"latencyMs": 100}}}},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_empty_tool_use_stop_is_metered_and_ends_as_an_error(monkeypatch):
+    events = [*_empty_tool_use_call(), *_empty_tool_use_call(), *_empty_tool_use_call(), _EMPTY_TOOL_USE_FORCE_STOP]
+    recorded = await _run(events, monkeypatch)
+
+    # Every attempt the provider billed reaches the session and the quota.
+    assert sum(recorded.session_costs()) == pytest.approx(3 * CALL_COST)
+    assert sum(recorded.summary_costs()) == pytest.approx(3 * CALL_COST)
+    assert [row["outcome"] for row in recorded.cost_rows][-1] == "error"
+    # The turn ends with an error the user reads, persisted once; never a blank completed turn.
+    stream = "".join(recorded.sse)
+    assert "event: error" in stream or "event: stream_error" in stream
+    recorded.synthetic_writes.assert_called_once()

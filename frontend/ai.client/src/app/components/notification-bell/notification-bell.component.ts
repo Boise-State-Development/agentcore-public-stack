@@ -10,13 +10,18 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router } from '@angular/router';
-import { CdkMenu, CdkMenuItem, CdkMenuTrigger } from '@angular/cdk/menu';
+import { CdkMenu, CdkMenuGroup, CdkMenuItem, CdkMenuItemCheckbox, CdkMenuTrigger } from '@angular/cdk/menu';
 import { ConnectedPosition } from '@angular/cdk/overlay';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import { heroBell } from '@ng-icons/heroicons/outline';
 import { TooltipDirective } from '../tooltip/tooltip.directive';
 import { NotificationsService } from '../../services/notifications/notifications.service';
-import { AppNotification } from '../../services/notifications/notification.model';
+import {
+  AppNotification,
+  ItemFeedback,
+  NEEDS_USER_NOTIFICATION_KINDS,
+} from '../../services/notifications/notification.model';
+import { ToastService } from '../../services/toast/toast.service';
 import { SidenavService } from '../../services/sidenav/sidenav.service';
 import { parseIso } from '../../utils/date';
 import { personLabel } from '../../shared/utils/person';
@@ -25,6 +30,13 @@ import { FEATURES } from '../../services/features';
 import { QuotaStatusService } from '../../services/quota/quota-status.service';
 import { QUOTA_NOTIFICATION_KINDS, QuotaRequestService } from '../../services/quota/quota-request.service';
 import { formatAmount, formatQuotaDate, perPeriod } from '../../services/quota/quota-format';
+import {
+  decisionLine,
+  expiresIn,
+  needsUserExpired,
+  needsUserReviewable,
+  needsUserWaiting,
+} from '../../services/notifications/needs-user';
 
 /** Re-read on returning to the tab at most this often. */
 const REFRESH_ON_FOCUS_MS = 60_000;
@@ -43,6 +55,40 @@ function describeSchedule(n: AppNotification, who: string, project: string): str
   }
   const stop = SCHEDULE_STOPS[n.payload?.reason ?? ''];
   return stop ? `${subject} in ${project} stopped ${mine ? stop.mine : stop.theirs}.` : `${subject} in ${project} stopped.`;
+}
+
+/** A personal schedule the platform stopped: always the reader's own, never in a project. */
+/**
+ * The user's headless grant lapses soon (proactive-trust §5.1). Urgent in its last 24 hours,
+ * when the one fix (renewing on Schedules, or signing in again) is still possible but not for long.
+ */
+export function describeConnectionExpiring(n: AppNotification, now: number = Date.now()): string {
+  const expires = typeof n.payload?.expiresAt === 'string' ? Date.parse(n.payload.expiresAt) : NaN;
+  if (Number.isNaN(expires)) return 'Your scheduled runs stop soon unless you renew them in Schedules.';
+  const when = new Date(expires).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const line = `Your scheduled runs stop ${when} unless you renew them in Schedules.`;
+  return expires - now <= 24 * 60 * 60 * 1000 ? `Urgent — ${line}` : line;
+}
+
+function describeOwnSchedule(n: AppNotification): string {
+  const label = typeof n.payload?.label === 'string' && n.payload.label ? ` “${n.payload.label}”` : '';
+  if (n.payload?.reason === 'budget') return describeBudget(n, label);
+  const stop = SCHEDULE_STOPS[n.payload?.reason ?? ''];
+  return stop ? `Your schedule${label} stopped ${stop.mine}.` : `Your schedule${label} stopped.`;
+}
+
+/**
+ * A schedule that spent its daily budget (proactive-trust §4.2). A row with `resumesAt` is the
+ * day's hold: the schedule stays on and runs again after its own midnight. One without is the
+ * third day in a row, which paused it until the user resumes it. Amounts arrive as decimal strings.
+ */
+function describeBudget(n: AppNotification, label: string): string {
+  const budget = amountOf(n.payload?.['maxCostPerDay']);
+  const daily = budget !== null ? ` daily budget of $${budget.toFixed(2)}` : ' daily budget';
+  if (typeof n.payload?.['resumesAt'] === 'string' && n.payload['resumesAt']) {
+    return `Your schedule${label} reached its${daily}. It runs again tomorrow.`;
+  }
+  return `Your schedule${label} stopped after reaching its${daily} three days in a row. Resume it from Schedules.`;
 }
 
 function amountOf(value: unknown): number | null {
@@ -106,12 +152,74 @@ function describeHandoff(n: AppNotification): string {
 }
 
 /**
+ * A watcher's finding (quiet-watcher §3.5): "{label}: {title}", the schedule's label
+ * and the model's short display line for it, with "Urgent — " ahead of a `now` one.
+ */
+function describeAgentItem(n: AppNotification): string {
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+  const label = text(n.payload?.label) || 'A watcher';
+  const title = text(n.payload?.title) || 'found something new';
+  const line = `${label}: ${title}`;
+  return n.payload?.urgency === 'now' ? `Urgent — ${line}` : line;
+}
+
+/** A watcher's suggested instructions (proactive-trust §3.3). The text is never on the row. */
+function describeAgentSuggestion(n: AppNotification): string {
+  const label = typeof n.payload?.label === 'string' ? n.payload.label.trim() : '';
+  return label ? `“${label}” suggests a change to what it tells you.` : 'A watcher suggests a change to what it tells you.';
+}
+
+export { needsUserExpired, needsUserWaiting };
+
+/** What became of a needs-user row, or '' while it waits. */
+function needsUserSuffix(n: AppNotification, now: number): string {
+  if (needsUserExpired(n, now)) return 'Expired';
+  const resolution = n.resolution;
+  switch (resolution?.state) {
+    case 'answered_elsewhere':
+      return 'Answered in the conversation';
+    case 'applying':
+      return 'Applying…';
+    case 'answered':
+      return decisionLine(resolution.decision, resolution.outcome);
+    default:
+      return '';
+  }
+}
+
+/**
+ * A paused run (answer-from-inbox §3.9): "{label} is waiting for you: approve {tool}",
+ * "…: {headline}" or "…: 2 things to answer", then what became of it once settled.
+ */
+export function describeAgentNeeds(n: AppNotification, now = Date.now()): string {
+  const label = (typeof n.payload?.label === 'string' ? n.payload.label.trim() : '') || 'A scheduled run';
+  const prompts = Array.isArray(n.payload?.prompts) ? n.payload.prompts : [];
+  let what = 'something to answer';
+  if (prompts.length > 1) {
+    what = `${prompts.length} things to answer`;
+  } else if (prompts.length === 1) {
+    const prompt = prompts[0];
+    if (prompt.kind === 'tool_approval' && prompt.toolName) what = `approve ${prompt.toolName}`;
+    else if (prompt.headline) what = prompt.headline;
+    else if (prompt.kind === 'browser_login') what = 'sign in to a site';
+  }
+  const line = `${label} is waiting for you: ${what}`;
+  const suffix = needsUserSuffix(n, now);
+  return suffix ? `${line} · ${suffix}` : line;
+}
+
+/**
  * The sentence a notification reads as. Actor and project fall back to neutral words.
  * `quotaPeriodType` words a quota amount (`per month` / `per day`); unknown reads as monthly.
  */
 export function describeNotification(n: AppNotification, quotaPeriodType?: string | null): string {
   if (n.kind.startsWith('quota_')) return describeQuota(n, quotaPeriodType);
   if (n.kind.startsWith('handoff_')) return describeHandoff(n);
+  if (n.kind === 'schedule_paused') return describeOwnSchedule(n);
+  if (n.kind === 'connection_expiring') return describeConnectionExpiring(n);
+  if (n.kind === 'agent_item') return describeAgentItem(n);
+  if (n.kind === 'agent_suggestion') return describeAgentSuggestion(n);
+  if (NEEDS_USER_NOTIFICATION_KINDS.has(n.kind)) return describeAgentNeeds(n);
   const who = personLabel(n.actorName, n.actorEmail) || 'Someone';
   const project = n.projectName || 'a project';
   const role = ROLE_PHRASES[n.payload?.role ?? ''] ?? (n.payload?.role ? `a ${n.payload.role}` : null);
@@ -176,13 +284,15 @@ export function relativeTime(iso: string, now = Date.now()): string {
  * invitation sent while the tab sat in the background shows up.
  *
  * Opening a notification marks it read and, unless it says you were removed,
- * takes you to what it is about: a handoff's conversation, or the project (its Members tab when someone left). The panel shows the newest 20; the inbox keeps 90
+ * takes you to what it is about: a handoff's conversation, or the project (its Members tab when someone left).
+ * A scheduled run waiting on you stays unread until it is answered, and opens the review dialog
+ * where it can be answered there (answer-from-inbox §3.9). The panel shows the newest 20; the inbox keeps 90
  * days, and older entries are not worth a pager in a menu.
  */
 @Component({
   selector: 'app-notification-bell',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CdkMenuTrigger, CdkMenu, CdkMenuItem, NgIcon, TooltipDirective],
+  imports: [CdkMenuTrigger, CdkMenu, CdkMenuGroup, CdkMenuItem, CdkMenuItemCheckbox, NgIcon, TooltipDirective],
   providers: [provideIcons({ heroBell })],
   host: {
     class: 'block',
@@ -197,7 +307,7 @@ export function relativeTime(iso: string, now = Date.now()): string {
       [appTooltip]="'Notifications'"
       appTooltipPosition="top"
       [attr.aria-label]="buttonLabel()"
-      class="relative flex size-9 items-center justify-center rounded-2xl text-gray-500 transition-colors hover:bg-gray-200/60 hover:text-gray-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-white"
+      class="relative flex size-9 items-center justify-center rounded-2xl text-gray-500 transition-colors hover:bg-gray-200/60 hover:text-gray-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:focus-visible:outline-primary-300 dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-white"
     >
       <ng-icon name="heroBell" class="size-5" aria-hidden="true" />
       @if (unreadCount() > 0) {
@@ -270,6 +380,32 @@ export function relativeTime(iso: string, now = Date.now()): string {
                   <span class="block text-xs/5 text-gray-600 dark:text-gray-300">{{ when(n) }}</span>
                 </span>
               </button>
+              @if (offersFeedback(n)) {
+                <!-- Not useful / Useful on a watcher's finding (proactive-trust §3.2): menu item
+                     checkboxes in a named group, so the menu still owns only menu items. Space marks
+                     and keeps the panel open; a click marks and closes it, with a toast to say so. -->
+                <div
+                  cdkMenuGroup
+                  [attr.aria-label]="'Feedback on ' + describe(n)"
+                  class="-mt-1 flex flex-wrap gap-2 pr-4 pb-2.5 pl-[2.125rem]"
+                  data-testid="item-feedback"
+                >
+                  @for (choice of feedbackChoices; track choice.value) {
+                    <button
+                      cdkMenuItemCheckbox
+                      type="button"
+                      [cdkMenuItemChecked]="n.feedback === choice.value"
+                      (cdkMenuItemTriggered)="giveFeedback(n, choice.value)"
+                      class="rounded-2xl border px-2.5 py-0.5 text-xs/5 font-medium focus:outline-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:focus-visible:outline-primary-300"
+                      [class]="n.feedback === choice.value
+                        ? 'border-primary-accessible bg-primary-accessible text-white'
+                        : 'border-gray-300 text-gray-700 hover:bg-gray-100 focus:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700 dark:focus:bg-gray-700'"
+                    >
+                      {{ choice.label }}
+                    </button>
+                  }
+                </div>
+              }
             }
           }
         </div>
@@ -310,6 +446,12 @@ export class NotificationBellComponent {
   private sidenav = inject(SidenavService);
   private features = inject(FEATURES);
   private injector = inject(Injector);
+  private toast = inject(ToastService);
+
+  protected readonly feedbackChoices: ReadonlyArray<{ value: ItemFeedback; label: string }> = [
+    { value: 'not_useful', label: 'Not useful' },
+    { value: 'useful', label: 'Useful' },
+  ];
 
   /** Created once a quota notification is listed, for its period word; never for anyone else. */
   private readonly quotaStatus = signal<QuotaStatusService | null>(null);
@@ -386,8 +528,33 @@ export class NotificationBellComponent {
     return noted && typeof n.payload?.note === 'string' && n.payload.note ? n.payload.note : null;
   }
 
+  /** When it arrived, and for a run still waiting on the user, when its pause expires (§3.8). */
   protected when(n: AppNotification): string {
-    return relativeTime(n.createdAt);
+    const arrived = relativeTime(n.createdAt);
+    if (!needsUserWaiting(n)) return arrived;
+    const expiry = expiresIn(n.payload?.expiresAt);
+    return expiry ? `${arrived} · ${expiry}` : arrived;
+  }
+
+  /** A watcher's finding takes Not useful and Useful while proactive runs are on. */
+  protected offersFeedback(n: AppNotification): boolean {
+    return this.features.proactiveRuns && n.kind === 'agent_item';
+  }
+
+  /** Mark a finding, or clear the mark by choosing it again. A refused mark goes back, with a toast. */
+  protected async giveFeedback(n: AppNotification, choice: ItemFeedback): Promise<void> {
+    const value = n.feedback === choice ? null : choice;
+    const kept = await this.service.setFeedback(n, value);
+    if (!kept) {
+      this.toast.error('Couldn’t save that', 'Try again in a moment.');
+      return;
+    }
+    if (value === null) {
+      this.toast.info('Mark removed');
+      return;
+    }
+    const word = value === 'useful' ? 'Useful' : 'Not useful';
+    this.toast.success(`Marked ${word}`, 'The watcher uses your marks to suggest better instructions. Nothing changes until you accept one.');
   }
 
   protected onOpened(): void {
@@ -422,7 +589,11 @@ export class NotificationBellComponent {
   }
 
   protected open(n: AppNotification): void {
-    void this.service.markRead(n);
+    // A wait stays unread until it is answered or expires, so the badge counts it; the server
+    // settles it. Only while proactive runs are on, since nothing settles it otherwise.
+    // A suggestion likewise stays unread until it is accepted or dismissed, which settles it.
+    const settledByServer = needsUserWaiting(n) || n.kind === 'agent_suggestion';
+    if (!(this.features.proactiveRuns && settledByServer)) void this.service.markRead(n);
     // A handoff entry opens where the answer is: the source, at the handoff row, for a prompt it
     // relays; otherwise the Agent's conversation, which marks its other entries read. The handoff
     // service loads on demand: the bell is in the initial bundle and the chat stack isn't.
@@ -467,6 +638,64 @@ export class NotificationBellComponent {
     if (n.kind === 'project_proposal_decided' && n.projectId) {
       const file = typeof n.payload?.slug === 'string' ? n.payload.slug : undefined;
       void this.router.navigate(['/projects', n.projectId, 'memory'], { queryParams: file ? { file } : {} });
+      this.sidenav.close();
+      return;
+    }
+    // A watcher's finding opens the run's conversation; without one, the schedule's
+    // own page where the build has it, else the schedules list.
+    if (n.kind === 'agent_item') {
+      const { sessionId, scheduleId } = n.payload ?? {};
+      if (typeof sessionId === 'string' && sessionId) {
+        void this.router.navigate(['/s', sessionId]);
+      } else if (this.features.proactiveRuns && typeof scheduleId === 'string' && scheduleId) {
+        void this.router.navigate(['/schedules', scheduleId]);
+      } else {
+        void this.router.navigate(['/schedules']);
+      }
+      this.sidenav.close();
+      return;
+    }
+    // A watcher's suggestion opens its review dialog (proactive-trust §3.3), loaded on demand.
+    if (n.kind === 'agent_suggestion') {
+      const { scheduleId, suggestionId, label } = n.payload ?? {};
+      if (this.features.proactiveRuns && typeof scheduleId === 'string' && scheduleId) {
+        void import('../../schedules/services/instruction-suggestion.service').then(({ InstructionSuggestionService }) =>
+          this.injector.get(InstructionSuggestionService).review({
+            scheduleId,
+            suggestionId: typeof suggestionId === 'string' ? suggestionId : null,
+            label: typeof label === 'string' ? label : null,
+          }),
+        );
+      } else {
+        void this.router.navigate(['/schedules']);
+        this.sidenav.close();
+      }
+      return;
+    }
+    // A paused run that can be answered here opens the review dialog (answer-from-inbox §3.9).
+    // Any other one (settled, expired, or waiting on a sign-in) opens its conversation. The
+    // dialog loads on demand: it renders the chat's prompt cards, which the bell's bundle hasn't.
+    if (NEEDS_USER_NOTIFICATION_KINDS.has(n.kind)) {
+      const { sessionId, scheduleId } = n.payload ?? {};
+      if (this.features.proactiveRuns && needsUserReviewable(n)) {
+        void import('../../schedules/services/inbox-answer.service').then(({ InboxAnswerService }) =>
+          this.injector.get(InboxAnswerService).review(n),
+        );
+        return;
+      }
+      if (typeof sessionId === 'string' && sessionId) {
+        void this.router.navigate(['/s', sessionId]);
+      } else if (this.features.proactiveRuns && typeof scheduleId === 'string' && scheduleId) {
+        void this.router.navigate(['/schedules', scheduleId]);
+      } else {
+        void this.router.navigate(['/schedules']);
+      }
+      this.sidenav.close();
+      return;
+    }
+    // A stopped personal schedule opens /schedules, where it can be resumed.
+    if (n.kind === 'schedule_paused' || n.kind === 'connection_expiring') {
+      void this.router.navigate(['/schedules']);
       this.sidenav.close();
       return;
     }

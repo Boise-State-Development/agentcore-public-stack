@@ -11,5 +11,8 @@ ONLY_ACTIVE_ARCH = YES
 MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE
 COPY_PHASE_STRIP = NO
 
+// The APNs host this build's device tokens belong to (Config/AgentCore.entitlements).
+APS_ENVIRONMENT = development
+
 // Last so it wins: untracked signing and bundle id overrides.
 #include? "Local.xcconfig"

@@ -15,7 +15,12 @@ Written as EMF into ``AgentCoreStack/TurnLatency`` beside the server stages:
   mix does;
 - for first turns, ``ClientFirstTurnWarmedFirstTokenMs`` or
   ``ClientFirstTurnColdFirstTokenMs``, which tracks what session prewarm is
-  worth over time.
+  worth over time;
+- ``ClientFirstVisibleMs`` when the report carries ``firstVisibleMs``: send to
+  the first output the user could read, which is the first thinking text on a
+  turn that thinks before it answers and the first token otherwise. Read it
+  against ``ClientFirstTokenMs``; the gap is time spent reading the model's
+  thinking rather than waiting.
 
 Metric names rather than dimensions, like every EMF caller here. The model id,
 the warm's age and the turn's shape ride as log properties for Logs Insights.
@@ -55,11 +60,21 @@ class TurnTimingReport(BaseModel):
     """One turn, as the browser saw it."""
 
     first_token_ms: int = Field(alias="firstTokenMs", ge=0, le=_MAX_FIRST_TOKEN_MS)
+    # Send to the first readable output: the first thinking text, or the first
+    # token when the model did not think first. None from a bundle that predates
+    # the field, which then records no ``ClientFirstVisibleMs``.
+    first_visible_ms: Optional[int] = Field(default=None, alias="firstVisibleMs", ge=0, le=_MAX_FIRST_TOKEN_MS)
     turn_kind: Literal["first", "followup"] = Field(alias="turnKind")
     model_id: Optional[str] = Field(default=None, alias="modelId", max_length=200)
     # Milliseconds between the session prewarm and the send, or None when the
     # conversation was not warmed in this tab.
     warm_age_ms: Optional[int] = Field(default=None, alias="warmAgeMs", ge=0, le=86_400_000)
+    # Milliseconds between this tab's prewarm prepare (the agent built ahead of
+    # the send, docs/specs/turn-path-ttft.md) and the send, or None without one.
+    prepared_age_ms: Optional[int] = Field(default=None, alias="preparedAgeMs", ge=0, le=86_400_000)
+    # Which arm of the prepare experiment the conversation is in, as the prewarm
+    # route answered it, or None when no prepare was requested.
+    prepare_arm: Optional[Literal["treated", "holdout"]] = Field(default=None, alias="prepareArm")
     has_agent: bool = Field(default=False, alias="hasAgent")
     has_files: bool = Field(default=False, alias="hasFiles")
     # Whether the tab was visible when the first token arrived: a background
@@ -109,6 +124,16 @@ def metrics_for(report: TurnTimingReport) -> Dict[str, int]:
         metrics["ClientFirstTurnWarmedFirstTokenMs" if warmed else "ClientFirstTurnColdFirstTokenMs"] = value
     else:
         metrics["ClientFollowUpFirstTokenMs"] = value
+    # A metric name per arm, like the warmed/cold split: the treated turns a
+    # prepare ran ahead of against the holdout ones it did not.
+    if report.prepare_arm == "treated":
+        metrics["ClientPrepareTreatedFirstTokenMs"] = value
+    elif report.prepare_arm == "holdout":
+        metrics["ClientPrepareHoldoutFirstTokenMs"] = value
+    if report.first_visible_ms is not None:
+        # The first token is itself readable output, so it bounds this from
+        # above; a later value is a client bug, not a slower turn.
+        metrics["ClientFirstVisibleMs"] = min(report.first_visible_ms, value)
     return metrics
 
 
@@ -131,6 +156,8 @@ async def report_turn_timing(
             "turnKind": report.turn_kind,
             "modelId": report.model_id,
             "warmAgeMs": report.warm_age_ms,
+            "preparedAgeMs": report.prepared_age_ms,
+            "prepareArm": report.prepare_arm,
             "hasAgent": report.has_agent,
             "hasFiles": report.has_files,
             "visible": report.visible,

@@ -5,58 +5,321 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 ## Open
 <!-- Newest at top. -->
 
-### [2026-11-14] Spike concurrent tool execution, serializing only the tools that can't run in parallel
-- **Source**: scoping/strands-1-55-to-1-63-adoption-audit.md ▸ #1; public middleware (harness-sdk#4976, 1.62)
-- **Surface**: backend (`agents/main_agent/core/agent_factory.py:372-385`, a new `ExecuteToolStage` middleware beside `integrations/mcp_elicitation.py`)
-- **Effort × Impact**: M × M–H
-- **Subtracts**: yes: a stale constraint. `SequentialToolExecutor` was chosen "to prevent concurrent browser operations … Playwright errors with NovaAct". NovaAct and Playwright are gone, the browser is raw CDP, and `browser/session_pool.py:107` already locks per session
+### [2026-12-18] Strands bump to 1.70.0: rewrite two retry tests, decide #6959, delete the GPT developer-message shim
+- **Source**: research/2026-12-18.md ▸ Top 5 #1; scoping/strands-1-70-0-readout.md; https://github.com/strands-agents/harness-sdk/releases/tag/python/v1.70.0
+- **Surface**: backend (`backend/pyproject.toml`, `uv.lock`, `tests/agents/main_agent/core/test_retry_strategy.py:137,245`, `apis/shared/models/bedrock_responses.py:316`, `agents/main_agent/core/agent_factory.py:485–510`)
+- **Effort × Impact**: L × M
+- **Subtracts**: yes: `DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES` (retired by #7054); finished tool results lost on a cancelled batch (#5012); refused partial output kept in history (#6719)
 - **Unlocks**:
-  - a tool batch of N independent calls takes ≈ max d instead of Σd (a three-read fan-out saves ≈ 3 s; prod session `aecd387d` ran 18 calls in series)
-- **Notes**: TTFT 0 (after the first token), 0 tokens, `toolConfig` unchanged. Results land in completion order but are appended once and persisted, so history stays byte-stable. Serialize anything that writes a shared resource (browser, Code Interpreter, the Office writers, artifacts, `my_skill_*`) behind one per-session lock, and allowlist the parallel-safe reads. Settle first: harness-sdk#4713 (open: `ConcurrentToolExecutor` swallows a `BaseException`, so check `_CooperativeStopSignal` and `CancelledError`), two interrupts raised in one batch, and `agent_status` / `ui_resource` frame order. Behind a rollout switch. Measure turn duration on a dev fan-out, and the multi-tool-batch share of prod turns from the ledger's `#TOOL#` rows
-- **Status**: built 2026-11-14 behind the in-development `CONCURRENT_TOOL_EXECUTION_ENABLED` (off everywhere), in the PR that adds `core/tool_concurrency.py`. The policy fails closed: only `PARALLEL_SAFE_TOOLS`, `___WebSearch`, and MCP tools with `readOnlyHint` (not `destructiveHint`) overlap. Settled in tests against a real Strands agent: #4713 is guarded (a stray `BaseException` becomes an error result, and a real cancel still re-raises); interrupts pause and resume without re-running the batch's other calls; results keep toolUse order (after a resume, the pre-pause results come first). Abandoning the stream lets the batch finish under either executor, which is today's behaviour. `CDK_CONCURRENT_TOOL_EXECUTION_ENABLED=true` set on the `development` GitHub environment 2026-11-14. Left: a three-read fan-out on dev and the turn-duration delta
-
-### [2026-11-14] Pass a per-turn `cancel_signal` and stop clearing Strands' private `_cancel_signal`
-- **Source**: scoping/strands-1-55-to-1-63-adoption-audit.md ▸ #2; `agent.cancel` docstring (harness-sdk#4833, 1.62): "for cancellation driven from outside the agent … pass a `cancel_signal` into the invocation instead"
-- **Surface**: backend (`apis/inference_api/chat/routes.py:221-248`, `agents/main_agent/streaming/stream_coordinator.py:221-248` and `:709`)
-- **Effort × Impact**: L × M
-- **Subtracts**: yes: the `_cancel_signal` half of `reset_cancellation_state`, a write to a private SDK attribute, and with it the sticky-Stop class (#741/#751) for that signal
-- **Notes**: create a `threading.Event` per turn, pass `cancel_signal=` to `stream_async`, and have `_mark_session_cancelled` set it instead of calling `agent.cancel()`. Strands mirrors it onto the internal signal, in-flight MCP calls included. An event scoped to one invocation cannot leak onto the cached agent. Keep `session_manager.cancelled` and its reset (`StopHook` and the coordinator read it). Cost 0; one watcher task per turn
-- **Status**: built 2026-11-14, PR 2091. It turned out to be a bug fix too: `_mark_session_cancelled` got the `ChatAgent` wrapper, which has no `cancel()`, so Stop had never reached Strands in production. Left: the dev smoke `stop_mid_answer` row and a Stop during a slow MCP call
-
-### [2026-11-14] Docs sync after the Strands 1.55 → 1.63 adoption audit
-- **Source**: scoping/strands-1-55-to-1-63-adoption-audit.md ▸ #3, #4, #5, #7
-- **Surface**: docs (`docs/kaizen/standing-watches.md` §2a rows 1 and 3; `docs/kaizen/decisions.md` 2026-05-18; this file's [2026-07-17] `Limits` entry)
-- **Effort × Impact**: L × M
-- **Subtracts**: yes: two stale instructions, one of which would ship a cost regression if followed
-- **Notes**: (a) Row 1 (`usage_normalization` cache-write shim) retired in #1683; strike it. (b) Row 3 says to adopt `apply_cache_config` and retire `build_prompt_cache_key`. Ours is prefix-derived and shared across conversations (`bedrock_responses.py:274-294`); upstream's is `strands-<session_id>` (#4083), so a swap makes every new GPT conversation's first call write the static prefix instead of reading it. Since 1.64 a `cache_config` also turns on the +11.8% checkpoint. Rewrite the row as "keep ours", with `probe_gpt56_cache_rates.py` as the gate. The 1.63 → 1.65 readout (PR #2080, its row 7) reaches the same verdict independently. Cite it for the 1.64 half. (c) Add to decisions.md 2026-05-18's re-open condition: since 1.63 (#5446) a Strands `context_manager` raises on any `RepositorySessionManager`, and `AgentCoreMemorySessionManager` is one. (d) Note on [2026-07-17] that #5288 makes limits and usage request-wide across nested agents (`InvocationContext`), and that the interactive lane has no `limits=` today
-- **Status**: done 2026-11-14 for (a), (b) and (c), plus a correction note on research/ and reviews/2026-09-25 that `requestTimeout` (#4408) is TypeScript-only. (d) was already written onto the [2026-07-17] entry in the audit PR. Close at review.
-
-### [2026-11-13] Escalation: delete the orphaned ALB access-log bucket and make the nightly self-heal (10 red nights)
-- **Source**: research/2026-11-13.md ▸ Top 5 #1; nightly runs 41804576559 → 43398420487
-- **Surface**: CI (`scripts/nightly/teardown.sh`, `scripts/nightly/clear-failed-stack.sh`)
-- **Effort × Impact**: L × H
-- **Subtracts**: yes: red nightlies every night 11-04 → 11-13 (135 PRs merged without the nightly pass) and every future manual unstick
-- **Notes**: **Supersedes [2026-11-06] "Nightly: delete the orphaned ALB access-log bucket…"**, which was never reviewed because no review-prep ran for the 11-06 research. Every deploy fails at change-set validation: "`nightly-develop-alb-access-logs` already exists". Delete the bucket by hand once. Then have `clear-failed-stack.sh` delete a fixed-name bucket that exists without a stack, and have `teardown.sh` re-empty the bucket before deleting it.
+  - `BedrockModel(request_metadata=…)` (#2338; see the 2026-12-18 `request_metadata` entry)
+  - an interruptible `BeforeModelCallEvent` (#4266)
+  - request-wide Graph/Swarm limits (#5476)
+- **Notes**: the golden-request, cache-point and tool-order tests give 40/40 on both wheels (byte-identical Bedrock Claude requests). Gate 1 is test-only: the backoff schedule is unchanged (4/8/16/32/64 s, jitter `none`). Gate 2: #6959 sends a media-limit error into `reduce_context`, which trims history; accept it with a test, or keep it a `stream_error`. Still owed: the `ModelProxy` A/B benchmark, the full suite, and the smoke interrupt/resume rows.
 - **Status**: open
 
-### [2026-11-13] Curate Claude Fable 5.2 (Global-first, 0.025× cache read now double-sourced)
-- **Source**: research/2026-11-13.md ▸ Top 5 #2; https://www.anthropic.com/claude-fable-and-mythos-5-2; https://github.com/anthropics/claude-code/releases/tag/v2.1.321; https://github.com/pydantic/pydantic-ai/pull/13037
-- **Surface**: catalog (`curated-models.ts`) + backend (`interrupted_usage.py:85-88`)
+### [2026-12-18] Pass `shared_boto_session()` to app-api's four `AgentCoreMemorySessionManager` constructions (AgentCore SDK #785)
+- **Source**: research/2026-12-18.md ▸ Top 5 #2; https://github.com/aws/bedrock-agentcore-sdk-python/issues/785
+- **Surface**: backend (`apis/shared/sessions/messages.py:488,849`, `apis/app_api/sessions/services/fork_service.py:87`, `apis/app_api/shares/service.py:650`)
 - **Effort × Impact**: L × M
-- **Subtracts**: no: addition, justified because it costs $8/$40 (cheaper than 5.1), is refused until curated (PR 2016), and leads Opus 5.5 on agentic benchmarks
-- **Unlocks**:
-  - the strongest available agentic model for Agent Designer agents and long research turns
-- **Notes**: confirm rates in the Price List API (`AmazonBedrockFoundationModels`, match `servicename`). Run `probe_bedrock_cache_point_support.py` for the real cache minimum. Add `(fable|mythos, 5, 2)` keys to `interrupted_usage.py`. AWS lists it as a "covered model" with required data retention, so the governance owner decides that against #1845 before it's on in prod. Fable 5.2 binds thinking on every account, so re-check #1890's `drop_block`.
+- **Subtracts**: yes: a boto3 Session plus Memory clients built on every conversation open, fork and share, and the full-GC pauses (hundreds of ms, holding the GIL) their leftovers cause
+- **Notes**: the turn path already does this (`agents/main_agent/session/session_factory.py:422`, under `agent_build_shared_session_enabled()`). We pin `bedrock-agentcore==1.24.2`, before 1.25.0's half-fix (#682). Measure GC pauses on dev before and after a conversation-open loop.
 - **Status**: open
 
-### [2026-11-13] Spike the AgentCore Runtime V2 build-warmup hook in place of holding `/ping`
-- **Source**: research/2026-11-13.md ▸ Top 5 #3; https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-lifecycle-hooks.html; https://aws.amazon.com/about-aws/whats-new/2026/11/new-agentcore-runtime-default/
-- **Surface**: infrastructure (`inference-agentcore-construct.ts`, backend.yml `UpdateAgentRuntime`) + backend (`apis/inference_api/warmup.py`, a hook route)
+### [2026-12-18] Settle the four month-old PRs: #2173, #2129, #2123, #2122
+- **Source**: research/2026-12-18.md ▸ Top 5 #3; `gh pr list --base develop` (only these four open, 29–30 days old; #2122/#2123 `CONFLICTING`)
+- **Surface**: cross-cutting (online-eval spec, KB ingestion concurrency, eval golden set and quota)
+- **Effort × Impact**: L × L–M
+- **Subtracts**: yes: the whole stale open-PR list, and #2173's re-price, carried by the 12-04 and 12-11 reviews
+- **Notes**: one decision each in one sitting. #2129 is mergeable. Rebase or close #2122/#2123. Re-price #2173 or close it with a recorded decline.
+- **Status**: open
+
+### [2026-12-18] Tag Bedrock calls with `request_metadata` and reconcile the `C#` ledger with AWS Cost Categories
+- **Source**: research/2026-12-18.md ▸ Top 5 #4; Strands #2338 (in 1.70.0); https://aws.amazon.com/about-aws/whats-new/2026/12/aws-cost-categories-amazon-bedrock/
+- **Surface**: backend + ops (`agents/main_agent/core/model_config.py` `to_bedrock_config`, side-call builders)
 - **Effort × Impact**: M × M
-- **Subtracts**: yes, on V2: the "hold `/ping` until warm" ordering contract (`warmup.py:14-21`), and warm-up failures that show up on a user's first turn instead of at deploy
+- **Subtracts**: no: addition, justified because the ledger has never been checked against the AWS bill per model or `callKind` (this week's #642 cache-read pricing bugs were found by hand)
 - **Unlocks**:
-  - a `disk` phase for pre-reading files into the snapshot
-- **Notes**: V2 only (a `ValidationException` on V1, and prod is V1). The hooks share a fixed 120 s limit. An update that omits `hooksConfiguration` removes the hooks. Run it as part of the V2 readout, not alone. V2 is now AWS's default for new Runtimes; our default is still `'V1'` (`config.ts:1275`).
+  - bill-vs-ledger reconciliation per model and per `callKind`
+  - chargeback evidence for quota extensions from AWS's own numbers
+- **Notes**: needs the 1.70.0 bump first. Keys like `callKind`, Agent id and deployment prefix only, never user or session ids. `requestMetadata` is outside the cached prefix. Confirm which tags reach Cost Explorer and which only reach invocation logs.
+- **Status**: open
+
+### [2026-12-18] Persist MCP App view state (ext-apps v2.2.0 `ui/set-view-state`)
+- **Source**: research/2026-12-18.md ▸ Top 5 #5; https://github.com/modelcontextprotocol/ext-apps/releases/tag/v2.2.0
+- **Surface**: frontend + backend (`frontend/ai.client/src/app/session/services/mcp-apps/mcp-app-bridge.ts`, `mcp-app-protocol.ts`; a row next to `apis/shared/mcp_apps/ui_resource_store.py`)
+- **Effort × Impact**: M × M
+- **Subtracts**: no: addition, justified because an App loses its state on every reload today and the spec now defines how to keep it
+- **Unlocks**:
+  - MCP Apps that survive reload and a device switch
+  - a base for `_meta.ui.entrypoints` and the new display-mode metadata (#845)
+- **Notes**: display-only, so nothing reaches the model. Spec the size cap, `(user, session)` owner scoping and TTL first.
+- **Status**: open
+
+### [2026-12-18] Spec sync: multi-agent-patterns.md §3 (pinned version)
+- **Source**: research/2026-12-18.md ▸ Spec sync row 1; `backend/pyproject.toml:77`; #2749 (`9a015fa43`)
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: `:61` "`strands-agents==1.65.0` ships `strands.multiagent`" → "`strands-agents==1.69.0` ships `strands.multiagent`"
+- **Status**: open
+
+### [2026-12-18] Spec sync: multi-agent-patterns.md §4.2 (pinned version)
+- **Source**: research/2026-12-18.md ▸ Spec sync row 2; `backend/pyproject.toml:77`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: `:137` "In our pinned 1.65.0:" → "In our pinned 1.69.0 (unchanged here since 1.65.0):"
+- **Status**: open
+
+### [2026-12-18] Spec sync: multi-agent-patterns.md §10 (staleness table pin row)
+- **Source**: research/2026-12-18.md ▸ Spec sync row 3; `backend/pyproject.toml:77`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: `:347` "Pinned `strands-agents==1.65.0` / `strands-agents-tools==0.8.8`" → "Pinned `strands-agents==1.69.0` / `strands-agents-tools==0.8.8`"
+- **Status**: open
+
+### [2026-12-18] Spec sync: multi-agent-patterns.md §4.2 (Strands 1.70.0 multi-agent changes; supersedes [2026-11-03] §4 #5306)
+- **Source**: research/2026-12-18.md ▸ Spec sync row 4; harness-sdk #5476, #6922, #4423, #4307, #6417, #6820 (python/v1.70.0)
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: new bullet after `:163` (the §10 trigger at `:349` fired). Text in the research doc's Spec sync table, row 4. The [2026-11-03] entry wrongly credited 1.63.0 with Python Graph/Swarm limits; #5476 is the first Python port, so review-prep can resolve that entry as superseded.
+- **Status**: open
+
+### [2026-12-18] Spec sync: multi-agent-patterns.md §6.3 (tool order)
+- **Source**: research/2026-12-18.md ▸ Spec sync row 5; `0da1a75b2` (`Agent(sort_tools=True)`)
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: `:241–242` "Sub-agent tool specs come from the pinned versions, in a stable order" → "…from the pinned versions, and the factory sends `toolConfig` in tool-name order (Strands `sort_tools`, `0da1a75b2`), so a sub-agent tool keeps its place as long as its name is stable"
+- **Status**: open
+
+### [2026-12-18] Spec sync: agent-handoffs-and-consults.md §11 PR-0.2 (workflow-step refusals)
+- **Source**: research/2026-12-18.md ▸ Spec sync row 6; `apis/shared/handoff/turn.py:505–530`; `inference_api/chat/routes.py:7963–7975`; `83e66720e`, `49578165d` (#2822)
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: append to `:1937–1939`: "Two cases are refused before any model call, both workflow steps: a step whose `agentVersion` is not the run's (`HANDOFF_VERSION_MISMATCH_MESSAGE`), and a step of a locked workflow sent other words than its request or an edited card (`HANDOFF_REQUEST_LOCKED_MESSAGE`, #2822)."
+- **Status**: open
+
+### [2026-12-18] Spec sync: workflow-runs.md §19 W.1 (locked request on approve)
+- **Source**: research/2026-12-18.md ▸ Spec sync row 7; `app_api/handoffs/workflow_runs.py:878`; `workflow-designer.md:247–248`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: append to `:525–526`: "For a run whose workflow locks its request (`requestLocked` on the run's `workflow`, #2822), approve ignores every request edit, shared or per step."
+- **Status**: open
+
+### [2026-12-18] Spec sync: workflow-designer.md header Status (12-11 → 12-14 work)
+- **Source**: research/2026-12-18.md ▸ Spec sync row 8; #2822 (`473f86621`), #2863 (`898e08f6c`), #2862 (`b918c53ef`), #2861 (`fa18bcd35`)
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: `:3`, insert before "A `script` step kind is proposed…": "2026-12-11: a locked request (`request_locked`, #2822), held by run create, approve and `HandoffTurn` acceptance. 2026-12-14: renamed Lock the start, which also locks the chat box until Start (#2863, client only); Share always shares the workflow's Agents (#2862); a new workflow's link is named from its title (#2861)."
+- **Status**: open
+
+### [2026-12-11] Resume a stopped workflow run: re-run only its open or stopped steps
+- **Source**: research/2026-12-11.md ▸ Top 5 #4; https://github.com/anthropics/claude-code/releases/tag/v2.1.345; https://github.com/assistant-ui/assistant-ui/releases/tag/%40assistant-ui/react%400.15.40
+- **Surface**: backend + frontend (`apis/shared/handoff/runs.py`, `/sessions/{id}/workflow-runs`, the run card; `docs/specs/workflow-runs.md` §8)
+- **Effort × Impact**: M × M
+- **Subtracts**: no — addition, justified because a stopped run today means a new run that re-pays every finished step's model calls, document cache writes and sheet review
+- **Unlocks**:
+  - recovery from a quota stop, timeout or mistaken Stop partway through a multi-Agent run
+  - a base for workflow-runs step 3 (runs on the server), where a restart must resume, not replay
+- **Notes**: keep `done` steps and outputs; re-check approval, pins and access as run create does; prompt/checklist steps already claim `open → running` conditionally. Spec as a §8 addition first.
+- **Status**: open
+
+### [2026-12-04] One Activity view: schedules, watchers, waiting runs and open task cards in one list
+- **Source**: research/2026-12-04.md ▸ Top 5 #5; https://openai.com/index/bringing-dots-to-more-people-in-chatgpt/; https://github.com/anomalyco/opencode/releases/tag/v2.4.3; https://linear.app/changelog/2026-12-03-linear-documents
+- **Surface**: frontend + app-api (one read over schedules, `SCHEDRUN#`, inbox waiting rows and open `HANDOFF#` task cards); later iOS Today
+- **Effort × Impact**: M × M
+- **Subtracts**: no — addition, justified because the pieces exist and are spread across Schedules, the bell, threads and conversations
+- **Unlocks**:
+  - the "what is my agent doing" surface for the chief-of-staff direction
+  - a home for a dry-run ("nothing writes") button on a watch schedule, which `HeadlessActionAudit` and the write gate make cheap
+- **Notes**: no new rows and no turn-path change; behind the existing proactive-runs flags.
+- **Status**: open
+
+### [2026-12-04] Spec sync: workflow-runs.md §2
+- **Source**: research/2026-12-04.md ▸ Spec sync row 1; `a832a3e3a`; `apis/shared/harness/runner.py:227,359`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: workflow-runs.md §2 (`:89`): "Step 3's server-side runs. It has no `handoff_context` parameter today" → "Step 3's server-side runs. It takes `handoff_context` since ST.8 (2026-12, `chief-of-staff-thread.md` §9.4), so a target's first turn runs headlessly through `HandoffTurn`"
+- **Status**: open
+
+### [2026-12-04] Spec sync: workflow-runs.md §14 step 3
+- **Source**: research/2026-12-04.md ▸ Spec sync row 2; as above
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: workflow-runs.md §14 step 3 (`:386`): "3. **Runs on the server.** The executor, the `handoff_context` passthrough, the two verify-firsts in §6.2." → "3. **Runs on the server.** The executor and the two verify-firsts in §6.2. (The `handoff_context` passthrough was built for standing-thread task cards, ST.8.)"
+- **Status**: open
+
+### [2026-12-04] Spec sync: agent-handoffs-and-consults.md §4.6
+- **Source**: research/2026-12-04.md ▸ Spec sync row 3; `a832a3e3a`; `app_api/handoffs/routes.py:437`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: agent-handoffs-and-consults.md §4.6 (`:855–856`): "F1 has shipped as `run_agent_headless`, and it accepts an existing `session_id`, so this is now wiring, not a new primitive. Phase 2c (§9.5) would be its first caller that continues a conversation." → append: "*(2026-12:)* The first durable handoffs are standing-thread task cards: `POST …/handoffs/{handoffId}/run` claims a suggested card (`runClaimedAt`), and the worker runs the target's first turn with `run_agent_headless(…, handoff_context, run_mode=\"task\")` (`chief-of-staff-thread.md` §9.4). Handoffs the user starts still run in the tab."
+- **Status**: open
+
+### [2026-12-04] Spec sync: agent-handoffs-and-consults.md §3
+- **Source**: research/2026-12-04.md ▸ Spec sync row 4; `runner.py:214,227`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: agent-handoffs-and-consults.md §3 (`:145–146`): "It takes an optional `session_id`, so it can continue a conversation rather than only start one. (Phase 2c.)" → "…rather than only start one, and (since ST.8) optional `handoff_context` and `run_mode`. (Phase 2c; task cards.)"
+- **Status**: open
+
+### [2026-12-04] Spec sync: agent-handoffs-and-consults.md §4.4
+- **Source**: research/2026-12-04.md ▸ Spec sync row 5; `apis/shared/threads/tasks.py`; `a832a3e3a`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: agent-handoffs-and-consults.md §4.4 (`:595`): "The handler writes `HANDOFF#` (`kind: \"suggested\"`), queues a `handoff_suggested` event" → add: "*(2026-12:)* `suggest_handoff` is no longer the only writer of `kind: \"suggested\"` rows. The scheduled-runs worker writes them from a watch run's `report` items onto a standing thread (at most two per run, `origin: {scheduleId, runId, itemKey}`, `chief-of-staff-thread.md` §9.3)."
+- **Status**: open
+
+### [2026-12-04] Spec sync: multi-agent-patterns.md §5
+- **Source**: research/2026-12-04.md ▸ Spec sync row 6; ST.2 `e572c8487`, ST.8 `a832a3e3a`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: multi-agent-patterns.md §5 (`:190–191`): "A schedule that delivers into an existing conversation, instead of opening a new one, is a pipeline stage that runs on a clock (F2's missing case, noted in §4.8)." → append: "*2026-12:* standing threads built it for watch runs (`postToThread`, posts carried into the next user message), and task cards add the second hop: a scheduled run proposes a handoff that runs headlessly once approved (behind `STANDING_THREADS_ENABLED`, off by default)."
+- **Status**: open
+
+### [2026-12-04] Spec sync: multi-agent-patterns.md §10 staleness table
+- **Source**: research/2026-12-04.md ▸ Spec sync row 9; handoffs Phase 0 through PR-0.4a, deliveries, task cards
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: multi-agent-patterns.md §10 staleness table (`:350`) — **re-listed** from 11-13 (S6), dropped from last week's list without being fixed: "Handoffs, deliveries, consults and messages are unbuilt" → "Consults and messages between conversations are unbuilt (handoffs and deliveries are built: the handoffs spec's §2 table)"
+- **Status**: open
+
+### [2026-11-27] Re-target the hosted FastMCP servers at exactly 4.2.6, with listen streams off (supersedes [2026-11-20] "Move … to 4.2.x")
+- **Source**: research/2026-11-27.md ▸ Top 5 #3; https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.5, /v4.2.4, /v4.2.6
+- **Surface**: external MCP server repos (Lambda behind Gateway); a note in `docs/specs/mcp-elicitation.md`
+- **Effort × Impact**: L × M
+- **Subtracts**: yes: the tolerant multi-select normaliser branch, and the 11-20 item this replaces
+- **Notes**: 4.2.5 serves `subscriptions/listen` by default and warns serverless hosts. Set `FASTMCP_ENABLE_SUBSCRIPTIONS_LISTEN=false` before import. 4.2.4 is the floor for the OAuth proxy fix (GHSA-78c8-3jhx-5mg7). 4.2.6 drops Authlib as a dependency, so grep the servers for direct `authlib` imports.
+- **Status**: open
+
+### [2026-11-27] Measure Strands' dynamic tool loading (stub mode) as the first arm of the cache-stable tool search note
+- **Source**: research/2026-11-27.md ▸ Top 5 #4; harness-sdk#5699 (python/v1.66.0); [2026-11-20] "Design note: cache-stable tool search"; opencode #66465
+- **Surface**: backend (spike: `agents/main_agent/core/agent_factory.py`, a script under `backend/scripts/`)
+- **Effort × Impact**: M × M–H
+- **Subtracts**: yes, if adopted: the tool-search mechanism the design note would otherwise have us write
+- **Unlocks**:
+  - users with many MCP servers get a constant, cacheable `toolConfig`
+  - an MCP tool-list change no longer rewrites the prefix for every session
+- **Notes**: after the bump. `BedrockModel` gets stub mode (name, description, open schema, `load_tools`); native `defer_loading` needs `AnthropicModel`; `strict_tools` models get every spec in full. Measure `toolConfig` tokens, cache reads across an MCP list change, and the first-use round. Check it works without the rest of the Strands context manager.
+- **Correction (2026-12-13)**: #5699 is **TypeScript-only**. Every file it changes is under `strands-ts/` (plus the shared `model-info.json` and one Python model-info test), and the Python 1.69.0 wheel has no deferred tool loading: no `defer`, `load_tools` or `toolSpecs` target in `strands/_context_manager/`. The 11-27 research, the 1.67.0 readout and this item read `Offload.defer('toolSpecs')` (TypeScript syntax) as a Python feature. There is nothing to measure on our stack. The [2026-11-20] design note stands on its own; check each Strands readout for a Python port.
+- **Status**: blocked: no Python implementation upstream
+
+### [2026-11-27] Audit the per-turn text that isn't persisted for prefix drift ahead of the message cachePoint
+- **Source**: research/2026-11-27.md ▸ Top 5 #5; opencode #65788; PR #2498 ($55 `partial_miss` over 28 days)
+- **Surface**: backend (`apis/shared/assistants/kb_readiness.py`, the member note, `<watch_state>`, `apply_turn_prompt_extras`; a two-turn test beside `test_bedrock_golden_requests.py`)
+- **Effort × Impact**: L × M
+- **Subtracts**: no. It's an addition, justified because it turns a silent cost class into a failing test
+- **Status**: open
+
+### [2026-11-27] Spec sync: multi-agent-patterns.md §9 Q5 (harness-sdk#6088 merged)
+- **Source**: research/2026-11-27.md ▸ Spec sync row 1; https://github.com/strands-agents/harness-sdk/pull/6088
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: "the SDK side is still moving (harness-sdk#6088 is open, `PresetOptions` is labelled `api/needs-review`)" → "the SDK side is still moving (`PresetOptions` is labelled `api/needs-review`; harness-sdk#6088, the harness adopting the vended `subagent`, merged 2026-11-20 and shipped in 1.67.0)"
+- **Status**: open
+
+### [2026-11-27] Spec sync: multi-agent-patterns.md §11.4 G3 (prompt steps built)
+- **Source**: research/2026-11-27.md ▸ Spec sync row 2; `151790879`, `bb63f5c4e`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: "Prompt steps are being built as that side call (§21.3 there)." → "Prompt steps are built as that side call and dev-validated (2026-11-22, behind `PROMPT_STEPS_ENABLED`, `workflow-designer.md` §21)."
+- **Status**: open
+
+### [2026-11-27] Spec sync: multi-agent-patterns.md §11.4 G1 (checklist steps built)
+- **Source**: research/2026-11-27.md ▸ Spec sync row 3; `ef3554b70`, `a0837f01b`, `8227e3505`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: "§22 plans checklist steps" → "checklist steps (`workflow-designer.md` §22, built and dev-validated behind `CHECKLIST_STEPS_ENABLED`) run several field sets on one step"
+- **Status**: open
+
+### [2026-11-27] Spec sync: multi-agent-patterns.md §11.4 G4 (`run_code` runs skill scripts)
+- **Source**: research/2026-11-27.md ▸ Spec sync row 4; `2dfc2a842`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: "they run only under the Word tools today (`WORD_SKILL_SCRIPTS_ENABLED`)." → "they run under the Word tools (`WORD_SKILL_SCRIPTS_ENABLED`) and, since 2026-11-21, `run_code` (`CODE_SANDBOX_ENABLED`), with LibreOffice behind `CODE_SANDBOX_OFFICE_ENABLED`."
+- **Status**: open
+
+### [2026-11-27] Spec sync: multi-agent-patterns.md §7 and §10 ("No measured numbers yet")
+- **Source**: research/2026-11-27.md ▸ Spec sync row 5; `workflow-runs.md` §19.1, `workflow-designer.md` §21.1
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: §7 → "Measured only for the cross-conversation row so far (`workflow-runs.md` §19.1; `workflow-designer.md` §21.1). The in-turn rows are directions to measure before any pattern ships." §10 → "The in-turn cost and TTFT directions in §7 are unmeasured"
+- **Status**: open
+
+### [2026-11-27] Spec sync: multi-agent-patterns.md §10 ("No prompt-panel fan-out exists")
+- **Source**: research/2026-11-27.md ▸ Spec sync row 6
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: → "No builtin tool writes a PDF (prompt steps cover the panel since 2026-11-22)"
+- **Status**: open
+
+### [2026-11-27] Spec sync: multi-agent-patterns.md header, Related (workflow-runs is no longer a proposal)
+- **Source**: research/2026-11-27.md ▸ Spec sync row 7; `workflow-runs.md:3`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: name `workflow-designer.md` beside `workflow-runs.md`: step 1 built; step 2 (agent, prompt and checklist steps, version pinning) built; all off by default.
+- **Status**: open
+
+### [2026-11-27] Spec sync: workflow-runs.md §6.4 (checklist steps built)
+- **Source**: research/2026-11-27.md ▸ Spec sync row 8
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: append "*2026-11-22 (later):* checklist steps built and dev-validated (`workflow-designer.md` §22)."
+- **Status**: open
+
+### [2026-11-27] Spec sync: workflow-runs.md §13 (step 2 adds Runtime variables)
+- **Source**: research/2026-11-27.md ▸ Spec sync row 9; `inference-agentcore-construct.ts:534,538,543`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: "The Runtime needs no variable in steps 1 and 2" → step 1 needs none; step 2's prompt steps, checklist steps and version pinning each add a Runtime copy, written only while the whole chain is on.
+- **Status**: open
+
+### [2026-11-27] Spec sync: workflow-runs.md §14 item 2 (D.6–D.8 built)
+- **Source**: research/2026-11-27.md ▸ Spec sync row 10
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: "Prompt and checklist steps are decided after D.5." → "Prompt steps (D.6), checklist steps (D.7) and version pinning (D.8) followed, built and dev-validated by 2026-11-24."
+- **Status**: open
+
+### [2026-11-27] Spec sync: agent-handoffs-and-consults.md §4.2 (`handoff_context` fields)
+- **Source**: research/2026-11-27.md ▸ Spec sync row 11; `apis/shared/handoff/turn.py:104,107,113`
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: "`handoff_context: {handoffId, text}`" → "`handoff_context: {handoffId, text, fileIds?, agentVersion?}`" (`fileIds` from PR-0.4a §4.9; `agentVersion` from a pinned workflow step, `workflow-designer.md` §23). Also: the [2026-11-20] workflow-runs §0 Status item is fixed at `workflow-runs.md:3` and can be resolved.
+- **Status**: open
+
+### [2026-11-20] Lift the 365-day Memory expiry clamp to AgentCore's new 10-year limit, then re-scope the 90-day-cliff chores
+- **Source**: research/2026-11-20.md ▸ Top 5 #1; https://aws.amazon.com/about-aws/whats-new/2026/11/amazon-bedrock-agentcore-memory-10-year-retention/
+- **Surface**: infrastructure (`config.ts:1374-1375` `AGENTCORE_MEMORY_EVENT_EXPIRY_MAX_DAYS`, `:2543`, `:3011`; `memory-construct.ts:82`) + ops (the [2026-10-07] archive-backfill and cliff-prune chores)
+- **Effort × Impact**: M × H
+- **Subtracts**: yes: the clamp, and the class of "Memory forgot what the archive kept" incidents for events written after the deploy; possibly the daily pruner
+- **Unlocks**:
+  - one retention number across Memory, the conversation archive and session rows, chosen per deployment
+- **Notes**: the announcement names no field, so confirm the new maximum in the `AWS::BedrockAgentCore::Memory` schema first. Expiry is read when each event is written, so existing events keep their old expiry and the archive backfill still matters for them. Check storage cost before raising prod.
+- **Status**: open
+
+### [2026-11-20] Re-measure the V2 Runtime environment limit on dev (release notes say 4 KB) and update the guard
+- **Source**: research/2026-11-20.md ▸ Top 5 #2; https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/release-notes.html (October entry)
+- **Surface**: infrastructure (`runtime-environment-payload-guard.ts:33`, `RUNTIME_ENV_PAYLOAD_LIMIT_V2_BYTES = 2560`, "verified 2026-10-09"), CLAUDE.md Key Conventions, `docs/specs/agentcore-runtime-v2.md` §7
+- **Effort × Impact**: L × M
+- **Subtracts**: yes: about 1.5 KB of design pressure on every new Runtime flag. The derived-names manifest and the "written only while on" rule for in-development flags stay.
+- **Notes**: one `UpdateAgentRuntime` on a throwaway V2 runtime with a ~3.5 KB environment settles it. The 2,560 figure came from AWS's own error message on 10-09, so the change may have landed after that.
+- **Status**: open
+
+### [2026-11-20] Test that an approval dies when a workflow-run step is edited after review
+- **Source**: research/2026-11-20.md ▸ Top 5 #4; https://github.com/assistant-ui/assistant-ui/pull/10710; Pydantic AI `DeferredToolRequests.validated_args` (v2.71.0)
+- **Surface**: backend (`app_api/handoffs/workflow_runs.py`, `apis/shared/handoff/runs.py`) + SPA (`handoff-review-sheet.component.ts`)
+- **Effort × Impact**: L × M
+- **Subtracts**: no: addition, justified because workflow runs is the first surface where a user edits a proposal before approving it (`workflow-runs.md:367`, `:593`), and W.4b/W.4c are still open
+- **Notes**: propose → approve → edit a step → accept with the original approval must be refused and write nothing. Add the mirror SPA spec: an edit clears the approved state.
+- **Status**: open
+
+### [2026-11-20] Design note: cache-stable tool search, modelled on Pydantic AI's `ToolBridge`
+- **Source**: research/2026-11-20.md ▸ Top 5 #5; https://github.com/pydantic/pydantic-ai/releases/tag/v2.71.0
+- **Surface**: docs (`docs/specs/tool-search-token-bloat-strategy.md`), later backend tool registration
+- **Effort × Impact**: M × M–H
+- **Subtracts**: yes, if adopted: a per-user `toolConfig` that grows with every connected MCP server, and the prefix rewrite whenever a connection changes
+- **Unlocks**:
+  - dozens of connectors per user without paying for every schema on every call
+- **Notes**: cover what stays constant in `toolConfig`, where discovered schemas land (history, append-only), how RBAC filters `tool_search`, and how `readOnlyHint` survives for concurrency. Size the prize with `scripts/measure_tool_spec_tokens.py` on a heavy-MCP user.
 - **Status**: open
 
 ### [2026-11-13] One web-search spike, three arms: Gateway WebSearch vs. direct `InvokeWebSearch` vs. Web Answer
@@ -67,78 +330,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Unlocks**:
   - domain and date filters enforced by the client, which the model can't widen
 - **Notes**: `InvokeWebSearch` costs $7/1K (the same as the Gateway connector), is in six regions including us-west-2, and has no Gateway charge. The SDK's `WebSearchClient` needs bedrock-agentcore 1.26.0 and boto3 ≥ 1.43.127. A new tool name means a one-time `toolConfig` re-write and an RBAC catalog entry, so price both.
-- **Status**: open
-
-### [2026-11-13] Pre-bump gate for Strands 1.65: refuse a null interrupt response at the route; pin tool-spec order
-- **Source**: research/2026-11-13.md ▸ Top 5 #5; https://github.com/strands-agents/harness-sdk/pull/4471; https://github.com/strands-agents/harness-sdk/issues/5700
-- **Surface**: backend (`apis/inference_api/chat/models.py:42`, resume route, tests) + CLAUDE.md interrupt rows
-- **Effort × Impact**: L × M
-- **Subtracts**: yes: a silent forever-pause today, and stale "re-raise forever" wording in three CLAUDE.md rows after the bump
-- **Notes**: with #4471, `resume()` raises `ValueError` on `None`. #5654 validates restored interrupts (run the smoke interrupt/resume rows on the bump). #5700 may sort tool specs by name by default, so a test that records whether our order already matches turns that into a known no-op or a known one-time re-write.
-- **Status**: open
-
-### [2026-11-13] Spec sync: agent-handoffs-and-consults.md header (Phase 0 built through PR-0.4a)
-- **Source**: research/2026-11-13.md ▸ Spec sync S1
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: a stale status line
-- **Notes**: `:3` still says "Draft proposal. Not scheduled." PR-0.4 (`06e58c670`, `c86b6abe6`) and PR-0.4a (`817c739b9`, `fe4db1d44`) merged 2026-11-12. Supersedes the [2026-11-06] header row.
-- **Status**: open
-
-### [2026-11-13] Spec sync: agent-handoffs-and-consults.md §2 phase table (0a built, 0b built)
-- **Source**: research/2026-11-13.md ▸ Spec sync S2
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: stale phase status
-- **Notes**: `:101` "In progress: PR-0.1–0.3 built" → "Built: PR-0.1–0.3c"; `:104` "Proposed" → "Built: PR-0.3b–0.4a; dev check of files by reference pending (#2033)".
-- **Status**: open
-
-### [2026-11-13] Spec sync: agent-handoffs-and-consults.md §3 (`resolve_turn_agent` is extracted)
-- **Source**: research/2026-11-13.md ▸ Spec sync S3
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: a stale "~450-line inline block" claim
-- **Notes**: `:151`, `:162`; `chat/routes.py:4920`, `7891266fc`.
-- **Status**: open
-
-### [2026-11-13] Spec sync: agent-handoffs-and-consults.md §4.3 (send-back route as built)
-- **Source**: research/2026-11-13.md ▸ Spec sync S4
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: a wrong route shape
-- **Notes**: `:534–535` names `POST /sessions/{targetId}/handoffs` with `{kind: "send_back"}`. The routes as built are `/handoffs/send-back` and `/handoffs/{handoffId}/deliver` (`apis/app_api/handoffs/routes.py:464,561`).
-- **Status**: open
-
-### [2026-11-13] Spec sync: agent-handoffs-and-consults.md §4.8 TTFT (one conditional UpdateItem per card, measured)
-- **Source**: research/2026-11-13.md ▸ Spec sync S5
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: a cost claim superseded by the build
-- **Notes**: `:924` says "one `BatchGetItem` and one conditional write". As built it is one conditional `UpdateItem` per card, issued together, measured at 0.1–5 ms (§11 PR-0.4; `delivery.py:284,336`).
-- **Status**: open
-
-### [2026-11-13] Spec sync: multi-agent-patterns.md §8 step 1 and staleness table (handoffs + deliveries built)
-- **Source**: research/2026-11-13.md ▸ Spec sync S6
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: stale "unbuilt" claims
-- **Notes**: `:235`, `:279`. Supersedes the [2026-11-06] §8 row.
-- **Status**: open
-
-### [2026-11-13] Spec sync: multi-agent-patterns.md §2 "Context between agents" (file references)
-- **Source**: research/2026-11-13.md ▸ Spec sync S7
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: an incomplete claim
-- **Notes**: `:44` "Bounded, wrapped text only". PR-0.4a (`817c739b9`) adds read-only file references (`linked_files.py`, handoffs §4.9).
-- **Status**: open
-
-### [2026-11-06] Drop `strands-agents-tools`: vendor a byte-identical calculator, delete the pillow override
-- **Source**: research/2026-11-06.md ▸ Top 5 #1; https://github.com/strands-agents/tools/releases/tag/v0.9.0
-- **Surface**: backend
-- **Effort × Impact**: L × M
-- **Subtracts**: yes: a deprecated dependency (0.9.0 turns every tool into an ImportError, and pre-0.9.0 gets no updates), the pillow override at `backend/pyproject.toml:164-173`, the `strands_tools.calculator` warm-up entry, and a Dependabot bump that would break import
-- **Notes**: the only imports are `tool_registry.py:93` and `warmup.py:59`. Upstream's migration maps `calculator` to `vended_tools.shell` running `python3 -c`, which isn't acceptable. Keep the tool name and input schema identical so `toolConfig` doesn't change, and check it against `tests/fixtures/bedrock_golden_requests.json`.
 - **Status**: open
 
 ### [2026-11-06] Design note: single-iframe MCP Apps hosting, so Apps no longer require the mcp-sandbox stack
@@ -157,38 +348,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Effort × Impact**: L × L
 - **Subtracts**: yes: five releases of lag, and the risk of landing on releases whose span flush hangs streams in VPC mode
 - **Notes**: 1.25.4 also preserves guardrail redactions in Memory. Run the smoke turn matrix once on dev for stream close and TTFT.
-- **Status**: open
-
-### [2026-11-06] Spec sync: multi-agent-patterns.md §3, §4.2 and staleness table (pin is 1.63.0)
-- **Source**: research/2026-11-06.md ▸ Spec sync row 1
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: stale version claims
-- **Notes**: `:57`, `:126`, `:274` say 1.57.2; `backend/pyproject.toml:73` is 1.63.0 (`aff220f63`). Supersedes [2026-11-03] *Spec sync: … (pin is 1.61.1, not 1.57.2)*.
-- **Status**: open
-
-### [2026-11-06] Spec sync: multi-agent-patterns.md §3 (`strands-agents-tools` deprecated; tools moved to `strands.vended_tools`)
-- **Source**: research/2026-11-06.md ▸ Spec sync row 2
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: a claim that the patterns live in a deprecated package
-- **Notes**: `:58` names `workflow`, `swarm`, `agent_graph`, `use_agent`, `a2a_client` in `strands-agents-tools==0.8.8`. Evidence: tools v0.8.11/0.8.12/0.9.0. Replacement text is in the research doc.
-- **Status**: open
-
-### [2026-11-06] Spec sync: multi-agent-patterns.md §3 Workflow note (`workflow` folds into vended `graph`)
-- **Source**: research/2026-11-06.md ▸ Spec sync row 3
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: a stale description
-- **Notes**: `:84`. Append the one-sentence note from the research doc.
-- **Status**: open
-
-### [2026-11-06] Spec sync: multi-agent-patterns.md §4 table, §8 and staleness table (`resolve_turn_agent` exists)
-- **Source**: research/2026-11-06.md ▸ Spec sync row 4
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes: a "doesn't exist yet" claim and a staleness row that's now settled
-- **Notes**: `:97` "Today ~450 lines inline", `:236`, `:278`. Evidence: `apis/inference_api/chat/routes.py:4073`, `7891266fc`.
 - **Status**: open
 
 ### [2026-11-03] Opus 5.5: the drop-block recovery cannot engage for us, so a binding 400 still fails the turn on an enforcing account
@@ -215,15 +374,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   - **The feared re-write does not happen.** On dev, with signed `omitted` reasoning already in the history, going from no `thinking` dict to this one, and back, read every cached token and wrote none. Opus 5.5 read 51,361 and Haiku 5.5 read 49,936. Bedrock's cache key does not cover these fields while the thinking type stays adaptive. The measured cost of the rollout is $0.
   - **Summarized display also closes the silent-think timeout** (the "Agent force-stopped … Read timed out" turns). Opus 5.5's longest stream gap fell from 30.6 s to 7.1 s; Haiku 5.5 was silent for 45 s before. A replayed summary is not billed, since blanking its text gives the same next-turn input.
   - **Still open:** the attribution half (`thinkingDropBlock` on the `C#` row). It only matters once an enforcing account actually drops a block.
-
-### [2026-11-03] A compaction's own re-write is counted as `wastedUsd`
-- **Source**: the same dev probe (#1850 follow-up)
-- **Surface**: backend (`apis/shared/observability/prompt_cache.py` `classify_cache_status` / `compute_wasted_usd`, the `C#` row writer, `GET /admin/costs/sessions/{id}/calls`, the PromptCache EMF)
-- **Effort × Impact**: L × M
-- **Subtracts**: yes — removes a false waste signal from every compacting session's cost readout
-- **Unlocks**: a `wastedUsd` that means "avoidable", so the compaction-spiral and partial-miss signals stand out instead of being diluted by every ordinary cut
-- **Notes**: a cut costs one re-write of what survives, by design (`compaction_policy.py`: "Under Bedrock caching a cut costs one re-write of what *survives*"). But the first call after it reads only the tools+system segment and writes the rest, so `classify_cache_status` labels it `partial_miss` and prices it into `wastedUsd`. On the dev probe both post-cut calls landed there: $0.58 and $0.20, **30%** of the session's $2.62. There is no exemption, unlike `agentSwitched` / `modelSwitched`. Mark the call that first runs on a new compaction checkpoint (the `compaction` event's `newCheckpoint` is already known at the head of that turn) as `compactionRewrite` and subtract it the same way, keeping it out of `AvoidableMiss`. Keep the death-spiral case visible: a **forced** cut (`forced: true`, disarmed at the hard ceiling) that repeats is still waste, so exempt only the first call after each checkpoint, never a run of them.
-- **Status**: open
 
 ### [2026-11-03] `document_extract`: record which structured-output mechanism answered, before the feature is promoted
 - **Source**: #1850 readout (strands-agents 1.63.0 `_native_output.py`)
@@ -252,21 +402,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Status**: open — **cost gate PASSED 2026-11-04** (`scoping/2026-11-04-idle-compaction-cost-replay.md`). Post-gap re-writes are 32.4% of prod spend; replaying 30 days through `backend/scripts/compaction_cost_replay.py`, an idle job at TTL expiry cutting 50k → 20k saves ~$268/month (−8.1%) and stays positive at 4× job cost, while a 1h TTL loses 3.1%. **Quality veto PASSED 2026-11-04** (same doc §5.2–5.3, ~$14 total): with production's summarizer, neither idle arm is worse than production in any family (paired McNemar, every p ≥ 0.25); `idle_50_30` is out (thrashes, 11.8 cuts/session). **Candidate: 75k trigger, 25k floor, ~$227/month (−6.9%).** Next is the build: an off-turn-path idle job behind an in-development flag.
 - **Status 2026-11-13 (review)**: not built. #2039 (`docs/one-pagers/idle-return-context.md`) re-sized the lossless share of the $940/28d post-expiry spend to **~$30–90**, below this entry's $227/month candidate, and found **51% of that spend returns in 5–15 minutes**. reviews/2026-11-13.md ▸ #5 prices TTL-timed cache warming against the same replay before any build. Re-size this entry to #2039's range first.
 
-### [2026-11-03] Spec sync: multi-agent-patterns.md §4 (Strands 1.63.0 request-wide Graph/Swarm limits, #5306)
-- **Source**: research/2026-11-03.md
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes — notes upstream coverage of the hop-budget idea
-- **Status**: open
-
-### [2026-10-23] Require the test checks, on an up-to-date branch (or a merge queue), before merging into `develop`
-- **Source**: research/2026-10-23.md ▸ Top 5 #2
-- **Surface**: CI / repo settings (`protect-develop` ruleset 14253197)
-- **Effort × Impact**: L × M
-- **Subtracts**: yes — fix-forward commits (`76ce5402`, `68118d61`) and red `develop` Backend Deploys from skewed or stale merges (4 of 5 failures this window; #1455 merged on a PR CI run from 10-06)
-- **Notes**: the ruleset has no `required_status_checks`. Path-filtered jobs that skip will block a required check — likely needs an always-run aggregator job. Strict vs. merge queue is Phil's call at ~90 PRs/week.
-- **Status**: open
-
 ### [2026-10-23] Price 1h cache writes from Bedrock's `cacheDetails` — contribute harness-sdk #5257, then delete the inference
 - **Source**: research/2026-10-23.md ▸ Top 5 #3
 - **Surface**: backend + upstream (`strands/models/bedrock.py` usage mapping; `apis/shared/costs/calculator.py:100-106`)
@@ -274,31 +409,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Subtracts**: yes — the read-based inference of the 1h share and the `long_ttl_static_prefix_tokens` plumbing
 - **Unlocks**: exact per-TTL write cost on `C#` rows, for judging the [2026-09-16] PR-5 1h-TTL decision
 - **Notes**: confirm the `cacheDetails` shape on one live dev Converse call first (only seen via LibreChat #17208 and #5257's text).
-- **Status**: open
-
-### [2026-10-23] Spike: register OAuth-gated MCP tools from the admin allowlist and ask consent on first use, not at pre-flight
-- **Source**: research/2026-10-23.md ▸ Top 5 #4 (LibreChat #17225)
-- **Surface**: backend (`external_mcp_client.py`, tool build pre-flight, `OAuthConsentHook`)
-- **Effort × Impact**: M × M
-- **Subtracts**: yes — the failing pre-flight and per-turn `oauth_required` re-emit for allowlisted servers; `toolConfig` no longer changes when consent lands
-- **Unlocks**: first turns that don't wait on an unconnected OAuth server (5.8 s p50 today)
-- **Notes**: allowlist schemas can go stale; check freshness after consent, on first use. Measure TTFT and one consent → resume on dev before deciding.
-- **Status**: open
-
-### [2026-10-23] Spec sync: agent-handoffs-and-consults.md §4.2 step 1 (create response shape)
-- **Source**: research/2026-10-23.md ▸ Spec sync
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes — a response shape missing `prompt` (`:206`)
-- **Notes**: add `prompt` (contextBlock joined to the request by `build_handoff_message`). Evidence `app_api/handoffs/routes.py:79,205`.
-- **Status**: open
-
-### [2026-10-23] Spec sync: agent-handoffs-and-consults.md §4.5 (excerpt tool line, displayText)
-- **Source**: research/2026-10-23.md ▸ Spec sync
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes — "`[tool: list_assignments → 14 items]`" (`:606`) and "User and assistant text blocks go in verbatim." (`:612`)
-- **Notes**: → "`[tool: list_assignments]`"; add that a user message's `displayText` wins over its model text. Evidence `apis/shared/handoff/excerpt.py:14-15,218`.
 - **Status**: open
 
 ### [2026-10-20] Evaluate Strands Decider as a measurement instrument first, starting with the §17.8 grader
@@ -313,63 +423,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   **Two refusals, recorded so they are not re-proposed.** (1) Nothing before the first token — the memory relevance cut (`MEMORY_RELEVANCE_SCORE = 0.4`, `constants.py:150`) looks like an ideal calibration target and is not: the preamble is 22–37 ms and 115–200 ms there is several hundred percent of it. (2) **A decider may gate an action, never compose the prompt** — model routing, compaction choices and context selection all decide what enters the cacheable prefix, and a probabilistic prefix re-writes 30k–150k tokens at the write premium. Both refusals generalize past this model.
   Note the venv on this machine is `strands` 1.57.2 while `pyproject.toml` pins 1.61.1; the intervention modules above were read from 1.57.2, so they are not new in the pin.
 - **Status**: open
-
-### [2026-10-16] Re-price AgentCore Memory under consumption billing and add it to the per-session cost model
-- **Source**: research/2026-10-16.md ▸ Top 5 #5; https://aws.amazon.com/about-aws/whats-new/2026/10/agentcore-memory-consumption-based-pricing
-- **Surface**: backend + docs (`TurnBasedSessionManager` event sizes and restore volume, admin cost surfaces, platform cost sync)
-- **Effort × Impact**: L × M
-- **Subtracts**: no — addition only, justified because the 365-day retention decision and restore/prefetch on the turn path were priced against a model AWS replaced on 10-06 (now $1.00/GB ingest, $0.20/GB retrieve, $0.10/GB-month; 12 KB minimum and 64 KB maximum billable per event)
-- **Unlocks**: an all-in cost per conversation (model plus Memory)
-- **Notes**: deliver it as a readout first: one week's `CreateEvent`/`ListEvents` volumes, the old versus new monthly cost, and the split across ingest, retrieval and storage. Build nothing until the number says to.
-- **Status**: open
-
-### [2026-10-16] Spec sync: multi-agent-patterns.md §6.1 (`Binding.kind` enum)
-- **Source**: research/2026-10-16.md ▸ Spec sync row 1
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes — removes a retired kind from the spec
-- **Notes**: Stale: "`Binding.kind` is an open enum (`'knowledge_base' | 'tool' | 'skill' | 'memory_space' | …`)." Evidence: `044d303e`; `apis/shared/assistants/models.py:10-11`. Replace with: "`Binding.kind` is an open enum (`'knowledge_base' | 'tool' | 'skill' | …`; `memory_space` was retired in 044d303e when memory moved to Projects)."
-- **Status**: open
-
-### [2026-10-16] Spec sync: multi-agent-patterns.md §4 table ("Resolving the sub-agent")
-- **Source**: research/2026-10-16.md ▸ Spec sync row 2
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes
-- **Notes**: Stale: "…project-harness refusal, KB and Memory Space hydration." Evidence: `044d303e`; `inference_api/chat/routes.py:4307-4314`. Replace with: "Access, the published version snapshot for non-owners, RBAC-filtered tools, project-harness refusal, KB search, and, for a project harness only, project memory hydration."
-- **Status**: open
-
-### [2026-10-16] Spec sync: agent-handoffs-and-consults.md §3 (resolution order, step 8)
-- **Source**: research/2026-10-16.md ▸ Spec sync row 3
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes
-- **Notes**: Stale: "8. Memory Space hydration". Evidence: `044d303e`. Replace with: "8. project memory hydration (project harness only; agent Memory Space bindings were retired in 044d303e)".
-- **Status**: open
-
-### [2026-10-16] Spec sync: multi-agent-patterns.md §3 and agent-handoffs-and-consults.md §8.3 (interrupted tool re-runs from the top)
-- **Source**: research/2026-10-16.md ▸ Spec sync row 4
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: no — adds one qualifying sentence
-- **Notes**: Stale: "Strands re-runs an interrupted tool from the top, so an OAuth pause inside the consult would re-run the whole consult on resume." Evidence: harness-sdk #3675 (python/v1.59.0). Append: "As of strands-agents 1.59.0 (#3675), Strands' own agent-as-tool parks the sub-agent's interrupted turn and reinstates it on resume instead of re-running it. A hand-written consult tool, or our 1.57.2 pin, still re-runs from the top."
-- **Status**: open
-
-### [2026-10-16] Spec sync: agent-handoffs-and-consults.md §4.2 ("Inside a Shared Project")
-- **Source**: research/2026-10-16.md ▸ Spec sync row 5
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Subtracts**: yes — removes a trigger that no longer exists
-- **Notes**: Stale: "A mention in a project task hands off to an ordinary conversation with the Agent." Evidence: `91ebae67` (no `@`-mentions in a project conversation). Replace with: "The SPA doesn't offer `@`-mentions in a project conversation (91ebae67), so Phase 0a has no trigger there. If a handoff from a project task is wanted later, it needs a non-mention entry point, and it would hand off to an ordinary conversation that doesn't inherit `projectId`."
-- **Status**: open
-
-### [2026-10-09] Ignore IME-composition Enter in every Enter handler, and restore focus after a question/approval prompt settles
-- **Source**: research/2026-10-09.md ▸ Top 5 #4 (assistant-ui #9155, #9141)
-- **Surface**: frontend (`chat-input.component.ts:2084,2163`, `session-list.ts:496`, `topnav.ts:188`, `user-question-prompt.component.ts:164,622-650`, `project-overview.component.ts:137`)
-- **Effort × Impact**: L × M
-- **Subtracts**: consolidates — one `isImeEnter()` helper replaces one partial guard and five missing ones
-- **Unlocks**: correct sends for Japanese, Chinese and Korean typists on desktop
-- **Status**: open, partly overtaken — newer handlers check `isComposing` (shortcuts, search dialog, project composer) but there is still no shared helper, and the six handlers this entry names are unchanged
 
 ### [2026-10-08] ⚠️ URGENT Ops: find any AgentCore agent in our accounts that still runs on a default execution role (AgentCorruption)
 - **Source**: Phil-initiated, from Zenity Labs' AgentCorruption disclosure (2026-10-08, SecTor). A prompt-injected agent used a web-request tool to read the instance metadata endpoint, returned its execution role's credentials, and used them from outside AWS. The **default** AgentCore execution role was account- and region-wide, so the credentials reached every agent in the account: `InvokeAgentRuntime`, `ListEvents` (other users' conversations), `CreateEvent` (planted memories), `GetResourceApiKey`, `secretsmanager:GetSecretValue`, and ECR pulls. AWS made new agents IMDSv2-only on 2026-02-14 and narrowed the default role on 2026-09-29. AWS calls it documented behavior, and there is no CVE.
@@ -466,16 +519,7 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   - **Gated on something else**: `AGENT_BUILD_SHARED_SESSION_ENABLED` (Runtime V2 plus a clean snapshot restore, see the V2 entries below), `COMPACTION_SUMMARY_EXTRACT_ENABLED` (prod quality readout), `DOCUMENT_OFFLOAD_ENABLED` / `_REHYDRATE_` / `_DIGEST_` (the quality check waived in `docs/specs/document-offload-evaluation.md`, see [2026-09-21] *The cheap quality veto does not exist*).
 - **Status 2026-10-16 (review)**: no pass yet. All four eligible readers are still in `feature_flags.py` (:439, :471, :554, :644). 1.28.0 (#1628) is the third release since #1420 without the cleanup. reviews/2026-10-16.md ▸ #6.
 - **Status 2026-11-03 (review)**: no pass yet. All four eligible readers are still in `feature_flags.py` (:494, :527, :600, :716). No retirement in 1.28.0 → 1.32.0. reviews/2026-11-03.md ▸ #1 asks for Ship or an explicit decline of the rule; no further defer.
-
-### [2026-10-02] Headless runs never pause for a human: withhold interactive tools or classify the pause
-- **Source**: research/2026-10-02.md
-- **Surface**: backend
-- **Effort × Impact**: L × M
-- **Subtracts**: yes. `ask_user_question` and `request_user_login` leave the headless `toolConfig`.
-- **Status**: open. Verified: `RunStatus` (`apis/shared/harness/models.py:20`) has no paused state, and `runner.py:266-272` marks any `done` as `completed`. Unverified: whether any scheduled run's `enabled_tools` includes `ask_user_question` today.
-- **Status 2026-10-09**: not started. New context: #1527 confirms in prod that `_resolve_enabled_tools_snapshot` snapshots every tool a role allows, which is why schedules hit duplicate-name clashes. reviews/2026-10-09.md ▸ #6 recommends shipping this as the follow-on to #1.
-- **Status 2026-10-16 (review)**: not started; still the natural follow-on to #1527. reviews/2026-10-16.md ▸ #8.
-- **Status 2026-11-03 (review)**: not started (fourth cycle). `needs_input` exists only in `apis/shared/handoff/turn.py`. reviews/2026-11-03.md ▸ #6.
+- **Status 2026-11-20 (review)**: **first pass shipped** in `ec3be085e` (#2081, 2026-11-14): the four eligible switches retired, readers, off paths and tests deleted, CHANGELOG `Removed` entries written. Next eligible: the five 1.2x-era switches in the second bullet, once their two prod weeks are confirmed. reviews/2026-11-20.md.
 
 ### [2026-09-30] Backend test suite: shard across runners (#1390) and fix fixture scope (#1391)
 - **Source**: Phil-initiated. The PR gate ran every suite on every pull request: a two-file docs PR paid the same 7–8 minutes as a backend change, and the backend pytest job alone was 7:02 with every other job under 2 minutes. Two things landed together in the path-filter PR: the `changes` job in `ci.yml` now runs only the suites a PR's paths can reach (`scripts/ci/classify-changes.sh`, fail-open, pinned by `test_ci_path_filter.py`), and the backend job runs `-n logical` — `-n auto` counts physical cores when psutil is installed, so the 4-vCPU runner started 2 workers.
@@ -770,7 +814,7 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   1. **Is PR-4 doing anything at all?** Count `document_offload` events. **Predicted ≈ 0** — measured in dev: `document_read` is itself an `extra_tool`, so the agent is rebuilt every turn, restore runs every turn, and the *restore* path (PR-3) reaches the document before the live offload ever can. The admin anatomy page diagnoses this itself (`AGENT_CACHE_BYPASS`). If it is ~0, then **all** the benefit is PR-3 and `DOCUMENT_OFFLOAD_PIN_TURNS` is inert code — which changes what to keep, and per evaluation spec §4.2 "a win with zero offload events is a confound, not a result."
   2. **Did the recovery path reach users?** `document_stripped` should fall to the unmatched residue (direct base64 attachments, deleted files) and `document_rehydrated` should carry the rest. Re-upload rate (same filename ≥2× in a session) **14% → target <3%**; this is the one metric PRs 1–3 move on their own.
   3. **Is the digest the right size?** `documentReadCalls` per attachment session against the health band **≈0.3–3**. Near zero means the digest is answering unaided (suspicious — or the model is guessing); >3/turn means it is too thin.
-  4. **Was the offload ever wrong?** `document_offload` events with `cacheGapSeconds` under the cache TTL: **target zero**; any non-`over_ceiling` / non-`prefix_changed` one is the paid-when-free guard breaking.
+  4. **Was the offload ever wrong?** `document_offload` events with `cacheGapSeconds` under the cache TTL: **target zero**; any non-`hard_ceiling` (`over_ceiling` before #2547) / non-`prefix_changed` one is the paid-when-free guard breaking.
   5. **The outcome signal, for the first time.** Down-thumb rate split by turn class (**full** / **digest-only** / **retrieved**) from the `F#` rows joined on `(sessionId, messageId)`. This is what PR-7 was built for and what every previous cost change on this platform shipped without. Report with `n` per class; per response-feedback spec §9 it is a *comparison between arms*, never a quality score.
 
 ### [2026-09-18] Document offload — recalibrate `PDF_PAGE_TOKEN_ESTIMATE` from prod rows (the six findings are all fixed)
@@ -829,13 +873,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Effort × Impact**: S × L
 - **Subtracts**: no
 - **Status**: open — housekeeping; do when touching those files.
-
-### [2026-09-16] Compaction v2 (#835) go/no-go — re-evaluate once the model-relative stack has a week of data
-- **Source**: `docs/specs/compaction-v2-versioned-prefix.md` §7 (gate criteria) vs the stack just built, which implements v2's I3 (hysteresis/floor) and I4 (paid-when-free) as policy on the v1 machinery.
-- **Surface**: backend — `TurnBasedSessionManager` vs Strands `SummarizingConversationManager` + `compression/` helpers (the engine swap v2 proposes); upstream `main` is also growing a first-party context-manager/offloading stack (#4254 et al., noted 2026-09-11) that would collide with a hand-built engine.
-- **Effort × Impact**: L × M (if go) — the policy layer maps onto v2 unchanged, so the remaining value of v2 is the frozen-segment engine (I1/I2/I6), i.e. removing custody of slice/summary/restore-derivation code.
-- **Subtracts**: yes, if go — `_apply_compaction`'s slicing, `_retrieve_session_summaries`, `_prepend_summary_to_first_message`.
-- **Status**: open — **defer until the stack's metrics exist.** v2's own go criteria (over-threshold sessions > ~3% of active or > ~15% of spend; or `partial_miss` waste from compaction-state mutation > ~$50/month post-fixes) are now measurable from `CompactionForced`, `CompactionApplied` and the ledger. Decide with numbers, and weigh against adopting upstream's context manager when it ships rather than v2's hand-built engine.
 
 ### [2026-09-11] ✅ ANSWERED: `bedrock_cache_points_supported()` STAYS — and it is wrong in the opposite direction from the one we suspected
 - **Source**: measured, not read — `backend/scripts/probe_bedrock_cache_point_support.py` (added by this entry) against the pinned strands-agents 1.55.0 and live `bedrock-runtime` in dev-ai/us-west-2, 2026-09-11. **Answers check (d)** of the [2026-09-11] "Retire the hand-placed system `cachePoint`" entry below, and **narrows (c)** of the [2026-09-11] `ClientSession` monkeypatch entry. Does **not** close either — (a), (b) and the `tools_ttl` mixed-TTL evaluation are untouched.
@@ -930,13 +967,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Scope is all cacheable families, not just GPT.** Anthropic, OpenAI, and any newly cacheable Bedrock model. For each new one, confirm *which API surface* serves caching before assuming it works — GPT-5.6 caches **only** over the Responses API and not at all over Converse, and that distinction was worth an entire transport.
 - ⚠️ **Never adopt an upstream caching default on inspection alone.** This stack shipped one caching change whose premise was wrong and measured **57% more expensive** live (#954 → reverted by #956). `backend/scripts/probe_gpt56_cache_rates.py --mode both --grow-history` is the gate: beat the current arm, measured, before switching.
 
-### [2026-09-04] Enforce platform-before-backend on a develop push
-- **Source**: reviews/2026-09-04.md ▸ Proposal #4 — direct observation by `kaizen-review-prep`; **not** in research/2026-09-04.md, which reported zero CI failures in the window. Run [33559336336](https://github.com/Boise-State-Development/agentcore-public-stack/actions/runs/33559336336).
-- **Surface**: CI — `.github/workflows/backend.yml` (the `Deploy inference-api image to AgentCore Runtime` job) and/or a shared concurrency group with `platform.yml`. No application code.
-- **Effort × Impact**: L–M × M–H
-- **Subtracts**: yes — an unenforced deploy-order convention that lives only in `CLAUDE.md` prose, plus one class of red develop build that presents as a flake and self-heals on the next push.
-- **Status**: open — **the only CI failure in the 7-day window, and it was a real one.** `[inference-api] Failed to get-agent-runtime — runtime may not exist yet.` → `exit 3` at 2026-09-01T21:17Z. **Platform Stack** and **Backend Deploy** were both triggered by the same develop push at `21:07:5x` (the #904 merge); Platform Stack succeeded, the runtime step did not — consistent with `get-agent-runtime` being called while CFN was mid-replace on the Runtime resource. Fix: serialize the two workflows, or gate the inference-api job on platform completion, and make the read retry instead of exiting 3. ⚠️ Check against the known GSI deploy-ordering trap first — a shared concurrency group has previously **cancelled** a run rather than queueing it, which is a worse failure than the one being fixed.
-
 ### [2026-09-04] Migrate the MCP Apps host off `initialize` to `server/discover` — FastMCP 4.0 made it real
 - **Source**: research/2026-09-04.md ▸ Top 5 #2 — https://modelcontextprotocol.io/specification/2026-07-28/changelog (SEP-2567/2575) + https://github.com/jlowin/fastmcp/releases (4.0.0, 2026-08-31) + Strands 1.53.0 MCP-client changes. **Supersedes and upgrades the [2026-08-14] entry of the same name** — merge them at review.
 - **Surface**: backend — `integrations/mcp_apps.py` (the `ClientSession` symbol patch at lines 23–32; the `serverInfo` capture at line 673), `external_mcp_client.py`, `gateway_mcp_client.py`, the mcp-sandbox proxy origin, and the OAuth pre-flight path (PR #872)
@@ -947,14 +977,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   - **A pre-flight that doesn't 401** — `server/discover` reads capabilities *before* `tools/list`, the exact call whose 401 permanently dropped a tool until PR #872 worked around it three wrappers down.
   - **SEP-2549 cache hints** (directly on-thesis for tool-listing token cost) and **SEP-2243 routable headers** (`Mcp-Method`/`Mcp-Name`, for AgentCore Gateway target routing) become reachable.
 - **Status**: open — **what changed this week is that the servers shipped it.** The 2026-08-14 entry was queued off the spec alone; FastMCP 4.0.0 (2026-08-31, breaking) is what our Lambda-backed MCP servers actually run on, so this stopped being a docs migration. ⚠️ Two gates before estimating: does AgentCore Gateway speak `server/discover` at all, and does Strands' MCP client expose it? Both answerable in an afternoon. ⚠️ Also: the spec details came from **search summaries, not a first-hand changelog read** — verify first. Note we *do* currently negotiate the Apps extension (verified: `mcp_apps.py` advertises `capabilities.extensions["io.modelcontextprotocol/ui"]` on every outbound `initialize`) — the open question is what that negotiation hangs on once there is no `initialize`.
-
-### [2026-09-04] Derive `missCause` from the fingerprint that flipped
-- **Source**: research/2026-09-04.md ▸ Top 5 #3 — https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md (2.1.260, 2.1.251) + https://github.com/GautamTalksDev/mcp-pin/blob/main/docs/findings/2026-09-03-schema-drift.md
-- **Surface**: backend — `apis/shared/observability/prompt_cache.py` (where `cacheStatus` is derived), `agents/main_agent/session/hooks/prefix_fingerprint.py` (where the three hashes are computed), `GET /admin/costs/sessions/{id}/calls`, the admin cost-anatomy page, and the debugging quick-reference in `CLAUDE.md`
-- **Effort × Impact**: L–M × H
-- **Subtracts**: yes — the manual hash-diff ritual `CLAUDE.md` currently instructs a human to perform on every cost-spike investigation ("the hash that changed between consecutive calls names the cache-buster"). Everything needed is already stored; nobody has written the comparison.
-- **Unlocks**: naming a cause we currently **cannot see at all**. An external MCP server that edits a tool's `inputSchema` between turns re-writes our cacheable prefix with no deploy of ours and no description change for a human to spot — measured in the wild at **17 schema/annotation-only changes across 248 servers in 27 hours**. Verified locally that `toolConfigHash` hashes `get_all_tool_specs()` (full specs *including* `inputSchema`), so we already **detect** this class; a `tools_changed` label on a row with no deploy is the first time we could **attribute** it.
-- **Status**: open — cheapest high-leverage item after #1. Labels available essentially for free: `tools_changed`, `system_prompt_changed`, `history_changed`, `agent_switched` (the `agentSwitched` flag already exists), `ttl_expired`, `cold_start`. Claude Code shipped exactly this in 2.1.260 ("a likely cause for prompt-cache misses"), which is corroboration the ergonomics are worth it.
 
 ### [2026-08-28] Port the reference repo's context-overflow hardening
 - **Source**: research/2026-08-28.md ▸ Top 5 #5 — https://github.com/aws-samples/sample-strands-agent-with-agentcore/pull/260 (`fix(agent): harden context overflow recovery`, 2026-08-18)
@@ -1080,6 +1102,553 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Status**: open — deferred 4 weeks in reviews/2026-05-15.md (revisit 2026-06-12). Earns its keep when an A2A construct lands.
 
 ## Resolved
+
+### [2026-12-11] Land #2643's nightly on `main` so the scheduled run stops calling the deleted deploy track (supersedes [2026-12-04] "Merge #2643") → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Release 1.42.0 (#2815) carried #2643 to `main`; the nightly has been green every night 12-12 → 12-18.
+- **Reviewed in**: reviews/2026-12-11.md ▸ #1 (Ship)
+- **Source**: research/2026-12-11.md ▸ Top 5 #1; nightly run of 12-11 (`scripts/nightly/clear-failed-stack.sh: No such file or directory`, exit 127); default branch is `main`; `origin/main:.github/workflows/nightly.yml:506,526` still call `nightly-deploy-pipeline.yml`
+
+### [2026-12-11] Strands bump to 1.69.0: review and merge #2749 (supersedes [2026-12-04] "Strands bump to 1.69.0") → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: #2749 merged 2026-12-12; Gate 1's dev probe passed (#2839); in prod with 1.43.0.
+- **Reviewed in**: reviews/2026-12-11.md ▸ Strands slot (Ship)
+- **Source**: research/2026-12-11.md ▸ Top 5 #2; scoping/strands-1-69-0-readout.md; https://github.com/Boise-State-Development/agentcore-public-stack/pull/2749
+
+### [2026-12-11] Rebase and merge #2754 (one line per feature flag in `CLAUDE.md`) → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Merged 2026-12-12. `CLAUDE.MD` is 90,827 bytes on `develop` (from 147,612).
+- **Reviewed in**: reviews/2026-12-11.md ▸ #2 (Ship)
+- **Source**: research/2026-12-11.md ▸ Top 5 #3; https://github.com/Boise-State-Development/agentcore-public-stack/pull/2754 (`CONFLICTING` since 12-08); `CLAUDE.MD` 147,612 bytes, 20 commits this week; carries [2026-12-04] "Move per-flag design prose out of `CLAUDE.md`"
+
+### [2026-12-04] Re-price the online-evaluation spec (#2173) on AgentCore Evaluations' new prices → RESOLVED — **SUPERSEDED**
+- **Decision**: superseded.
+- **Reasoning**: Folded into [2026-12-18] "Settle the four month-old PRs: #2173, #2129, #2123, #2122"; #2173 untouched since 11-19.
+- **Reviewed in**: reviews/2026-12-18.md ▸ #3
+- **Source**: research/2026-12-04.md ▸ Top 5 #4; https://aws.amazon.com/about-aws/whats-new/2026/12/agentcore-agent-fleet-cost-visibility/; https://github.com/Boise-State-Development/agentcore-public-stack/pull/2173
+
+### [2026-12-04] Spec sync: chief-of-staff-thread.md §9.4 → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Already applied on disk by #2754 (research/2026-12-18.md ▸ Spec sync).
+- **Reviewed in**: reviews/2026-12-18.md
+- **Source**: research/2026-12-04.md ▸ Spec sync row 7; `apis/shared/handoff/store.py:273–285` (the row stays `open`; `runClaimedAt` is the guard)
+
+### [2026-11-20] Spec sync: agent-handoffs-and-consults.md §2 phase table, row 0c (PR-0.5 SPA built) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-20.md ▸ Spec sync row 1; `dbd59f633`, `b498058e6` (#2180)
+
+### [2026-11-20] Spec sync: agent-handoffs-and-consults.md §4.4 (no SPA note for PR-0.5) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-20.md ▸ Spec sync row 2; `dbd59f633`
+
+### [2026-11-20] Spec sync: multi-agent-patterns.md §11.5 (workflow-runs spec accepted, step 1 built) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-20.md ▸ Spec sync row 3; #2189, #2195, #2193, #2194
+
+### [2026-11-20] Spec sync: multi-agent-patterns.md §3 table, Workflow row (no longer "Not proposed") → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-20.md ▸ Spec sync row 4; `apis/shared/handoff/runs.py:1`, `feature_flags.py:880`
+
+### [2026-11-20] Spec sync: multi-agent-patterns.md §10 staleness table (add a workflow-runs row) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-20.md ▸ Spec sync row 5
+
+### [2026-11-20] Spec sync: multi-agent-patterns.md §4.2 (the default builder passes no hooks or plugins) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-20.md ▸ Spec sync row 6; https://github.com/strands-agents/harness-sdk/pull/6281
+
+### [2026-11-20] Spec sync: workflow-runs.md §12 (the handoffs spec is edited per step) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-20.md ▸ Spec sync row 8; `c5a964d74`, `9c996b3ec`, `20bc03ae6`
+
+### [2026-11-13] Curate Claude Fable 5.2 (Global-first, 0.025× cache read now double-sourced) → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: #2083 merged 2026-12-14: the row is curated disabled, with provider-review models marked and forced `tool_choice` guarded.
+- **Reviewed in**: reviews/2026-12-18.md
+- **Source**: research/2026-11-13.md ▸ Top 5 #2; https://www.anthropic.com/claude-fable-and-mythos-5-2; https://github.com/anthropics/claude-code/releases/tag/v2.1.321; https://github.com/pydantic/pydantic-ai/pull/13037
+
+### [2026-11-13] Spec sync: agent-handoffs-and-consults.md header (Phase 0 built through PR-0.4a) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-13.md ▸ Spec sync S1
+
+### [2026-11-13] Spec sync: agent-handoffs-and-consults.md §3 (`resolve_turn_agent` is extracted) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-13.md ▸ Spec sync S3
+
+### [2026-11-13] Spec sync: agent-handoffs-and-consults.md §4.3 (send-back route as built) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-13.md ▸ Spec sync S4
+
+### [2026-11-13] Spec sync: agent-handoffs-and-consults.md §4.8 TTFT (one conditional UpdateItem per card, measured) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-13.md ▸ Spec sync S5
+
+### [2026-11-13] Spec sync: multi-agent-patterns.md §8 step 1 and staleness table (handoffs + deliveries built) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-13.md ▸ Spec sync S6
+
+### [2026-11-13] Spec sync: multi-agent-patterns.md §2 "Context between agents" (file references) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-13.md ▸ Spec sync S7
+
+### [2026-11-06] Spec sync: multi-agent-patterns.md §3 (`strands-agents-tools` deprecated; tools moved to `strands.vended_tools`) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-06.md ▸ Spec sync row 2
+
+### [2026-11-06] Spec sync: multi-agent-patterns.md §3 Workflow note (`workflow` folds into vended `graph`) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-11-06.md ▸ Spec sync row 3
+
+### [2026-11-03] Spec sync: multi-agent-patterns.md §4 (Strands 1.63.0 request-wide Graph/Swarm limits, #5306) → RESOLVED — **SUPERSEDED**
+- **Decision**: superseded.
+- **Reasoning**: research/2026-12-18.md found the premise wrong (Python had no Graph/Swarm limits until 1.70.0, #5476). Superseded by [2026-12-18] Spec sync: multi-agent-patterns.md §4.2 (Strands 1.70.0 multi-agent changes).
+- **Reviewed in**: reviews/2026-12-18.md ▸ Living Spec Sync
+- **Source**: research/2026-11-03.md
+
+### [2026-10-23] Spec sync: agent-handoffs-and-consults.md §4.2 step 1 (create response shape) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-10-23.md ▸ Spec sync
+
+### [2026-10-23] Spec sync: agent-handoffs-and-consults.md §4.5 (excerpt tool line, displayText) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-10-23.md ▸ Spec sync
+
+### [2026-10-16] Spec sync: multi-agent-patterns.md §6.1 (`Binding.kind` enum) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-10-16.md ▸ Spec sync row 1
+
+### [2026-10-16] Spec sync: multi-agent-patterns.md §4 table ("Resolving the sub-agent") → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-10-16.md ▸ Spec sync row 2
+
+### [2026-10-16] Spec sync: agent-handoffs-and-consults.md §3 (resolution order, step 8) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-10-16.md ▸ Spec sync row 3
+
+### [2026-10-16] Spec sync: multi-agent-patterns.md §3 and agent-handoffs-and-consults.md §8.3 (interrupted tool re-runs from the top) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-10-16.md ▸ Spec sync row 4
+
+### [2026-10-16] Spec sync: agent-handoffs-and-consults.md §4.2 ("Inside a Shared Project") → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-11.md (spec-sync question unmarked for five weeks): specs trail the code, and newer rows supersede most of these. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: research/2026-10-16.md ▸ Spec sync row 5
+
+### [2026-12-11] Pin that an MCP App only ever receives the model's own tool arguments → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Tests added in #2887 (merged 2026-12-17, `5dd37c772`): a replacing `BeforeToolCallEvent` hook changes the call and nothing the App receives (stream frames, `ui_tool_input_partial`, the `toolUse` block in history); a write into `event.tool_use` is shown to leak, so the check has teeth; no `ui://` in a model-facing spec or `toolConfig`. No relay fix was needed.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Top 5 #5; https://github.com/pydantic/pydantic-ai/releases/tag/v2.80.0 (GHSA-h696-j8vf-685g); https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.8; https://github.com/anomalyco/opencode/releases/tag/v2.5.1
+
+### [2026-12-11] Spec sync: multi-agent-patterns.md header Related → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 1; `994d1443d`; `inference_api/chat/routes.py:5966`
+
+### [2026-12-11] Spec sync: multi-agent-patterns.md §6 → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 2; as above
+
+### [2026-12-11] Spec sync: multi-agent-patterns.md §9 Q2 → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 3; as above
+
+### [2026-12-11] Spec sync: multi-agent-patterns.md §11.4 → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 4; `24d92deb5`; `apis/shared/tools/read_only.py:38`
+
+### [2026-12-11] Spec sync: agent-handoffs-and-consults.md §4.9 → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first. The pin is now 1.69.0 (#2749), so the text says 1.69.0, re-checked: `SharedContext` at `swarm.py:130` and the "Shared knowledge from previous agents" input are unchanged.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 5; `backend/pyproject.toml:77` (1.65.0); `swarm.py:130` at 1.65.0
+
+### [2026-12-11] Spec sync: chief-of-staff-thread.md §9.4 → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 6; `inference_api/chat/routes.py:1392` (`_attach_watch_write_gate`)
+
+### [2026-12-11] Spec sync: workflow-designer.md header Status (supersedes [2026-12-04] row 8) → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 7; `3eea41e98`, `211b41654`, `3b558c3b0`, `19c6fc225`, `acf564f14` (#2785–#2789)
+
+### [2026-12-11] Spec sync: personal-assistants.md Status → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first. PA.8d's readout script also shipped since (#2805), so the line says PA.8a–8d built and the week's readout in progress.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 8; `11c4a1e91`, `136e20db5`, `447a5d7c6`, `7f208ddc1`
+
+### [2026-12-11] Spec sync: CLAUDE.md SSE table `agent_notice` → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: Applied as proposed in the spec-sync PR of 2026-12-17, checked against `develop` first. #2754 merged first, so it went in on its own.
+- **Reviewed in**: reviews/2026-12-11.md (Ship)
+- **Source**: research/2026-12-11.md ▸ Spec sync row 9; `routes.py:5966,5977`
+
+### [2026-12-04] Merge #2643: drop the nightly's ephemeral deploy track instead of sweeping its VPCs (supersedes [2026-11-27] "Get the nightly green") → RESOLVED — **SUPERSEDED**
+- **Decision**: replaced by [2026-12-11] "Land #2643's nightly on `main`".
+- **Reasoning**: #2643 merged into `develop` 2026-12-08, but scheduled workflows run `main`'s `nightly.yml`, which still calls the deleted deploy track; the nightly has failed at `clear-failed-stack.sh: No such file or directory` since. research/2026-12-11.md asked to supersede it.
+- **Reviewed in**: reviews/2026-12-11.md (outcome checked on disk)
+- **Source**: research/2026-12-04.md ▸ Top 5 #1; nightly runs 11-23 → 12-04 (12 consecutive `CREATE_FAILED AWS::EC2::VPC`); https://github.com/Boise-State-Development/agentcore-public-stack/pull/2643
+- **Surface**: CI + backend tests (`.github/workflows/nightly.yml`, new `weekly.yml`, deleted `nightly-deploy-pipeline.yml` and `scripts/nightly/*`, `test_held_bytes.py` and two coverage-only tests)
+- **Effort × Impact**: L × H
+- **Subtracts**: yes: the nightly ephemeral PlatformStack deploy and teardown, its scripts, the stub coverage baseline, three coverage-only test failures, and the recurring VPC cleanup. Last week's item becomes unnecessary
+- **Unlocks**:
+  - nightly evals publishing again (none since 11-23), for the efficiency review's quality pillar and the next release readout
+- **Notes**: #2643 is open since 12-01 with 10 checks passing and no review. If the orphaned `nightly-develop-code-sandbox-vpc` VPCs stay in the dev account they still count against its quota; deleting them is an ops step that needs a human's go-ahead.
+- **Status**: resolved 2026-12-11
+
+### [2026-12-04] Strands bump to 1.69.0, with the GPT reasoning-replay probe and the Ergo media gate (supersedes [2026-11-27] "Strands bump to 1.67.0") → RESOLVED — **SUPERSEDED**
+- **Decision**: replaced by [2026-12-11] "Strands bump to 1.69.0: review and merge #2749".
+- **Reasoning**: #2749 opened 2026-12-08 with the TTFT cost accepted and Gate 2 done; what's left is a review and Gate 1's post-deploy probe.
+- **Reviewed in**: reviews/2026-12-11.md (outcome checked on disk)
+- **Source**: research/2026-12-04.md ▸ Top 5 #3; scoping/strands-1-69-0-readout.md; scoping/strands-1-67-0-readout.md
+- **Surface**: backend (`backend/pyproject.toml`, `uv.lock`, `apis/shared/models/bedrock_responses.py`, `mantle.py`, `agents/main_agent/core/model_config.py`)
+- **Effort × Impact**: M × M
+- **Subtracts**: yes: blank completed turns on an empty `tool_use` stop (#6218), a Stop that waits out a retry backoff (#6577), one model call after a Stop between rounds; later, `text_only_input.py` (#6585)
+- **Unlocks**:
+  - `searchResult` blocks with native citations for Web Search and KB retrievals (#6652)
+  - GPT reasoning kept across tool rounds without server-side storage (#6604), if the probe says it pays
+- **Notes**: two gates new since 1.67.0. (1) #6604: every stateless GPT Responses call gains `include: ["reasoning.encrypted_content"]` and replays reasoning; probe one GPT-6 and one GPT-5.6 tool turn on dev and price it on the `C#` rows, or clear `reasoning_provider` with a `model_info` override. (2) #6585: `ModelProxy` replaces media before our `history_projection` wrappers run, and Ergo is listed with `acceptedMimeTypes: []`; override it so Ergo's documents reach the text projection, with a `.docx` test. Plus a `providerData` restore test (#6608) and everything the 1.67.0 readout lists.
+- **Status**: resolved 2026-12-11
+
+### [2026-12-04] Move per-flag design prose out of `CLAUDE.md` into the specs and the docs-site flag page → RESOLVED — **SUPERSEDED**
+- **Decision**: replaced by [2026-12-11] "Rebase and merge #2754".
+- **Reasoning**: #2754 opened 2026-12-08 and is `CONFLICTING`; what's left is the rebase.
+- **Reviewed in**: reviews/2026-12-11.md (outcome checked on disk)
+- **Source**: research/2026-12-04.md ▸ Top 5 #2; `CLAUDE.MD` 139,806 bytes (72,845 five weeks ago), 31 of 152 commits this week, one 60,169-character "Current in-development flags" line
+- **Surface**: docs (`CLAUDE.MD` Feature Flags section; `docs-site/src/content/docs/configuration/feature-flags.md`; the specs each flag names)
+- **Effort × Impact**: L–M × M
+- **Subtracts**: yes: ~50–60 KB (≈15k tokens) from the file every coding session loads, and the merge conflicts on the repo's hottest line
+- **Notes**: keep the flag rules and one line per flag (name, variable, services, default, spec link); move row shapes, invariants and measured numbers into the spec. Change the guidance so a PR adds a line, not a paragraph. Phil decides which turn-path invariants must stay always-loaded.
+- **Status**: resolved 2026-12-11
+
+### [2026-12-04] Spec sync: workflow-designer.md header Status → RESOLVED — **SUPERSEDED**
+- **Decision**: replaced by [2026-12-11] "Spec sync: workflow-designer.md header Status", which carries this row's text plus #2785–#2789.
+- **Reasoning**: research/2026-12-11.md marks it superseded.
+- **Reviewed in**: reviews/2026-12-11.md (outcome checked on disk)
+- **Source**: research/2026-12-04.md ▸ Spec sync row 8; `dcb4dbc3f`, `67bf631a3`; `workflow-designer.md:429` "(built 2026-12-01)"
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: workflow-designer.md header Status (`:3`): "version pinning (D.8) built and dev-validated 2026-11-24 behind `AGENT_VERSION_PINNING_ENABLED` (§23, outcome in §23.6)." → append: "Sharing with people (Can use / Can edit, §11.1) built 2026-12-01; a shared workflow carries the Agents it needs (`agent_shares.py`). A fourth step kind, `script`, is proposed in `workflow-script-steps.md`."
+- **Status**: resolved 2026-12-11
+
+### [2026-11-06] Spec sync: multi-agent-patterns.md §4 table, §8 and staleness table (`resolve_turn_agent` exists) → RESOLVED — **SHIPPED**
+- **Decision**: already fixed in the doc by an earlier edit.
+- **Reasoning**: "Today ~450 lines inline" is gone and `multi-agent-patterns.md:107` names `resolve_turn_agent` (research/2026-12-11.md ▸ Spec sync).
+- **Reviewed in**: reviews/2026-12-11.md (outcome checked on disk)
+- **Source**: research/2026-11-06.md ▸ Spec sync row 4
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: yes: a "doesn't exist yet" claim and a staleness row that's now settled
+- **Notes**: `:97` "Today ~450 lines inline", `:236`, `:278`. Evidence: `apis/inference_api/chat/routes.py:4073`, `7891266fc`.
+- **Status**: resolved 2026-12-11
+
+### [2026-11-06] Drop `strands-agents-tools`: vendor a byte-identical calculator, delete the pillow override → RESOLVED — **DECLINED**
+- **Decision**: decline, logged by default as announced in reviews/2026-12-04.md ("vendor the calculator inside the Strands bump PR … otherwise the next prep logs a decline by default").
+- **Reasoning**: #2749 keeps `strands-agents-tools==0.8.8`; four cycles without a pick. See `decisions.md` ▸ [2026-12-11].
+- **Reviewed in**: reviews/2026-12-11.md (logged by default; revert to re-open)
+- **Source**: research/2026-11-06.md ▸ Top 5 #1; https://github.com/strands-agents/tools/releases/tag/v0.9.0
+- **Surface**: backend
+- **Effort × Impact**: L × M
+- **Subtracts**: yes: a deprecated dependency (0.9.0 turns every tool into an ImportError, and pre-0.9.0 gets no updates), the pillow override at `backend/pyproject.toml:164-173`, the `strands_tools.calculator` warm-up entry, and a Dependabot bump that would break import
+- **Notes**: the only imports are `tool_registry.py:93` and `warmup.py:59`. Upstream's migration maps `calculator` to `vended_tools.shell` running `python3 -c`, which isn't acceptable. Keep the tool name and input schema identical so `toolConfig` doesn't change, and check it against `tests/fixtures/bedrock_golden_requests.json`.
+- **Status**: resolved 2026-12-11
+
+### [2026-11-13] Spike the AgentCore Runtime V2 build-warmup hook in place of holding `/ping` → RESOLVED — **DECLINED**
+- **Decision**: decline turning the hook on in dev, logged by default as announced in reviews/2026-12-04.md ("Ship, or decline it here. It won't be carried a third time"). The spike itself shipped (#2481) and stays built behind `CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED`.
+- **Reasoning**: the switch has been `false` in `development` since 2026-11-26, across three reviews. See `decisions.md` ▸ [2026-12-11].
+- **Reviewed in**: reviews/2026-12-11.md (logged by default; revert to re-open)
+- **Source**: research/2026-11-13.md ▸ Top 5 #3; https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-lifecycle-hooks.html; https://aws.amazon.com/about-aws/whats-new/2026/11/new-agentcore-runtime-default/
+- **Surface**: infrastructure (`inference-agentcore-construct.ts`, backend.yml `UpdateAgentRuntime`) + backend (`apis/inference_api/warmup.py`, a hook route)
+- **Effort × Impact**: M × M
+- **Subtracts**: yes, on V2: the "hold `/ping` until warm" ordering contract (`warmup.py:14-21`), and warm-up failures that show up on a user's first turn instead of at deploy
+- **Unlocks**:
+  - a `disk` phase for pre-reading files into the snapshot
+- **Notes**: V2 only (a `ValidationException` on V1, and prod is V1). The hooks share a fixed 120 s limit. An update that omits `hooksConfiguration` removes the hooks. Run it as part of the V2 readout, not alone. V2 is now AWS's default for new Runtimes; our default is still `'V1'` (`config.ts:1275`).
+- **Status**: resolved 2026-12-11
+
+### [2026-11-27] Get the nightly green: clear the orphaned sandbox VPCs, sweep them in teardown, and replace the `held_bytes` wall-clock assertion → RESOLVED — **SUPERSEDED**
+- **Decision**: replaced by [2026-12-04] "Merge #2643: drop the nightly's ephemeral deploy track".
+- **Reasoning**: #2643 removes the ephemeral deploy track instead of sweeping its VPCs; the `held_bytes` assertion it also targeted passes in the nightly's backend job as of 2026-12-04. research/2026-12-04.md asked to supersede it.
+- **Reviewed in**: reviews/2026-12-04.md (outcome checked on disk; no decision needed)
+- **Source**: research/2026-11-27.md ▸ Top 5 #1; nightly runs 11-21, 11-23 → 11-27; read-only `describe-vpcs` on dev; PR #2498 ("No nightly eval run has published since 2026-11-23")
+- **Surface**: infrastructure + CI (`.github/workflows/nightly-deploy-pipeline.yml` teardown; the code-sandbox VPC in `code-interpreter-construct.ts`) + backend tests (`tests/apis/shared/files/test_held_bytes.py:50-68`)
+- **Effort × Impact**: L–M × H
+- **Subtracts**: yes: a wall-clock bound in the suite (`per_call_ms < 1.0`, failing under coverage every night), and a VPC cleanup that would otherwise recur after every failed teardown
+- **Unlocks**:
+  - nightly evals publishing again, for the efficiency review's quality pillar and the 1.41.0 release readout
+- **Notes**: the deploy fails `CREATE_FAILED AWS::EC2::VPC … maximum number of VPCs has been reached` from 11-24. The dev account holds six VPCs, two of them `nightly-develop-code-sandbox-vpc`, tagged with two `nightly-develop-PlatformStack` stack ids that no longer exist, and neither has an ENI left. Hypothesis: since PR 2245 a stack makes two VPCs, and the teardown deletes the stack but leaves the sandbox VPC. Deleting the two orphans is an ops step that needs a human's go-ahead.
+- **Status**: resolved 2026-12-04
+
+### [2026-11-27] Strands bump to 1.67.0 → RESOLVED — **SUPERSEDED**
+- **Decision**: replaced by [2026-12-04] "Strands bump to 1.69.0".
+- **Reasoning**: The bump never opened; scoping/strands-1-69-0-readout.md says skip 1.67.0, and its checklist carries the 1.67.0 readout's items forward.
+- **Reviewed in**: reviews/2026-12-04.md (outcome checked on disk; no decision needed)
+- **Source**: research/2026-11-27.md ▸ Top 5 #2; scoping/strands-1-67-0-readout.md
+- **Surface**: backend (`backend/pyproject.toml`, `uv.lock`)
+- **Effort × Impact**: L × M
+- **Subtracts**: yes: blank completed turns on a `tool_use` stop with no `toolUse` block (#6218 now retries, then raises). `sort_tools=True` in place of our own tool ordering is a later, deliberate follow-up
+- **Unlocks**:
+  - dynamic tool loading (#5699) and `MCPClient(auto_reconnect=True)` (#5297) become reachable options
+- **Notes**: no blocking gate. The PR owes the golden-request test (not run here: the main checkout's venv is stale), `test_tool_config_order.py`, the full suite, a #6218 test (`stream_error`, metered retry), the `ModelProxy` benchmark, one catalog read for a Mantle GPT-5.6/6 row (#6291), and the dev smoke resume rows.
+- **Status**: resolved 2026-12-04
+
+### [2026-11-03] A compaction's own re-write is counted as `wastedUsd` → RESOLVED — **SHIPPED**
+- **Decision**: shipped as #2545 (`eca26c103`, 2026-11-28): `compactionRewrite` / `documentRewrite` on the `C#` row, split out of unexplained waste in the release ledger.
+- **Reasoning**: reviews/2026-11-27.md ▸ #3 said ship or decline; it shipped the next day.
+- **Reviewed in**: reviews/2026-12-04.md (outcome checked on disk; no decision needed)
+- **Source**: the same dev probe (#1850 follow-up)
+- **Surface**: backend (`apis/shared/observability/prompt_cache.py` `classify_cache_status` / `compute_wasted_usd`, the `C#` row writer, `GET /admin/costs/sessions/{id}/calls`, the PromptCache EMF)
+- **Effort × Impact**: L × M
+- **Subtracts**: yes — removes a false waste signal from every compacting session's cost readout
+- **Unlocks**: a `wastedUsd` that means "avoidable", so the compaction-spiral and partial-miss signals stand out instead of being diluted by every ordinary cut
+- **Notes**: a cut costs one re-write of what survives, by design (`compaction_policy.py`: "Under Bedrock caching a cut costs one re-write of what *survives*"). But the first call after it reads only the tools+system segment and writes the rest, so `classify_cache_status` labels it `partial_miss` and prices it into `wastedUsd`. On the dev probe both post-cut calls landed there: $0.58 and $0.20, **30%** of the session's $2.62. There is no exemption, unlike `agentSwitched` / `modelSwitched`. Mark the call that first runs on a new compaction checkpoint (the `compaction` event's `newCheckpoint` is already known at the head of that turn) as `compactionRewrite` and subtract it the same way, keeping it out of `AvoidableMiss`. Keep the death-spiral case visible: a **forced** cut (`forced: true`, disarmed at the hard ceiling) that repeats is still waste, so exempt only the first call after each checkpoint, never a run of them.
+- **Status**: resolved 2026-12-04
+
+### [2026-10-02] Headless runs never pause for a human: withhold interactive tools or classify the pause → RESOLVED — **SUPERSEDED**
+- **Decision**: superseded by answer-from-inbox (`43aa0108c`, `b9d109d50`): a headless run that pauses is recorded `needs_user`, leaves an inbox row and is answered from the bell.
+- **Reasoning**: The "classify the pause" half shipped in another form. Recommended superseded in reviews/2026-11-27.md ▸ Carried Over; logged by default here, as that review announced. Revert this move to re-open.
+- **Reviewed in**: reviews/2026-12-04.md (logged by default (announced in reviews/2026-11-27.md))
+- **Source**: research/2026-10-02.md
+- **Surface**: backend
+- **Effort × Impact**: L × M
+- **Subtracts**: yes. `ask_user_question` and `request_user_login` leave the headless `toolConfig`.
+- **Status**: resolved 2026-12-04
+- **Status 2026-10-09**: not started. New context: #1527 confirms in prod that `_resolve_enabled_tools_snapshot` snapshots every tool a role allows, which is why schedules hit duplicate-name clashes. reviews/2026-10-09.md ▸ #6 recommends shipping this as the follow-on to #1.
+- **Status 2026-10-16 (review)**: not started; still the natural follow-on to #1527. reviews/2026-10-16.md ▸ #8.
+- **Status 2026-11-03 (review)**: not started (fourth cycle). `needs_input` exists only in `apis/shared/handoff/turn.py`. reviews/2026-11-03.md ▸ #6.
+
+### [2026-10-23] Spike: register OAuth-gated MCP tools from the admin allowlist and ask consent on first use, not at pre-flight → RESOLVED — **DECLINED**
+- **Decision**: decline; see decisions.md ▸ [2026-12-04].
+- **Reasoning**: Carried unmarked since reviews/2026-11-20.md; logged by default here, as reviews/2026-11-27.md announced.
+- **Reviewed in**: reviews/2026-12-04.md (logged by default (announced in reviews/2026-11-27.md))
+- **Source**: research/2026-10-23.md ▸ Top 5 #4 (LibreChat #17225)
+- **Surface**: backend (`external_mcp_client.py`, tool build pre-flight, `OAuthConsentHook`)
+- **Effort × Impact**: M × M
+- **Subtracts**: yes — the failing pre-flight and per-turn `oauth_required` re-emit for allowlisted servers; `toolConfig` no longer changes when consent lands
+- **Unlocks**: first turns that don't wait on an unconnected OAuth server (5.8 s p50 today)
+- **Notes**: allowlist schemas can go stale; check freshness after consent, on first use. Measure TTFT and one consent → resume on dev before deciding.
+- **Status**: resolved 2026-12-04
+
+### [2026-10-09] Ignore IME-composition Enter in every Enter handler, and restore focus after a question/approval prompt settles → RESOLVED — **DECLINED**
+- **Decision**: decline; see decisions.md ▸ [2026-12-04].
+- **Reasoning**: Carried unmarked since reviews/2026-11-20.md; logged by default here, as reviews/2026-11-27.md announced.
+- **Reviewed in**: reviews/2026-12-04.md (logged by default (announced in reviews/2026-11-27.md))
+- **Source**: research/2026-10-09.md ▸ Top 5 #4 (assistant-ui #9155, #9141)
+- **Surface**: frontend (`chat-input.component.ts:2084,2163`, `session-list.ts:496`, `topnav.ts:188`, `user-question-prompt.component.ts:164,622-650`, `project-overview.component.ts:137`)
+- **Effort × Impact**: L × M
+- **Subtracts**: consolidates — one `isImeEnter()` helper replaces one partial guard and five missing ones
+- **Unlocks**: correct sends for Japanese, Chinese and Korean typists on desktop
+- **Status**: resolved 2026-12-04
+
+### [2026-10-23] Require the test checks, on an up-to-date branch (or a merge queue), before merging into `develop` → RESOLVED — **DECLINED**
+- **Decision**: decline; see decisions.md ▸ [2026-12-04].
+- **Reasoning**: Carried unmarked since reviews/2026-11-20.md; logged by default here, as reviews/2026-11-27.md announced.
+- **Reviewed in**: reviews/2026-12-04.md (logged by default (announced in reviews/2026-11-27.md))
+- **Source**: research/2026-10-23.md ▸ Top 5 #2
+- **Surface**: CI / repo settings (`protect-develop` ruleset 14253197)
+- **Effort × Impact**: L × M
+- **Subtracts**: yes — fix-forward commits (`76ce5402`, `68118d61`) and red `develop` Backend Deploys from skewed or stale merges (4 of 5 failures this window; #1455 merged on a PR CI run from 10-06)
+- **Notes**: the ruleset has no `required_status_checks`. Path-filtered jobs that skip will block a required check — likely needs an always-run aggregator job. Strict vs. merge queue is Phil's call at ~90 PRs/week.
+- **Status**: resolved 2026-12-04
+
+### [2026-10-16] Re-price AgentCore Memory under consumption billing and add it to the per-session cost model → RESOLVED — **DECLINED**
+- **Decision**: decline; see decisions.md ▸ [2026-12-04].
+- **Reasoning**: Carried unmarked since reviews/2026-11-20.md; logged by default here, as reviews/2026-11-27.md announced.
+- **Reviewed in**: reviews/2026-12-04.md (logged by default (announced in reviews/2026-11-27.md))
+- **Source**: research/2026-10-16.md ▸ Top 5 #5; https://aws.amazon.com/about-aws/whats-new/2026/10/agentcore-memory-consumption-based-pricing
+- **Surface**: backend + docs (`TurnBasedSessionManager` event sizes and restore volume, admin cost surfaces, platform cost sync)
+- **Effort × Impact**: L × M
+- **Subtracts**: no — addition only, justified because the 365-day retention decision and restore/prefetch on the turn path were priced against a model AWS replaced on 10-06 (now $1.00/GB ingest, $0.20/GB retrieve, $0.10/GB-month; 12 KB minimum and 64 KB maximum billable per event)
+- **Unlocks**: an all-in cost per conversation (model plus Memory)
+- **Notes**: deliver it as a readout first: one week's `CreateEvent`/`ListEvents` volumes, the old versus new monthly cost, and the split across ingest, retrieval and storage. Build nothing until the number says to.
+- **Status**: resolved 2026-12-04
+
+### [2026-11-20] Move the hosted FastMCP servers to 4.2.x, and drop the tolerant multi-select branch we'd otherwise write → RESOLVED — **SUPERSEDED**
+- **Decision**: replaced by [2026-11-27] "Re-target the hosted FastMCP servers at exactly 4.2.6, with listen streams off".
+- **Reasoning**: 4.2.5 turned listen streams on by default and 4.2.4 carries an OAuth-proxy security fix, so the target moved from "4.2.x" to exactly 4.2.6 with `FASTMCP_ENABLE_SUBSCRIPTIONS_LISTEN=false`. The research doc (2026-11-27 ▸ FastMCP) asked to close this one.
+- **Reviewed in**: reviews/2026-11-27.md (outcome checked on disk; no decision needed)
+- **Source**: research/2026-11-20.md ▸ Top 5 #3; https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.0 (#6361), /v4.2.1 (security), /v4.2.3
+- **Surface**: external MCP server repos; in this repo, a note in `docs/specs/mcp-elicitation.md` beside `apis/shared/mcp_elicitation/forms.py`
+- **Effort × Impact**: L × M
+- **Subtracts**: yes: a normaliser branch never written; closes the [2026-11-13] FastMCP ≤4.1.x risk
+- **Unlocks**:
+  - servers publishing skills next to their tools (`skills/list`, digest-checked `read_skill`)
+- **Notes**: 4.2 needs Python ≥ 3.11. Diff an OpenAPI-built server's error responses (4.2.3 turns a missing path argument from a 500 into a validation error).
+- **Status**: resolved 2026-11-27
+
+### [2026-11-20] Spec sync: workflow-runs.md §0 Status (W.2–W.4a built too) → RESOLVED — **SHIPPED**
+- **Decision**: fixed on disk: `docs/specs/workflow-runs.md:3` now names step 1 and step 2 as built and dev-validated.
+- **Reasoning**: research/2026-11-27.md ▸ Spec sync asked to close it.
+- **Reviewed in**: reviews/2026-11-27.md (outcome checked on disk; no decision needed)
+- **Source**: research/2026-11-20.md ▸ Spec sync row 7
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Notes**: "PR-W.1 (the run row, its routes and the flag) built 2026-11-20." → "PR-W.1 to W.4a built 2026-11-20 (#2189, #2195, #2193, #2194); W.4b and W.4c open."
+- **Status**: resolved 2026-11-27
+
+### [2026-09-16] Compaction v2 (#835) go/no-go — re-evaluate once the model-relative stack has a week of data → RESOLVED — **DECLINED**
+- **Decision**: decisions.md ▸ [2026-10-09] Declined as scoped — compaction v2's frozen-segment engine.
+- **Reasoning**: drafted 2026-10-09; reviews/2026-11-13.md said the next prep would log it unless Phil objected, and no objection came.
+- **Reviewed in**: reviews/2026-11-20.md (logged by default after six unmarked weeks; see decisions.md)
+- **Source**: `docs/specs/compaction-v2-versioned-prefix.md` §7 (gate criteria) vs the stack just built, which implements v2's I3 (hysteresis/floor) and I4 (paid-when-free) as policy on the v1 machinery.
+- **Surface**: backend — `TurnBasedSessionManager` vs Strands `SummarizingConversationManager` + `compression/` helpers (the engine swap v2 proposes); upstream `main` is also growing a first-party context-manager/offloading stack (#4254 et al., noted 2026-09-11) that would collide with a hand-built engine.
+- **Effort × Impact**: L × M (if go) — the policy layer maps onto v2 unchanged, so the remaining value of v2 is the frozen-segment engine (I1/I2/I6), i.e. removing custody of slice/summary/restore-derivation code.
+- **Subtracts**: yes, if go — `_apply_compaction`'s slicing, `_retrieve_session_summaries`, `_prepend_summary_to_first_message`.
+- **Status**: open — **defer until the stack's metrics exist.** v2's own go criteria (over-threshold sessions > ~3% of active or > ~15% of spend; or `partial_miss` waste from compaction-state mutation > ~$50/month post-fixes) are now measurable from `CompactionForced`, `CompactionApplied` and the ledger. Decide with numbers, and weigh against adopting upstream's context manager when it ships rather than v2's hand-built engine.
+
+### [2026-09-04] Enforce platform-before-backend on a develop push → RESOLVED — **DECLINED**
+- **Decision**: decisions.md ▸ [2026-10-09] Declined — enforce platform-before-backend on a `develop` push.
+- **Reasoning**: drafted 2026-10-09; reviews/2026-11-13.md said the next prep would log it unless Phil objected, and no objection came.
+- **Reviewed in**: reviews/2026-11-20.md (logged by default after six unmarked weeks; see decisions.md)
+- **Source**: reviews/2026-09-04.md ▸ Proposal #4 — direct observation by `kaizen-review-prep`; **not** in research/2026-09-04.md, which reported zero CI failures in the window. Run [33559336336](https://github.com/Boise-State-Development/agentcore-public-stack/actions/runs/33559336336).
+- **Surface**: CI — `.github/workflows/backend.yml` (the `Deploy inference-api image to AgentCore Runtime` job) and/or a shared concurrency group with `platform.yml`. No application code.
+- **Effort × Impact**: L–M × M–H
+- **Subtracts**: yes — an unenforced deploy-order convention that lives only in `CLAUDE.md` prose, plus one class of red develop build that presents as a flake and self-heals on the next push.
+- **Status**: open — **the only CI failure in the 7-day window, and it was a real one.** `[inference-api] Failed to get-agent-runtime — runtime may not exist yet.` → `exit 3` at 2026-09-01T21:17Z. **Platform Stack** and **Backend Deploy** were both triggered by the same develop push at `21:07:5x` (the #904 merge); Platform Stack succeeded, the runtime step did not — consistent with `get-agent-runtime` being called while CFN was mid-replace on the Runtime resource. Fix: serialize the two workflows, or gate the inference-api job on platform completion, and make the read retry instead of exiting 3. ⚠️ Check against the known GSI deploy-ordering trap first — a shared concurrency group has previously **cancelled** a run rather than queueing it, which is a worse failure than the one being fixed.
+
+### [2026-09-04] Derive `missCause` from the fingerprint that flipped → RESOLVED — **DECLINED**
+- **Decision**: decisions.md ▸ [2026-10-09] Declined — derive `missCause` from the fingerprint that flipped.
+- **Reasoning**: drafted 2026-10-09; reviews/2026-11-13.md said the next prep would log it unless Phil objected, and no objection came.
+- **Reviewed in**: reviews/2026-11-20.md (logged by default after six unmarked weeks; see decisions.md)
+- **Source**: research/2026-09-04.md ▸ Top 5 #3 — https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md (2.1.260, 2.1.251) + https://github.com/GautamTalksDev/mcp-pin/blob/main/docs/findings/2026-09-03-schema-drift.md
+- **Surface**: backend — `apis/shared/observability/prompt_cache.py` (where `cacheStatus` is derived), `agents/main_agent/session/hooks/prefix_fingerprint.py` (where the three hashes are computed), `GET /admin/costs/sessions/{id}/calls`, the admin cost-anatomy page, and the debugging quick-reference in `CLAUDE.md`
+- **Effort × Impact**: L–M × H
+- **Subtracts**: yes — the manual hash-diff ritual `CLAUDE.md` currently instructs a human to perform on every cost-spike investigation ("the hash that changed between consecutive calls names the cache-buster"). Everything needed is already stored; nobody has written the comparison.
+- **Unlocks**: naming a cause we currently **cannot see at all**. An external MCP server that edits a tool's `inputSchema` between turns re-writes our cacheable prefix with no deploy of ours and no description change for a human to spot — measured in the wild at **17 schema/annotation-only changes across 248 servers in 27 hours**. Verified locally that `toolConfigHash` hashes `get_all_tool_specs()` (full specs *including* `inputSchema`), so we already **detect** this class; a `tools_changed` label on a row with no deploy is the first time we could **attribute** it.
+- **Status**: open — cheapest high-leverage item after #1. Labels available essentially for free: `tools_changed`, `system_prompt_changed`, `history_changed`, `agent_switched` (the `agentSwitched` flag already exists), `ttl_expired`, `cold_start`. Claude Code shipped exactly this in 2.1.260 ("a likely cause for prompt-cache misses"), which is corroboration the ergonomics are worth it.
+
+### [2026-11-14] Spike concurrent tool execution, serializing only the tools that can't run in parallel → RESOLVED — **SHIPPED**
+- **Decision**: Built behind the in-development `CONCURRENT_TOOL_EXECUTION_ENABLED` in `763db2779`; on in the `development` GitHub environment since 2026-11-14.
+- **Reasoning**: The spike became the build. The dev fan-out timing it lists as left belongs to the flag's promotion, not to this entry.
+- **Reviewed in**: reviews/2026-11-20.md (checked against `origin/develop` and git history)
+- **Source**: scoping/strands-1-55-to-1-63-adoption-audit.md ▸ #1; public middleware (harness-sdk#4976, 1.62)
+- **Surface**: backend (`agents/main_agent/core/agent_factory.py:372-385`, a new `ExecuteToolStage` middleware beside `integrations/mcp_elicitation.py`)
+- **Effort × Impact**: M × M–H
+- **Subtracts**: yes: a stale constraint. `SequentialToolExecutor` was chosen "to prevent concurrent browser operations … Playwright errors with NovaAct". NovaAct and Playwright are gone, the browser is raw CDP, and `browser/session_pool.py:107` already locks per session
+- **Unlocks**:
+  - a tool batch of N independent calls takes ≈ max d instead of Σd (a three-read fan-out saves ≈ 3 s; prod session `aecd387d` ran 18 calls in series)
+- **Notes**: TTFT 0 (after the first token), 0 tokens, `toolConfig` unchanged. Results land in completion order but are appended once and persisted, so history stays byte-stable. Serialize anything that writes a shared resource (browser, Code Interpreter, the Office writers, artifacts, `my_skill_*`) behind one per-session lock, and allowlist the parallel-safe reads. Settle first: harness-sdk#4713 (open: `ConcurrentToolExecutor` swallows a `BaseException`, so check `_CooperativeStopSignal` and `CancelledError`), two interrupts raised in one batch, and `agent_status` / `ui_resource` frame order. Behind a rollout switch. Measure turn duration on a dev fan-out, and the multi-tool-batch share of prod turns from the ledger's `#TOOL#` rows
+- **Status**: built 2026-11-14 behind the in-development `CONCURRENT_TOOL_EXECUTION_ENABLED` (off everywhere), in the PR that adds `core/tool_concurrency.py`. The policy fails closed: only `PARALLEL_SAFE_TOOLS`, `___WebSearch`, and MCP tools with `readOnlyHint` (not `destructiveHint`) overlap. Settled in tests against a real Strands agent: #4713 is guarded (a stray `BaseException` becomes an error result, and a real cancel still re-raises); interrupts pause and resume without re-running the batch's other calls; results keep toolUse order (after a resume, the pre-pause results come first). Abandoning the stream lets the batch finish under either executor, which is today's behaviour. `CDK_CONCURRENT_TOOL_EXECUTION_ENABLED=true` set on the `development` GitHub environment 2026-11-14. Left: a three-read fan-out on dev and the turn-duration delta
+
+### [2026-11-14] Pass a per-turn `cancel_signal` and stop clearing Strands' private `_cancel_signal` → RESOLVED — **SHIPPED**
+- **Decision**: `b49d7af91` (PR 2091).
+- **Reasoning**: Built, and found Stop had never reached Strands in production. The smoke `stop_mid_answer` row covers what's left.
+- **Reviewed in**: reviews/2026-11-20.md (checked against `origin/develop` and git history)
+- **Source**: scoping/strands-1-55-to-1-63-adoption-audit.md ▸ #2; `agent.cancel` docstring (harness-sdk#4833, 1.62): "for cancellation driven from outside the agent … pass a `cancel_signal` into the invocation instead"
+- **Surface**: backend (`apis/inference_api/chat/routes.py:221-248`, `agents/main_agent/streaming/stream_coordinator.py:221-248` and `:709`)
+- **Effort × Impact**: L × M
+- **Subtracts**: yes: the `_cancel_signal` half of `reset_cancellation_state`, a write to a private SDK attribute, and with it the sticky-Stop class (#741/#751) for that signal
+- **Notes**: create a `threading.Event` per turn, pass `cancel_signal=` to `stream_async`, and have `_mark_session_cancelled` set it instead of calling `agent.cancel()`. Strands mirrors it onto the internal signal, in-flight MCP calls included. An event scoped to one invocation cannot leak onto the cached agent. Keep `session_manager.cancelled` and its reset (`StopHook` and the coordinator read it). Cost 0; one watcher task per turn
+- **Status**: built 2026-11-14, PR 2091. It turned out to be a bug fix too: `_mark_session_cancelled` got the `ChatAgent` wrapper, which has no `cancel()`, so Stop had never reached Strands in production. Left: the dev smoke `stop_mid_answer` row and a Stop during a slow MCP call
+
+### [2026-11-14] Docs sync after the Strands 1.55 → 1.63 adoption audit → RESOLVED — **SHIPPED**
+- **Decision**: `bd5dd7bb7` (2026-11-14).
+- **Reasoning**: The entry's own status says to close it at review.
+- **Reviewed in**: reviews/2026-11-20.md (checked against `origin/develop` and git history)
+- **Source**: scoping/strands-1-55-to-1-63-adoption-audit.md ▸ #3, #4, #5, #7
+- **Surface**: docs (`docs/kaizen/standing-watches.md` §2a rows 1 and 3; `docs/kaizen/decisions.md` 2026-05-18; this file's [2026-07-17] `Limits` entry)
+- **Effort × Impact**: L × M
+- **Subtracts**: yes: two stale instructions, one of which would ship a cost regression if followed
+- **Notes**: (a) Row 1 (`usage_normalization` cache-write shim) retired in #1683; strike it. (b) Row 3 says to adopt `apply_cache_config` and retire `build_prompt_cache_key`. Ours is prefix-derived and shared across conversations (`bedrock_responses.py:274-294`); upstream's is `strands-<session_id>` (#4083), so a swap makes every new GPT conversation's first call write the static prefix instead of reading it. Since 1.64 a `cache_config` also turns on the +11.8% checkpoint. Rewrite the row as "keep ours", with `probe_gpt56_cache_rates.py` as the gate. The 1.63 → 1.65 readout (PR #2080, its row 7) reaches the same verdict independently. Cite it for the 1.64 half. (c) Add to decisions.md 2026-05-18's re-open condition: since 1.63 (#5446) a Strands `context_manager` raises on any `RepositorySessionManager`, and `AgentCoreMemorySessionManager` is one. (d) Note on [2026-07-17] that #5288 makes limits and usage request-wide across nested agents (`InvocationContext`), and that the interactive lane has no `limits=` today
+- **Status**: done 2026-11-14 for (a), (b) and (c), plus a correction note on research/ and reviews/2026-09-25 that `requestTimeout` (#4408) is TypeScript-only. (d) was already written onto the [2026-07-17] entry in the audit PR. Close at review.
+
+### [2026-11-13] Escalation: delete the orphaned ALB access-log bucket and make the nightly self-heal (10 red nights) → RESOLVED — **SHIPPED**
+- **Decision**: `8ace78f5f` (2026-11-14).
+- **Reasoning**: Nightly Build & Test has been green every night from 2026-11-15 through 2026-11-20.
+- **Reviewed in**: reviews/2026-11-20.md (checked against `origin/develop` and git history)
+- **Source**: research/2026-11-13.md ▸ Top 5 #1; nightly runs 41804576559 → 43398420487
+- **Surface**: CI (`scripts/nightly/teardown.sh`, `scripts/nightly/clear-failed-stack.sh`)
+- **Effort × Impact**: L × H
+- **Subtracts**: yes: red nightlies every night 11-04 → 11-13 (135 PRs merged without the nightly pass) and every future manual unstick
+- **Notes**: **Supersedes [2026-11-06] "Nightly: delete the orphaned ALB access-log bucket…"**, which was never reviewed because no review-prep ran for the 11-06 research. Every deploy fails at change-set validation: "`nightly-develop-alb-access-logs` already exists". Delete the bucket by hand once. Then have `clear-failed-stack.sh` delete a fixed-name bucket that exists without a stack, and have `teardown.sh` re-empty the bucket before deleting it.
+- **Status**: resolved (shipped)
+
+### [2026-11-13] Pre-bump gate for Strands 1.65: refuse a null interrupt response at the route; pin tool-spec order → RESOLVED — **SHIPPED**
+- **Decision**: `8a8ba4f02` (#2082), then the bump in `2d03e7ccd`.
+- **Reasoning**: Null responses are refused before the lease; the order test turned #5700 into a known quantity (now tracked as #5933 `sort_tools`).
+- **Reviewed in**: reviews/2026-11-20.md (checked against `origin/develop` and git history)
+- **Source**: research/2026-11-13.md ▸ Top 5 #5; https://github.com/strands-agents/harness-sdk/pull/4471; https://github.com/strands-agents/harness-sdk/issues/5700
+- **Surface**: backend (`apis/inference_api/chat/models.py:42`, resume route, tests) + CLAUDE.md interrupt rows
+- **Effort × Impact**: L × M
+- **Subtracts**: yes: a silent forever-pause today, and stale "re-raise forever" wording in three CLAUDE.md rows after the bump
+- **Notes**: with #4471, `resume()` raises `ValueError` on `None`. #5654 validates restored interrupts (run the smoke interrupt/resume rows on the bump). #5700 may sort tool specs by name by default, so a test that records whether our order already matches turns that into a known no-op or a known one-time re-write.
+- **Status**: resolved (shipped)
+
+### [2026-11-13] Spec sync: agent-handoffs-and-consults.md §2 phase table (0a built, 0b built) → RESOLVED — **SHIPPED**
+- **Decision**: `919ce5009` (PR-0.5 backend).
+- **Reasoning**: Rows 0a and 0b now read "Built and dev-validated" on `develop`.
+- **Reviewed in**: reviews/2026-11-20.md (checked against `origin/develop` and git history)
+- **Source**: research/2026-11-13.md ▸ Spec sync S2
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: yes: stale phase status
+- **Notes**: `:101` "In progress: PR-0.1–0.3 built" → "Built: PR-0.1–0.3c"; `:104` "Proposed" → "Built: PR-0.3b–0.4a; dev check of files by reference pending (#2033)".
+- **Status**: resolved (shipped)
+
+### [2026-11-06] Spec sync: multi-agent-patterns.md §3, §4.2 and staleness table (pin is 1.63.0) → RESOLVED — **SUPERSEDED**
+- **Decision**: The pin rows now say 1.65.0 (`bd5dd7bb7` and the 1.65 bump).
+- **Reasoning**: The doc was synced past the version this entry asked for.
+- **Reviewed in**: reviews/2026-11-20.md (checked against `origin/develop` and git history)
+- **Source**: research/2026-11-06.md ▸ Spec sync row 1
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: yes: stale version claims
+- **Notes**: `:57`, `:126`, `:274` say 1.57.2; `backend/pyproject.toml:73` is 1.63.0 (`aff220f63`). Supersedes [2026-11-03] *Spec sync: … (pin is 1.61.1, not 1.57.2)*.
+- **Status**: resolved (superseded)
 
 ### [2026-11-06] Nightly: delete the orphaned ALB access-log bucket that last week's teardown fix leaves behind → RESOLVED — **SUPERSEDED**
 - **Decision**: by [2026-11-13] *Escalation: delete the orphaned ALB access-log bucket and make the nightly self-heal*.

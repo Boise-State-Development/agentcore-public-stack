@@ -87,6 +87,8 @@ def build_turns(rows: Iterable[Row]) -> List[Dict[str, Any]]:
     by_session: Dict[str, List[Row]] = defaultdict(list)
     for row in rows:
         session_id = _text(row.get("sessionId")) or ""
+        # API-key calls (scripts on api-converse, coding tools on /v1, told
+        # apart by the row's ``apiSurface``) have no turns; neither counts here.
         if session_id.startswith("api-converse") or "callKind" in row:
             continue
         by_session[session_id].append(row)

@@ -108,6 +108,47 @@ def word_skill_scripts_enabled() -> bool:
     return os.environ.get("WORD_SKILL_SCRIPTS_ENABLED", "").strip().lower() == "true"
 
 
+def code_sandbox_enabled() -> bool:
+    """Whether ``run_code`` exists: a skill's scripts, or Python the model writes,
+    run in the stack's isolated Code Interpreter (``docs/specs/skill-code-sandbox.md``).
+
+    On, a turn whose tools include the ``run_code`` catalog row (seeded
+    ``enabledByDefault: false``) gets the tool, and ``read_skill_file`` tells the
+    model to run a script with it instead of copying it. The tool itself refuses
+    to run unless the interpreter is in ``VPC`` network mode, so a deployment
+    that has not taken the isolation update gets a refusal, never a run.
+
+    **Opt-in while the feature is in development** (CLAUDE.md "Feature flags"):
+    only ``"true"`` (case-insensitive) enables it; unset arrives as ``""`` and
+    is off. CDK sets it on the AgentCore Runtime only, and only while on, from
+    ``config.codeSandbox.enabled``. No SPA switch: results arrive as download
+    cards and images in the tool result. A **feature switch** once finished: it
+    runs code users can steer, which a deployment may not want.
+    """
+    return os.environ.get("CODE_SANDBOX_ENABLED", "").strip().lower() == "true"
+
+
+def code_sandbox_office_enabled() -> bool:
+    """Whether ``run_code``'s sessions mount LibreOffice read-only at ``/mnt/office``
+    (``docs/specs/skill-code-sandbox.md`` D9).
+
+    On, a ``run_code`` session is started with the read-only EFS access point
+    named in ``/<PROJECT_PREFIX>/agentcore/code-sandbox-office-mount`` and runs
+    with LibreOffice's ``program/`` folder first on ``PATH``, so a skill's own
+    ``soffice`` steps (the xlsx skill's ``recalc.py``, conversion to PDF) work as
+    written. A mount that fails falls back to a session without it. Nothing
+    reaches the prompt or ``toolConfig``.
+
+    **Opt-in while the feature is in development** (CLAUDE.md "Feature flags"):
+    only ``"true"`` (case-insensitive) enables it. CDK writes it to the AgentCore
+    Runtime only while ``config.codeSandboxOffice.enabled``, which also builds
+    the file system and turns the sandbox VPC's DNS on behind its DNS Firewall.
+    A **feature switch** once finished: it adds resources and turns DNS on in
+    the sandbox, which a deployment may not want.
+    """
+    return os.environ.get("CODE_SANDBOX_OFFICE_ENABLED", "").strip().lower() == "true"
+
+
 def assistant_kb_full_context_enabled() -> bool:
     """Whether a small assistant knowledge base reaches the model whole
     (``apis/shared/assistants/kb_full_context.py``).
@@ -260,6 +301,98 @@ def scheduled_runs_enabled() -> bool:
     """
     return os.environ.get("SCHEDULED_RUNS_ENABLED", "").strip().lower() != "false"
 
+
+def proactive_runs_enabled() -> bool:
+    """Whether schedules can be watchers, and personal runs keep a history.
+
+    The quiet watcher (``docs/specs/quiet-watcher.md``): a schedule's ``mode``
+    and ``modelId`` are accepted only while this is on; the scheduled-runs
+    worker writes one ``SCHEDRUN#`` row per personal run; and
+    ``/schedules/{id}/runs`` and ``/schedules/{id}/state`` are served.
+    **Opt-in while the feature is in development** (CLAUDE.md "Feature
+    flags"): only ``"true"`` (case-insensitive) enables it; unset or anything
+    else, including the ``""`` an unset GitHub variable arrives as, is off.
+    CDK sets it on app-api and both scheduled-runs Lambdas from
+    ``config.proactiveRuns.enabled``.
+
+    A feature switch once finished, not a rollout switch: a watcher runs on
+    a timer and spends model tokens on every run, which a deployment may
+    reasonably not want.
+    """
+    return os.environ.get("PROACTIVE_RUNS_ENABLED", "").strip().lower() == "true"
+
+
+def watch_triage_enabled() -> bool:
+    """Whether a quiet watcher's full runs leave a probe for the triage stage.
+
+    ``docs/specs/quiet-watcher-triage.md`` §8. While on, a headless watch run
+    on the AgentCore Runtime registers ``WatchProbeRecorder`` and streams one
+    ``watch_probe`` frame, and the scheduled-runs worker stores the probe,
+    ``fingerprintVersion``, ``probeRunId``, ``lastFullRunAt`` and ``wakeAt`` on
+    the watcher's ``SCHEDSTATE#`` row. PR T.1 only records: a run's outcome is
+    the same either way. **Opt-in while in development**: only ``"true"``
+    enables it; an unset GitHub variable arrives as ``""`` and is off. It needs
+    ``PROACTIVE_RUNS_ENABLED`` too, here as in CDK, which writes the variable
+    on the worker always and on the Runtime only while both are on.
+
+    A **feature switch** once finished: it trades an audited, bounded recall
+    risk for cost, which a deployment may reasonably not want.
+    """
+    if os.environ.get("WATCH_TRIAGE_ENABLED", "").strip().lower() != "true":
+        return False
+    return proactive_runs_enabled()
+
+
+def standing_threads_enabled() -> bool:
+    """Whether a user's watch schedules can post into one ongoing thread.
+
+    ``docs/specs/chief-of-staff-thread.md``. While on, app-api serves ``/threads`` and
+    accepts a watch schedule's ``postToThread``, the sidebar leaves out a run conversation
+    that posted to a thread, and the scheduled-runs worker posts a notifying run into the
+    owner's thread. **Opt-in while in development**: only ``"true"`` enables it; an unset
+    GitHub variable arrives as ``""`` and is off. It needs ``PROACTIVE_RUNS_ENABLED`` too,
+    here as in CDK (``standingThreadsOn``), which writes the variable on app-api and the
+    worker. The Runtime has no copy: it acts only on rows the flagged writers create.
+
+    A **feature switch** once finished: it is a product choice that changes what a user sees.
+    """
+    if os.environ.get("STANDING_THREADS_ENABLED", "").strip().lower() != "true":
+        return False
+    return proactive_runs_enabled()
+
+
+
+def personal_assistants_enabled() -> bool:
+    """Whether personal assistants are on: admin blueprints and, from PA.2, each user's copy.
+
+    ``docs/specs/personal-assistants.md`` §11. PA.1 gates app-api's
+    ``/admin/personal-assistants`` routes, which 404 after authentication while off.
+    **Opt-in while in development**: only ``"true"`` enables it; an unset GitHub
+    variable arrives as ``""`` and is off. True only while standing threads are on
+    (``standing_threads_enabled``), here as in CDK (``personalAssistantsOn``), since
+    the assistant's whole surface is the thread.
+
+    **No Runtime copy**: the Runtime will branch on the Agent record (``kind:
+    "personal"``), which only the flagged writer creates, so the flag spends none of
+    the V2 environment budget. The scheduled-runs worker gets a copy with PA.2, the
+    first PR in which it reads one (version adoption, §4.3).
+
+    A **feature switch** once finished: it costs money per user and is a product choice.
+    """
+    if os.environ.get("PERSONAL_ASSISTANTS_ENABLED", "").strip().lower() != "true":
+        return False
+    return standing_threads_enabled()
+
+
+def standing_thread_tasks_enabled() -> bool:
+    """Task cards in a standing thread (chief-of-staff-thread.md §9): standing threads **and** handoffs.
+
+    No flag of its own: task cards are part of the in-development standing threads and are built
+    from handoffs, so both must be on. Read by app-api (the Run route) and the scheduled-runs
+    worker (writing cards, running tasks). The Runtime's half acts only on a ``run_mode: "task"``
+    request, which only this gate lets the worker send.
+    """
+    return standing_threads_enabled() and handoffs_enabled()
 
 def memory_spaces_enabled() -> bool:
     """Whether the Memory Spaces feature is enabled for this environment.
@@ -858,6 +991,145 @@ def handoff_brief_enabled() -> bool:
     return handoffs_enabled() and os.environ.get("HANDOFF_BRIEF_ENABLED", "").strip().lower() == "true"
 
 
+def handoff_suggestions_enabled() -> bool:
+    """Whether the model may offer a handoff chip with ``suggest_handoff``.
+
+    ``docs/specs/agent-handoffs-and-consults.md`` §4.4 (Phase 0c). While on, a
+    turn whose tools include the ``suggest_handoff`` catalog id gets the tool,
+    which writes a ``suggested`` ``HANDOFF#`` row and queues a
+    ``handoff_suggested`` event; the turn continues. While off the tool is never
+    built, so ``toolConfig`` is unchanged. Meaningless without
+    ``HANDOFFS_ENABLED``, so both must be on. The catalog row is seeded
+    ``enabledByDefault: false``, so nobody gets the tool until a role grants it
+    and the user turns it on. **Opt-in while in development**: only ``"true"``
+    enables it. AgentCore Runtime only, written there only while on.
+
+    A **feature switch** once finished: a chip-happy model is worse than none,
+    so whether to offer suggestions is a deployment's product choice.
+    """
+    return handoffs_enabled() and os.environ.get("HANDOFF_SUGGESTIONS_ENABLED", "").strip().lower() == "true"
+
+
+def workflow_runs_enabled() -> bool:
+    """Whether several Agents can be handed work from one review sheet, approved once.
+
+    ``docs/specs/workflow-runs.md`` §13 (step 1). Gates app-api's
+    ``/sessions/{id}/workflow-runs`` routes (404 after authentication while
+    off) and the ``workflowRuns`` replay on ``GET /messages``. A step is an
+    ordinary handoff turn, so the Runtime needs no copy. Meaningless without
+    ``HANDOFFS_ENABLED``, so both must be on. **Opt-in while in development**:
+    only ``"true"`` enables it; an unset GitHub variable arrives as ``""`` and
+    is off. CDK sets it on app-api from ``config.workflowRuns.enabled``. The
+    SPA's matching switch is ``features.workflowRuns``.
+
+    A **feature switch** once finished: it multiplies what one click can
+    spend, which a deployment may decline.
+    """
+    return handoffs_enabled() and os.environ.get("WORKFLOW_RUNS_ENABLED", "").strip().lower() == "true"
+
+
+def workflows_enabled() -> bool:
+    """Whether a user can save, read and edit workflows: a run's shape, kept to start again.
+
+    ``docs/specs/workflow-designer.md`` §13. Gates app-api's ``/workflows``
+    routes (404 after authentication while off). A workflow is a
+    ``references/workflow.<name>.md`` file in a skill, and the check that such a
+    file parses runs on every skill-file write whether or not this is on. A
+    saved workflow runs as a workflow run, so this needs
+    ``WORKFLOW_RUNS_ENABLED`` (and so ``HANDOFFS_ENABLED``) too. **Opt-in while
+    in development**: only ``"true"`` enables it; an unset GitHub variable
+    arrives as ``""`` and is off. CDK sets it on app-api from
+    ``config.workflows.enabled``; the Runtime needs no copy. The SPA's matching
+    switch is ``features.workflows``.
+
+    The spec recommends folding it into ``WORKFLOW_RUNS_ENABLED`` once finished
+    rather than keeping a second permanent switch (§13, open question 5).
+    """
+    return workflow_runs_enabled() and os.environ.get("WORKFLOWS_ENABLED", "").strip().lower() == "true"
+
+
+def prompt_steps_enabled() -> bool:
+    """Whether a saved workflow's prompt steps can run: one model call each, no Agent.
+
+    ``docs/specs/workflow-designer.md`` §21. On app-api, run create accepts a
+    workflow's prompt steps and opens a ``kind=prompt`` step row for each
+    (refused as a sheet blocker while off); on the AgentCore Runtime, a
+    ``workflow_prompt`` invocation runs them. **Opt-in while in development**:
+    only ``"true"`` enables it; an unset GitHub variable arrives as ``""`` and
+    is off. It needs ``WORKFLOWS_ENABLED`` (and so runs and handoffs) too.
+
+    CDK writes ``PROMPT_STEPS_ENABLED`` on both services only while the whole
+    chain is on (``promptStepsOn`` in ``infrastructure/lib/config.ts``). app-api
+    also has ``WORKFLOWS_ENABLED``, so there this needs ``workflows_enabled()``.
+    The Runtime has no copy of the workflow flags and gets none (it is near its
+    50-variable cap), so where ``WORKFLOWS_ENABLED`` is absent from the
+    environment this variable carries the chain by itself, behind
+    ``HANDOFFS_ENABLED``. The SPA's matching switch is ``features.promptSteps``.
+
+    A **feature switch** once finished: each step is a model call a run makes
+    with no Agent's governance around it, which a deployment may decline.
+    """
+    if os.environ.get("PROMPT_STEPS_ENABLED", "").strip().lower() != "true":
+        return False
+    if "WORKFLOWS_ENABLED" in os.environ:
+        return workflows_enabled()
+    return handoffs_enabled()
+
+
+def checklist_steps_enabled() -> bool:
+    """Whether a saved workflow's checklist steps can run: named field sets over the run's files.
+
+    ``docs/specs/workflow-designer.md`` §22. A checklist step runs one model call per field set,
+    on the prompt-step invocation (§21), and returns typed values with quotes and
+    ``source_provenance`` states. On app-api, run create accepts a workflow's checklist steps and
+    opens a ``kind=checklist`` step row for each (refused as a sheet blocker while off); on the
+    AgentCore Runtime, the ``workflow_prompt`` invocation runs them. **Opt-in while in
+    development**: only ``"true"`` enables it; an unset GitHub variable arrives as ``""`` and is
+    off. It runs on prompt steps' invocation, so it holds only while ``prompt_steps_enabled()``
+    does, through the same chain (on app-api ``WORKFLOWS_ENABLED`` and its parents; on the Runtime,
+    which has no workflow flags, ``PROMPT_STEPS_ENABLED`` behind ``HANDOFFS_ENABLED``).
+
+    CDK writes ``CHECKLIST_STEPS_ENABLED`` on both services only while the whole chain is on
+    (``checklistStepsOn`` in ``infrastructure/lib/config.ts``), so the Runtime's default spends none
+    of the V2 environment budget. The SPA's matching switch is ``features.checklistSteps``.
+
+    A **feature switch** once finished: each set is a model call a run makes with no Agent's
+    governance around it, which a deployment may decline.
+    """
+    if os.environ.get("CHECKLIST_STEPS_ENABLED", "").strip().lower() != "true":
+        return False
+    return prompt_steps_enabled()
+
+
+def agent_version_pinning_enabled() -> bool:
+    """Whether a saved workflow's Agent step runs the Agent version its file records.
+
+    ``docs/specs/workflow-designer.md`` §23. On app-api, the sheet judges each Agent step's
+    recorded version by the pin rule (``apis.shared.assistants.version_pins``) and run create
+    records the file's version on the run step and its ``HANDOFF#`` row; on the AgentCore Runtime,
+    the step conversation's turns run that version for everyone, the Agent's owner included.
+    **Opt-in while in development**: only ``"true"`` enables it; an unset GitHub variable arrives
+    as ``""`` and is off. Off, everything is as before: a run records the Agent's current
+    published version and runs it.
+
+    CDK writes ``AGENT_VERSION_PINNING_ENABLED`` on app-api, and on the Runtime only while the
+    whole chain is on (``agentVersionPinningOn`` in ``infrastructure/lib/config.ts``), so the
+    Runtime's default spends none of the V2 environment budget. app-api also has
+    ``WORKFLOWS_ENABLED``, so there this needs ``workflows_enabled()``; the Runtime has no copy
+    of the workflow flags, so where ``WORKFLOWS_ENABLED`` is absent this variable carries the
+    chain by itself, behind ``HANDOFFS_ENABLED`` (``prompt_steps_enabled``'s rule). The SPA's
+    matching switch is ``features.agentVersionPinning``.
+
+    A **feature switch** once finished: it decides whose review a workflow step runs under,
+    which is a product choice a deployment may make differently.
+    """
+    if os.environ.get("AGENT_VERSION_PINNING_ENABLED", "").strip().lower() != "true":
+        return False
+    if "WORKFLOWS_ENABLED" in os.environ:
+        return workflows_enabled()
+    return handoffs_enabled()
+
+
 def session_rewind_enabled() -> bool:
     """Whether a user can rewind a conversation to one of their earlier messages.
 
@@ -923,6 +1195,48 @@ def session_prewarm_enabled() -> bool:
     return os.environ.get("SESSION_PREWARM_ENABLED", "").strip().lower() == "true"
 
 
+def session_prewarm_prepare_enabled() -> bool:
+    """Whether a prewarm may also build the turn's agent ahead of the send.
+
+    With session prewarm on, ``POST /chat/prewarm`` may carry ``prepare: true``
+    plus the selection the next send would carry (model, tools, skills and the
+    like); app-api then forwards ``warm: true, prepare: true`` and that
+    allowlisted selection, and the Runtime builds and caches the agent so the
+    send finds it warm (``docs/specs/turn-path-ttft.md``). **App-api only**:
+    the Runtime has no copy of this flag, the request field is its trigger and
+    app-api is the gate, so the default spends none of the V2 environment
+    budget.
+
+    **In development, default off**: only ``"true"`` (case-insensitive,
+    stripped) enables it; unset or ``""`` is off. It is on only while
+    ``session_prewarm_enabled()`` is also on, since a prepare is a warm that
+    does more. Once finished it becomes a rollout switch (the change is meant
+    to be invisible to the user): retire it once it has shipped in a production
+    release and then sat there two weeks never flipped, with the prepare
+    readout recorded (``docs/specs/turn-path-ttft.md``).
+    """
+    if not session_prewarm_enabled():
+        return False
+    return os.environ.get("SESSION_PREWARM_PREPARE_ENABLED", "").strip().lower() == "true"
+
+
+def session_prewarm_prepare_holdout_percent() -> int:
+    """Percent of conversations whose prewarm prepare is withheld, for the A/B readout.
+
+    Env ``SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT``: an integer clamped to
+    0..100; unset, empty or unparseable is 0. App-api only. An experiment knob,
+    not a flag: 0 means every prepare is treated (``apis/shared/sessions/prepare_arm.py``
+    names the arm from the conversation id). It exists for the prepare readout
+    and goes away with the rollout switch (``session_prewarm_prepare_enabled``).
+    """
+    raw = os.environ.get("SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT", "").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return 0
+    return max(0, min(100, value))
+
+
 def quota_requests_enabled() -> bool:
     """Whether users can request more quota and admins can grant extensions.
 
@@ -966,6 +1280,25 @@ def aws_limits_enabled() -> bool:
     account quotas from the app is a deployment's choice.
     """
     return os.environ.get("AWS_LIMITS_ENABLED", "").strip().lower() == "true"
+
+
+def organize_lists_enabled() -> bool:
+    """Whether members can hide and reorder items on the Agents and Projects pages.
+
+    ``docs/specs/agent-project-organization.md``. Gates app-api's
+    ``/users/me/arrangements/{surface}`` routes, which 404 after authentication
+    while off. An arrangement is a personal view preference (sort, custom order,
+    hidden ids); it never changes access.
+
+    **Opt-in while the feature is in development** (CLAUDE.md "Feature flags"):
+    only ``"true"`` (case-insensitive) enables it, so an unset GitHub variable
+    (``""``) is off. CDK sets it on app-api from ``config.organizeLists.enabled``.
+    The SPA's matching switch will be ``features.organizeLists``.
+
+    **app-api only.** Nothing on the turn path reads an arrangement, so the
+    Runtime gets no variable.
+    """
+    return os.environ.get("ORGANIZE_LISTS_ENABLED", "").strip().lower() == "true"
 
 
 def user_grants_enabled() -> bool:
@@ -1275,12 +1608,14 @@ def source_provenance_enabled() -> bool:
     cacheable prefix and a display string there is paid at model rates every
     later turn. Off, the tool is never built and nothing is emitted.
 
-    **Opt-in while the feature is in development** (CLAUDE.md "Feature flags"):
-    only ``"true"`` (case-insensitive) enables it; unset arrives as ``""`` and
-    is off. CDK sets it on the AgentCore Runtime (which builds the tool,
-    verifies and emits) and on app-api (which replays the rows on
-    ``GET /messages``) from ``config.sourceProvenance.enabled``. The SPA's
-    matching switch is ``features.sourceProvenance``.
+    **Default ON with a kill switch** (CLAUDE.md "Feature flags"): promoted
+    after running in production from 1.36.0 (#1798). Only ``"false"``
+    (case-insensitive) turns it off; unset or empty stays on. CDK sets it on
+    app-api (which replays the rows on ``GET /messages``) and, only while off,
+    on the AgentCore Runtime (which builds the tool, verifies and emits), so the
+    default spends none of the V2 environment budget; both come from
+    ``config.sourceProvenance.enabled``. The SPA's matching switch is
+    ``features.sourceProvenance``.
 
     A **feature switch**, not a rollout switch, and therefore permanent: it adds
     a tool to ``toolConfig`` for sessions with a document, and it changes what
@@ -1288,7 +1623,7 @@ def source_provenance_enabled() -> bool:
     deployment may reasonably decline. Nothing about it is meant to be
     invisible, so there is nothing for a rollout hedge to protect.
     """
-    return os.environ.get("SOURCE_PROVENANCE_ENABLED", "").strip().lower() == "true"
+    return os.environ.get("SOURCE_PROVENANCE_ENABLED", "").strip().lower() != "false"
 
 
 def mcp_elicitation_enabled() -> bool:
@@ -1431,12 +1766,15 @@ def document_extract_enabled() -> bool:
     have a catalog row — without one the extraction call prices to ``None``,
     costs $0, counts against no quota and fires ``UnmeteredModelCall`` (§9).
 
-    **Opt-in while the feature is in development** (CLAUDE.md "Feature flags"):
-    only ``"true"`` (case-insensitive) enables it; unset arrives as ``""`` and
-    is off. CDK sets it on the AgentCore Runtime (which mounts the tool,
-    extracts, verifies and emits) and on app-api (which replays the ``EXTR#``
-    rows on ``GET /messages``) from ``config.documentExtract.enabled``. The
-    SPA's matching switch is ``features.documentExtract``.
+    **Default ON with a kill switch** (CLAUDE.md "Feature flags"): promoted
+    after running in production from 1.36.0 (#1798). Only ``"false"``
+    (case-insensitive) turns it off; unset or empty stays on. CDK sets it on
+    app-api (which replays the ``EXTR#`` rows on ``GET /messages``) and, only
+    while off, on the AgentCore Runtime (which mounts the tool, extracts,
+    verifies and emits); while on, the Runtime gets ``DOCUMENT_EXTRACT_MODEL_ID``
+    instead. Both come from ``config.documentExtract.enabled``. The SPA's
+    matching switch is ``features.documentExtract``. Still inert for a turn
+    whose skills declare no field set.
 
     A **feature switch**, not a rollout switch, and therefore permanent: each
     run spends money on a model call whose input scales with the document, it
@@ -1445,7 +1783,7 @@ def document_extract_enabled() -> bool:
     deployment may reasonably decline, so it is configuration rather than a
     rollout hedge, and it does not retire.
     """
-    return os.environ.get("DOCUMENT_EXTRACT_ENABLED", "").strip().lower() == "true"
+    return os.environ.get("DOCUMENT_EXTRACT_ENABLED", "").strip().lower() != "false"
 
 
 def document_extract_model_id() -> str:
@@ -1485,14 +1823,66 @@ def field_set_authoring_enabled() -> bool:
     field-set file parses runs on every skill-file write whether or not this is
     on (§4.2, D6), so turning it off removes an editor, never a safeguard.
 
-    **Opt-in while the feature is in development** (CLAUDE.md "Feature flags"):
-    only ``"true"`` (case-insensitive) enables it; unset arrives as ``""`` and
-    is off. CDK sets it on app-api from ``config.fieldSetAuthoring.enabled``.
+    **Default ON with a kill switch** (CLAUDE.md "Feature flags"): promoted
+    after running in production from 1.36.0 (#1798). Only ``"false"``
+    (case-insensitive) turns it off; unset or empty stays on. CDK sets it on
+    app-api from ``config.fieldSetAuthoring.enabled``.
 
     A **feature switch**, not a rollout switch, and therefore permanent: turning
     it off takes an editor away from people, which is a product choice.
     """
-    return os.environ.get("FIELD_SET_AUTHORING_ENABLED", "").strip().lower() == "true"
+    return os.environ.get("FIELD_SET_AUTHORING_ENABLED", "").strip().lower() != "false"
+
+
+def skill_bundle_import_enabled() -> bool:
+    """Whether a user can import a whole skill bundle into My Skills, from a
+    ``.zip`` or a public GitHub path, and refresh it later
+    (``docs/specs/skill-bundle-import.md``, D7).
+
+    On, app-api serves ``POST /skills/mine/import/preview``,
+    ``POST /skills/mine/import`` and ``POST /skills/mine/{skill_id}/import``,
+    and their admin-catalog twins under ``/admin/skills/`` (``admin.skills``,
+    spec §6a), all of which 404 after authentication while off. The SPA's
+    matching switch is ``features.skillBundleImport``.
+
+    **app-api only.** The Runtime gets no variable: an imported skill is stored
+    exactly like a hand-built one, so a turn reads it the same way.
+
+    **Opt-in while the feature is in development** (CLAUDE.md "Feature flags"):
+    only ``"true"`` (case-insensitive) enables it; unset arrives as ``""`` and
+    is off. CDK sets it on app-api from ``config.skillBundleImport.enabled``.
+
+    A **feature switch**, not a rollout switch, and therefore permanent: it
+    widens what users can do (app-api fetches from GitHub on a user's behalf),
+    which a deployment may reasonably not want.
+    """
+    return os.environ.get("SKILL_BUNDLE_IMPORT_ENABLED", "").strip().lower() == "true"
+
+
+def skill_version_history_enabled() -> bool:
+    """Whether every content write to a skill is kept as a version, and (once its
+    routes land) whether owners and admins can list and restore those versions
+    (``docs/specs/skill-version-history.md``).
+
+    While on, each write that changes what a skill does (its name, description,
+    instructions, frontmatter or files) is captured as a ``SKILL#`` /
+    ``VERSION#`` row through ``apis.shared.skills.history``, deduplicated by
+    content, in both tiers and in the ``my_skill_*`` authoring tools. While off,
+    versions are cut only when something pins the skill, as before.
+
+    **app-api and the AgentCore Runtime.** The authoring tools write skills from
+    the Runtime, so without its copy they would be the one write path that skips
+    history. CDK writes the Runtime's copy only while on, so the default spends
+    none of the V2 environment budget.
+
+    **Opt-in while the feature is in development** (CLAUDE.md "Feature flags"):
+    only ``"true"`` (case-insensitive) enables it; unset arrives as ``""`` and
+    is off. CDK sets it from ``config.skillVersionHistory.enabled``.
+
+    A **feature switch** once finished, and therefore permanent: restoring a
+    version widens what users can do.
+    """
+    return os.environ.get("SKILL_VERSION_HISTORY_ENABLED", "").strip().lower() == "true"
 
 
 def release_ledger_enabled() -> bool:
@@ -1566,3 +1956,99 @@ def analyze_sandbox_reuse_enabled() -> bool:
     the literal ``"false"`` (case-insensitive) disables.
     """
     return os.environ.get("ANALYZE_SANDBOX_REUSE_ENABLED", "").strip().lower() != "false"
+
+
+def headless_action_audit_enabled() -> bool:
+    """Whether an unattended run's calls that are not known to be read-only are audited.
+
+    On, the Runtime's ``HeadlessActionAudit`` middleware
+    (``agents/main_agent/core/action_audit.py``, docs/specs/proactive-trust.md §7)
+    writes one ``RUNACT#{runId}#{toolUseId}`` row in sessions-metadata before each
+    such call of a scheduled run, a Run now or an inbox resume runs, fails closed
+    when it can't, and marks the call's ``tool_result`` frame ``audited``. Only the
+    harness sends the request fields that make a run unattended, so an interactive
+    turn is never audited and pays one dictionary lookup per tool call. Nothing
+    reaches the prompt, ``toolConfig`` or history beyond the error on a failed write.
+
+    **Default ON with a kill switch** (a rollout switch, §12 Q11): unset or empty
+    resolves to enabled; only the literal ``"false"`` (case-insensitive) disables.
+    Off, nothing is written and no frame is marked; a run's calls run as before.
+    The watch-run write gate (§7.5) is not this switch's: it stays behind
+    ``PROACTIVE_RUNS_ENABLED`` alone, and shares only the classification.
+
+    **Retires** on the default condition (CLAUDE.md, tracking issue #1422): shipped
+    in a production release, then at least two weeks there with the switch never
+    flipped and the dev readout's action counts recorded.
+    """
+    return os.environ.get("HEADLESS_ACTION_AUDIT_ENABLED", "").strip().lower() != "false"
+
+
+def push_notifications_enabled() -> bool:
+    """Whether inbox rows reach the user's phone as push notifications.
+
+    ``docs/specs/push-notifications.md`` (proactive-agent-gaps slice 3). Gates
+    app-api's ``/auth/devices/current/push`` routes, which 404 after
+    authentication while off, and the push sender Lambda, which CDK
+    synthesizes only while on (with the projects table's stream and the APNs
+    signing-key secret). **Opt-in while the feature is in development**
+    (CLAUDE.md "Feature flags"): only ``"true"`` (case-insensitive) enables it,
+    so an unset GitHub variable (``""``) is off. CDK sets it from
+    ``config.pushNotifications.enabled``. No Runtime copy: nothing on the turn
+    path reads it. A **feature switch** once finished: it adds AWS resources and
+    is a product choice.
+
+    The APNs configuration (``APNS_TEAM_ID``, ``APNS_KEY_ID``,
+    ``APNS_BUNDLE_ID``) is a second switch beside it: empty means no iOS push
+    (``apis.shared.push.config``).
+    """
+    return os.environ.get("PUSH_NOTIFICATIONS_ENABLED", "").strip().lower() == "true"
+
+
+def notification_preferences_enabled() -> bool:
+    """Whether a user can set notification preferences, and the bell applies them.
+
+    ``docs/specs/proactive-trust.md`` §6 (PR 4.5) and ``push-notifications.md``
+    P.3, built once. Not a variable of its own: the preferences serve the bell
+    (slice 4, ``PROACTIVE_RUNS_ENABLED``) and the push sender (slice 3,
+    ``PUSH_NOTIFICATIONS_ENABLED``), so they are on while either is. While off,
+    ``/users/me/notification-preferences`` 404s after authentication and the
+    bell reads no preferences, so its order and badge are as before. The push
+    sender reads them whenever it runs, since it exists only while push is on.
+    """
+    return proactive_runs_enabled() or push_notifications_enabled()
+
+
+def api_key_gateway_enabled() -> bool:
+    """Whether the coding-tool gateway (``/v1/messages``, ``/v1/models``) is served.
+
+    ``docs/specs/api-key-coding-tool-gateway.md`` §5.9. Gates app-api's ``/v1``
+    routes, which 404 while off; they authenticate with the caller's platform
+    API key. **Opt-in while the feature is in development** (CLAUDE.md "Feature
+    flags"): only ``"true"`` (case-insensitive) enables it, so an unset GitHub
+    variable (``""``) is off. CDK sets it on app-api from
+    ``config.apiKeyGateway.enabled``. No Runtime copy: the gateway never reaches
+    the Runtime. A **feature switch** once finished: letting key holders point
+    coding tools at the platform is a budget choice a deployment may not want.
+
+    The routes also 404 while quota enforcement is off
+    (``ENABLE_QUOTA_ENFORCEMENT=false``), since quota is the gateway's only
+    spend control (``apis.app_api.v1.common.gateway_available``).
+    """
+    return os.environ.get("API_KEY_GATEWAY_ENABLED", "").strip().lower() == "true"
+
+
+def connector_tool_autoenable_enabled() -> bool:
+    """Whether connecting a connector turns on its tools.
+
+    ``POST /connectors/complete-consent`` turns on the tools whose
+    ``requires_oauth_provider`` is the connector, when none of them are on
+    (``ToolCatalogService.enable_connector_tools``). Without it a user can
+    connect a connector with every tool off, and the agent never gets them.
+    **Default ON with a kill switch**: it fixes that silent failure rather
+    than adding a surface, so unset or empty resolves to enabled and only the
+    literal ``"false"`` (case-insensitive) disables. A **rollout switch**:
+    retire it once it has run a release without trouble. CDK sets it on
+    app-api only, the one service that answers ``complete-consent``. No SPA
+    or app switch: the clients read the result from the response.
+    """
+    return os.environ.get("CONNECTOR_TOOL_AUTOENABLE_ENABLED", "").strip().lower() != "false"

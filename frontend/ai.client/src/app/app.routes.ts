@@ -5,16 +5,24 @@ import { adminGuard } from './auth/admin.guard';
 import { firstBootGuard } from './auth/first-boot.guard';
 import { legacyMigrationHostGuard } from './shared/utils/legacy-migration-host';
 import { FEATURES } from './services/features';
+import { workflowLinkGuard } from './services/workflows/workflow-link';
 
 /** Matches only in a build with Shared Projects on (compile-time; see environments/feature-flags.ts). */
 const projectsEnabled = () => inject(FEATURES).projects;
 const fieldSetAuthoringEnabled = () => inject(FEATURES).fieldSetAuthoring;
+/** Saved workflows (docs/specs/workflow-designer.md §8.1): every /workflows URL is unmatched while off. */
+const workflowsEnabled = () => inject(FEATURES).workflows;
+/** Quiet watchers (docs/specs/quiet-watcher.md): a schedule's detail page is unmatched while off. */
+const proactiveRunsEnabled = () => inject(FEATURES).proactiveRuns;
+const personalAssistantsEnabled = () => inject(FEATURES).personalAssistants;
 
 export const routes: Routes = [
     {
         path: '',
         loadComponent: () => import('./session/session.page').then(m => m.ConversationPage),
-        canActivate: [authGuard],
+        // A workflow's share link (`/?workflow=<skillId>/<name>`, #2789) starts it and drops the param.
+        // Guards don't rerun on a query-only change, so this handles full page loads, not in-app links.
+        canActivate: [authGuard, workflowLinkGuard],
         // The conversation page positions the scroll container itself (remembered
         // offset per conversation, latest turn, stick-to-bottom while streaming),
         // so navigation scroll handling (RouteScrollService) leaves it alone.
@@ -162,6 +170,30 @@ export const routes: Routes = [
         canMatch: [projectsEnabled],
         canActivate: [authGuard],
     },
+    // Saved workflows (docs/specs/workflow-designer.md §8.1). `new` stays above
+    // `:skillId/:name` for the same reason as `customize/skills/new` below. The
+    // designer is full-screen (`fixed inset-0`), as the Agent Designer is, and
+    // asks the shell for no sidenav declaratively rather than hiding it by hand.
+    {
+        path: 'workflows/new',
+        loadComponent: () => import('./workflows/workflow-designer.page').then(m => m.WorkflowDesignerPage),
+        canMatch: [workflowsEnabled],
+        canActivate: [authGuard],
+        data: { chrome: 'minimal' },
+    },
+    {
+        path: 'workflows/:skillId/:name',
+        loadComponent: () => import('./workflows/workflow-designer.page').then(m => m.WorkflowDesignerPage),
+        canMatch: [workflowsEnabled],
+        canActivate: [authGuard],
+        data: { chrome: 'minimal' },
+    },
+    {
+        path: 'workflows',
+        loadComponent: () => import('./workflows/workflows.page').then(m => m.WorkflowsPage),
+        canMatch: [workflowsEnabled],
+        canActivate: [authGuard],
+    },
     {
         path: 'schedules/new',
         loadComponent: () => import('./schedules/schedule-form/schedule-form.page').then(m => m.ScheduleFormPage),
@@ -170,6 +202,29 @@ export const routes: Routes = [
     {
         path: 'schedules/:scheduleId/edit',
         loadComponent: () => import('./schedules/schedule-form/schedule-form.page').then(m => m.ScheduleFormPage),
+        canActivate: [authGuard],
+    },
+    // One schedule, with its run history and a watcher's state (docs/specs/quiet-watcher.md
+    // §3.4). Below `new` and `:scheduleId/edit` so both still match first.
+    {
+        path: 'schedules/:scheduleId',
+        loadComponent: () => import('./schedules/schedule-detail/schedule-detail.page').then(m => m.ScheduleDetailPage),
+        canMatch: [proactiveRunsEnabled],
+        canActivate: [authGuard],
+    },
+    // The personal assistant's onboarding and its own page, which holds its settings
+    // (docs/specs/personal-assistants.md §8.1). `/settings/assistant` redirects to the page.
+    {
+        path: 'assistant/setup',
+        loadComponent: () => import('./personal-assistant/assistant-setup.page').then(m => m.AssistantSetupPage),
+        canMatch: [personalAssistantsEnabled],
+        canActivate: [authGuard],
+    },
+    {
+        path: 'assistant',
+        pathMatch: 'full',
+        loadComponent: () => import('./personal-assistant/assistant.page').then(m => m.AssistantPage),
+        canMatch: [personalAssistantsEnabled],
         canActivate: [authGuard],
     },
     {
@@ -343,6 +398,10 @@ export const routes: Routes = [
         loadComponent: () => import('./settings/settings.page').then(m => m.SettingsPage),
         canActivate: [authGuard],
         loadChildren: () => import('./settings/settings.routes').then(m => m.settingsRoutes),
+        // Like `/admin`: the sidenav's body becomes the settings nav and the
+        // content box drops its cap, so settings pages get the room their own
+        // nav column used to take (`SETTINGS_CHROME`).
+        data: { chrome: 'settings' },
     },
     {
         path: 'fine-tuning',

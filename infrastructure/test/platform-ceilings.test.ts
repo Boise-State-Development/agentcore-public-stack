@@ -228,15 +228,26 @@ function allFlagsOn(base: AppConfig): AppConfig {
       docReconcilerArmed: true,
     },
     scheduledRuns: { enabled: true },
+    proactiveRuns: { enabled: true, watchTriageEnabled: true, standingThreadsEnabled: true },
     platformCosts: { enabled: true },
+    evalWorld: { enabled: true },
     feedbackEvalSampling: { enabled: true },
     memorySpaces: { enabled: true },
     projects: { enabled: true },
     userGrants: { enabled: true },
-    sessionPrewarm: { enabled: true },
+    sessionPrewarm: { enabled: true, prepareEnabled: true, prepareHoldoutPercent: 0 },
+    // Adds no resource: a property on the Runtime, and only on V2.
+    inferenceApi: { ...base.inferenceApi, runtimeWarmupHookEnabled: true },
     quotaRequests: { enabled: true },
+    apiKeyGateway: { enabled: true },
     awsLimits: { enabled: true },
-    handoffs: { enabled: true, briefEnabled: true },
+    personalAssistants: { enabled: true },
+    pushNotifications: { enabled: true, apnsTeamId: 'TEAM123456', apnsKeyId: 'KEY1234567', apnsBundleId: 'edu.example.agentcore' },
+    organizeLists: { enabled: true },
+    handoffs: { enabled: true, briefEnabled: true, suggestionsEnabled: true },
+    workflowRuns: { enabled: true },
+    workflows: { enabled: true, promptStepsEnabled: true, checklistStepsEnabled: true },
+    agentVersionPinning: { enabled: true },
     sessionRewind: { enabled: true },
     sessionFork: { enabled: true },
     clientTurnTiming: { enabled: true },
@@ -277,12 +288,22 @@ function allFlagsOn(base: AppConfig): AppConfig {
     documentExtract: { ...base.documentExtract, enabled: true },
     // Field-set authoring: one app-api variable and routes, no resources.
     fieldSetAuthoring: { enabled: true },
+    // Skill bundle import: one app-api variable and routes, no resources.
+    skillBundleImport: { enabled: true },
+    // Skill version history: one app-api variable and one Runtime variable
+    // (written only while on), no resources.
+    skillVersionHistory: { enabled: true },
     // Web Search's result default is one Runtime variable, written only while
     // on: here for the environment-variable ceilings and flag coverage.
     webSearchDefaultMaxResults: { enabled: true },
     // Concurrent tool execution: one Runtime variable, written only while on.
     concurrentToolExecution: { enabled: true },
     wordSkillScripts: { enabled: true },
+    // Code sandbox (run_code): one Runtime variable, written only while on.
+    codeSandbox: { enabled: true },
+    // LibreOffice for run_code: ~14 resources plus the firewall's allow list,
+    // one Runtime variable and one SSM read on the Runtime role.
+    codeSandboxOffice: { enabled: true },
     // Documents as text: one Runtime variable, written only while on.
     converseDocumentsAsText: { enabled: true },
     // Project file readiness: one Runtime variable, written only while on.

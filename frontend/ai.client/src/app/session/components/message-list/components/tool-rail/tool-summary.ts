@@ -1,5 +1,8 @@
 import { isAwaitingUserSubmission } from '../../../../services/mcp-apps/awaiting-submission';
+import { isDeclinedElicitation } from '../../../../../services/mcp-elicitation/elicitation-outcome';
 import type { ToolCallDisplay } from './tool-rail.model';
+import { describeMemoryCall, memoryCallKind, memoryRollup, type MemoryCallKind } from './memory-call';
+import { describeSkillScriptCall, scriptRan, scriptRefused, skillScriptCall } from './skill-script-call';
 
 /**
  * Deterministic, zero-cost descriptions of what a tool call did.
@@ -22,9 +25,10 @@ import type { ToolCallDisplay } from './tool-rail.model';
  *
  * If a specific tool ever deserves better than the pattern can infer, the
  * extension point is `describeToolCall` — branch on `call.toolName` before
- * falling through to the pattern. Deliberately not a registry service yet:
- * there is no tool today the pattern gets wrong, and an empty registry is a
- * seam to maintain rather than a feature.
+ * falling through to the pattern. The `memory_*` tools are the one such
+ * branch (`memory-call.ts`): "memory" is not a verb, and a save is worth
+ * naming exactly. Deliberately not a registry service: one branch is not a
+ * registry's worth.
  */
 
 /** The line for an MCP App call whose form is open for the user to submit. */
@@ -35,12 +39,24 @@ export function isAwaitingUserCall(call: ToolCallDisplay): boolean {
   return call.status === 'awaiting_user' || isAwaitingUserSubmission(call.result);
 }
 
+/** The line for a call whose MCP server form the user declined or dismissed. */
+export const DECLINED_LINE = 'You declined the request for input';
+
+/**
+ * True when the user declined or dismissed an MCP server's form on this call.
+ * The server reports it as an error; it was the user's decision.
+ */
+export function isDeclinedCall(call: ToolCallDisplay): boolean {
+  return call.status === 'declined' || isDeclinedElicitation(call.result);
+}
+
 /**
  * True when a call failed. An MCP App form waiting for the user reports an
- * error result on purpose and is not counted.
+ * error result on purpose and is not counted, and neither is an MCP server's
+ * form the user declined.
  */
 export function isFailedCall(call: ToolCallDisplay): boolean {
-  if (isAwaitingUserCall(call)) return false;
+  if (isAwaitingUserCall(call) || isDeclinedCall(call)) return false;
   return call.status === 'error' || call.result?.status === 'error';
 }
 
@@ -185,10 +201,25 @@ function withArticle(subject: string): string {
 export function describeToolCall(call: ToolCallDisplay): string {
   // An MCP App's form is open: nothing ran yet, so no verb applies.
   if (isAwaitingUserCall(call)) return AWAITING_USER_LINE;
+  // The user turned the server's form down: nothing ran, so no verb applies.
+  if (isDeclinedCall(call)) return DECLINED_LINE;
 
-  const { verb, subject } = splitToolName(call.toolName);
   const failed = isFailedCall(call);
   const running = call.status === 'pending';
+
+  const memory = memoryCallKind(call);
+  if (memory) return describeMemoryCall(memory, failed ? 'failed' : running ? 'running' : 'ok');
+
+  // A skill's own script, run by name: say which, from which skill (skill-code-sandbox §8.6).
+  const script = skillScriptCall(call);
+  if (script) {
+    if (running) return describeSkillScriptCall(script, 'running');
+    if (scriptRefused(call)) return describeSkillScriptCall(script, 'refused');
+    if (failed) return describeSkillScriptCall(script, scriptRan(call) ? 'failed' : 'refused');
+    return describeSkillScriptCall(script, 'ok');
+  }
+
+  const { verb, subject } = splitToolName(call.toolName);
 
   if (!verb) {
     // No recognizable verb: fall back to naming the tool's own subject.
@@ -248,6 +279,16 @@ export function describeToolGroup(calls: readonly ToolCallDisplay[]): string {
   }
 
   const failures = calls.filter(isFailedCall).length;
+
+  // All memory work ("Read a memory, saved 2 memories"): the subject rule
+  // below would call two saves "2 lookups on memory save".
+  const memoryKinds = calls.map(memoryCallKind);
+  if (memoryKinds.every((k) => k !== null)) {
+    const done = memoryKinds.filter((k, i): k is MemoryCallKind => k !== null && !isFailedCall(calls[i]));
+    const line = memoryRollup(done);
+    if (!line) return `Couldn't complete ${calls.length} memory steps`;
+    return failures ? `${line}, ${failures} failed` : line;
+  }
 
   const subjects = new Set(calls.map(c => splitToolName(c.toolName).subject));
   if (subjects.size === 1) {

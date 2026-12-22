@@ -87,6 +87,13 @@ def new_default_enabled() -> bool:
     :func:`migration_enabled`. Sufficient on its own: born-managed provisioning is
     served by the migration dispatcher under this flag alone, so it does not also
     require ``MANAGED_KB_MIGRATION_ENABLED``.
+
+    The CDK default is **on** (``CDK_MANAGED_KB_NEW_DEFAULT=false`` opts out),
+    and CDK always writes an explicit ``"true"``/``"false"`` to every service
+    that reads this (``test_kb_migration_env_contract.py``), so the allow-list
+    here never sees an absent variable in a deployment. A rollout switch: it
+    retires with the legacy S3 Vectors pipeline, once no legacy engine is left
+    to create a knowledge base on (#1422).
     """
     return (os.environ.get(FLAG_NEW_DEFAULT) or "").strip().lower() in _TRUTHY
 

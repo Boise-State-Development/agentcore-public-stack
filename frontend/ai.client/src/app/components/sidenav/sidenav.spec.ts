@@ -4,7 +4,7 @@ import { provideLocationMocks } from '@angular/common/testing';
 import { Router, provideRouter } from '@angular/router';
 import { Component, input, output, signal } from '@angular/core';
 import { Subject } from 'rxjs';
-import { ADMIN_CHROME } from '../../shared/utils/route-chrome';
+import { ADMIN_CHROME, SETTINGS_CHROME } from '../../shared/utils/route-chrome';
 import { SessionService } from '../../session/services/session/session.service';
 import { UserService } from '../../auth/user.service';
 import { SessionService as BffSessionService } from '../../auth/session.service';
@@ -147,6 +147,9 @@ describe('Sidenav — nav entries', () => {
   @Component({ selector: 'app-admin-nav', template: '<p>admin nav</p>' })
   class AdminNavStub {}
 
+  @Component({ selector: 'app-settings-nav', template: '<p>settings nav</p>' })
+  class SettingsNavStub {}
+
   @Component({ selector: 'app-notification-bell', template: '<button>bell</button>' })
   class NotificationBellStub {}
 
@@ -216,11 +219,12 @@ describe('Sidenav — nav entries', () => {
     const { SessionList } = await import('./components/session-list/session-list');
     const { UserDropdownComponent } = await import('../topnav/components/user-dropdown.component');
     const { AdminNav } = await import('../../admin/admin-nav');
+    const { SettingsNav } = await import('../../settings/settings-nav');
     const { NotificationBellComponent } = await import('../notification-bell/notification-bell.component');
 
     TestBed.overrideComponent(Sidenav, {
-      remove: { imports: [SessionList, UserDropdownComponent, AdminNav, NotificationBellComponent] },
-      add: { imports: [SessionListStub, UserDropdownStub, AdminNavStub, NotificationBellStub] },
+      remove: { imports: [SessionList, UserDropdownComponent, AdminNav, SettingsNav, NotificationBellComponent] },
+      add: { imports: [SessionListStub, UserDropdownStub, AdminNavStub, SettingsNavStub, NotificationBellStub] },
     });
     stubsApplied = true;
     return Sidenav;
@@ -265,6 +269,22 @@ describe('Sidenav — nav entries', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('a[href="/projects"]')).toBeNull();
     expect(el.querySelector('app-notification-bell')).not.toBeNull();
+  });
+
+  it('shows the bell in a build with only quiet watchers on: a watcher’s findings land in the inbox', async () => {
+    TestBed.overrideProvider(FEATURES, {
+      useValue: { projects: false, quotaRequests: false, handoffs: false, proactiveRuns: true },
+    });
+    const fixture = await renderSidenav();
+    expect((fixture.nativeElement as HTMLElement).querySelector('app-notification-bell')).not.toBeNull();
+  });
+
+  it('has no bell when none of the inbox’s producers is on', async () => {
+    TestBed.overrideProvider(FEATURES, {
+      useValue: { projects: false, quotaRequests: false, handoffs: false, proactiveRuns: false },
+    });
+    const fixture = await renderSidenav();
+    expect((fixture.nativeElement as HTMLElement).querySelector('app-notification-bell')).toBeNull();
   });
 
   it('offers the search button in the header, beside the collapse control, in a build with search on', async () => {
@@ -495,6 +515,11 @@ describe('Sidenav — nav entries', () => {
           data: { chrome: ADMIN_CHROME },
           children: [{ path: 'costs', component: BlankPage }],
         },
+        {
+          path: 'settings',
+          data: { chrome: SETTINGS_CHROME },
+          children: [{ path: 'api-keys', component: BlankPage }],
+        },
       ]);
       await router.navigate([url]);
     }
@@ -516,6 +541,16 @@ describe('Sidenav — nav entries', () => {
       // console, so holding 18rem for it there was the cost.
       expect(html.querySelector('app-session-list')).toBeNull();
       expect(html.querySelector('a[href="/agents"]')).toBeNull();
+    });
+
+    it('swaps the body for the settings nav on a settings route', async () => {
+      await navigateTo('/settings/api-keys');
+      const html = (await renderSidenav()).nativeElement as HTMLElement;
+
+      expect(html.querySelector('app-settings-nav')).not.toBeNull();
+      expect(html.querySelector('app-admin-nav')).toBeNull();
+      expect(html.querySelector('app-session-list')).toBeNull();
+      expect(html.querySelector('app-user-dropdown')).not.toBeNull();
     });
 
     it('follows navigation rather than freezing at construction', async () => {

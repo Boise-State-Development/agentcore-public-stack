@@ -42,6 +42,15 @@ this conversation never read can't be replaced blind.
 asked to "update the team name" saved the file's items under a new name, leaving the old
 file in place, and told the member it had renamed it. A save to a new name that carries
 another file's anchors now says which file they came from and how to rename it.
+
+The specs state the description's length limit (2026-11-27). ``memory_save`` asked for
+"the rule itself" as the description and never said it is capped, so a model wrote the
+whole rule and was refused: in production that one refusal was 24 of the 41 failed saves
+whose result length was recorded over 28 days, each one a file re-sent in full.
+
+They ask for about 100 characters, not the limit itself. Told "at most 160", a model aimed
+at 160 and could not count that exactly: on dev one save went 178, 168, 168, then 156, and
+most descriptions landed within 20 characters of the limit.
 """
 
 from __future__ import annotations
@@ -57,6 +66,7 @@ from typing import Any, Literal, Optional, Tuple
 from strands import ToolContext, tool
 
 from apis.shared.auth.models import User
+from apis.shared.memory.format import MAX_DESCRIPTION_CHARS
 from apis.shared.memory.hydration import MINE_MEMORY_MAX_TOKENS, PROJECT_MEMORY_MAX_TOKENS
 from apis.shared.memory.service import (
     NEW_FILE,
@@ -316,6 +326,16 @@ def _error(text: str) -> dict[str, Any]:
     return {"content": [{"text": f"❌ {text}"}], "status": "error"}
 
 
+def _refused(exc: MemoryValidationError) -> str:
+    """A validation refusal's text, with what to send instead where the message alone doesn't say."""
+    if exc.code == "description_too_long":
+        return (
+            f"{exc} Send the same call again with `description` cut to one line of "
+            f"{MAX_DESCRIPTION_CHARS} characters or fewer; the detail belongs in the file's items."
+        )
+    return str(exc)
+
+
 def _bad_scope(scope: str) -> Optional[dict[str, Any]]:
     if scope in SCOPES:
         return None
@@ -374,6 +394,34 @@ class ProjectMemoryScopes:
         project = ProjectRepository().get_project(self.project_id)
         return project is not None and project.status == "archived"
 
+    # What the shared tool bodies say and budget per scope. A personal assistant's
+    # scopes (``personal_tools.PersonalMemoryScopes``) answer these in its own words.
+
+    def label(self, scope: str) -> str:
+        return _LABELS[scope]
+
+    def index_budget(self, scope: str) -> int:
+        return _INDEX_BUDGETS[scope]
+
+    def missing(self, scope: str) -> str:
+        return _missing(scope)
+
+    @property
+    def unavailable(self) -> str:
+        return _NOT_A_MEMBER
+
+    @property
+    def edit_place(self) -> str:
+        """Where the member can delete or rename a file by hand."""
+        return "the project's Memory tab"
+
+    def unattended_index_refusal(self, scope: str) -> Optional[str]:
+        """Why a scheduled run can't rewrite this scope's MEMORY.md; ``None`` when it can.
+
+        The project scope's own rule (proposals) runs separately in the save.
+        """
+        return None
+
 
 def _missing(scope: str) -> str:
     if scope == "project":
@@ -396,20 +444,25 @@ def make_project_memory_list_tool(scopes: ProjectMemoryScopes):
         """
         if (bad := _bad_scope(scope)) is not None:
             return bad
-        try:
-            space_id = await asyncio.to_thread(scopes.space_id, scope)
-            if space_id is None:
-                return {"content": [{"json": {"files": [], "note": _missing(scope)}}], "status": "success"}
-            entries = await asyncio.to_thread(
-                MemorySpaceService().list_entries, space_id, scopes.user.user_id, scopes.user.email
-            )
-        except (MemorySpacePermissionError, MemorySpaceNotFoundError):
-            return _error(_NOT_A_MEMBER)
-        except MemorySpaceError as exc:
-            return _error(f"Could not list {_LABELS[scope]}: {exc}")
-        return {"content": [{"json": {"files": [_summary(e) for e in entries]}}], "status": "success"}
+        return await _list_files(scopes, scope)
 
     return memory_list
+
+
+async def _list_files(scopes: Any, scope: str) -> dict[str, Any]:
+    """``memory_list``'s body, for either tool family."""
+    try:
+        space_id = await asyncio.to_thread(scopes.space_id, scope)
+        if space_id is None:
+            return {"content": [{"json": {"files": [], "note": scopes.missing(scope)}}], "status": "success"}
+        entries = await asyncio.to_thread(
+            MemorySpaceService().list_entries, space_id, scopes.user.user_id, scopes.user.email
+        )
+    except (MemorySpacePermissionError, MemorySpaceNotFoundError):
+        return _error(scopes.unavailable)
+    except MemorySpaceError as exc:
+        return _error(f"Could not list {scopes.label(scope)}: {exc}")
+    return {"content": [{"json": {"files": [_summary(e) for e in entries]}}], "status": "success"}
 
 
 def _summary(entry: Any) -> dict[str, Any]:
@@ -450,35 +503,40 @@ def make_project_memory_read_tool(scopes: ProjectMemoryScopes):
         """
         if (bad := _bad_scope(scope)) is not None:
             return bad
-        user = scopes.user
-        try:
-            space_id = await asyncio.to_thread(scopes.space_id, scope)
-            if space_id is None:
-                return _error(_missing(scope))
-            service = MemorySpaceService()
-            if _is_index_slug(slug):
-                body = await asyncio.to_thread(service.read_index, space_id, user.user_id, user.email)
-                _remember_index_text(_space_key(_session_of(tool_context), user.user_id, space_id), body)
-            else:
-                body = await asyncio.to_thread(service.read_entry, space_id, user.user_id, user.email, slug)
-                # Off the return path: hands one UpdateItem to a background thread (2.6b).
-                record_read(space_id, slug, seen=_turn_reads(tool_context))
-            # The stored bytes are this text's UTF-8, so this is the version's content hash.
-            _remember_base(
-                _base_key(_session_of(tool_context), user.user_id, space_id, slug),
-                compute_content_hash(body.encode("utf-8")),
-            )
-        except MemoryEntryNotFoundError:
-            # Read as missing: a save of it now creates it, and is refused if someone else does first.
-            _remember_base(_base_key(_session_of(tool_context), user.user_id, space_id, slug), NEW_FILE)
-            return _error(f"There is no file '{slug}' in {_LABELS[scope]}.")
-        except (MemorySpacePermissionError, MemorySpaceNotFoundError):
-            return _error(_NOT_A_MEMBER)
-        except MemorySpaceError as exc:
-            return _error(f"Could not read '{slug}': {exc}")
-        return {"content": [{"text": body}], "status": "success"}
+        return await _read_file(scopes, scope, slug, tool_context)
 
     return memory_read
+
+
+async def _read_file(scopes: Any, scope: str, slug: str, tool_context: Optional[ToolContext]) -> dict[str, Any]:
+    """``memory_read``'s body, for either tool family."""
+    user = scopes.user
+    try:
+        space_id = await asyncio.to_thread(scopes.space_id, scope)
+        if space_id is None:
+            return _error(scopes.missing(scope))
+        service = MemorySpaceService()
+        if _is_index_slug(slug):
+            body = await asyncio.to_thread(service.read_index, space_id, user.user_id, user.email)
+            _remember_index_text(_space_key(_session_of(tool_context), user.user_id, space_id), body)
+        else:
+            body = await asyncio.to_thread(service.read_entry, space_id, user.user_id, user.email, slug)
+            # Off the return path: hands one UpdateItem to a background thread (2.6b).
+            record_read(space_id, slug, seen=_turn_reads(tool_context))
+        # The stored bytes are this text's UTF-8, so this is the version's content hash.
+        _remember_base(
+            _base_key(_session_of(tool_context), user.user_id, space_id, slug),
+            compute_content_hash(body.encode("utf-8")),
+        )
+    except MemoryEntryNotFoundError:
+        # Read as missing: a save of it now creates it, and is refused if someone else does first.
+        _remember_base(_base_key(_session_of(tool_context), user.user_id, space_id, slug), NEW_FILE)
+        return _error(f"There is no file '{slug}' in {scopes.label(scope)}.")
+    except (MemorySpacePermissionError, MemorySpaceNotFoundError):
+        return _error(scopes.unavailable)
+    except MemorySpaceError as exc:
+        return _error(f"Could not read '{slug}': {exc}")
+    return {"content": [{"text": body}], "status": "success"}
 
 
 _QUERY_KEYS = ("text", "updated_after")
@@ -497,35 +555,40 @@ def make_project_memory_query_tool(scopes: ProjectMemoryScopes):
         """
         if (bad := _bad_scope(scope)) is not None:
             return bad
-        unknown = sorted(set(where or {}) - set(_QUERY_KEYS))
-        if unknown:
-            return _error(f"Unknown filter {', '.join(unknown)}. Use \"text\" and/or \"updated_after\".")
-        needle = str((where or {}).get("text") or "").strip().casefold()
-        after = str((where or {}).get("updated_after") or "").strip()
-        try:
-            space_id = await asyncio.to_thread(scopes.space_id, scope)
-            if space_id is None:
-                return {"content": [{"json": {"files": [], "note": _missing(scope)}}], "status": "success"}
-            entries = await asyncio.to_thread(
-                MemorySpaceService().list_entries, space_id, scopes.user.user_id, scopes.user.email
-            )
-        except (MemorySpacePermissionError, MemorySpaceNotFoundError):
-            return _error(_NOT_A_MEMBER)
-        except MemorySpaceError as exc:
-            return _error(f"Could not search {_LABELS[scope]}: {exc}")
-
-        def matches(entry: Any) -> bool:
-            if after and (entry.updated or "") <= after:
-                return False
-            if needle:
-                haystack = [entry.slug, entry.description or "", *(getattr(entry, "aliases", None) or [])]
-                return any(needle in field.casefold() for field in haystack)
-            return True
-
-        files = [_summary(e) for e in entries if matches(e)]
-        return {"content": [{"json": {"files": files}}], "status": "success"}
+        return await _query_files(scopes, scope, where)
 
     return memory_query
+
+
+async def _query_files(scopes: Any, scope: str, where: Optional[dict]) -> dict[str, Any]:
+    """``memory_query``'s body, for either tool family."""
+    unknown = sorted(set(where or {}) - set(_QUERY_KEYS))
+    if unknown:
+        return _error(f"Unknown filter {', '.join(unknown)}. Use \"text\" and/or \"updated_after\".")
+    needle = str((where or {}).get("text") or "").strip().casefold()
+    after = str((where or {}).get("updated_after") or "").strip()
+    try:
+        space_id = await asyncio.to_thread(scopes.space_id, scope)
+        if space_id is None:
+            return {"content": [{"json": {"files": [], "note": scopes.missing(scope)}}], "status": "success"}
+        entries = await asyncio.to_thread(
+            MemorySpaceService().list_entries, space_id, scopes.user.user_id, scopes.user.email
+        )
+    except (MemorySpacePermissionError, MemorySpaceNotFoundError):
+        return _error(scopes.unavailable)
+    except MemorySpaceError as exc:
+        return _error(f"Could not search {scopes.label(scope)}: {exc}")
+
+    def matches(entry: Any) -> bool:
+        if after and (entry.updated or "") <= after:
+            return False
+        if needle:
+            haystack = [entry.slug, entry.description or "", *(getattr(entry, "aliases", None) or [])]
+            return any(needle in field.casefold() for field in haystack)
+        return True
+
+    files = [_summary(e) for e in entries if matches(e)]
+    return {"content": [{"json": {"files": files}}], "status": "success"}
 
 
 async def _save_file(
@@ -541,11 +604,15 @@ async def _save_file(
     if (bad := _bad_scope(scope)) is not None:
         return bad
     user = scopes.user
-    label = _LABELS[scope]
+    label = scopes.label(scope)
     session_id = _session_of(tool_context)
     renaming = (replaces or "").strip()
     if renaming and (_is_index_slug(slug) or _is_index_slug(renaming)):
         return _error("MEMORY.md can't be renamed, and no file can take its name.")
+    if _is_index_slug(slug) and is_headless_session(session_id):
+        refusal = scopes.unattended_index_refusal(scope)
+        if refusal is not None:
+            return _error(refusal)
     if scope == "project" and is_headless_session(session_id):
         # Nobody is watching a scheduled run, so what it would add to the
         # project's shared memory waits for an editor (shared-projects §9.3).
@@ -564,7 +631,7 @@ async def _save_file(
         else:
             space_id = await asyncio.to_thread(scopes.space_id, scope)
             if space_id is None:
-                return _error(f'{_missing(scope)} Save it to "mine" instead.')
+                return _error(f'{scopes.missing(scope)} Save it to "mine" instead.')
         key = _base_key(session_id, user.user_id, space_id, slug)
         base = _read_base(key)
         if renaming:
@@ -615,12 +682,12 @@ async def _save_file(
             return _error(
                 f'Not saved: "{slug}" already exists in {label}, so "{renaming}" can\'t take that name, '
                 "and both files are unchanged. Pick another name, or tell the member both exist: "
-                "they can delete one from the project's Memory tab."
+                f"they can delete one from {scopes.edit_place}."
             )
         hint = ""
         if exc.code == "unknown_anchor" and base is None and service is not None:
             hint = await _anchor_hint(service, space_id, session_id, user, slug, text)
-        return _error(f"Not saved: {exc}{hint}")
+        return _error(f"Not saved: {_refused(exc)}{hint}")
     except MemoryEntryNotFoundError:
         return _error(f'Not saved: {label} has no file named "{renaming or slug}".')
     except MemorySpaceConcurrencyError:
@@ -644,7 +711,7 @@ async def _save_file(
     except MemorySpacePermissionError:
         return _error(await _refusal(scopes, scope))
     except MemorySpaceNotFoundError:
-        return _error(_NOT_A_MEMBER)
+        return _error(scopes.unavailable)
     except MemorySpaceError as exc:
         return _error(f"Could not save '{slug}': {exc}")
     except ProjectError as exc:  # the first save to "mine" creates the space
@@ -654,7 +721,7 @@ async def _save_file(
     if old_key is not None:
         _forget_base(old_key)
     indexed = await _index_saved_file(service, space_id, scopes, scope, result)
-    return {"content": [{"text": _saved(result, label, indexed, _INDEX_BUDGETS[scope])}], "status": "success"}
+    return {"content": [{"text": _saved(result, label, indexed, scopes.index_budget(scope))}], "status": "success"}
 
 
 def make_project_memory_save_tool(scopes: ProjectMemoryScopes):
@@ -690,9 +757,10 @@ def make_project_memory_save_tool(scopes: ProjectMemoryScopes):
 
         `description` is the file's line in that scope's MEMORY.md index, which appears
         in every conversation and is often all a later one reads. Send it on every save,
-        and when your change makes it wrong (a date, number, name or rule it states),
-        write a new one: the index line is rewritten to match it. The save writes that
-        line itself, so don't also save MEMORY.md to add or change a file's line.
+        in about 100 characters (one over 160 is refused and nothing is saved), and when
+        your change makes it wrong (a date, number, name or rule it states), write a new
+        one: the index line is rewritten to match it. The save writes that line itself,
+        so don't also save MEMORY.md to add or change a file's line.
 
         "mine" is the member's own and always writable. "project" is shared with every
         member and needs the editor role; a viewer can save to "mine" instead, or use
@@ -704,8 +772,9 @@ def make_project_memory_save_tool(scopes: ProjectMemoryScopes):
             slug: The file name: lowercase words joined by "-", optionally grouped
                 with "/" (e.g. "decisions/vendor"), or "MEMORY.md" for the index.
             text: The file's items, one "- " line each.
-            description: One line summing up the file as saved; it is the file's MEMORY.md
-                line. For a preference or rule, the rule itself. Ignored for "MEMORY.md".
+            description: One short line, about 100 characters and never over 160, summing
+                up the file as saved; it is the file's MEMORY.md line. For a preference or rule, the rule itself,
+                kept that short: the full wording goes in `text`. Ignored for "MEMORY.md".
             replaces: Only to rename a file: its current name. Leave empty otherwise.
         """
         flight = _begin_save(tool_context, scopes, scope, slug)
@@ -735,7 +804,8 @@ def make_project_memory_propose_tool(scopes: ProjectMemoryScopes):
         Args:
             slug: The project file to create or change, as in `memory_save`.
             text: The whole proposed file, one "- " item per line.
-            description: One line describing the file.
+            description: One short line, about 100 characters and never over 160,
+                describing the file.
         """
         session_id = _session_of(tool_context)
         return await _propose(scopes, slug, text, description, session_id, unattended=is_headless_session(session_id))
@@ -765,7 +835,7 @@ async def _propose(
             )
         )
     except MemoryValidationError as exc:
-        return _error(f"Not proposed: {exc}")
+        return _error(f"Not proposed: {_refused(exc)}")
     except ProposalProjectError as exc:
         return _error(str(exc))
     except (MemorySpacePermissionError, MemorySpaceNotFoundError):
@@ -831,7 +901,7 @@ async def _index_saved_file(
     try:
         return await asyncio.to_thread(
             lambda: service.index_saved_file(
-                space_id, user.user_id, user.email, result, max_tokens=_INDEX_BUDGETS[scope]
+                space_id, user.user_id, user.email, result, max_tokens=scopes.index_budget(scope)
             )
         )
     except Exception:
@@ -851,7 +921,7 @@ async def _refusal(scopes: ProjectMemoryScopes, scope: str) -> str:
             'Only project editors can save to project memory. Save it to "mine" instead, '
             "or use memory_propose so an editor can review and add it."
         )
-    return _NOT_A_MEMBER
+    return scopes.unavailable
 
 
 def _project_error(exc: ProjectError) -> str:

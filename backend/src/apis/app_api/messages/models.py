@@ -77,6 +77,17 @@ class PricingSnapshot(BaseModel):
     )
     currency: str = Field(default="USD", description="Currency code")
     snapshot_at: str = Field(..., alias="snapshotAt", description="ISO timestamp when pricing was captured")
+    # The model's long-context row, captured with the rates so a historical
+    # row reprices exactly as it was billed (`CostCalculator.rates_for_call`).
+    long_context_threshold_tokens: Optional[int] = Field(
+        None, alias="longContextThresholdTokens", description="Prompt tokens above which the long-context rates apply"
+    )
+    long_context_input_multiplier: Optional[float] = Field(
+        None, alias="longContextInputMultiplier", description="Long-context multiplier on input and both cache rates"
+    )
+    long_context_output_multiplier: Optional[float] = Field(
+        None, alias="longContextOutputMultiplier", description="Long-context multiplier on the output rate"
+    )
 
 
 class ModelInfo(BaseModel):
@@ -115,6 +126,9 @@ class Citation(BaseModel):
     document_id: str = Field(..., alias="documentId", description="Document identifier in the knowledge base")
     file_name: str = Field(..., alias="fileName", description="Original filename of the source document")
     text: str = Field(..., description="Relevant text excerpt from the document")
+    source_url: Optional[str] = Field(
+        None, alias="sourceUrl", description="Web page a crawled document was fetched from"
+    )
 
 
 #: Reason codes a down-thumb may carry — the six buckets of

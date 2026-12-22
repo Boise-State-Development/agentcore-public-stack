@@ -3,6 +3,7 @@ import { OAuthConsentService } from './oauth-consent.service';
 import { UserConnectorsService } from '../../settings/connectors/services/user-connectors.service';
 import { SessionService } from '../../session/services/session/session.service';
 import { ChatStateService } from '../../session/services/chat/chat-state.service';
+import { ToolService } from '../tool/tool.service';
 import {
   PREFLIGHT_DISMISSALS_KEY,
   PreflightDismissalStorageService,
@@ -10,12 +11,15 @@ import {
 
 describe('OAuthConsentService', () => {
   let service: OAuthConsentService;
+  let reloadTools: ReturnType<typeof vi.fn>;
 
   function freshService(): OAuthConsentService {
+    reloadTools = vi.fn(() => Promise.resolve());
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
       providers: [
         { provide: UserConnectorsService, useValue: {} },
+        { provide: ToolService, useValue: { reload: reloadTools } },
         {
           provide: SessionService,
           useValue: { dismissPendingInterrupt: () => Promise.resolve() },
@@ -301,6 +305,34 @@ describe('OAuthConsentService', () => {
 
       expect(service.pending().length).toBe(1);
       expect(service.pending()[0].userInitiated).toBeUndefined();
+    });
+  });
+
+  describe('tools turned on by connecting', () => {
+    function complete(data: Record<string, unknown>): void {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: window.location.origin,
+          data: { type: 'agentcore-oauth-complete', providerId: 'google', error: null, ...data },
+        }),
+      );
+    }
+
+    it('re-reads the tool list when connecting turned tools on', () => {
+      complete({ status: 'success', enabledToolIds: ['gmail', 'calendar'] });
+      expect(reloadTools).toHaveBeenCalledTimes(1);
+      expect(service.completion()?.enabledToolIds).toEqual(['gmail', 'calendar']);
+    });
+
+    it('leaves the list alone when nothing changed', () => {
+      complete({ status: 'success', enabledToolIds: [] });
+      complete({ status: 'success' });
+      expect(reloadTools).not.toHaveBeenCalled();
+    });
+
+    it('leaves the list alone when connecting failed', () => {
+      complete({ status: 'error', enabledToolIds: ['gmail'] });
+      expect(reloadTools).not.toHaveBeenCalled();
     });
   });
 });

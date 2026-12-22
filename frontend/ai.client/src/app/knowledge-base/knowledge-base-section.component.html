@@ -9,7 +9,19 @@
   openSummary="Documents this agent answers from: uploads, files from connected sources, and web pages."
   [(open)]="open"
 >
-<div class="space-y-4">
+<!-- Dropping files anywhere in the section uploads them, through the same path as
+     "Add files". The handlers sit on this root rather than on the dashed zone,
+     which is only rendered while the card is empty, so a drop on the document
+     list or the progress card is caught too instead of falling through to the
+     browser, which navigates the tab to the file (#2007). dragenter is cancelled
+     with dragover, as the chat input and fine-tuning drop areas do. -->
+<div
+  class="space-y-4"
+  data-testid="kb-section"
+  (dragenter)="onDragOver($event)"
+  (dragover)="onDragOver($event)"
+  (drop)="onDrop($event)"
+>
   @if (showKnowledgeMode()) {
     <app-knowledge-mode-line [entityId]="entityIdForMode()" [refreshKey]="knowledgeModeKey()" />
   }
@@ -259,7 +271,7 @@
   />
 
   <!-- File Upload -->
-  <div>
+  <div data-testid="kb-add-content">
     <p id="add-content-label" class="block text-sm/6 font-medium text-gray-700 dark:text-gray-300">
       Add content
     </p>

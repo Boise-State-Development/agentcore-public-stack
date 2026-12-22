@@ -32,7 +32,7 @@ AgentCore Public Stack is a production-ready multi-agent conversational AI syste
 
 **Browser / API-key client** → CloudFront (`/*` → S3 SPA; `/api/*` → ALB, CloudFront-only ingress)
                                       ↓
-                                **App API** (FastAPI BFF on ECS Fargate: auth, RBAC, quotas, `/chat/stream` SSE proxy, `/chat/api-converse`)
+                                **App API** (FastAPI BFF on ECS Fargate: auth, RBAC, quotas, `/chat/stream` SSE proxy, `/chat/api-converse`, the `/v1` coding-tool gateway for API keys)
                                       ↓
                                 **AgentCore Runtime** (Inference API + Strands Agent)
                                       ↓

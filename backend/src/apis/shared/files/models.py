@@ -64,6 +64,26 @@ ALLOWED_EXTENSIONS = {
 }
 
 
+#: Images no model reads, accepted for a chat upload only because admission
+#: always converts them: the upload stores a PNG/JPEG/WebP model copy beside
+#: the original (``image_downscale``) under every limits profile, and refuses
+#: the file if it cannot. They stay out of :data:`ALLOWED_MIME_TYPES`, which
+#: folder walks, KB documents and ``run_code`` saves also read, and which
+#: would send the bytes on as uploaded.
+CONVERTED_IMAGE_MIME_TYPES = {
+    "image/avif": "avif",
+}
+
+CONVERTED_IMAGE_EXTENSIONS = {
+    ".avif": "image/avif",
+}
+
+
+def is_converted_image_mime_type(mime_type: str) -> bool:
+    """An image format a chat upload converts before any model sees it."""
+    return (mime_type or "").lower().split(";")[0].strip() in CONVERTED_IMAGE_MIME_TYPES
+
+
 def get_file_format(mime_type: str) -> Optional[str]:
     """Get Bedrock document format from MIME type."""
     return ALLOWED_MIME_TYPES.get(mime_type)
@@ -762,12 +782,36 @@ class FileResponse(BaseModel):
     linked_from: Optional[LinkedFrom] = Field(None, alias="linkedFrom")
     # For a reference: whether its original still exists. ``None`` for every other file.
     original_available: Optional[bool] = Field(None, alias="originalAvailable")
+    # What the document weighs to a model, from the row's own facts
+    # (``document_estimate.facts_tokens`` with no model: ``tokens.text``, plus
+    # ``tokens.native`` for a PDF sent natively), never by reading the file.
+    # For an estimate shown to the user (workflow-runs spec §4, §11). ``None``
+    # until the file is prepared, for a non-document, and for a reference row
+    # (its facts are on the original).
+    estimated_tokens: Optional[int] = Field(None, alias="estimatedTokens")
+    # The same document as a model is billed for it, in the two parts a price
+    # needs (``document_estimate.facts_token_parts``): its text (characters / 4,
+    # billed at each model's tokenizer factor) and, for a PDF, its page images
+    # (``PDF_PAGE_IMAGE_TOKENS`` a page on every model; 0 for any other
+    # format). ``estimatedTokens`` is the model-neutral count, whose PDF image
+    # part is floored by bytes / 4 and ran 2.5x over what a 32-page, 509 KB PDF
+    # was billed on dev (2026-12-01), so a price is made from these instead.
+    # ``None`` wherever ``estimatedTokens`` is.
+    text_tokens: Optional[int] = Field(None, alias="textTokens")
+    page_image_tokens: Optional[int] = Field(None, alias="pageImageTokens")
+    # A document's pages: the facts' ``pages``, else the PDF page count read at
+    # admission. ``None`` when neither is known.
+    pages: Optional[int] = None
 
     model_config = ConfigDict(populate_by_name=True)
 
     @classmethod
     def from_metadata(cls, meta: FileMetadata) -> "FileResponse":
         """Create from FileMetadata."""
+        from apis.shared.files.document_estimate import facts_token_parts, facts_tokens, token_facts
+
+        facts = token_facts(meta)
+        text_tokens, page_image_tokens = facts_token_parts(facts) if facts is not None else (None, None)
         return cls(
             upload_id=meta.upload_id,
             filename=meta.filename,
@@ -777,6 +821,10 @@ class FileResponse(BaseModel):
             status=meta.status if isinstance(meta.status, str) else meta.status.value,
             created_at=to_iso(meta.created_at),
             linked_from=meta.linked_from,
+            estimated_tokens=facts_tokens(facts) if facts is not None else None,
+            text_tokens=text_tokens,
+            page_image_tokens=page_image_tokens,
+            pages=(facts.pages if facts is not None and facts.pages else None) or meta.page_count,
         )
 
 

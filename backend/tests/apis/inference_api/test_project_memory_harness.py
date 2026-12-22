@@ -45,6 +45,7 @@ def runtime(memory, monkeypatch):
     """Make the Runtime's default-constructed services use the moto-backed ones."""
     monkeypatch.setenv("MEMORY_SPACES_ENABLED", "true")
     monkeypatch.setattr("apis.shared.memory.service.MemorySpaceService", lambda: memory)
+    monkeypatch.setattr("apis.shared.memory.service.turn_path_memory_service", lambda: memory)
     monkeypatch.setattr("agents.builtin_tools.memory_spaces.project_tools.MemorySpaceService", lambda: memory)
     return memory
 
@@ -255,6 +256,27 @@ def test_prose_is_rejected_with_the_item_rule(projects, runtime):
     project = _team(projects)
     result = _call(_tools(project, EDITOR)["memory_save"], scope="project", slug="notes", text="Just prose here.", description="")
     assert result["status"] == "error" and _text(result).startswith("❌ Not saved:")
+
+
+def test_a_long_description_is_refused_with_what_to_send_instead(projects, runtime):
+    """Production, 28 days to 2026-11-27: this refusal was most of memory_save's failures."""
+    from apis.shared.memory.format import MAX_DESCRIPTION_CHARS
+
+    project = _team(projects)
+    tools = _tools(project, EDITOR)
+    long = "Status checks: " + "reply with one sentence. " * 10
+    result = _call(tools["memory_save"], scope="project", slug="status", text=ITEMS, description=long)
+    assert result["status"] == "error"
+    text = _text(result)
+    assert f"the limit is {MAX_DESCRIPTION_CHARS}" in text
+    assert f"`description` cut to one line of {MAX_DESCRIPTION_CHARS} characters or fewer" in text
+    # Nothing was written, so the same call with a description that fits creates the file.
+    again = _call(tools["memory_save"], scope="project", slug="status", text=ITEMS, description=long[:MAX_DESCRIPTION_CHARS])
+    assert again["status"] == "success" and "version 1" in _text(again)
+
+    proposed = _call(_tools(project, VIEWER)["memory_propose"], slug="status-2", text=ITEMS, description=long)
+    assert proposed["status"] == "error"
+    assert f"{MAX_DESCRIPTION_CHARS} characters or fewer" in _text(proposed)
 
 
 def test_an_archived_project_says_archived_not_editor_required(projects, runtime):
@@ -982,3 +1004,21 @@ def test_a_teammates_line_beside_our_own_is_still_a_conflict(projects, runtime):
     )
     assert refused["status"] == "error" and "changed since you read it" in _text(refused)
     assert "[[budget]] — Budget" in _index(runtime, project.shared_space_id)
+
+
+def test_the_turn_path_reads_on_the_process_cached_resource(monkeypatch):
+    """The member's space pointer and both index reads share the cached DynamoDB resource."""
+    from apis.inference_api.chat import project_memory
+
+    cached = object()
+    monkeypatch.setattr("apis.shared.aws_clients.get_resource", lambda name, region_name=None: cached)
+    seen = []
+
+    def _init(self, table_name=None, dynamodb=None):
+        seen.append(dynamodb)
+
+    monkeypatch.setattr(ProjectRepository, "__init__", _init)
+    monkeypatch.setattr(ProjectRepository, "get_personal_space_id", lambda self, project_id, user_id: None)
+
+    assert project_memory._read_personal(object(), "p-1", "u-1") == (None, None)
+    assert seen == [cached]

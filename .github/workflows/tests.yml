@@ -1,16 +1,19 @@
 # Reusable test gates (pytest / vitest / jest / xcodebuild / the TUI build). Callers pick suites via the
 # run_* inputs; unselected jobs are skipped.
+#
+# Every job checks out the ref of the event that triggered the caller. There is
+# deliberately no `ref` input. A caller-chosen ref, reachable from a scheduled or
+# dispatched workflow running in the default branch's context, would run code
+# from that ref while holding a token that can write main's Actions cache
+# (CWE-349; CodeQL actions/cache-poisoning/poisonable-step and
+# actions/untrusted-checkout). backend/tests/supply_chain/test_reusable_tests_ref.py
+# fails if one comes back. To test another branch, open a pull request.
 
 name: Tests
 
 on:
   workflow_call:
     inputs:
-      ref:
-        description: 'Git ref to check out (empty = the ref that triggered the caller)'
-        required: false
-        default: ''
-        type: string
       run_backend:
         description: 'Run backend pytest suite'
         required: false
@@ -70,7 +73,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
@@ -115,7 +117,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
@@ -140,7 +141,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
@@ -175,8 +175,9 @@ jobs:
   # test-frontend costs no extra wall-clock on the PR.
   #
   # Coverage artifacts are deliberately NOT uploaded here: the nightly owns
-  # coverage *reporting* (analyze-coverage compares runs over time). This job
-  # only cares that the suite passes under the instrumented build.
+  # coverage *reporting* (the uploaded reports and the percentage in its run
+  # summary). This job only cares that the suite passes under the
+  # instrumented build.
   test-frontend-coverage:
     if: ${{ inputs.run_frontend_coverage }}
     name: Test frontend (coverage build)
@@ -186,7 +187,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
@@ -208,7 +208,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
@@ -253,25 +252,48 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Toolchain
         run: |
           xcodebuild -version
           swift --version
       - name: Lint (swift format, ships with Xcode)
-        run: swift format lint --strict --recursive --parallel AgentCore AgentCoreKit
+        run: swift format lint --strict --recursive --parallel AgentCore AgentCoreKit NotificationService
       - name: Pick the newest iPhone simulator on the image
         id: sim
+        # Numbered models only ("iPhone 17 Pro Max"), sorted by the model
+        # number. A plain name sort put "iPhone Duo" after every numbered
+        # model ("D" > "1"), and xctest hangs before connecting to that
+        # foldable simulator on the xcode-27 image.
         run: |
           udid="$(xcrun simctl list devices available --json \
-            | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))] | sort_by(.name) | last | .udid')"
+            | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | (.name | capture("^iPhone (?<model>[0-9]+)( |$)")) as $m | {name, udid, model: ($m.model | tonumber)}] | sort_by(.model, .name) | last | .udid')"
           if [ -z "$udid" ] || [ "$udid" = "null" ]; then
             echo "::error::no available iPhone simulator on this image"
             xcrun simctl list devices available
             exit 1
           fi
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      - name: Boot the simulator
+        # Before the build, not during it: left to xcodebuild, a simulator that
+        # never came up cost 15 minutes and failed the job with "The test
+        # runner hung before establishing connection". `bootstatus -b` boots it
+        # and returns once it is usable; perl's alarm bounds it because macOS
+        # has no `timeout`. A new device's first boot can take almost 4 minutes,
+        # so allow 7. A stuck one is erased and tried once more.
+        env:
+          SIM_UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          for attempt in 1 2; do
+            if perl -e 'alarm shift; exec @ARGV' 420 xcrun simctl bootstatus "$SIM_UDID" -b; then
+              exit 0
+            fi
+            echo "::warning::simulator $SIM_UDID did not boot (attempt $attempt)"
+            xcrun simctl shutdown "$SIM_UDID" || true
+            xcrun simctl erase "$SIM_UDID"
+          done
+          echo "::error::simulator $SIM_UDID did not boot in two attempts"
+          exit 1
       - name: Build and test (simulator, unsigned)
         env:
           SIM_UDID: ${{ steps.sim.outputs.udid }}
@@ -296,7 +318,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
@@ -343,7 +364,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
@@ -368,6 +388,14 @@ jobs:
   # setup-uv is left on its default uv version, as in release.yml, so this
   # gate runs the same toolchain the release does rather than the 0.7.12 the
   # other jobs pin.
+  #
+  # Like every job here, this one checks out the ref of the event that
+  # triggered the caller (see the header). It matters more here than most,
+  # because the job runs a script from the checkout (build.sh).
+  #
+  # No uv cache either. setup-uv's enable-cache defaults to "auto", which caches
+  # on GitHub-hosted runners, so it is turned off explicitly. The TUI's
+  # dependencies are small, so the cold sync costs seconds.
   test-tui:
     if: ${{ inputs.run_tui }}
     name: Test terminal client (aps-tui)
@@ -377,11 +405,9 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
-          enable-cache: true
-          cache-dependency-glob: 'tui/uv.lock'
+          enable-cache: false
       - name: Test, lint, type-check and build
         run: bash scripts/tui/build.sh --check

@@ -1,0 +1,39 @@
+{
+  "stage": "security",
+  "round": 1,
+  "findings": [
+    {
+      "category": "security",
+      "severity": "P2",
+      "file": "backend/src/apis/app_api/kb_migration/reconciler.py",
+      "line": 663,
+      "rule": "ledger-anchor-undercounts-physical-storage",
+      "title": "Ledger-anchored sizing removes the reconciler backstop that used to pull cap-refused staged bytes into storedBytes, so a tenant at the cap can hold unaccounted S3 bytes durably",
+      "evidence": "The refused state is reachable and durable by user action, and the staged bytes are unbounded on one path. (1) kb_sync/worker.py:196-199 `_stage_changed_document` writes `staged_content_hash=content_hash` and then `_stage_to_s3(document[\"s3Key\"], downloaded.content, ...)` -- the S3 object is overwritten BEFORE any cap check. (2) ingestion_consumer.py:1115-1119 `_claim_reingest` only then measures and reserves: `real = byte_cap.object_size_bytes(bucket, key)` / `growth = max(real - int(doc_row.get(\"committedBytes\") or 0), 0)` / `byte_cap.reserve(...)`, raising ByteCapExceeded. (3) ingestion_consumer.py:1239-1243 `_record_reingest_over_cap` then writes `\"SET ingestionError = :err, updatedAt = :now REMOVE sourceEtag, contentHash\"` -- it does NOT remove `stagedContentHash` and never writes `ingestedContentHash`, so `stagedContentHash != ingestedContentHash` persists, and its own docstring says the gates are cleared \"so the next sync run stages the source again -- the only thing that would retry it once the owner has freed space.\" While the owner stays at the cap, every sync run restages the same oversized bytes and is refused again, so the state is NOT self-healing. (4) The new code at reconciler.py:658-663 then charges that document `ledger_bytes` (`committedBytes`) instead of its S3 size, so `storedBytes` no longer reflects the bytes S3 actually holds. Before this commit the S3-sized anchor eventually raised `storedBytes` to the physical total, which incidentally tightened the cap against further growth; after it, that delta is never accounted. (5) The per-document delta is unbounded on the single-file sync path: kb_sync/worker.py:275 calls `downloaded = await adapter.download(access_token, file_id)` with no `max_bytes`, and file_sources/adapter.py:68-78 makes `max_bytes` optional with the ceiling applied only \"when given\" (the folder path at worker.py:571 does pass `budget.max_file_bytes`). Mitigating and why this is P2, not P1: the retries overwrite the same `document[\"s3Key\"]`, so storage does not accumulate per retry (the excess is one version's delta per document, not N); the physical over-storage is caused by the pre-cap-check staging write, which exists with or without this commit; and every remedy is declared out of scope for this task (changing `_stage_to_s3` / `_claim_reingest` / `_record_reingest_over_cap`, staging to a side key, and adding an alarm or admin surface for the condition). The ledger-anchored sizing is the issue's accepted premise and it correctly removes a real denial-of-service against the legitimate owner (being charged for bytes the KB never indexed, and needing room for the growth twice on retry). Flagging the residual accounting gap for a follow-up, not to relitigate the design.",
+      "suggested_fix": "Ship as is. Open a follow-up issue to close the loop outside this commit's scope, in rough order of value: (a) bound the staged bytes on the single-file sync path by passing `max_bytes=upload_limit.effective_max_file_bytes(managed=True)` at kb_sync/worker.py:275, which caps the per-document delta at one file ceiling the way the folder path already does; (b) have `_record_reingest_over_cap` leave a durable marker of the unaccounted delta (it already knows `real` and `committedBytes`) so an operator report or alarm can surface tenants sitting on uningested bytes; (c) consider reverting the S3 object to the last ingested version, or deleting the refused staged object, so S3 stops holding bytes no ledger counts. Do not fix by re-anchoring on the S3 size -- that reintroduces issue #1372.",
+      "on_changed_lines": true
+    },
+    {
+      "category": "security",
+      "severity": "P2",
+      "file": "backend/src/apis/app_api/kb_sync/worker.py",
+      "line": 275,
+      "rule": "unbounded-single-file-sync-download",
+      "title": "Pre-existing: the single-file KB sync download has no max_bytes ceiling, so a user-controlled source can be staged into S3 at any size",
+      "evidence": "kb_sync/worker.py:275 `downloaded = await adapter.download(access_token, file_id)` passes no `max_bytes`, while the folder path at kb_sync/worker.py:571 passes `max_bytes=budget.max_file_bytes` (default `KB_SYNC_FOLDER_MAX_FILE_BYTES` = 50 MiB, worker.py:522). file_sources/adapter.py:68-78 documents `max_bytes` as \"a hard ceiling\" only \"when given\", and adapters/google_drive.py:195 gates on `if max_bytes is not None and raw_size is not None and int(raw_size) > max_bytes`, so with `None` no ceiling is applied at all. The downloaded bytes are then buffered in the sync process and written to S3 by `_stage_changed_document` (worker.py:199) before any byte-cap check. PRE-EXISTING and NOT TOUCHED by this commit (`git diff --stat 2d7640bc4..60f02383a` lists only AGENTS.md, kb_migration/reconciler.py and tests/lambdas/test_kb_reconciler.py), and `kb_sync/worker.py` is declared out of scope here. Backlog, not blocking. Relevant only because it is what makes the delta in `ledger-anchor-undercounts-physical-storage` unbounded rather than capped at one file ceiling.",
+      "suggested_fix": "In a separate change, pass the managed engine's effective file ceiling at kb_sync/worker.py:275, e.g. `await adapter.download(access_token, file_id, max_bytes=upload_limit.effective_max_file_bytes(managed=True))`, and handle `FileSourceTooLargeError` by pausing the policy with a reason, the way the folder path already treats an oversized entry.",
+      "on_changed_lines": false
+    },
+    {
+      "category": "security",
+      "severity": "P3",
+      "file": "backend/src/apis/app_api/kb_migration/reconciler.py",
+      "line": 512,
+      "rule": "committed-bytes-not-clamped-non-negative",
+      "title": "int(committedBytes) is returned unclamped, so a negative ledger value would reduce the total below the truth; no reachable path writes one today",
+      "evidence": "reconciler.py:510-512 `committed = row.get(\"committedBytes\")` / `try:` / `return int(committed)` with no lower bound, and reconciler.py:663 `total += ledger_bytes` adds it directly. The branch it replaces, reconciler.py:661 `total += int(obj.get(\"Size\") or 0)`, cannot go negative because S3 sizes cannot. So this diff introduces the only place in this function where a stored value can subtract from the quota total. NOT REACHABLE today: every writer of `committedBytes` derives it from an S3 measurement -- byte_cap.py:550 `UpdateExpression=\"SET committedBytes = :n\"` and byte_cap.py:589 `\"SET byteCapSettled = :true, committedBytes = :n\"`, fed by byte_cap.object_size_bytes which returns `int(response[\"ContentLength\"])`, and ingestion_consumer.py:1186 `\":bytes\": new_bytes` where `new_bytes = int(doc_row.get(\"reingestBytes\") or 0)`. Reported as a defensive nit in a quota-enforcement path, where the file already clamps elsewhere (ingestion_consumer.py:1116 `max(real - ..., 0)`). Theoretical, no reachable path, so P3 by the rubric.",
+      "suggested_fix": "Return `max(int(committed), 0)` at reconciler.py:512, matching the `max(..., 0)` clamp `_claim_reingest` already applies to growth, so a corrupt or hand-edited ledger row can only over-charge (safe direction) and never hand bytes back.",
+      "on_changed_lines": true
+    }
+  ]
+}

@@ -185,11 +185,11 @@ class TestApiConverseUnauthorizedModel:
         }
 
         with patch(
-            "apis.app_api.chat.converse_routes._validate_api_key",
+            "apis.app_api.chat.api_key_guard._validate_api_key",
             new_callable=AsyncMock,
             return_value=mock_validated_key,
         ), patch(
-            "apis.app_api.chat.converse_routes.get_app_role_service",
+            "apis.app_api.chat.api_key_guard.get_app_role_service",
             return_value=mock_svc,
         ), patch(
             "apis.shared.rate_limit.get_rate_limiter",

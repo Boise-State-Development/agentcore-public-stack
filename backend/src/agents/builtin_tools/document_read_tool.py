@@ -195,6 +195,7 @@ def make_document_read_tool(
     text_only: bool = False,
     searchable: Optional[bool] = None,
     ancestor_session_ids: Sequence[str] = (),
+    pdf_as_text: bool = False,
 ):
     """Create a ``document_read`` tool bound to the given identity.
 
@@ -207,7 +208,9 @@ def make_document_read_tool(
     ``text_only`` is for a model whose catalog row declares TEXT input only:
     page-range reads return text instead of a native document block. The
     tool's spec (name, docstring, parameters) is identical either way, so the
-    flag never changes ``toolConfig``.
+    flag never changes ``toolConfig``. ``pdf_as_text`` is the same for PDFs
+    alone, for a model that reads images but refuses PDFs (the GPT-6.2 family);
+    the spec is identical with it too.
 
     ``searchable`` adds the ``query`` argument (semantic search through the
     shared attachments KB, large-document spec §4F). It defaults to the
@@ -234,6 +237,7 @@ def make_document_read_tool(
             max_pages=max_pages,
             offset=offset,
             text_only=text_only,
+            pdf_as_text=pdf_as_text,
         )
         # A page range (a native PDF) or a bare upload id (which may be an
         # image, returned whole) can return bytes, so only they take a share.

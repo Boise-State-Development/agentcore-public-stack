@@ -1,4 +1,5 @@
 import { Injectable, Signal, WritableSignal, computed, signal } from '@angular/core';
+import type { RequiredModelNotice } from './model-notice-refusal';
 import { ContextBreakdown } from '../models/content-types';
 import { AwaitingInputKind, SessionMetadata } from '../models/session-metadata.model';
 
@@ -47,6 +48,9 @@ interface SessionChatState {
     lastTurnContinuable: WritableSignal<boolean>;
     /** Set when the last turn failed on the model provider's side. */
     lastTurnProviderOutage: WritableSignal<ProviderOutage | null>;
+    /** Set when the server refused the last turn until the user confirms its
+     *  model's data-handling notice (`model_notice_required`). Live only. */
+    lastTurnModelNotice: WritableSignal<RequiredModelNotice | null>;
     /** True when the last turn was interrupted before completion (Stop /
      *  refresh / dropped connection). Drives the reload chip. */
     lastTurnInterrupted: WritableSignal<boolean>;
@@ -56,6 +60,9 @@ interface SessionChatState {
     costDollars: WritableSignal<number>;
     contextTokens: WritableSignal<number>;
     contextWindow: WritableSignal<number>;
+    /** Prompt tokens past which the session's model bills on its long-context
+     *  row; 0 when it has none. */
+    longContextThreshold: WritableSignal<number>;
     /** What filled the context on the most recent turn, when the backend
      *  could attribute it (Bedrock Converse only; null until a turn streams). */
     contextBreakdown: WritableSignal<ContextBreakdown | null>;
@@ -123,6 +130,7 @@ export class ChatStateService {
     readonly lastTurnContinuable = computed(() => this.viewedState()?.lastTurnContinuable() ?? false);
     readonly lastTurnInterrupted = computed(() => this.viewedState()?.lastTurnInterrupted() ?? false);
     readonly lastTurnProviderOutage = computed(() => this.viewedState()?.lastTurnProviderOutage() ?? null);
+    readonly lastTurnModelNotice = computed(() => this.viewedState()?.lastTurnModelNotice() ?? null);
     readonly lastTurnInterruptReason = computed(() => this.viewedState()?.lastTurnInterruptReason() ?? null);
 
     // ----- Session-level cost / context aggregates ---------------------------
@@ -132,6 +140,7 @@ export class ChatStateService {
     readonly costDollars = computed(() => this.viewedState()?.costDollars() ?? 0);
     readonly contextTokens = computed(() => this.viewedState()?.contextTokens() ?? 0);
     readonly contextWindowSize = computed(() => this.viewedState()?.contextWindow() ?? 0);
+    readonly longContextThreshold = computed(() => this.viewedState()?.longContextThreshold() ?? 0);
     readonly contextBreakdown = computed(() => this.viewedState()?.contextBreakdown() ?? null);
 
     readonly contextPct = computed(() => {
@@ -228,6 +237,11 @@ export class ChatStateService {
     /** A session's context window size, or 0 when unknown. */
     contextWindowFor(sessionId: string): number {
         return this.states().get(sessionId)?.contextWindow() ?? 0;
+    }
+
+    /** A session's model's long-context pricing line, or 0 when it has none. */
+    longContextThresholdFor(sessionId: string): number {
+        return this.states().get(sessionId)?.longContextThreshold() ?? 0;
     }
 
     /** A session's most-recent-turn context breakdown, or null when unknown. */
@@ -365,6 +379,11 @@ export class ChatStateService {
         this.stateFor(sessionId).lastTurnProviderOutage.set(outage);
     }
 
+    /** Marks (or clears, with null) a notice the server refused the last turn for. */
+    setLastTurnModelNotice(sessionId: string, notice: RequiredModelNotice | null): void {
+        this.stateFor(sessionId).lastTurnModelNotice.set(notice);
+    }
+
     /** Records that a session's resume was refused as unresumable, and why. */
     markResumeUnavailable(sessionId: string, reason = 'unknown'): void {
         this.resumeUnavailable.set(sessionId, reason);
@@ -400,12 +419,14 @@ export class ChatStateService {
         totalCost?: number;
         lastContextTokens?: number;
         contextWindow?: number;
+        longContextThreshold?: number;
         contextBreakdown?: ContextBreakdown | null;
     } = {}): void {
         const state = this.stateFor(sessionId);
         state.costDollars.set(values.totalCost ?? 0);
         state.contextTokens.set(values.lastContextTokens ?? 0);
         state.contextWindow.set(values.contextWindow ?? 0);
+        state.longContextThreshold.set(values.longContextThreshold ?? 0);
         // Session metadata carries no breakdown, and this re-runs whenever that
         // metadata refreshes — so keep the live one unless a caller has one.
         if (values.contextBreakdown !== undefined) {
@@ -418,7 +439,7 @@ export class ChatStateService {
         this.stateFor(sessionId).contextBreakdown.set(breakdown);
     }
 
-    /** Add the cost of a completed turn to a session's running total. */
+    /** Add the cost of a completed turn, or of a settled workflow step's calls, to a session's running total. */
     addTurnCost(sessionId: string, amount: number): void {
         if (!Number.isFinite(amount) || amount <= 0) return;
         this.stateFor(sessionId).costDollars.update(prev => prev + amount);
@@ -435,6 +456,7 @@ export class ChatStateService {
         tokens: number,
         window?: number,
         breakdown?: ContextBreakdown | null,
+        longContextThreshold?: number,
     ): void {
         const state = this.stateFor(sessionId);
         state.contextBreakdown.set(breakdown ?? null);
@@ -443,6 +465,10 @@ export class ChatStateService {
         }
         if (window !== undefined && Number.isFinite(window) && window > 0) {
             state.contextWindow.set(window);
+            // The final metadata event names the line whenever the model has
+            // one, so a window without it means this model has none.
+            const threshold = longContextThreshold ?? 0;
+            state.longContextThreshold.set(Number.isFinite(threshold) && threshold > 0 ? threshold : 0);
         }
     }
 
@@ -522,11 +548,13 @@ export class ChatStateService {
             stopReason: signal<string | null>(null),
             lastTurnContinuable: signal(false),
             lastTurnProviderOutage: signal<ProviderOutage | null>(null),
+            lastTurnModelNotice: signal<RequiredModelNotice | null>(null),
             lastTurnInterrupted: signal(false),
             lastTurnInterruptReason: signal<string | null>(null),
             costDollars: signal(0),
             contextTokens: signal(0),
             contextWindow: signal(0),
+            longContextThreshold: signal(0),
             contextBreakdown: signal<ContextBreakdown | null>(null),
             abortController: null,
         };

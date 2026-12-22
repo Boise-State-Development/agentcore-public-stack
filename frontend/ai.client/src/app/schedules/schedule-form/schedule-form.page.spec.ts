@@ -10,6 +10,7 @@ import { AgentService } from '../../agents/services/agent.service';
 import { ToolService } from '../../services/tool/tool.service';
 import { ToastService } from '../../services/toast/toast.service';
 import { ScheduledPrompt } from '../models/schedule.model';
+import { FEATURES } from '../../services/features';
 
 function stubSchedule(overrides: Partial<ScheduledPrompt> = {}): ScheduledPrompt {
   return {
@@ -63,6 +64,7 @@ describe('ScheduleFormPage', () => {
 
   const mockRunNow = {
     run: vi.fn().mockReturnValue('bgtask-1'),
+    running: signal(false),
   };
 
   function configure(routeParams: Record<string, string> = {}) {
@@ -70,6 +72,7 @@ describe('ScheduleFormPage', () => {
     vi.clearAllMocks();
     mockScheduleService.getSchedule.mockResolvedValue(undefined);
     mockRunNow.run.mockReturnValue('bgtask-1');
+    mockRunNow.running.set(false);
 
     TestBed.configureTestingModule({
       imports: [ReactiveFormsModule],
@@ -84,6 +87,8 @@ describe('ScheduleFormPage', () => {
         { provide: AgentService, useValue: mockAgentService },
         { provide: ToolService, useValue: mockToolService },
         { provide: ToastService, useValue: mockToast },
+        // Quiet watchers off: these specs pin the request bodies sent before they existed.
+        { provide: FEATURES, useValue: { proactiveRuns: false } },
         {
           provide: ActivatedRoute,
           useValue: { snapshot: { paramMap: { get: (key: string) => routeParams[key] ?? null }, queryParamMap: { get: () => null } } },
@@ -301,6 +306,15 @@ describe('ScheduleFormPage', () => {
       expect(mockRunNow.run).not.toHaveBeenCalled();
       expect(component.form.controls.promptText.errors).toEqual({ required: true });
     });
+
+    it('run now does nothing while an earlier run is still in flight', () => {
+      component.form.patchValue({ promptText: 'Go' });
+      mockRunNow.running.set(true);
+
+      expect(component.runInFlight()).toBe(true);
+      component.runNow();
+      expect(mockRunNow.run).not.toHaveBeenCalled();
+    });
   });
 
   describe('edit mode', () => {
@@ -355,6 +369,90 @@ describe('ScheduleFormPage', () => {
       expect(request.clearTools).toBe(true);
       expect(request.enabledTools).toBeUndefined();
       expect(component.selectedToolIds().size).toBe(0);
+    });
+  });
+
+  describe('run window (activeHours)', () => {
+    const intervalSchedule = (overrides: Partial<ScheduledPrompt> = {}) =>
+      stubSchedule({ cadence: 'interval', intervalValue: 30, intervalUnit: 'minutes', ...overrides });
+
+    async function load(schedule: ScheduledPrompt) {
+      configure({ scheduleId: schedule.scheduleId });
+      mockScheduleService.getSchedule.mockResolvedValue(schedule);
+      component.ngOnInit();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+
+    it('is offered only on an interval cadence', () => {
+      configure();
+      component.ngOnInit();
+      expect(component.offersRunWindow()).toBe(false);
+      component.form.controls.cadence.setValue('interval');
+      expect(component.offersRunWindow()).toBe(true);
+    });
+
+    it('creates without activeHours unless it is turned on', async () => {
+      configure();
+      component.ngOnInit();
+      component.form.patchValue({ label: 'Watch', promptText: 'Check', cadence: 'interval', intervalValue: 30, intervalUnit: 'minutes' });
+      await component.onSubmit();
+      expect(mockScheduleService.createSchedule.mock.calls[0][0]).not.toHaveProperty('activeHours');
+    });
+
+    it('creates with the window when it is turned on', async () => {
+      configure();
+      component.ngOnInit();
+      component.form.patchValue({ label: 'Watch', promptText: 'Check', cadence: 'interval', intervalValue: 30, intervalUnit: 'minutes' });
+      component.form.patchValue({ onlyBetween: true, activeStart: '08:00', activeEnd: '20:30' });
+      await component.onSubmit();
+      expect(mockScheduleService.createSchedule.mock.calls[0][0].activeHours).toEqual({ start: '08:00', end: '20:30' });
+    });
+
+    it('refuses a window that opens and closes at the same time', async () => {
+      configure();
+      component.ngOnInit();
+      component.form.patchValue({ label: 'Watch', promptText: 'Check', cadence: 'interval', intervalValue: 30, intervalUnit: 'minutes' });
+      component.form.patchValue({ onlyBetween: true, activeStart: '08:00', activeEnd: '08:00' });
+      expect(component.windowError()).toBe('The start and end times must differ.');
+      await component.onSubmit();
+      expect(mockScheduleService.createSchedule).not.toHaveBeenCalled();
+    });
+
+    it('drops the window when the cadence is not an interval', async () => {
+      configure();
+      component.ngOnInit();
+      component.form.patchValue({ label: 'Brief', promptText: 'Brief me', cadence: 'daily', onlyBetween: true });
+      await component.onSubmit();
+      expect(mockScheduleService.createSchedule.mock.calls[0][0]).not.toHaveProperty('activeHours');
+    });
+
+    it('loads a stored window and leaves it out of an unrelated edit', async () => {
+      await load(intervalSchedule({ activeHours: { start: '22:00', end: '06:00' } }));
+      expect(component.form.controls.onlyBetween.value).toBe(true);
+      expect(component.form.controls.activeStart.value).toBe('22:00');
+      component.form.controls.label.setValue('Renamed');
+      await component.onSubmit();
+      expect(mockScheduleService.updateSchedule.mock.calls[0][1]).not.toHaveProperty('activeHours');
+    });
+
+    it('sends a changed window, and null when it is turned off', async () => {
+      await load(intervalSchedule({ activeHours: { start: '07:00', end: '22:00' } }));
+      component.form.controls.activeEnd.setValue('21:00');
+      await component.onSubmit();
+      expect(mockScheduleService.updateSchedule.mock.calls[0][1].activeHours).toEqual({ start: '07:00', end: '21:00' });
+
+      await load(intervalSchedule({ activeHours: { start: '07:00', end: '22:00' } }));
+      component.form.controls.onlyBetween.setValue(false);
+      await component.onSubmit();
+      expect(mockScheduleService.updateSchedule.mock.calls[0][1].activeHours).toBeNull();
+    });
+
+    it('sends nothing for a schedule that never had one', async () => {
+      await load(intervalSchedule());
+      expect(component.form.controls.onlyBetween.value).toBe(false);
+      await component.onSubmit();
+      expect(mockScheduleService.updateSchedule.mock.calls[0][1]).not.toHaveProperty('activeHours');
     });
   });
 });

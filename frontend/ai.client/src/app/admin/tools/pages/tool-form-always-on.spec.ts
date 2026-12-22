@@ -234,8 +234,8 @@ describe('ToolFormPage — always-on enablement', () => {
 
       const tools = adminToolService.createTool.mock.calls[0][0].mcpConfig.tools;
       expect(tools).toEqual([
-        { name: 'get_forecast', needsApproval: false, alwaysOn: true, description: null },
-        { name: 'get_history', needsApproval: false, alwaysOn: false, description: null },
+        { name: 'get_forecast', needsApproval: false, alwaysOn: true, readOnly: false, writes: false, description: null },
+        { name: 'get_history', needsApproval: false, alwaysOn: false, readOnly: false, writes: false, description: null },
       ]);
     });
   });

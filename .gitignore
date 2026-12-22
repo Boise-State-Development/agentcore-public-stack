@@ -170,3 +170,5 @@ audit-*.md
 user-duplicates-*.json
 user-duplicates-*.md
 review-*.pdf
+.agent-pipeline/qa/
+

@@ -27,6 +27,7 @@ from .config import Config
 from .conversation import ConversationStore
 from .screens import ChatScreen, Splash
 from .state import record_banner_shown, should_show_banner
+from .update import UpdateRequest
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,7 @@ ClientFactory = Callable[[Config], ApiConverseClient]
 AgentClientFactory = Callable[[Config], AgentStreamClient]
 
 
-class ChatApp(App[str | None]):
+class ChatApp(App[str | UpdateRequest | None]):
     """The APS terminal client."""
 
     CSS_PATH = "app.tcss"

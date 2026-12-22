@@ -71,7 +71,6 @@ _MAX_SUMMARY_CHARS = 240
 # A batch cannot realistically fan out past this; the cap keeps the id list
 # from turning a tiny row into a large one.
 _MAX_TOOL_USE_IDS = 24
-_KEY_ATTRS = ("PK", "SK", "GSI_PK", "GSI_SK", "ttl")
 
 
 class ToolSummaryStore:

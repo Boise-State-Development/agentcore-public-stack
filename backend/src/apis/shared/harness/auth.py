@@ -98,6 +98,9 @@ class CognitoRefreshBearerAuth:
         refresh_client: Optional[CognitoRefreshClient] = None,
     ) -> None:
         self._grants = grants or HeadlessGrantService()
+        #: The grant the last successful mint used. The runner copies its expiry onto
+        #: ``RunResult``, so the worker can warn before it lapses with no extra read.
+        self.last_grant = None
         self._refresh_client = refresh_client or CognitoRefreshClient()
 
     async def mint_bearer_for_user(self, user_id: str) -> str:
@@ -120,6 +123,15 @@ class CognitoRefreshBearerAuth:
                 refresh_token=grant.cognito_refresh_token,
             )
         except CognitoRefreshError as exc:
+            if exc.refused:
+                # The token can never mint again. Marking the grant is what
+                # makes this recoverable: GET /runs/grant then reads disabled,
+                # and /schedules offers Enable, which re-pins a live token.
+                # Best-effort: the run fails with HeadlessAuthError either way.
+                try:
+                    await self._grants.mark_needs_reauth(grant.grant_id, grant.cognito_refresh_token)
+                except Exception:
+                    logger.warning("Could not mark headless grant %s needs_reauth", grant.grant_id, exc_info=True)
             raise HeadlessAuthError(
                 f"Cognito refused the refresh exchange for user {user_id} "
                 f"(grant {grant.grant_id}): {exc}"
@@ -137,4 +149,5 @@ class CognitoRefreshBearerAuth:
             )
 
         await self._grants.record_use(grant.grant_id)
+        self.last_grant = grant
         return refreshed.access_token

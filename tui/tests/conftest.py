@@ -339,3 +339,20 @@ def isolate_credential_store(monkeypatch: pytest.MonkeyPatch) -> Iterable[None]:
     keyring_store.use_os_keyring()
     yield
     keyring_store.use_os_keyring()
+
+
+@pytest.fixture(autouse=True)
+def isolate_update_check(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """No test reaches GitHub, and none reads or writes the real state file.
+
+    ``test_update`` replaces ``fetch_latest`` with its own fakes where a test
+    needs an answer.
+    """
+    from aps_tui import update
+
+    async def offline(repo: str, *, client: object = None) -> update.CheckResult:
+        return update.CheckResult(None, "network disabled in tests")
+
+    monkeypatch.setattr(update, "fetch_latest", offline)
+    state = tmp_path_factory.mktemp("state") / "state.json"
+    monkeypatch.setattr(update, "_state_file", lambda: state)

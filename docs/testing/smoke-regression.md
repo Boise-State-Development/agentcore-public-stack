@@ -75,7 +75,7 @@ table, exit 1 on any FAIL.
 | Target | Command | Covers | Needs |
 |---|---|---|---|
 | **Local stack** | `uv run python scripts/smoke_turns.py --base-url http://127.0.0.1:8000` | everything incl. 409 / Stop / steer | app-api on :8000 with `SKIP_AUTH=true` in `backend/src/.env`, inference-api on :8001. `SKIP_AUTH_ROLES=system_admin` to read cache rows. Local code, **dev data**. |
-| **Deployed, through app-api** | `SMOKE_USERNAME=… SMOKE_PASSWORD=… uv run python scripts/smoke_turns.py --base-url https://<host>/api --auth cognito` | everything | a Cognito user with a permanent password on a Hosted UI pool (the nightly pipeline's E2E users qualify; managed login v2 cannot be scripted) |
+| **Deployed, through app-api** | `SMOKE_USERNAME=… SMOKE_PASSWORD=… uv run python scripts/smoke_turns.py --base-url https://<host>/api --auth cognito` | everything | a Cognito user with a permanent password on a Hosted UI pool (the weekly E2E user and the eval user qualify; managed login v2 cannot be scripted) |
 | **Deployed, through app-api, as the eval user** | `AWS_PROFILE=dev-ai uv run python scripts/smoke_turns.py --base-url https://dev.boisestate.ai/api --auth eval-user --prefix dev-boisestateai-v2` | everything the user's grants reach (no admin: the cache-row and empty-final-call rows read 403 and pass or skip) | the eval user seeded by `scripts/seed_eval_user.py`; its credentials are read from that script's SSM parameter, so nothing goes on the command line |
 | **Local inference-api with a dev bearer** | `AWS_PROFILE=dev-ai uv run python scripts/smoke_turns.py --auth headless-grant --user-id <sub> --prefix dev-boisestateai-v2 --invocations-url http://127.0.0.1:8001` | the Runtime rows, against the **branch's** inference-api code (dev data, dev model calls) | inference-api running locally from the branch checkout; same grant as below. The fastest way to prove a turn-path change before it is deployed |
 | **Deployed, straight at the Runtime** | `AWS_PROFILE=dev-ai uv run python scripts/smoke_turns.py --auth headless-grant --user-id <sub> --prefix dev-boisestateai-v2` | frame contract, resume, restore, cache rows | an **active headless grant** for `--user-id` (enable headless runs / "Run now" once while signed in; lapses 30 days after that login) and an AWS profile for the account. Skips the app-api-only rows; reads and deletes in-process through the shared services. |
@@ -111,7 +111,7 @@ new-event-name notes that do not change the status.
 | `second_turn_cache` | second prompt, same session | I1 again; then `GET /admin/costs/sessions/{id}/calls`: last row not `partial_miss`, `toolConfigHash`/`systemPromptHash` equal across the two rows. `uncached` is normal for prompts this small. Warns if `agent_status.preparing` fired on a warm session | admin scope to read the rows; otherwise PASS on the frame contract alone |
 | `restore_after_reload` | `GET /sessions/{id}/messages` | both user prompts and both streamed assistant texts come back byte-for-byte; ≥2 messages per turn | — |
 | `tool_turn` | prompt forcing `--tool` (default `calculator`) | a `tool_use` and a `tool_result`; `agent_status` carries `tool_start`/`tool_end` when present; warns if the arithmetic is wrong | the tool granted to the user |
-| `empty_final_call` | prompt asking for `--tool`, then an empty reply (two phrasings, one retry) | a model call that streams **no `message_start`** gets its own `C#` row: one row per `message_stop`, each holding the usage its own `metadata` frame streamed, with distinct message ids. Bedrock sends only `messageStop` + `metadata` for an empty response; before PR #1785 that usage overwrote the previous call's row, which then went unbilled while still looking metered (`UnmeteredModelCall` cannot see it). OBSERVED, not FAIL, if the model writes text on both attempts. Dev-validated 2026-10-30 (Haiku 4.5, empty on the first attempt) | the tool granted to the user; admin scope to read the rows (SKIP otherwise) |
+| `empty_final_call` | prompt asking for `--tool`, then an empty reply (two phrasings, one retry) | a model call that streams **no `message_start`** gets its own `C#` row: one turn row per `message_stop`, each holding the usage its own `metadata` frame streamed, with distinct message ids. Side-call rows (`session_title`, `tool_summary`, compaction and others, metered since #2381) carry a `callKind` and are not counted; `second_turn_cache` and `quota_exceeded` skip them the same way. Bedrock sends only `messageStop` + `metadata` for an empty response; before PR #1785 that usage overwrote the previous call's row, which then went unbilled while still looking metered (`UnmeteredModelCall` cannot see it). OBSERVED, not FAIL, if the model writes text on both attempts. Dev-validated 2026-10-30 (Haiku 4.5, empty on the first attempt) | the tool granted to the user; admin scope to read the rows (SKIP otherwise) |
 | `ask_user_question_resume` | prompt forcing `ask_user_question` | `user_question_required` **after** the final `message_stop` with `interruptId` + `questions`; resume with `{answers: {<header>: {selected, text}}}` finishes without re-raising; `pendingInterrupts` empty afterwards | `ASK_USER_QUESTION_ENABLED` (default on), tool granted |
 | `tool_approval_resume` | prompt forcing `--approval-tool` | `tool_approval_required`, resume with `"approved"`, a `tool_result` follows | `--approval-tool <id>` for a tool flagged `needsApproval` (dev has an MCP server whose hello tool is) |
 | `client_tool_call_resume` | declare one `client_tools` spec (`echo_marker`), prompt forcing it | `client_tool_call` **after** the final `message_stop` with `interruptId`, the bare `toolName`, `arguments`; resume with `{output, isError}` finishes without re-raising (proves the snapshot rebuilt the tool) and the answer echoes the output; `pendingInterrupts` empty afterwards. This is the terminal client's local-tools protocol with the script standing in as the client | none — the field is request-only |
@@ -146,7 +146,7 @@ contract. Four traps that look like product bugs:
 
 - `tool_turn` with no `tool_use`: the tool is not granted to the user, or the
   model declined. Check `GET /tools` for the user before filing anything.
-- `empty_final_call` FAIL with one row fewer than calls: that is the metering
+- `empty_final_call` FAIL with one turn row fewer than calls: that is the metering
   bug itself, not a race. The rows are written after the stream closes, and
   the row polls for 12 s before comparing.
 - `second_turn_cache` unreadable: the admin endpoint 403'd. Locally that is
@@ -261,20 +261,14 @@ first look, not the whole proof.
 ## 5. Where this runs in CI
 
 - The PR gate runs L0 path-scoped (`.github/workflows/`, see #1392).
-- The nightly pipeline runs the health smoke (`scripts/nightly/smoke-test.sh`)
-  and, with `run-e2e`, the Playwright suite (`frontend/ai.client/e2e`) against
-  an ephemeral stack. The same job then runs L1 through
-  `scripts/nightly/turn-smoke.sh`: `smoke_turns.py --auth cognito
-  --with-attachments` against the stack's `/api` as the E2E user, after
-  `e2e-test.sh` has patched CORS and the Cognito callback list for the
-  CloudFront URL. The step is `continue-on-error` and uploads
-  `turn-smoke-report-<label>.json`; promote it to blocking once it has a green
-  track record. The E2E user's grants come from the `e2e_user` role that
-  `seed-e2e-users.sh` writes through `backend/scripts/seed_e2e_role.py`
-  (Cognito group `e2e-users` → `calculator`, `ask_user_question`, all
-  models), because the nightly stack never runs the bootstrap seeding and its
-  `default` role grants nothing. The pool must serve the classic Hosted UI
-  login page (managed login v2 exits 2, "could not start").
+- `weekly.yml` runs the Playwright suite (`frontend/ai.client/e2e`) against
+  the long-lived dev deployment through `scripts/weekly/e2e-test.sh`, as the
+  E2E user. Its grants come from the `e2e_user` role that
+  `scripts/weekly/seed-e2e-user.sh` writes through
+  `backend/scripts/seed_e2e_role.py` (Cognito group `e2e-users` →
+  `calculator`, `ask_user_question`, all models), so the same user can also
+  run L1 with `--auth cognito`. The ephemeral nightly stack that used to host
+  both was retired.
 - The nightly workflow's `eval-develop` track runs the eval harness against
   the long-lived dev deployment, not an ephemeral stack, through
   `scripts/nightly/eval-harness.sh`: it re-seeds the eval user
@@ -290,8 +284,7 @@ first look, not the whole proof.
   uploads `turn-smoke-report-dev`). Where the environment has
   `CDK_RELEASE_LEDGER_ENABLED=true`, both steps publish into dev's release
   ledger (`score --publish`, `smoke_turns.py --publish`), which is where the
-  ledger's quality route reads them; the ephemeral e2e track never publishes,
-  since its ledger is deleted with the stack. Both steps spend against the
+  ledger's quality route reads them. Both steps spend against the
   eval user's quota, so an exhausted quota stops both: the eval run stops with
   `QuotaExceededError`, and the turn smoke stops at the first refused turn and
   exits 2 ("over its quota") without publishing. Before that change it

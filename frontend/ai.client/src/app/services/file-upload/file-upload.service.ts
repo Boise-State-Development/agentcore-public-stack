@@ -35,6 +35,8 @@ export const ALLOWED_MIME_TYPES: Record<string, string> = {
   'image/jpeg': 'jpeg',
   'image/gif': 'gif',
   'image/webp': 'webp',
+  // No model reads AVIF: app-api converts it to PNG/JPEG/WebP at upload.
+  'image/avif': 'avif',
 };
 
 /**
@@ -44,7 +46,7 @@ export const ALLOWED_EXTENSIONS = [
   // Documents
   '.pdf', '.docx', '.txt', '.html', '.csv', '.xls', '.xlsx', '.pptx', '.md', '.sql',
   // Images
-  '.png', '.jpg', '.jpeg', '.gif', '.webp'
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif'
 ];
 
 const SPREADSHEET_MIME_TYPES = new Set<string>([
@@ -276,6 +278,20 @@ export interface FileMetadata {
   linkedFrom?: LinkedFrom | null;
   /** For a shared file: whether its original still exists. Absent for every other file. */
   originalAvailable?: boolean | null;
+  /**
+   * What a prepared document weighs to a model, model-neutral (`facts_tokens` with no model).
+   * `null` until prepared, for a non-document and for a reference row. For estimates only.
+   */
+  estimatedTokens?: number | null;
+  /**
+   * The same document in the two parts a price needs: its text (characters / 4, billed at each
+   * model's tokenizer factor) and a PDF's page images (the same on every model; 0 otherwise).
+   * `null` wherever `estimatedTokens` is.
+   */
+  textTokens?: number | null;
+  pageImageTokens?: number | null;
+  /** A document's page count, when known. */
+  pages?: number | null;
 }
 
 /** The original a shared file points at (`linkedFrom` on the row). */
@@ -435,6 +451,7 @@ const EXTENSION_TO_MIME_TYPE: Record<string, string> = {
   '.jpeg': 'image/jpeg',
   '.gif': 'image/gif',
   '.webp': 'image/webp',
+  '.avif': 'image/avif',
 };
 
 /**

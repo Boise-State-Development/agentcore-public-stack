@@ -478,12 +478,12 @@ def clear_memo():
 
 class TestRoutesGate:
     @pytest.mark.asyncio
-    async def test_off_by_default_the_session_gets_document_read_alone(
+    async def test_switched_off_the_session_gets_document_read_alone(
         self, monkeypatch, clear_memo
     ):
         from apis.inference_api.chat.routes import _build_document_tools
 
-        monkeypatch.delenv("SOURCE_PROVENANCE_ENABLED", raising=False)
+        monkeypatch.setenv("SOURCE_PROVENANCE_ENABLED", "false")
         monkeypatch.setattr(
             "apis.shared.files.document_read.session_attachment_kind", AsyncMock(return_value="documents")
         )
@@ -514,16 +514,16 @@ class TestRoutesGate:
         assert (await _build_document_tools("s1", "u1"))[0] == []
 
     @pytest.mark.asyncio
-    async def test_in_development_only_the_literal_true_enables(self, monkeypatch, clear_memo):
+    async def test_default_on_only_the_literal_false_disables(self, monkeypatch, clear_memo):
         from apis.inference_api.chat.routes import _build_document_tools
 
         monkeypatch.setattr(
             "apis.shared.files.document_read.session_attachment_kind", AsyncMock(return_value="documents")
         )
-        for value in ("", "yes", "1", "on", "false", "True "):
+        for value in ("", "yes", "1", "on", "false", " FALSE ", "True "):
             monkeypatch.setenv("SOURCE_PROVENANCE_ENABLED", value)
             tools, _kind = await _build_document_tools("s1", "u1", turn_has_document=True)
-            expected = ["document_read", "verify_sources"] if value.strip().lower() == "true" else ["document_read"]
+            expected = ["document_read"] if value.strip().lower() == "false" else ["document_read", "verify_sources"]
             assert [t.tool_name for t in tools] == expected, value
 
     def test_its_id_stays_out_of_the_injected_tool_lists(self):

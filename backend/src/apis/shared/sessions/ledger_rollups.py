@@ -20,7 +20,16 @@ or ``float``). The live writer hands it the item it just put; the backfill
 (``scripts/release_ledger_backfill.py``) hands it rows read back through
 :data:`~apis.shared.observability.content_policy.LEDGER_ROW_PROJECTION`. One
 function for both is what makes a backfilled range and a live range add up the
-same way. It is pure, stdlib-only, and reads nothing outside that projection.
+same way. It is pure (stdlib plus the prompt-cache classifier's own pure
+rule, ``deliberate_rewrite_cause``), and reads nothing outside that projection.
+
+**Explained waste is split, never deducted.** ``wastedUsd`` adds every
+avoidable and partial miss's dollars, because they were spent. Subsets of it
+name the re-writes that were deliberate: ``agentSwitchUsd`` /
+``modelSwitchUsd`` (an ``@``-mention, a model switch) and
+``compactionRewriteUsd`` / ``documentRewriteUsd`` (a compaction cut; a
+document offload, rehydrate or image restore), disjoint, so the unexplained
+remainder is ``wastedUsd`` less all four (``ledger_kpis``).
 
 **Content-free** (D7): a ledger row carries ids (version, build, model, tool,
 agent, project) and numbers. The cost row's ``sessionId`` and ``messageId`` are
@@ -37,8 +46,22 @@ Stop/disconnect paths all go through it), and it is the row that carries
 ``documentTurns`` and ``turnDurationMsSum`` are read from that row only, and a
 four-call turn adds 4 to ``calls`` and 1 to ``turns``. A call that is not a chat
 turn's (a handoff brief, a voice session, an api-converse request, a
-``document_extract`` side call) carries no ``turnDurationMs`` and is counted
-under ``callKind.<kind>``, never as a turn.
+``document_extract`` side call, a task-model side call: ``session_title``,
+``tool_summary``, ``compaction_summary``) carries no ``turnDurationMs`` and is
+counted under ``callKind.<kind>``, never as a turn.
+
+**Turn KPIs read chat calls only.** ``cost`` and ``firstTokenMsSum`` /
+``firstTokenCount`` add every call, whatever its kind, so a cost per turn
+built on them grows with workflow use while nothing about turns moved (the
+1.38.0 readout read a 160% rise in mean first byte that was 66 prompt and
+checklist steps). So a chat call also adds ``chatCost`` and
+``chatFirstTokenMsSum`` / ``chatFirstTokenCount``, and any other kind adds
+``callKindCost.<kind>`` and ``callKindFirstTokenMsSum.<kind>`` /
+``callKindFirstTokenCount.<kind>`` (flat, dotted, like ``callKind.<kind>``).
+Every call adds ``splitCalls`` and every turn ``splitTurns``: they are what
+tells a row this mapping wrote from one written before it, which carries none
+of these, so a KPI over them covers exactly the calls and turns that have them
+(``ledger_kpis``) and an older row is left out rather than read as zero.
 """
 
 from __future__ import annotations
@@ -51,6 +74,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
+
+from apis.shared.observability.prompt_cache import RewriteCause, deliberate_rewrite_cause
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +111,29 @@ OUTCOME_COUNTERS = {
 
 #: The kinds a call is classified into. ``callKind`` on the row wins; the rest
 #: are recognised by the id shapes their writers use.
-CALL_KINDS = ("chat", "handoff_brief", "voice", "api_converse", "document_extract", "other")
+CALL_KINDS = (
+    "chat",
+    "handoff_brief",
+    "workflow_prompt",
+    "workflow_checklist",
+    "voice",
+    "api_converse",
+    "document_extract",
+    # The task-model side calls (``apis.shared.costs.side_call_metering``).
+    "session_title",
+    "tool_summary",
+    "compaction_summary",
+    "thread_sweep",
+    "other",
+)
+
+#: The task-model side calls ``apis.shared.costs.side_call_metering`` writes.
+SIDE_CALL_KINDS = frozenset({"session_title", "tool_summary", "compaction_summary", "thread_sweep"})
+
+#: Kinds whose calls share no cached prefix with the chat turn: their own request on
+#: their own model. The prompt-cache classifier neither classifies their rows nor takes
+#: one as a chat call's predecessor (``metadata._derive_cache_observability``).
+PREFIX_UNRELATED_CALL_KINDS = SIDE_CALL_KINDS | frozenset({"document_extract"})
 _KIND_PATTERN = re.compile(r"^[a-z0-9_]{1,32}$")
 
 #: What one character of a tool result costs as input, in tokens (D4). An
@@ -164,7 +211,7 @@ def _key_part(value: Any) -> str:
 def call_kind(row: Mapping[str, Any]) -> str:
     """What kind of call a cost row records (``callKind.<kind>`` on the version row).
 
-    ``callKind`` on the row (a handoff brief) wins. Rows from writers that set
+    ``callKind`` on the row (a handoff brief, a workflow prompt step) wins. Rows from writers that set
     none are told apart by the ids they write: api-converse uses a
     ``api-converse-<key>`` pseudo-session, voice a ``voice:<n>`` message id and
     ``document_extract`` an ``extract:<toolUseId>`` one. Everything else is a
@@ -281,11 +328,36 @@ def ledger_updates(row: Mapping[str, Any]) -> List[LedgerUpdate]:
     elif status == "partial_miss":
         version_row.bump("partialMissCount", 1)
         version_row.bump("partialMissUsd", wasted)
+    # The session manager's own deliberate re-writes (a compaction cut; a
+    # document offload, rehydrate or image restore), from the call's own
+    # `compactionEvents` by the classifier's rule, so a backfilled row maps
+    # like a live one. Disjoint from the switch subsets above (a switch is
+    # named first) and counted on both miss statuses, because a cut or an
+    # offload usually reads tools + system and re-writes the history behind
+    # them, which is a `partial_miss`. `rewriteCauseCalls` is every call this
+    # mapping saw, so a reader can tell "none" from "predates the split".
+    version_row.bump("rewriteCauseCalls", 1)
+    if status in ("miss_avoidable", "partial_miss") and not (
+        status == "miss_avoidable" and (agent_switched or model_switched)
+    ):
+        cause = deliberate_rewrite_cause(row.get("compactionEvents"))
+        if cause is RewriteCause.COMPACTION:
+            version_row.bump("compactionRewriteMissCount", 1)
+            version_row.bump("compactionRewriteUsd", wasted)
+        elif cause is RewriteCause.DOCUMENT:
+            version_row.bump("documentRewriteMissCount", 1)
+            version_row.bump("documentRewriteUsd", wasted)
     elif status == "uncached":
         version_row.bump("uncachedCalls", 1)
     if status == "estimated" or row.get("usageEstimated"):
         version_row.bump("estimatedCalls", 1)
-    if (input_tokens + output_tokens + cache_read + cache_write) > 0 and row.get("cost") is None:
+    # A task-model side call on an uncataloged default (`unpricedDefault`) is a known,
+    # accepted gap the admin tab names, not one this counter exists to surface.
+    if (
+        (input_tokens + output_tokens + cache_read + cache_write) > 0
+        and row.get("cost") is None
+        and not row.get("unpricedDefault")
+    ):
         version_row.bump("unmeteredCalls", 1)
     version_row.bump("toolCalls", tool_calls)
     version_row.bump("toolErrors", tool_errors)
@@ -299,8 +371,22 @@ def ledger_updates(row: Mapping[str, Any]) -> List[LedgerUpdate]:
     if first_token_ms > 0:
         version_row.bump("firstTokenMsSum", first_token_ms)
         version_row.bump("firstTokenCount", 1)
+    # The by-kind split the turn KPIs read (module docstring): chat into
+    # `chat*`, every other kind into `callKind*.<kind>`.
+    version_row.bump("splitCalls", 1)
+    if kind == "chat":
+        version_row.bump("chatCost", cost)
+        if first_token_ms > 0:
+            version_row.bump("chatFirstTokenMsSum", first_token_ms)
+            version_row.bump("chatFirstTokenCount", 1)
+    else:
+        version_row.bump(f"callKindCost.{kind}", cost)
+        if first_token_ms > 0:
+            version_row.bump(f"callKindFirstTokenMsSum.{kind}", first_token_ms)
+            version_row.bump(f"callKindFirstTokenCount.{kind}", 1)
     if turn:
         version_row.bump("turns", 1)
+        version_row.bump("splitTurns", 1)
         version_row.bump("turnDurationMsSum", _int(row.get("turnDurationMs")))
         if row.get("hasDocuments") or _int(row.get("documentDigests")) > 0:
             version_row.bump("documentTurns", 1)
@@ -323,7 +409,8 @@ def ledger_updates(row: Mapping[str, Any]) -> List[LedgerUpdate]:
     model_row.bump("calls", 1)
     model_row.bump("turns", 1 if turn else 0)
     for name in ("cost", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens",
-                 "wastedUsd", "partialMissCount", "firstTokenMsSum", "firstTokenCount"):
+                 "wastedUsd", "partialMissCount", "firstTokenMsSum", "firstTokenCount",
+                 "splitCalls", "splitTurns", "chatCost", "chatFirstTokenMsSum", "chatFirstTokenCount"):
         model_row.bump(name, version_row.add.get(name, 0))
     updates.append(model_row)
 

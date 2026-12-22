@@ -835,7 +835,6 @@ def get_artifact_content_service() -> ArtifactContentService:
 
 # The keys and the row writes live in ``apis.shared.shares.artifact_shares``,
 # which the scheduled-runs worker uses too (Shared Projects 3.2d).
-_SHARE_LOOKUP_SK = artifact_shares.SHARE_LOOKUP_SK
 
 # ---------------------------------------------------------------------
 # Recipient fan-out rows ("shared with you")

@@ -1,3 +1,5 @@
+import { ThreadsService } from '../threads/threads.service';
+import { ThreadView } from '../threads/thread.models';
 import { Component, inject, effect, Signal, signal, computed, untracked, viewChild, OnDestroy, PLATFORM_ID, ChangeDetectionStrategy } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -17,8 +19,8 @@ import {
 } from './services/session/composer-draft-storage.service';
 import { ChatStateService } from './services/chat/chat-state.service';
 import { lastUserText } from './services/chat/provider-outage';
+import { ModelDataNoticeService } from './services/model/model-data-notice.service';
 import { SidenavService } from '../services/sidenav/sidenav.service';
-import { HeaderService } from '../services/header/header.service';
 import { ModelService } from './services/model/model.service';
 import { UserService } from '../auth/user.service';
 import { ChatHttpService } from './services/chat/chat-http.service';
@@ -42,8 +44,17 @@ import { ConversationBindingService } from './services/session/conversation-bind
 import { AgentService } from '../agents/services/agent.service';
 import { AgentBindingLocksService } from '../agents/services/agent-binding-locks.service';
 import { AgentMentionService } from '../agents/services/agent-mention.service';
-import { routeMention, stripMention } from './services/chat/mention-routing';
+import {
+  mentionsOpenRunSheet,
+  routeMention,
+  runMentionTargets,
+  stripMention,
+  stripMentions,
+} from './services/chat/mention-routing';
 import { AgentHandoffService } from './services/handoff/agent-handoff.service';
+import { WorkflowRunService } from './services/handoff/workflow-run.service';
+import { WorkflowRunStateService } from './services/handoff/workflow-run-state.service';
+import { WorkflowRunMergeService } from './services/handoff/workflow-run-merge.service';
 import { ToastService } from '../services/toast/toast.service';
 import { Agent, AgentRunnability } from '../agents/models/agent.model';
 import { ChatContainerComponent, ChatContainerConfig } from './components/chat-container/chat-container.component';
@@ -70,8 +81,8 @@ export class ConversationPage implements OnDestroy {
   private chatRequestService = inject(ChatRequestService);
   private messageMapService = inject(MessageMapService);
   private chatStateService = inject(ChatStateService);
+  private readonly modelDataNotice = inject(ModelDataNoticeService);
   protected sidenavService = inject(SidenavService);
-  private headerService = inject(HeaderService);
   private modelService = inject(ModelService);
   private userService = inject(UserService);
   private chatHttpService = inject(ChatHttpService);
@@ -100,7 +111,11 @@ export class ConversationPage implements OnDestroy {
   private agentMentionService = inject(AgentMentionService);
   private toast = inject(ToastService);
   private features = inject(FEATURES);
+  private readonly threads = inject(ThreadsService);
   private agentHandoff = inject(AgentHandoffService);
+  private workflowRuns = inject(WorkflowRunService);
+  private readonly workflowRunState = inject(WorkflowRunStateService);
+  private readonly workflowMerge = inject(WorkflowRunMergeService);
   private projectApi = inject(ProjectApiService);
   /** Protected: the template hands the URL binding to the composer's voice control (#625). */
   protected readonly binding = inject(ConversationBindingService);
@@ -240,6 +255,37 @@ export class ConversationPage implements OnDestroy {
   // Computed signal to check if session has messages
   readonly hasMessages = computed(() => this.messages().length > 0);
 
+  /**
+   * A standing thread's day session (chief-of-staff-thread.md §5.5): chosen by the session row's
+   * `threadScope`, never by the URL, and only under `features.standingThreads`. Its name is the
+   * thread's, from the threads list, else the part of the day's title before " · {day}".
+   */
+  readonly threadView = computed<ThreadView | null>(() => {
+    if (!this.features.standingThreads) return null;
+    const session = this.sessionConversation();
+    const id = this.sessionId();
+    if (!id || session.sessionId !== id || !session.threadScope) return null;
+    const listed = this.threads.threads.hasValue()
+      ? this.threads.threads.value().find(t => t.scope === session.threadScope)
+      : undefined;
+    const title = listed?.title || (session.title ?? '').split(' · ')[0] || 'Thread';
+    return { scope: session.threadScope, title, previousSessionId: session.previousSessionId ?? null };
+  });
+
+  /** Opening a thread's day clears its dot in the sidebar; a finished reply refreshes its last line. */
+  private readonly threadListSync = effect(() => {
+    const view = this.threadView();
+    const id = this.sessionId();
+    const loading = this.isChatLoading();
+    if (!view || !id) return;
+    untracked(() => {
+      this.threads.markRead(id);
+      if (!loading && this.threadWasLoading) this.threads.refresh();
+      this.threadWasLoading = loading;
+    });
+  });
+  private threadWasLoading = false;
+
   // Chat container configuration for full-page mode
   readonly chatConfig: Partial<ChatContainerConfig> = {
     fullPageMode: true,
@@ -309,9 +355,29 @@ export class ConversationPage implements OnDestroy {
   });
 
   // Computed signal to determine if assistant can be closed
+  /**
+   * This conversation's stored row names an Agent: what the self-heal effect below reads to put
+   * a dismissed `?assistantId=` straight back. A workflow-started conversation has one before its
+   * first turn (#2824); a plain `/?assistantId=` chat has no row until then.
+   */
+  readonly storedAgentBinding = computed(() => {
+    const session = this.sessionConversation();
+    const sessionId = this.sessionId();
+    return !!sessionId && session?.sessionId === sessionId && !!session.preferences?.assistantId;
+  });
+
   // Only allow closing if: no messages exist AND the binding is on the URL (not session preferences)
+  // AND no workflow run sheet is open here AND the stored row names no Agent: a workflow's
+  // Runs-in Agent is part of the run, and the self-heal would put it straight back (#2824).
+  // Chat-container's `canCloseAssistant` applies the same rule to draw the X.
   readonly canCloseAssistant = computed(() => {
-    return !this.hasMessages() && this.binding.hasUrlBinding() && !!this.assistant();
+    return (
+      !this.hasMessages() &&
+      this.binding.hasUrlBinding() &&
+      !!this.assistant() &&
+      !this.workflowRunState.reviewFor(this.effectiveSessionId()) &&
+      !this.storedAgentBinding()
+    );
   });
 
   // Show skeleton when loading a session that matches current route and has no messages yet
@@ -322,6 +388,15 @@ export class ConversationPage implements OnDestroy {
   });
 
   constructor() {
+    // Session prewarm's prepare asks what a send from this page would bind to.
+    // The same answer `onMessageSubmitted` gives; a project still resolving to
+    // its harness cannot be told yet, so it prepares nothing.
+    this.sessionPrewarm.setPrepareContext(() => {
+      if (this.binding.projectPending() || (this.binding.queryProjectId() && !this.binding.boundAgentId())) {
+        return null;
+      }
+      return { assistantId: this.binding.boundAgentId() || this.assistant()?.assistantId || undefined };
+    });
     // Moving between new conversations with different bindings changes only
     // the query string, which the route subscription below never sees. The
     // staged id belongs to the draft being left, so it is swapped for the one
@@ -339,13 +414,14 @@ export class ConversationPage implements OnDestroy {
       this.chatStateService.setViewedSession(this.effectiveSessionId());
     });
 
-    // Control header visibility based on whether there are messages
-    effect(() => {
-      if (this.hasMessages()) {
-        this.headerService.showHeaderContent();
-      } else {
-        this.headerService.hideHeaderContent();
-      }
+    // A saved workflow's merge starts by itself only in the conversation on screen (PR-D.5b): it
+    // is sent here, as Send would send it, with this page's binding and its restored model. Not in
+    // a Shared Project, where workflows are never offered.
+    effect((onCleanup) => {
+      const sessionId = this.sessionId();
+      if (!sessionId || !this.features.workflows || this.binding.queryProjectId()) return;
+      const unregister = this.workflowMerge.register(sessionId, (text) => this.sendMergeTurn(sessionId, text));
+      onCleanup(unregister);
     });
 
     // Apply the conversation's last model once, when it is opened. Not on
@@ -403,6 +479,7 @@ export class ConversationPage implements OnDestroy {
         totalCost: aggregates.totalCost,
         lastContextTokens: aggregates.lastContextTokens,
         contextWindow: aggregates.contextWindow,
+        longContextThreshold: aggregates.longContextThreshold,
       });
     });
 
@@ -810,7 +887,7 @@ export class ConversationPage implements OnDestroy {
       });
   }
 
-  async onMessageSubmitted(message: { content: string, timestamp: Date, fileUploadIds?: string[], mentionAgentId?: string, invokedSkillIds?: string[], folders?: FolderAttachmentData[], pastedChars?: number }) {
+  async onMessageSubmitted(message: { content: string, timestamp: Date, fileUploadIds?: string[], mentionAgentId?: string, mentionAgentIds?: string[], invokedSkillIds?: string[], folders?: FolderAttachmentData[], pastedChars?: number }) {
     // Use the effective session ID (route sessionId or staged sessionId)
     const sessionIdToUse = this.effectiveSessionId();
 
@@ -833,6 +910,30 @@ export class ConversationPage implements OnDestroy {
       return;
     }
     const boundAssistantId = urlAgentId || this.assistant()?.assistantId || undefined;
+
+    // Workflow runs (docs/specs/workflow-runs.md §20.1): several Agents mentioned mid-thread open
+    // one review sheet for all of them. Nothing is sent yet; Start hands the work to each.
+    if (message.mentionAgentIds?.length && this.features.handoffs && this.features.workflowRuns) {
+      const targets = runMentionTargets(message.mentionAgentIds, boundAssistantId);
+      const names = message.mentionAgentIds.map((id) => this.mentionedAgentName(id));
+      if (sessionIdToUse && mentionsOpenRunSheet(targets.length, sessionIdToUse, this.hasMessages())) {
+        void this.workflowRuns.open(sessionIdToUse, {
+          agents: targets.map((agentId) => this.runDraftAgent(agentId)),
+          request: stripMentions(message.content, names),
+          fileUploadIds: message.fileUploadIds,
+          invokedSkillIds: message.invokedSkillIds,
+          folders: message.folders,
+          sourceAssistantId: boundAssistantId,
+        });
+        return;
+      }
+      // One Agent left once the bound one is set aside: today's single handoff, with every
+      // mention's name taken out of the request.
+      if (targets.length === 1) {
+        const others = names.filter((_, i) => message.mentionAgentIds?.[i] !== targets[0]);
+        message = { ...message, mentionAgentId: targets[0], content: stripMentions(message.content, others) };
+      }
+    }
 
     // An `@`-mention means "talk to this Agent", and always yields a conversation the
     // Agent keeps its tools in — never the one-turn borrow that used to leave the *next*
@@ -952,6 +1053,12 @@ export class ConversationPage implements OnDestroy {
     );
   }
 
+  /** A mentioned Agent as the run sheet shows it: its name and icon from the mention list. */
+  private runDraftAgent(agentId: string): { agentId: string; agentName: string; emoji?: string; iconUrl?: string } {
+    const match = this.agentMentionService.mentionable().find((candidate) => candidate.agentId === agentId);
+    return { agentId, agentName: match?.name || 'this agent', emoji: match?.emoji, iconUrl: match?.iconUrl };
+  }
+
   /**
    * Display name for a mentioned Agent, for the hand-off notice.
    *
@@ -972,6 +1079,7 @@ export class ConversationPage implements OnDestroy {
    * picks up where it stopped instead of re-answering the original request.
    */
   onContinueRequested() {
+    if (this.heldByLockedSheet()) return;
     const sessionIdToUse = this.effectiveSessionId();
     const assistantIdToUse =
       this.binding.boundAgentId() || this.assistant()?.assistantId || undefined;
@@ -983,12 +1091,33 @@ export class ConversationPage implements OnDestroy {
   }
 
   /**
+   * The one turn that merges a saved workflow's results (PR-D.5b): its instruction as the text, with
+   * the run's card riding it from the composer, exactly as Try again sends a turn from this page.
+   */
+  private sendMergeTurn(sessionId: string, text: string): Promise<void> {
+    const assistantIdToUse = this.binding.boundAgentId() || this.assistant()?.assistantId || undefined;
+    return this.chatRequestService.submitChatRequest(text, sessionId, undefined, assistantIdToUse);
+  }
+
+  /**
+   * A locked workflow's sheet is open here (#2863), so a turn from a message action waits for Start.
+   * The actions are disabled with the reason beside them; this is the guard behind them, and it
+   * says why if one is reached anyway.
+   */
+  private heldByLockedSheet(): boolean {
+    const reason = this.workflowRunState.chatLockFor(this.effectiveSessionId());
+    if (reason) this.toast.info('Workflow not started', reason);
+    return !!reason;
+  }
+
+  /**
    * "Try again" under a provider-outage reply: send the last message again, a
    * new turn, exactly what the reply advises the user to do by hand. The failed
    * turn's attachments are still on the server's pending marker (a failed turn
    * never clears it), so its files go with the resend without being re-attached.
    */
   onOutageRetryRequested() {
+    if (this.heldByLockedSheet()) return;
     const text = lastUserText(this.messages());
     if (!text) return;
     const assistantIdToUse =
@@ -998,6 +1127,22 @@ export class ConversationPage implements OnDestroy {
       .catch((error) => {
         console.error('Error resending after a provider outage:', error);
       });
+  }
+
+  /**
+   * "Review notice" under a `model_notice_required` refusal: show the notice,
+   * and once the confirmation is stored, send the last message again. The
+   * server checks the confirmation on that resend, so nothing goes to the
+   * model before the user has seen the notice.
+   */
+  async onModelNoticeReviewRequested() {
+    if (this.heldByLockedSheet()) return;
+    const sessionId = this.effectiveSessionId();
+    const notice = this.chatStateService.lastTurnModelNotice();
+    if (!notice || !sessionId) return;
+    if (!(await this.modelDataNotice.confirmRequired(notice))) return;
+    this.chatStateService.setLastTurnModelNotice(sessionId, null);
+    this.onOutageRetryRequested();
   }
 
   /**

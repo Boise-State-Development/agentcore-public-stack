@@ -1,12 +1,4 @@
 import type { BrandConfig } from './brand.types';
-import {
-  DEFAULT_LOGO,
-  DEFAULT_APP_NAME,
-  DEFAULT_GREETING_TEMPLATES,
-  DEFAULT_FALLBACK_GREETINGS,
-  DEFAULT_COLORS,
-  DEFAULT_PAGE_TITLE,
-} from './brand.defaults';
 
 /**
  * The single Brand_Config source of truth.
@@ -59,6 +51,7 @@ export const BRAND_CONFIG: BrandConfig = {
     tertiary: '#93FA58',
   },
   pageTitle: "Expo Idaho AI",
+  nativeAppName: "Expo AI",
   // Surface anchors for the neutral ramp. Each value must fall inside a
   // per-role OKLCH band (see SURFACE_BANDS in brand-config.normalize.ts) or
   // it is rejected and silently reset to the Default_Branding neutral for

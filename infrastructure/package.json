@@ -1,6 +1,6 @@
 {
   "name": "infrastructure",
-  "version": "1.36.1",
+  "version": "1.46.0",
   "bin": {
     "infrastructure": "bin/infrastructure.js"
   },
@@ -13,15 +13,15 @@
   "devDependencies": {
     "@types/jest": "30.0.0",
     "@types/node": "25.6.0",
-    "aws-cdk": "2.1146.1",
-    "jest": "30.3.0",
+    "aws-cdk": "2.1149.0",
+    "jest": "30.5.2",
     "ts-jest": "29.4.9",
     "ts-node": "10.9.2",
     "typescript": "5.9.3",
     "yaml": "2.9.0"
   },
   "dependencies": {
-    "aws-cdk-lib": "2.274.0",
+    "aws-cdk-lib": "2.279.0",
     "constructs": "10.6.0"
   },
   "overrides": {
@@ -30,13 +30,18 @@
       "js-yaml": "4.3.2"
     },
     "@jest/reporters": {
-      "glob": "14.0.4"
+      "glob": "14.0.6"
     },
     "jest-config": {
-      "glob": "14.0.4"
+      "glob": "14.0.6"
     },
     "jest-runtime": {
-      "glob": "14.0.4"
+      "glob": "14.0.6"
+    },
+    "cross-spawn": "7.1.2",
+    "test-exclude": {
+      "glob": "14.0.6",
+      "minimatch": "11.0.13"
     }
   }
 }

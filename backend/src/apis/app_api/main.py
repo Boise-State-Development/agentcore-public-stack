@@ -114,15 +114,33 @@ async def lifespan(app: FastAPI):
 
     lag_task = asyncio.create_task(run_event_loop_lag_monitor())
 
+    # Ended sessions leave every task's session cache within one poll, not one
+    # cache TTL (apis/shared/sessions_bff/revocations.py). Background only:
+    # one Query per poll, nothing per request.
+    from apis.shared.sessions_bff.revocations import run_revocation_watcher
+
+    revocation_task = asyncio.create_task(run_revocation_watcher())
+
+    # A role or grant change leaves every task's RBAC caches within one poll,
+    # not one role-cache TTL (apis/shared/rbac/role_changes.py). Background
+    # only: one GetItem per poll, nothing per request.
+    from apis.shared.rbac.role_changes import run_role_change_watcher
+
+    role_change_task = asyncio.create_task(run_role_change_watcher())
+
     yield  # Application is running
 
     # Shutdown
     logger.info("=== Agent Core Service Shutting Down ===")
     reconcile_task.cancel()
     lag_task.cancel()
+    revocation_task.cancel()
+    role_change_task.cancel()
     # return_exceptions swallows the tasks' CancelledError, so shutdown waits
     # for the loops to finish without re-raising it.
-    await asyncio.gather(reconcile_task, lag_task, return_exceptions=True)
+    await asyncio.gather(
+        reconcile_task, lag_task, revocation_task, role_change_task, return_exceptions=True
+    )
     # TODO: Cleanup agent pool, MCP clients, etc.
 
 # Create FastAPI app with lifespan
@@ -237,6 +255,8 @@ logger.info("Added proxied-redirect middleware")
 from apis.app_api.health import router as health_router
 from apis.app_api.auth.routes import router as auth_router
 from apis.app_api.auth.bff import cli_router as bff_cli_auth_router
+from apis.app_api.auth.bff import devices_router as bff_devices_router
+from apis.app_api.auth.bff import native_router as bff_native_auth_router
 from apis.app_api.auth.bff import router as bff_auth_router
 from apis.app_api.auth.api_keys.routes import router as api_keys_router
 from apis.app_api.sessions.routes import router as sessions_router
@@ -247,6 +267,7 @@ from apis.app_api.costs.routes import router as costs_router
 from apis.app_api.quota.routes import router as quota_requests_router
 from apis.app_api.chat.routes import router as chat_router
 from apis.app_api.chat.converse_routes import router as converse_router
+from apis.app_api.v1 import router as v1_gateway_router
 from apis.app_api.chat.proxy_routes import router as bff_chat_proxy_router
 from apis.app_api.telemetry.routes import router as telemetry_router
 from apis.app_api.mcp_apps.routes import router as mcp_apps_router
@@ -265,6 +286,8 @@ from apis.app_api.files.routes import router as files_router
 from apis.app_api.files.folders.routes import recent_router as recent_folders_router
 from apis.app_api.files.folders.routes import router as folder_attachments_router
 from apis.app_api.handoffs.routes import router as handoffs_router
+from apis.app_api.handoffs.workflow_runs import router as workflow_runs_router
+from apis.app_api.workflows.routes import router as workflows_router
 from apis.app_api.assistants.routes import router as assistants_router
 from apis.app_api.agent_designer.routes import router as agents_router
 from apis.app_api.documents.routes import router as documents_router
@@ -273,6 +296,10 @@ from apis.app_api.assistants.knowledge_mode import router as knowledge_mode_rout
 from apis.app_api.assistants.knowledge_mode import voice_router as voice_knowledge_mode_router
 from apis.app_api.users.routes import router as users_router
 from apis.app_api.user_settings.routes import router as user_settings_router
+from apis.app_api.arrangements.routes import router as arrangements_router
+from apis.app_api.notification_preferences.routes import router as notification_preferences_router
+from apis.app_api.threads.routes import router as threads_router
+from apis.app_api.personal_assistant.routes import router as personal_assistant_router
 from apis.app_api.connectors.routes import router as connectors_router
 from apis.app_api.file_sources.routes import router as file_sources_router
 from apis.app_api.export_targets.routes import router as export_targets_router
@@ -294,12 +321,16 @@ app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(bff_auth_router)  # BFF Token Handler auth routes (Phase 3, dormant until SPA cutover)
 app.include_router(bff_cli_auth_router)  # CLI device-authorization flow (/auth/cli/*)
+app.include_router(bff_devices_router)  # Signed-in apps and terminals (/auth/devices)
+app.include_router(bff_native_auth_router)  # Native-app handoff exchange (/auth/native/*); 404 until NATIVE_AUTH_REDIRECT_URIS is set
 app.include_router(api_keys_router)
 app.include_router(session_search_router)  # GET /sessions/search; 404s while CONVERSATION_SEARCH_ENABLED is off
 app.include_router(sessions_router)
 app.include_router(folder_attachments_router)  # /sessions/{id}/folders (drive-folder PR-A); 404s while FOLDER_ATTACHMENTS_ENABLED is off
 app.include_router(recent_folders_router)  # /folders/recent (composer picker PR-2); 404s while FOLDER_ATTACHMENTS_ENABLED is off
 app.include_router(handoffs_router)  # /sessions/{id}/handoffs (handoffs PR-0.1); 404s while HANDOFFS_ENABLED is off
+app.include_router(workflow_runs_router)  # /sessions/{id}/workflow-runs (workflow-runs PR-W.1); 404s while WORKFLOW_RUNS_ENABLED is off
+app.include_router(workflows_router)  # /workflows (workflow-designer PR-D.1); 404s while WORKFLOWS_ENABLED is off
 app.include_router(admin_router)
 app.include_router(assistants_router)
 app.include_router(agents_router)  # Agent Designer /agents surface; 404s while AGENTS_API_ENABLED off
@@ -309,11 +340,16 @@ app.include_router(voice_knowledge_mode_router)  # Agent Designer: how voice mod
 app.include_router(kb_upgrade_router)  # Owner-facing KB upgrade card; phase "none" (renders nothing) while MANAGED_KB_MIGRATION_ENABLED is off
 app.include_router(users_router)
 app.include_router(user_settings_router)
+app.include_router(arrangements_router)  # /users/me/arrangements/*; 404s while ORGANIZE_LISTS_ENABLED is off
+app.include_router(notification_preferences_router)  # 404s unless PROACTIVE_RUNS_ENABLED or PUSH_NOTIFICATIONS_ENABLED
+app.include_router(threads_router)  # Standing threads; 404s unless STANDING_THREADS_ENABLED (and PROACTIVE_RUNS_ENABLED)
+app.include_router(personal_assistant_router)  # /assistant; 404s unless PERSONAL_ASSISTANTS_ENABLED
 app.include_router(models_router)
 app.include_router(costs_router)
 app.include_router(quota_requests_router)  # /quota/* quota requests; 404s while QUOTA_REQUESTS_ENABLED is off
 app.include_router(chat_router)  # Application-specific chat endpoints
 app.include_router(converse_router)  # API-key authenticated /chat/api-converse (Bedrock Converse)
+app.include_router(v1_gateway_router)  # API-key coding-tool gateway (/v1/messages, /v1/models); 404s while API_KEY_GATEWAY_ENABLED is off
 app.include_router(bff_chat_proxy_router)  # Cookie-authenticated SSE proxy (Phase 4, dormant until SPA cutover)
 app.include_router(telemetry_router)  # POST /telemetry/turn-timing; 404s while CLIENT_TURN_TIMING_ENABLED is off
 app.include_router(mcp_apps_router)  # MCP Apps app-initiated tools/call proxy (PR #5; inert until host flag on)
@@ -356,7 +392,21 @@ if os.environ.get("FINE_TUNING_ENABLED", "false").lower() == "true":
 # Conditionally register the user-facing skills surface (skill list +
 # per-skill preferences). Deferred to a later release; off by default.
 if skills_enabled():
+    from apis.app_api.skills.bundle_import_routes import router as skill_import_router
     from apis.app_api.skills.routes import router as user_skills_router
+    from apis.app_api.skills.uses_routes import router as skill_uses_router
+    from apis.app_api.skills.version_routes import router as skill_versions_router
+    from apis.app_api.skills.script_trust_routes import router as skill_script_trust_router
+    # Bundle import (skill-bundle-import.md); its routes 404 while
+    # SKILL_BUNDLE_IMPORT_ENABLED is off.
+    app.include_router(skill_import_router)
+    # Version history (skill-version-history.md); 404 while
+    # SKILL_VERSION_HISTORY_ENABLED is off.
+    app.include_router(skill_versions_router)
+    # Where a skill is used, and moving pins behind it (D9); same flag.
+    app.include_router(skill_uses_router)
+    # Who allowed a skill's scripts, and the author's switch (skill-code-sandbox §8).
+    app.include_router(skill_script_trust_router)
     app.include_router(user_skills_router)
     logger.info("Skills routes enabled")
 

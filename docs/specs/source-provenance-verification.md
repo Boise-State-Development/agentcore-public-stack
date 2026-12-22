@@ -1,10 +1,10 @@
 # Source provenance verification: whether a cited passage exists, and whether it says what we claim
 
-**Status:** In development, behind `SOURCE_PROVENANCE_ENABLED` (off by default; only
-the literal `"true"` enables). Spec approved 2026-10-20. PR-1 (the pure module, its
-tests, the flag), PR-2 (`verify_sources`, the SSE event, the `SRCV#` store and its
-replay) and PR-3 (the SPA render, `SourceProvenanceComponent`) implemented, and on in
-dev on both sides. Off in prod. Decisions recorded in §9.
+**Status:** Shipped. `SOURCE_PROVENANCE_ENABLED` is default on since 1.41.0, after
+running in prod from 1.36.0; `=false` opts out (§10). Spec approved 2026-10-20. PR-1
+(the pure module, its tests, the flag), PR-2 (`verify_sources`, the SSE event, the
+`SRCV#` store and its replay) and PR-3 (the SPA render, `SourceProvenanceComponent`)
+implemented. Decisions recorded in §9.
 **Author:** Phil Merrell (with Claude Code)
 **Date:** 2026-10-20
 **Targets:** `develop`
@@ -219,7 +219,7 @@ passage that genuinely occupies two.
 
 ### 6.4 The value check
 
-Deliberately strict. Only three things count, and a literal match must sit on value
+Deliberately strict. Only four things count, and a literal match must sit on value
 boundaries:
 
 * **Literal** — the normalized value occurs in the normalized quote as a whole value.
@@ -235,7 +235,38 @@ boundaries:
   compared quantity, never the bare number. Thousands groups are matched only in
   thousands position — a permissive `[\d,]*` swallows "1, 2 and 3" as one token which
   then parses as `123`.
+* **Number word** (method `number_word`, added 2026-11-22) — a whole-number value the
+  passage writes as a word. See the note below.
 * **Date** — equal as dates across the common written forms.
+
+**Numbers written as words (2026-11-22).** On dev a workflow checklist step
+(`workflow-designer.md` §22) returned `2` with the quote "Two domestic conferences per
+year", and the check read it `quote_unsupported`. That is the hallucination signal, and
+the SPA opens it by itself, yet the value was right. It was 1 of 10 correct budget values
+in that measurement. `document_extract` and `verify_sources` had the same false alarm, so
+the fix lives here, not in any one caller. A whole-number value now also matches its
+English word form in the quote: zero to nineteen, the tens, compounds written with a
+hyphen or a space ("twenty-five"), in any case, plus "a dozen" (12) and "half a dozen"
+(6). A percent value needs "percent", "per cent" or `%` after the word, the same way the
+digit check treats the percent sign. This is looser than the digit check, so it has its
+own method and every guard points the strict way:
+
+* A compound is read whole. "Twenty-five" supports 25, never 20 or 5.
+* A word is void when the words around it make a quantity this reader does not parse.
+  That means a scale or fraction word after it ("two hundred", "two-thirds", "two point
+  five", "two and a half"), or a scale or number word before it ("one hundred and two",
+  "nineteen ninety-five"). It is also void when a digit touches it.
+* "One" as a pronoun is not a count: "no one", "each one", "one another", "one's".
+* Ordinals are not read. "The fifth year" and "one fifth" spell the same word, and
+  "second" is a unit of time.
+* A word only supports a value. "Two" in a quote never supports `12`. A value that is
+  not a whole number has no word form.
+
+A described value whose number the passage spells out ("2 conferences" against "Two
+domestic conferences") reads `value_not_bare`, which, as below, never promotes. Words
+are only read on the quote side. A value the model writes as a word ("two") is still
+matched literally, so it is supported by "two" and not by "2". Nothing here reaches a
+turn's system prompt or `toolConfig`, because the value check is a pure function.
 
 The question is **not asked** (state `unassessed`) when: there is no quote; the quote
 is over 4,000 characters (a quote is a passage, not a document — and the date scan
@@ -440,11 +471,11 @@ same for new rows whose check does not apply.
 
 | | |
 |---|---|
-| Backend | `SOURCE_PROVENANCE_ENABLED`, read by `source_provenance_enabled()` in `apis/shared/feature_flags.py`. **In-development: only the literal `"true"` enables**; unset arrives as `""` |
+| Backend | `SOURCE_PROVENANCE_ENABLED`, read by `source_provenance_enabled()` in `apis/shared/feature_flags.py`. **Default on since 1.41.0**: anything but `"false"` enables (`!= "false"`), so unset (`""`) is on |
 | Set on | The AgentCore Runtime (builds the tool, verifies, emits the event) and app-api (replays `SRCV#` rows on `GET /messages`) |
-| CDK | `sourceProvenance.enabled` in `infrastructure/lib/config.ts` from `CDK_SOURCE_PROVENANCE_ENABLED`; forwarded in `.github/workflows/platform.yml`. Written to the Runtime's environment **only while on**, so the default costs nothing against the 2,560-byte V2 budget. A `config.test.ts` case pins both sides |
-| SPA | `features.sourceProvenance`, `false` in all three `environment*.ts`. Added in slice one so the two sides can land independently; the render is slice two (§11) |
-| Kind | **Feature switch** — permanent. It adds a tool to `toolConfig`, changes what the product asserts to a user about a document, and is a judgement a deployment may reasonably decline. It is configuration, not a rollout hedge, so it does not retire. When the feature is finished, flipping it to default-on with an `=false` kill switch is its own deliberate change (`!= "false"`, CDK default `true`, Runtime copy written only while off) |
+| CDK | `sourceProvenance.enabled` in `infrastructure/lib/config.ts` from `CDK_SOURCE_PROVENANCE_ENABLED`; forwarded in `.github/workflows/platform.yml`. CDK default `true`. Written to the Runtime's environment **only while off** (`SOURCE_PROVENANCE_ENABLED=false`), so the default costs nothing against the 2,560-byte V2 budget. A `config.test.ts` case pins both sides |
+| SPA | `features.sourceProvenance`, `true` in all three `environment*.ts`. Added in slice one so the two sides could land independently; the render is slice two (§11) |
+| Kind | **Feature switch** — permanent. It adds a tool to `toolConfig`, changes what the product asserts to a user about a document, and is a judgement a deployment may reasonably decline. It is configuration, not a rollout hedge, so it does not retire. It was promoted to default-on in 1.41.0, after running in prod from 1.36.0 |
 
 ## 11. PR sequence
 

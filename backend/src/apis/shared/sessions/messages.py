@@ -9,6 +9,7 @@ import logging
 import os
 from typing import Any, Dict, List, Optional, Tuple, TypeVar
 
+from apis.shared.aws_clients import shared_boto_session
 from apis.shared.files.attachment_handle import handle_of, strip_handles_for_display
 from apis.shared.models.assistant_prefill import is_continuation_prompt
 
@@ -484,8 +485,13 @@ async def get_messages_from_cloud(
         enable_prompt_caching=False,  # Not needed for reading
     )
 
-    # Create session manager
-    session_manager = AgentCoreMemorySessionManager(agentcore_memory_config=config, region_name=aws_region)
+    # On the process-wide session: a manager built without one builds a fresh
+    # boto3 Session and clients per conversation open, and that garbage is
+    # freed only by a full GC that stalls every stream in the process
+    # (AgentCore SDK #785).
+    session_manager = AgentCoreMemorySessionManager(
+        agentcore_memory_config=config, region_name=aws_region, boto_session=shared_boto_session()
+    )
 
     logger.info(f"Retrieving messages from AgentCore Memory - Session: {session_id}, User: {user_id}")
 
@@ -592,13 +598,19 @@ async def get_messages_from_cloud(
 
             Reads the raw META row: the ``SessionMetadata`` model behind
             ``get_pending_interrupts`` doesn't carry ``spawnedFrom``. Nothing
-            at all while ``HANDOFFS_ENABLED`` is off.
+            at all while ``HANDOFFS_ENABLED`` is off. Workflow runs (workflow-runs
+            spec §9) ride beside them, first page only, and only while
+            ``WORKFLOW_RUNS_ENABLED`` is on.
             """
             from apis.shared.feature_flags import handoffs_enabled
 
             if not handoffs_enabled():
-                return [], None, []
-            from apis.shared.handoff.replay import load_delivery_replay, load_handoff_replay
+                return [], None, [], []
+            from apis.shared.handoff.replay import (
+                load_delivery_replay,
+                load_handoff_replay,
+                load_workflow_run_replay,
+            )
 
             from .metadata import load_session_meta
 
@@ -606,10 +618,15 @@ async def get_messages_from_cloud(
                 meta = await load_session_meta(session_id, user_id)
                 return await load_handoff_replay(session_id, user_id, meta.row)
 
-            (handoffs, spawned), deliveries = await asyncio.gather(
-                handoff_rows(), load_delivery_replay(session_id, user_id)
+            async def workflow_runs():
+                if next_token:
+                    return []
+                return await load_workflow_run_replay(session_id, user_id)
+
+            (handoffs, spawned), deliveries, runs = await asyncio.gather(
+                handoff_rows(), load_delivery_replay(session_id, user_id), workflow_runs()
             )
-            return handoffs, spawned, deliveries
+            return handoffs, spawned, deliveries, runs
 
         async def fetch_rewind():
             """Which stored messages a rewind has hidden (rewind spec §4).
@@ -625,6 +642,21 @@ async def get_messages_from_cloud(
 
             return await get_session_rewind(session_id, user_id)
 
+        async def fetch_thread_posts():
+            """A standing thread's posts (chief-of-staff-thread.md §4.5). First page only.
+
+            One ``SessionLookupIndex`` query beside the others; nothing while the flag is off.
+            """
+            from apis.shared.feature_flags import standing_threads_enabled
+
+            if next_token or not standing_threads_enabled():
+                return []
+            from apis.shared.threads.posting import ThreadPostStore
+
+            return await asyncio.to_thread(
+                ThreadPostStore().list_for_session, session_id=session_id, user_id=user_id
+            )
+
         # Run fetches in parallel
         (
             messages_raw,
@@ -636,6 +668,7 @@ async def get_messages_from_cloud(
             extraction_rows,
             handoff_replay,
             rewind_state,
+            thread_posts,
         ) = await asyncio.gather(
             fetch_messages(),
             fetch_metadata(),
@@ -646,6 +679,7 @@ async def get_messages_from_cloud(
             fetch_extractions(),
             fetch_handoffs(),
             fetch_rewind(),
+            fetch_thread_posts(),
         )
 
         messages_raw = list(messages_raw or [])
@@ -775,7 +809,9 @@ async def get_messages_from_cloud(
         # the replays above; the SPA places rows by index, not by page.
         # Pending deliveries are composer cards, not thread content, so they ride
         # the first page with the rest.
-        handoff_rows, spawned_from, deliveries = handoff_replay if not next_token else ([], None, [])
+        handoff_rows, spawned_from, deliveries, workflow_runs = (
+            handoff_replay if not next_token else ([], None, [], [])
+        )
 
         return MessagesListResponse(
             messages=message_responses,
@@ -788,6 +824,8 @@ async def get_messages_from_cloud(
             handoffs=handoff_rows,
             spawned_from=spawned_from,
             deliveries=deliveries,
+            workflow_runs=workflow_runs,
+            thread_posts=thread_posts,
             next_message_index=len(messages_raw) if rewind_state is not None else None,
         )
 
@@ -815,7 +853,9 @@ def list_stored_messages(session_id: str, user_id: str) -> List[Dict[str, Any]]:
         enable_prompt_caching=False,
     )
     session_manager = AgentCoreMemorySessionManager(
-        agentcore_memory_config=config, region_name=os.environ.get("AWS_REGION", "us-west-2")
+        agentcore_memory_config=config,
+        region_name=os.environ.get("AWS_REGION", "us-west-2"),
+        boto_session=shared_boto_session(),
     )
     stored: List[Dict[str, Any]] = []
     for msg in session_manager.list_messages(session_id, "default"):

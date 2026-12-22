@@ -1,0 +1,8765 @@
+{
+ "window": {
+  "start": "2026-11-06",
+  "end": "2026-12-04",
+  "calls": 72924,
+  "cost_usd": 2882.47,
+  "users": 1845,
+  "thumbs_joined": 22,
+  "thumbs_read": 26
+ },
+ "overall": {
+  "turns": 41647,
+  "cost_usd": 2781.03,
+  "cost_per_turn": 0.0668,
+  "cost_per_completed_turn": 0.0718,
+  "calls_per_turn": 1.38,
+  "turn_p50_s": 10.5,
+  "turn_p90_s": 37.4,
+  "ttft_p50_s": 1.9,
+  "ttft_p90_s": 7.8,
+  "completed_share": 0.9823,
+  "outcome_n": 39431,
+  "tool_error_turn_share": 0.1159,
+  "thumbs_up": 19,
+  "thumbs_down": 3,
+  "down_rate": 0.1364,
+  "copied_share": 0.0075,
+  "model_time_share": 0.825,
+  "wasted_usd": 48.86
+ },
+ "this_week": {
+  "turns": 8024,
+  "cost_usd": 638.42,
+  "cost_per_turn": 0.0796,
+  "cost_per_completed_turn": 0.0811,
+  "calls_per_turn": 1.44,
+  "turn_p50_s": 10.0,
+  "turn_p90_s": 38.6,
+  "ttft_p50_s": 1.4,
+  "ttft_p90_s": 8.7,
+  "completed_share": 0.9816,
+  "outcome_n": 8024,
+  "tool_error_turn_share": 0.0904,
+  "thumbs_up": 9,
+  "thumbs_down": 1,
+  "down_rate": null,
+  "copied_share": 0.0085,
+  "model_time_share": 0.809,
+  "wasted_usd": 12.64
+ },
+ "last_week": {
+  "turns": 3167,
+  "cost_usd": 300.51,
+  "cost_per_turn": 0.0949,
+  "cost_per_completed_turn": 0.0969,
+  "calls_per_turn": 1.62,
+  "turn_p50_s": 11.9,
+  "turn_p90_s": 48.7,
+  "ttft_p50_s": 1.7,
+  "ttft_p90_s": 10.7,
+  "completed_share": 0.9792,
+  "outcome_n": 3167,
+  "tool_error_turn_share": 0.0928,
+  "thumbs_up": 3,
+  "thumbs_down": 0,
+  "down_rate": null,
+  "copied_share": 0.0038,
+  "model_time_share": 0.796,
+  "wasted_usd": 3.58
+ },
+ "cache": [
+  {
+   "status": "hit",
+   "calls": 49384,
+   "cost_usd": 1463.38,
+   "share": 0.508,
+   "wasted_usd": 0.0
+  },
+  {
+   "status": "miss_ttl_expired",
+   "calls": 4965,
+   "cost_usd": 934.49,
+   "share": 0.324,
+   "wasted_usd": 0.0
+  },
+  {
+   "status": "first_write",
+   "calls": 4131,
+   "cost_usd": 338.5,
+   "share": 0.117,
+   "wasted_usd": 0.0
+  },
+  {
+   "status": "uncached",
+   "calls": 7732,
+   "cost_usd": 71.51,
+   "share": 0.025,
+   "wasted_usd": 0.0
+  },
+  {
+   "status": "partial_miss",
+   "calls": 198,
+   "cost_usd": 50.21,
+   "share": 0.017,
+   "wasted_usd": 36.14
+  },
+  {
+   "status": "miss_avoidable",
+   "calls": 129,
+   "cost_usd": 16.51,
+   "share": 0.006,
+   "wasted_usd": 12.72
+  },
+  {
+   "status": "estimated",
+   "calls": 130,
+   "cost_usd": 4.67,
+   "share": 0.002,
+   "wasted_usd": 0.0
+  },
+  {
+   "status": "unknown",
+   "calls": 6255,
+   "cost_usd": 3.2,
+   "share": 0.001,
+   "wasted_usd": 0.0
+  }
+ ],
+ "models": [
+  {
+   "key": "claude-sonnet-5",
+   "turns": 23488,
+   "cost_usd": 1218.83,
+   "cost_per_turn": 0.0519,
+   "cost_per_completed_turn": 0.0575,
+   "calls_per_turn": 1.27,
+   "turn_p50_s": 11.0,
+   "turn_p90_s": 35.0,
+   "ttft_p50_s": 2.3,
+   "ttft_p90_s": 8.1,
+   "completed_share": 0.9823,
+   "outcome_n": 21579,
+   "tool_error_turn_share": 0.1281,
+   "thumbs_up": 4,
+   "thumbs_down": 1,
+   "down_rate": null,
+   "copied_share": 0.008,
+   "model_time_share": 0.855,
+   "wasted_usd": 20.17
+  },
+  {
+   "key": "claude-sonnet-5-5",
+   "turns": 11008,
+   "cost_usd": 741.28,
+   "cost_per_turn": 0.0673,
+   "cost_per_completed_turn": 0.0684,
+   "calls_per_turn": 1.38,
+   "turn_p50_s": 10.0,
+   "turn_p90_s": 32.3,
+   "ttft_p50_s": 1.5,
+   "ttft_p90_s": 7.1,
+   "completed_share": 0.9839,
+   "outcome_n": 11008,
+   "tool_error_turn_share": 0.0737,
+   "thumbs_up": 6,
+   "thumbs_down": 2,
+   "down_rate": null,
+   "copied_share": 0.0095,
+   "model_time_share": 0.797,
+   "wasted_usd": 14.78
+  },
+  {
+   "key": "claude-opus-5-5",
+   "turns": 2539,
+   "cost_usd": 711.29,
+   "cost_per_turn": 0.2801,
+   "cost_per_completed_turn": 0.3163,
+   "calls_per_turn": 1.96,
+   "turn_p50_s": 19.2,
+   "turn_p90_s": 110.1,
+   "ttft_p50_s": 2.5,
+   "ttft_p90_s": 17.7,
+   "completed_share": 0.9694,
+   "outcome_n": 2320,
+   "tool_error_turn_share": 0.1646,
+   "thumbs_up": 2,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0035,
+   "model_time_share": 0.874,
+   "wasted_usd": 6.6
+  },
+  {
+   "key": "openai.gpt-6.1-sol",
+   "turns": 1195,
+   "cost_usd": 55.13,
+   "cost_per_turn": 0.0461,
+   "cost_per_completed_turn": 0.049,
+   "calls_per_turn": 2.05,
+   "turn_p50_s": 9.2,
+   "turn_p90_s": 59.1,
+   "ttft_p50_s": 1.4,
+   "ttft_p90_s": 4.5,
+   "completed_share": 0.9783,
+   "outcome_n": 1151,
+   "tool_error_turn_share": 0.1107,
+   "thumbs_up": 1,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0017,
+   "model_time_share": 0.704,
+   "wasted_usd": 4.65
+  },
+  {
+   "key": "openai.gpt-6-sol",
+   "turns": 213,
+   "cost_usd": 24.0,
+   "cost_per_turn": 0.1127,
+   "cost_per_completed_turn": 0.1188,
+   "calls_per_turn": 3.03,
+   "turn_p50_s": 15.7,
+   "turn_p90_s": 54.6,
+   "ttft_p50_s": 1.3,
+   "ttft_p90_s": 3.8,
+   "completed_share": 0.9806,
+   "outcome_n": 206,
+   "tool_error_turn_share": 0.25,
+   "thumbs_up": 0,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0,
+   "model_time_share": 0.455,
+   "wasted_usd": 1.66
+  },
+  {
+   "key": "openai.gpt-5.6-terra",
+   "turns": 1982,
+   "cost_usd": 22.37,
+   "cost_per_turn": 0.0113,
+   "cost_per_completed_turn": 0.0113,
+   "calls_per_turn": 1.04,
+   "turn_p50_s": 3.0,
+   "turn_p90_s": 8.2,
+   "ttft_p50_s": 0.6,
+   "ttft_p90_s": 1.4,
+   "completed_share": 0.9995,
+   "outcome_n": 1982,
+   "tool_error_turn_share": 0.1944,
+   "thumbs_up": 6,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.004,
+   "model_time_share": 0.469,
+   "wasted_usd": 0.79
+  },
+  {
+   "key": "claude-haiku-5-5",
+   "turns": 575,
+   "cost_usd": 2.88,
+   "cost_per_turn": 0.005,
+   "cost_per_completed_turn": 0.0053,
+   "calls_per_turn": 1.74,
+   "turn_p50_s": 10.4,
+   "turn_p90_s": 31.4,
+   "ttft_p50_s": 1.8,
+   "ttft_p90_s": 8.0,
+   "completed_share": 0.9716,
+   "outcome_n": 563,
+   "tool_error_turn_share": 0.1445,
+   "thumbs_up": 0,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0017,
+   "model_time_share": 0.759,
+   "wasted_usd": 0.05
+  },
+  {
+   "key": "openai.gpt-6-luna",
+   "turns": 559,
+   "cost_usd": 2.38,
+   "cost_per_turn": 0.0043,
+   "cost_per_completed_turn": 0.0045,
+   "calls_per_turn": 2.62,
+   "turn_p50_s": 12.1,
+   "turn_p90_s": 52.3,
+   "ttft_p50_s": 2.0,
+   "ttft_p90_s": 8.7,
+   "completed_share": 0.9705,
+   "outcome_n": 542,
+   "tool_error_turn_share": 0.1275,
+   "thumbs_up": 0,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0018,
+   "model_time_share": 0.581,
+   "wasted_usd": 0.17
+  },
+  {
+   "key": "openai.gpt-5.4",
+   "turns": 18,
+   "cost_usd": 1.92,
+   "cost_per_turn": null,
+   "cost_per_completed_turn": null,
+   "calls_per_turn": null,
+   "turn_p50_s": null,
+   "turn_p90_s": null,
+   "ttft_p50_s": null,
+   "ttft_p90_s": null,
+   "completed_share": null,
+   "outcome_n": 18,
+   "tool_error_turn_share": null,
+   "thumbs_up": 0,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": null,
+   "model_time_share": 0.365,
+   "wasted_usd": 0.0
+  },
+  {
+   "key": "claude-haiku-4-5-20251001-v1:0",
+   "turns": 25,
+   "cost_usd": 0.35,
+   "cost_per_turn": 0.0142,
+   "cost_per_completed_turn": null,
+   "calls_per_turn": 1.44,
+   "turn_p50_s": 3.9,
+   "turn_p90_s": 20.8,
+   "ttft_p50_s": 0.5,
+   "ttft_p90_s": 1.2,
+   "completed_share": null,
+   "outcome_n": 17,
+   "tool_error_turn_share": null,
+   "thumbs_up": 0,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0,
+   "model_time_share": 0.565,
+   "wasted_usd": 0.0
+  },
+  {
+   "key": "moonshotai.kimi-k3",
+   "turns": 3,
+   "cost_usd": 0.3,
+   "cost_per_turn": null,
+   "cost_per_completed_turn": null,
+   "calls_per_turn": null,
+   "turn_p50_s": null,
+   "turn_p90_s": null,
+   "ttft_p50_s": null,
+   "ttft_p90_s": null,
+   "completed_share": null,
+   "outcome_n": 3,
+   "tool_error_turn_share": null,
+   "thumbs_up": 0,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": null,
+   "model_time_share": 0.487,
+   "wasted_usd": 0.0
+  },
+  {
+   "key": "google.gemma-4-31b",
+   "turns": 42,
+   "cost_usd": 0.29,
+   "cost_per_turn": 0.0069,
+   "cost_per_completed_turn": 0.0076,
+   "calls_per_turn": 1.95,
+   "turn_p50_s": 13.0,
+   "turn_p90_s": 45.3,
+   "ttft_p50_s": 2.1,
+   "ttft_p90_s": 18.8,
+   "completed_share": 0.9048,
+   "outcome_n": 42,
+   "tool_error_turn_share": null,
+   "thumbs_up": 0,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0,
+   "model_time_share": 0.725,
+   "wasted_usd": 0.0
+  }
+ ],
+ "versions": [
+  {
+   "key": "1.35.0",
+   "turns": 9491,
+   "cost_usd": 680.54,
+   "cost_per_turn": 0.0717,
+   "cost_per_completed_turn": 0.0737,
+   "calls_per_turn": 1.51,
+   "turn_p50_s": 10.6,
+   "turn_p90_s": 47.8,
+   "ttft_p50_s": 1.9,
+   "ttft_p90_s": 7.0,
+   "completed_share": 0.9726,
+   "outcome_n": 9491,
+   "tool_error_turn_share": 0.1359,
+   "thumbs_up": 2,
+   "thumbs_down": 1,
+   "down_rate": null,
+   "copied_share": 0.0054,
+   "model_time_share": 0.802,
+   "wasted_usd": 11.02
+  },
+  {
+   "key": "1.41.0",
+   "turns": 7526,
+   "cost_usd": 595.28,
+   "cost_per_turn": 0.0791,
+   "cost_per_completed_turn": 0.0806,
+   "calls_per_turn": 1.44,
+   "turn_p50_s": 10.0,
+   "turn_p90_s": 38.6,
+   "ttft_p50_s": 1.4,
+   "ttft_p90_s": 8.5,
+   "completed_share": 0.9813,
+   "outcome_n": 7526,
+   "tool_error_turn_share": 0.0909,
+   "thumbs_up": 9,
+   "thumbs_down": 1,
+   "down_rate": null,
+   "copied_share": 0.009,
+   "model_time_share": 0.805,
+   "wasted_usd": 11.61
+  },
+  {
+   "key": "1.36.1",
+   "turns": 8632,
+   "cost_usd": 447.42,
+   "cost_per_turn": 0.0518,
+   "cost_per_completed_turn": 0.0525,
+   "calls_per_turn": 1.25,
+   "turn_p50_s": 10.9,
+   "turn_p90_s": 27.5,
+   "ttft_p50_s": 2.4,
+   "ttft_p90_s": 6.1,
+   "completed_share": 0.9877,
+   "outcome_n": 8632,
+   "tool_error_turn_share": 0.1241,
+   "thumbs_up": 1,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.012,
+   "model_time_share": 0.863,
+   "wasted_usd": 6.86
+  },
+  {
+   "key": "1.37.0",
+   "turns": 8913,
+   "cost_usd": 334.49,
+   "cost_per_turn": 0.0375,
+   "cost_per_completed_turn": 0.0379,
+   "calls_per_turn": 1.17,
+   "turn_p50_s": 9.2,
+   "turn_p90_s": 21.9,
+   "ttft_p50_s": 1.5,
+   "ttft_p90_s": 8.6,
+   "completed_share": 0.9898,
+   "outcome_n": 8913,
+   "tool_error_turn_share": 0.1217,
+   "thumbs_up": 2,
+   "thumbs_down": 1,
+   "down_rate": null,
+   "copied_share": 0.0072,
+   "model_time_share": 0.848,
+   "wasted_usd": 5.94
+  },
+  {
+   "key": "1.38.0",
+   "turns": 2012,
+   "cost_usd": 216.68,
+   "cost_per_turn": 0.1077,
+   "cost_per_completed_turn": 0.11,
+   "calls_per_turn": 1.55,
+   "turn_p50_s": 13.4,
+   "turn_p90_s": 52.8,
+   "ttft_p50_s": 2.0,
+   "ttft_p90_s": 12.0,
+   "completed_share": 0.9791,
+   "outcome_n": 2012,
+   "tool_error_turn_share": 0.095,
+   "thumbs_up": 1,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.003,
+   "model_time_share": 0.836,
+   "wasted_usd": 3.99
+  },
+  {
+   "key": "1.40.0",
+   "turns": 2030,
+   "cost_usd": 180.91,
+   "cost_per_turn": 0.0891,
+   "cost_per_completed_turn": 0.0906,
+   "calls_per_turn": 1.56,
+   "turn_p50_s": 10.7,
+   "turn_p90_s": 45.4,
+   "ttft_p50_s": 1.6,
+   "ttft_p90_s": 10.1,
+   "completed_share": 0.9837,
+   "outcome_n": 2030,
+   "tool_error_turn_share": 0.0895,
+   "thumbs_up": 2,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0044,
+   "model_time_share": 0.802,
+   "wasted_usd": 3.29
+  }
+ ],
+ "turn_shape": [
+  {
+   "key": "1",
+   "turns": 35464,
+   "cost_usd": 1486.85,
+   "cost_per_turn": 0.0419,
+   "cost_per_completed_turn": 0.0449,
+   "calls_per_turn": 1.0,
+   "turn_p50_s": 8.9,
+   "turn_p90_s": 21.4,
+   "ttft_p50_s": 1.8,
+   "ttft_p90_s": 7.1,
+   "completed_share": 0.9847,
+   "outcome_n": 33659,
+   "tool_error_turn_share": 0.0,
+   "thumbs_up": 16,
+   "thumbs_down": 3,
+   "down_rate": null,
+   "copied_share": 0.0081,
+   "model_time_share": 0.837,
+   "wasted_usd": 31.6,
+   "time_share": 0.534,
+   "cost_share": 0.516
+  },
+  {
+   "key": "2",
+   "turns": 3412,
+   "cost_usd": 504.58,
+   "cost_per_turn": 0.1479,
+   "cost_per_completed_turn": 0.1619,
+   "calls_per_turn": 2.0,
+   "turn_p50_s": 28.0,
+   "turn_p90_s": 86.1,
+   "ttft_p50_s": 2.1,
+   "ttft_p90_s": 15.4,
+   "completed_share": 0.9759,
+   "outcome_n": 3194,
+   "tool_error_turn_share": 0.0299,
+   "thumbs_up": 2,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0029,
+   "model_time_share": 0.869,
+   "wasted_usd": 7.75,
+   "time_share": 0.179,
+   "cost_share": 0.175
+  },
+  {
+   "key": "3-4",
+   "turns": 1627,
+   "cost_usd": 322.48,
+   "cost_per_turn": 0.1982,
+   "cost_per_completed_turn": 0.2177,
+   "calls_per_turn": 3.33,
+   "turn_p50_s": 37.0,
+   "turn_p90_s": 102.0,
+   "ttft_p50_s": 2.0,
+   "ttft_p90_s": 9.7,
+   "completed_share": 0.9648,
+   "outcome_n": 1535,
+   "tool_error_turn_share": 0.1323,
+   "thumbs_up": 0,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0049,
+   "model_time_share": 0.774,
+   "wasted_usd": 5.93,
+   "time_share": 0.107,
+   "cost_share": 0.112
+  },
+  {
+   "key": "5-9",
+   "turns": 862,
+   "cost_usd": 274.49,
+   "cost_per_turn": 0.3184,
+   "cost_per_completed_turn": 0.364,
+   "calls_per_turn": 6.24,
+   "turn_p50_s": 65.8,
+   "turn_p90_s": 182.0,
+   "ttft_p50_s": 2.4,
+   "ttft_p90_s": 11.5,
+   "completed_share": 0.952,
+   "outcome_n": 792,
+   "tool_error_turn_share": 0.2865,
+   "thumbs_up": 1,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.007,
+   "model_time_share": 0.772,
+   "wasted_usd": 2.33,
+   "time_share": 0.101,
+   "cost_share": 0.095
+  },
+  {
+   "key": "10+",
+   "turns": 282,
+   "cost_usd": 192.64,
+   "cost_per_turn": 0.6831,
+   "cost_per_completed_turn": 0.8163,
+   "calls_per_turn": 16.1,
+   "turn_p50_s": 157.3,
+   "turn_p90_s": 446.2,
+   "ttft_p50_s": 2.7,
+   "ttft_p90_s": 13.2,
+   "completed_share": 0.9402,
+   "outcome_n": 251,
+   "tool_error_turn_share": 0.5532,
+   "thumbs_up": 0,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0106,
+   "model_time_share": 0.777,
+   "wasted_usd": 1.25,
+   "time_share": 0.079,
+   "cost_share": 0.067
+  }
+ ],
+ "duration_bands": [
+  {
+   "key": "10-30 s",
+   "turns": 16317,
+   "cost_usd": 961.6,
+   "cost_per_turn": 0.0589,
+   "cost_per_completed_turn": 0.0635,
+   "calls_per_turn": 1.2,
+   "turn_p50_s": 14.9,
+   "turn_p90_s": 24.2,
+   "ttft_p50_s": 3.6,
+   "ttft_p90_s": 8.0,
+   "completed_share": 0.9794,
+   "outcome_n": 15468,
+   "tool_error_turn_share": 0.0677,
+   "thumbs_up": 6,
+   "thumbs_down": 1,
+   "down_rate": null,
+   "copied_share": 0.0078,
+   "model_time_share": 0.83,
+   "wasted_usd": 14.68
+  },
+  {
+   "key": "30-90 s",
+   "turns": 4220,
+   "cost_usd": 776.12,
+   "cost_per_turn": 0.1839,
+   "cost_per_completed_turn": 0.2047,
+   "calls_per_turn": 2.55,
+   "turn_p50_s": 44.7,
+   "turn_p90_s": 74.6,
+   "ttft_p50_s": 6.5,
+   "ttft_p90_s": 22.5,
+   "completed_share": 0.9711,
+   "outcome_n": 3905,
+   "tool_error_turn_share": 0.1077,
+   "thumbs_up": 5,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0135,
+   "model_time_share": 0.817,
+   "wasted_usd": 15.74
+  },
+  {
+   "key": "over 90 s",
+   "turns": 1195,
+   "cost_usd": 660.03,
+   "cost_per_turn": 0.5523,
+   "cost_per_completed_turn": 0.6742,
+   "calls_per_turn": 6.08,
+   "turn_p50_s": 136.9,
+   "turn_p90_s": 318.0,
+   "ttft_p50_s": 5.2,
+   "ttft_p90_s": 66.2,
+   "completed_share": 0.9201,
+   "outcome_n": 1064,
+   "tool_error_turn_share": 0.25,
+   "thumbs_up": 0,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0226,
+   "model_time_share": 0.86,
+   "wasted_usd": 8.0
+  },
+  {
+   "key": "under 10 s",
+   "turns": 19915,
+   "cost_usd": 383.27,
+   "cost_per_turn": 0.0192,
+   "cost_per_completed_turn": 0.0204,
+   "calls_per_turn": 1.01,
+   "turn_p50_s": 5.7,
+   "turn_p90_s": 8.9,
+   "ttft_p50_s": 1.0,
+   "ttft_p90_s": 2.2,
+   "completed_share": 0.9904,
+   "outcome_n": 18994,
+   "tool_error_turn_share": 0.0892,
+   "thumbs_up": 8,
+   "thumbs_down": 2,
+   "down_rate": null,
+   "copied_share": 0.0051,
+   "model_time_share": 0.76,
+   "wasted_usd": 10.45
+  }
+ ],
+ "tool_error_split": [
+  {
+   "key": "clean",
+   "turns": 5490,
+   "cost_usd": 1037.09,
+   "cost_per_turn": 0.1889,
+   "cost_per_completed_turn": 0.2094,
+   "calls_per_turn": 3.06,
+   "turn_p50_s": 35.1,
+   "turn_p90_s": 112.2,
+   "ttft_p50_s": 2.1,
+   "ttft_p90_s": 13.3,
+   "completed_share": 0.9636,
+   "outcome_n": 5139,
+   "tool_error_turn_share": 0.0,
+   "thumbs_up": 2,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0044,
+   "model_time_share": 0.815,
+   "wasted_usd": 15.88
+  },
+  {
+   "key": "tool error",
+   "turns": 720,
+   "cost_usd": 261.82,
+   "cost_per_turn": 0.3636,
+   "cost_per_completed_turn": 0.4169,
+   "calls_per_turn": 7.46,
+   "turn_p50_s": 56.6,
+   "turn_p90_s": 258.0,
+   "ttft_p50_s": 2.3,
+   "ttft_p90_s": 11.2,
+   "completed_share": 0.953,
+   "outcome_n": 659,
+   "tool_error_turn_share": 1.0,
+   "thumbs_up": 1,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0028,
+   "model_time_share": 0.778,
+   "wasted_usd": 1.54
+  }
+ ],
+ "surface": [
+  {
+   "key": "plain chat",
+   "turns": 22095,
+   "cost_usd": 2081.72,
+   "cost_per_turn": 0.0942,
+   "cost_per_completed_turn": 0.1044,
+   "calls_per_turn": 1.54,
+   "turn_p50_s": 12.6,
+   "turn_p90_s": 52.6,
+   "ttft_p50_s": 2.1,
+   "ttft_p90_s": 9.7,
+   "completed_share": 0.9724,
+   "outcome_n": 20515,
+   "tool_error_turn_share": 0.0866,
+   "thumbs_up": 17,
+   "thumbs_down": 1,
+   "down_rate": null,
+   "copied_share": 0.0095,
+   "model_time_share": 0.823,
+   "wasted_usd": 46.58
+  },
+  {
+   "key": "agent",
+   "turns": 17978,
+   "cost_usd": 472.43,
+   "cost_per_turn": 0.0263,
+   "cost_per_completed_turn": 0.0271,
+   "calls_per_turn": 1.11,
+   "turn_p50_s": 7.4,
+   "turn_p90_s": 18.3,
+   "ttft_p50_s": 1.4,
+   "ttft_p90_s": 5.7,
+   "completed_share": 0.9959,
+   "outcome_n": 17476,
+   "tool_error_turn_share": 0.2248,
+   "thumbs_up": 2,
+   "thumbs_down": 2,
+   "down_rate": null,
+   "copied_share": 0.0056,
+   "model_time_share": 0.833,
+   "wasted_usd": 1.15
+  },
+  {
+   "key": "project",
+   "turns": 1574,
+   "cost_usd": 226.88,
+   "cost_per_turn": 0.1441,
+   "cost_per_completed_turn": 0.1645,
+   "calls_per_turn": 2.31,
+   "turn_p50_s": 19.8,
+   "turn_p90_s": 70.6,
+   "ttft_p50_s": 2.3,
+   "ttft_p90_s": 11.0,
+   "completed_share": 0.9576,
+   "outcome_n": 1440,
+   "tool_error_turn_share": 0.2165,
+   "thumbs_up": 0,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0019,
+   "model_time_share": 0.815,
+   "wasted_usd": 1.13
+  }
+ ],
+ "documents": [
+  {
+   "key": "no documents",
+   "turns": 36403,
+   "cost_usd": 2149.77,
+   "cost_per_turn": 0.0591,
+   "cost_per_completed_turn": 0.0633,
+   "calls_per_turn": 1.37,
+   "turn_p50_s": 10.2,
+   "turn_p90_s": 33.4,
+   "ttft_p50_s": 1.8,
+   "ttft_p90_s": 7.1,
+   "completed_share": 0.9826,
+   "outcome_n": 34584,
+   "tool_error_turn_share": 0.1187,
+   "thumbs_up": 13,
+   "thumbs_down": 3,
+   "down_rate": null,
+   "copied_share": 0.0079,
+   "model_time_share": 0.815,
+   "wasted_usd": 33.43
+  },
+  {
+   "key": "with documents",
+   "turns": 5244,
+   "cost_usd": 631.25,
+   "cost_per_turn": 0.1204,
+   "cost_per_completed_turn": 0.1329,
+   "calls_per_turn": 1.46,
+   "turn_p50_s": 13.4,
+   "turn_p90_s": 66.9,
+   "ttft_p50_s": 2.4,
+   "ttft_p90_s": 13.4,
+   "completed_share": 0.9798,
+   "outcome_n": 4847,
+   "tool_error_turn_share": 0.1026,
+   "thumbs_up": 6,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0048,
+   "model_time_share": 0.866,
+   "wasted_usd": 15.43
+  }
+ ],
+ "tool_time_share": 0.13,
+ "tools": [
+  {
+   "tool": "create_artifact",
+   "calls": 1082,
+   "errors": 2,
+   "error_rate": 0.0018,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 0.26,
+   "result_chars_per_call": 118,
+   "turns": 1043,
+   "cost_of_turns_usd": 242.92,
+   "down_rate": null
+  },
+  {
+   "tool": "browse_web",
+   "calls": 4819,
+   "errors": 226,
+   "error_rate": 0.0469,
+   "error_kinds": {
+    "result_error": 102
+   },
+   "error_rate_excluding_auth": 0.0469,
+   "mean_s": 3.36,
+   "result_chars_per_call": 2679,
+   "turns": 1130,
+   "cost_of_turns_usd": 214.61,
+   "down_rate": null
+  },
+  {
+   "tool": "brave-search___brave_web_search",
+   "calls": 3949,
+   "errors": 1,
+   "error_rate": 0.0003,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 1.89,
+   "result_chars_per_call": 5235,
+   "turns": 1210,
+   "cost_of_turns_usd": 213.37,
+   "down_rate": null
+  },
+  {
+   "tool": "document_read",
+   "calls": 1575,
+   "errors": 21,
+   "error_rate": 0.0133,
+   "error_kinds": {
+    "result_error": 17
+   },
+   "error_rate_excluding_auth": 0.0133,
+   "mean_s": 0.46,
+   "result_chars_per_call": 5199,
+   "turns": 491,
+   "cost_of_turns_usd": 179.88,
+   "down_rate": null
+  },
+  {
+   "tool": "update_artifact",
+   "calls": 885,
+   "errors": 2,
+   "error_rate": 0.0023,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 0.17,
+   "result_chars_per_call": 63,
+   "turns": 832,
+   "cost_of_turns_usd": 170.52,
+   "down_rate": null
+  },
+  {
+   "tool": "retrieve_offloaded_content",
+   "calls": 1446,
+   "errors": 78,
+   "error_rate": 0.0539,
+   "error_kinds": {
+    "exception": 17
+   },
+   "error_rate_excluding_auth": 0.0539,
+   "mean_s": 0.12,
+   "result_chars_per_call": 7375,
+   "turns": 404,
+   "cost_of_turns_usd": 161.57,
+   "down_rate": null
+  },
+  {
+   "tool": "analyze_spreadsheet",
+   "calls": 2134,
+   "errors": 257,
+   "error_rate": 0.1204,
+   "error_kinds": {
+    "result_error": 154
+   },
+   "error_rate_excluding_auth": 0.1204,
+   "mean_s": 3.81,
+   "result_chars_per_call": 3810,
+   "turns": 567,
+   "cost_of_turns_usd": 160.26,
+   "down_rate": null
+  },
+  {
+   "tool": "read_file_content",
+   "calls": 383,
+   "errors": 6,
+   "error_rate": 0.0157,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 3.26,
+   "result_chars_per_call": 20827,
+   "turns": 138,
+   "cost_of_turns_usd": 104.22,
+   "down_rate": null
+  },
+  {
+   "tool": "create_word_document",
+   "calls": 240,
+   "errors": 9,
+   "error_rate": 0.0375,
+   "error_kinds": {
+    "result_error": 2
+   },
+   "error_rate_excluding_auth": 0.0375,
+   "mean_s": 2.99,
+   "result_chars_per_call": 460,
+   "turns": 209,
+   "cost_of_turns_usd": 85.27,
+   "down_rate": null
+  },
+  {
+   "tool": "cludo-search___search_boise_state",
+   "calls": 967,
+   "errors": 2,
+   "error_rate": 0.0021,
+   "error_kinds": {
+    "result_error": 2
+   },
+   "error_rate_excluding_auth": 0.0021,
+   "mean_s": 2.7,
+   "result_chars_per_call": 4403,
+   "turns": 611,
+   "cost_of_turns_usd": 80.1,
+   "down_rate": null
+  },
+  {
+   "tool": "fetch_url_content",
+   "calls": 788,
+   "errors": 92,
+   "error_rate": 0.1168,
+   "error_kinds": {
+    "result_error": 72
+   },
+   "error_rate_excluding_auth": 0.1168,
+   "mean_s": 1.75,
+   "result_chars_per_call": 8051,
+   "turns": 225,
+   "cost_of_turns_usd": 79.31,
+   "down_rate": null
+  },
+  {
+   "tool": "read_sheet_range",
+   "calls": 295,
+   "errors": 15,
+   "error_rate": 0.0508,
+   "error_kinds": {
+    "result_error": 7,
+    "auth": 1
+   },
+   "error_rate_excluding_auth": 0.0475,
+   "mean_s": 1.93,
+   "result_chars_per_call": 5340,
+   "turns": 76,
+   "cost_of_turns_usd": 71.13,
+   "down_rate": null
+  },
+  {
+   "tool": "list_spreadsheets",
+   "calls": 199,
+   "errors": 0,
+   "error_rate": 0.0,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 0.02,
+   "result_chars_per_call": 130,
+   "turns": 197,
+   "cost_of_turns_usd": 47.38,
+   "down_rate": null
+  },
+  {
+   "tool": "verify_sources",
+   "calls": 160,
+   "errors": 16,
+   "error_rate": 0.1,
+   "error_kinds": {
+    "result_error": 16
+   },
+   "error_rate_excluding_auth": 0.1,
+   "mean_s": 0.45,
+   "result_chars_per_call": 209,
+   "turns": 90,
+   "cost_of_turns_usd": 43.85,
+   "down_rate": null
+  },
+  {
+   "tool": "search_files",
+   "calls": 155,
+   "errors": 30,
+   "error_rate": 0.1935,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 1.63,
+   "result_chars_per_call": 4583,
+   "turns": 76,
+   "cost_of_turns_usd": 43.07,
+   "down_rate": null
+  },
+  {
+   "tool": "update_sheet_range",
+   "calls": 250,
+   "errors": 7,
+   "error_rate": 0.028,
+   "error_kinds": {
+    "result_error": 4
+   },
+   "error_rate_excluding_auth": 0.028,
+   "mean_s": 1.73,
+   "result_chars_per_call": 89,
+   "turns": 54,
+   "cost_of_turns_usd": 40.32,
+   "down_rate": null
+  },
+  {
+   "tool": "create_excel_spreadsheet",
+   "calls": 120,
+   "errors": 8,
+   "error_rate": 0.0667,
+   "error_kinds": {
+    "result_error": 6,
+    "exception": 1
+   },
+   "error_rate_excluding_auth": 0.0667,
+   "mean_s": 2.89,
+   "result_chars_per_call": 479,
+   "turns": 102,
+   "cost_of_turns_usd": 40.2,
+   "down_rate": null
+  },
+  {
+   "tool": "memory_save",
+   "calls": 203,
+   "errors": 64,
+   "error_rate": 0.3153,
+   "error_kinds": {
+    "exception": 1,
+    "result_error": 31
+   },
+   "error_rate_excluding_auth": 0.3153,
+   "mean_s": 0.45,
+   "result_chars_per_call": 243,
+   "turns": 117,
+   "cost_of_turns_usd": 40.11,
+   "down_rate": null
+  },
+  {
+   "tool": "memory_read",
+   "calls": 200,
+   "errors": 1,
+   "error_rate": 0.005,
+   "error_kinds": {
+    "result_error": 1
+   },
+   "error_rate_excluding_auth": 0.005,
+   "mean_s": 0.3,
+   "result_chars_per_call": 4566,
+   "turns": 128,
+   "cost_of_turns_usd": 38.58,
+   "down_rate": null
+  },
+  {
+   "tool": "replace_text_in_doc",
+   "calls": 597,
+   "errors": 19,
+   "error_rate": 0.0318,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 1.74,
+   "result_chars_per_call": 96,
+   "turns": 36,
+   "cost_of_turns_usd": 37.35,
+   "down_rate": null
+  },
+  {
+   "tool": "modify_word_document",
+   "calls": 147,
+   "errors": 44,
+   "error_rate": 0.2993,
+   "error_kinds": {
+    "result_error": 33
+   },
+   "error_rate_excluding_auth": 0.2993,
+   "mean_s": 2.28,
+   "result_chars_per_call": 628,
+   "turns": 83,
+   "cost_of_turns_usd": 33.82,
+   "down_rate": null
+  },
+  {
+   "tool": "skills",
+   "calls": 121,
+   "errors": 0,
+   "error_rate": 0.0,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 0.0,
+   "result_chars_per_call": 10967,
+   "turns": 110,
+   "cost_of_turns_usd": 30.52,
+   "down_rate": null
+  },
+  {
+   "tool": "policy-search___search_policies",
+   "calls": 113,
+   "errors": 0,
+   "error_rate": 0.0,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 2.8,
+   "result_chars_per_call": 11927,
+   "turns": 77,
+   "cost_of_turns_usd": 28.89,
+   "down_rate": null
+  },
+  {
+   "tool": "list_assignments",
+   "calls": 109,
+   "errors": 0,
+   "error_rate": 0.0,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 2.57,
+   "result_chars_per_call": 11913,
+   "turns": 43,
+   "cost_of_turns_usd": 24.79,
+   "down_rate": null
+  },
+  {
+   "tool": "create_file",
+   "calls": 82,
+   "errors": 3,
+   "error_rate": 0.0366,
+   "error_kinds": {
+    "auth": 1
+   },
+   "error_rate_excluding_auth": 0.0244,
+   "mean_s": 2.13,
+   "result_chars_per_call": 698,
+   "turns": 46,
+   "cost_of_turns_usd": 24.34,
+   "down_rate": null
+  }
+ ],
+ "tools_this_week": [
+  {
+   "tool": "create_artifact",
+   "calls": 266,
+   "errors": 0,
+   "error_rate": 0.0,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 0.27,
+   "result_chars_per_call": 117,
+   "turns": 251,
+   "cost_of_turns_usd": 60.35,
+   "down_rate": null
+  },
+  {
+   "tool": "document_read",
+   "calls": 514,
+   "errors": 7,
+   "error_rate": 0.0136,
+   "error_kinds": {
+    "result_error": 7
+   },
+   "error_rate_excluding_auth": 0.0136,
+   "mean_s": 0.55,
+   "result_chars_per_call": 7094,
+   "turns": 179,
+   "cost_of_turns_usd": 56.91,
+   "down_rate": null
+  },
+  {
+   "tool": "analyze_spreadsheet",
+   "calls": 659,
+   "errors": 81,
+   "error_rate": 0.1229,
+   "error_kinds": {
+    "result_error": 81
+   },
+   "error_rate_excluding_auth": 0.1229,
+   "mean_s": 6.35,
+   "result_chars_per_call": 3648,
+   "turns": 189,
+   "cost_of_turns_usd": 44.49,
+   "down_rate": null
+  },
+  {
+   "tool": "brave-search___brave_web_search",
+   "calls": 739,
+   "errors": 0,
+   "error_rate": 0.0,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 3.32,
+   "result_chars_per_call": 5975,
+   "turns": 260,
+   "cost_of_turns_usd": 42.81,
+   "down_rate": null
+  },
+  {
+   "tool": "browse_web",
+   "calls": 777,
+   "errors": 23,
+   "error_rate": 0.0296,
+   "error_kinds": {
+    "result_error": 23
+   },
+   "error_rate_excluding_auth": 0.0296,
+   "mean_s": 5.42,
+   "result_chars_per_call": 3152,
+   "turns": 275,
+   "cost_of_turns_usd": 39.39,
+   "down_rate": null
+  },
+  {
+   "tool": "update_artifact",
+   "calls": 189,
+   "errors": 0,
+   "error_rate": 0.0,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 0.16,
+   "result_chars_per_call": 63,
+   "turns": 182,
+   "cost_of_turns_usd": 35.61,
+   "down_rate": null
+  },
+  {
+   "tool": "retrieve_offloaded_content",
+   "calls": 219,
+   "errors": 8,
+   "error_rate": 0.0365,
+   "error_kinds": {
+    "exception": 8
+   },
+   "error_rate_excluding_auth": 0.0365,
+   "mean_s": 0.2,
+   "result_chars_per_call": 11399,
+   "turns": 98,
+   "cost_of_turns_usd": 25.82,
+   "down_rate": null
+  },
+  {
+   "tool": "create_word_document",
+   "calls": 73,
+   "errors": 1,
+   "error_rate": 0.0137,
+   "error_kinds": {
+    "result_error": 1
+   },
+   "error_rate_excluding_auth": 0.0137,
+   "mean_s": 3.48,
+   "result_chars_per_call": 457,
+   "turns": 69,
+   "cost_of_turns_usd": 20.83,
+   "down_rate": null
+  },
+  {
+   "tool": "read_sheet_range",
+   "calls": 89,
+   "errors": 1,
+   "error_rate": 0.0112,
+   "error_kinds": {
+    "auth": 1
+   },
+   "error_rate_excluding_auth": 0.0,
+   "mean_s": 2.77,
+   "result_chars_per_call": 2914,
+   "turns": 16,
+   "cost_of_turns_usd": 15.75,
+   "down_rate": null
+  },
+  {
+   "tool": "cludo-search___search_boise_state",
+   "calls": 237,
+   "errors": 1,
+   "error_rate": 0.0042,
+   "error_kinds": {
+    "result_error": 1
+   },
+   "error_rate_excluding_auth": 0.0042,
+   "mean_s": 3.5,
+   "result_chars_per_call": 4145,
+   "turns": 161,
+   "cost_of_turns_usd": 15.54,
+   "down_rate": null
+  },
+  {
+   "tool": "list_spreadsheets",
+   "calls": 68,
+   "errors": 0,
+   "error_rate": 0.0,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 0.02,
+   "result_chars_per_call": 104,
+   "turns": 68,
+   "cost_of_turns_usd": 15.15,
+   "down_rate": null
+  },
+  {
+   "tool": "update_sheet_range",
+   "calls": 70,
+   "errors": 3,
+   "error_rate": 0.0429,
+   "error_kinds": {
+    "result_error": 3
+   },
+   "error_rate_excluding_auth": 0.0429,
+   "mean_s": 2.54,
+   "result_chars_per_call": 94,
+   "turns": 12,
+   "cost_of_turns_usd": 13.59,
+   "down_rate": null
+  },
+  {
+   "tool": "fetch_url_content",
+   "calls": 120,
+   "errors": 22,
+   "error_rate": 0.1833,
+   "error_kinds": {
+    "result_error": 22
+   },
+   "error_rate_excluding_auth": 0.1833,
+   "mean_s": 3.34,
+   "result_chars_per_call": 7551,
+   "turns": 58,
+   "cost_of_turns_usd": 13.28,
+   "down_rate": null
+  },
+  {
+   "tool": "read_file_content",
+   "calls": 64,
+   "errors": 0,
+   "error_rate": 0.0,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 6.94,
+   "result_chars_per_call": 12312,
+   "turns": 25,
+   "cost_of_turns_usd": 13.04,
+   "down_rate": null
+  },
+  {
+   "tool": "modify_word_document",
+   "calls": 65,
+   "errors": 22,
+   "error_rate": 0.3385,
+   "error_kinds": {
+    "result_error": 22
+   },
+   "error_rate_excluding_auth": 0.3385,
+   "mean_s": 2.46,
+   "result_chars_per_call": 668,
+   "turns": 34,
+   "cost_of_turns_usd": 12.15,
+   "down_rate": null
+  },
+  {
+   "tool": "verify_sources",
+   "calls": 29,
+   "errors": 4,
+   "error_rate": 0.1379,
+   "error_kinds": {
+    "result_error": 4
+   },
+   "error_rate_excluding_auth": 0.1379,
+   "mean_s": 0.46,
+   "result_chars_per_call": 245,
+   "turns": 17,
+   "cost_of_turns_usd": 11.53,
+   "down_rate": null
+  },
+  {
+   "tool": "run_code",
+   "calls": 47,
+   "errors": 5,
+   "error_rate": 0.1064,
+   "error_kinds": {
+    "result_error": 5
+   },
+   "error_rate_excluding_auth": 0.1064,
+   "mean_s": 2.21,
+   "result_chars_per_call": 1912,
+   "turns": 10,
+   "cost_of_turns_usd": 7.31,
+   "down_rate": null
+  },
+  {
+   "tool": "read_powerpoint_presentation",
+   "calls": 57,
+   "errors": 1,
+   "error_rate": 0.0175,
+   "error_kinds": {
+    "result_error": 1
+   },
+   "error_rate_excluding_auth": 0.0175,
+   "mean_s": 5.86,
+   "result_chars_per_call": 16354,
+   "turns": 27,
+   "cost_of_turns_usd": 7.03,
+   "down_rate": null
+  },
+  {
+   "tool": "memory_read",
+   "calls": 29,
+   "errors": 0,
+   "error_rate": 0.0,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 0.98,
+   "result_chars_per_call": 6377,
+   "turns": 16,
+   "cost_of_turns_usd": 5.91,
+   "down_rate": null
+  },
+  {
+   "tool": "search_files",
+   "calls": 21,
+   "errors": 0,
+   "error_rate": 0.0,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 2.71,
+   "result_chars_per_call": 1450,
+   "turns": 11,
+   "cost_of_turns_usd": 4.91,
+   "down_rate": null
+  },
+  {
+   "tool": "list_word_documents",
+   "calls": 8,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 8,
+   "cost_of_turns_usd": 4.73,
+   "down_rate": null
+  },
+  {
+   "tool": "project_files",
+   "calls": 31,
+   "errors": 3,
+   "error_rate": 0.0968,
+   "error_kinds": {
+    "result_error": 3
+   },
+   "error_rate_excluding_auth": 0.0968,
+   "mean_s": 0.29,
+   "result_chars_per_call": 5424,
+   "turns": 26,
+   "cost_of_turns_usd": 4.63,
+   "down_rate": null
+  },
+  {
+   "tool": "modify_powerpoint_presentation",
+   "calls": 24,
+   "errors": 11,
+   "error_rate": 0.4583,
+   "error_kinds": {
+    "result_error": 11
+   },
+   "error_rate_excluding_auth": 0.4583,
+   "mean_s": 2.37,
+   "result_chars_per_call": 722,
+   "turns": 10,
+   "cost_of_turns_usd": 4.23,
+   "down_rate": null
+  },
+  {
+   "tool": "memory_save",
+   "calls": 22,
+   "errors": 8,
+   "error_rate": 0.3636,
+   "error_kinds": {
+    "exception": 1,
+    "result_error": 7
+   },
+   "error_rate_excluding_auth": 0.3636,
+   "mean_s": 0.63,
+   "result_chars_per_call": 247,
+   "turns": 10,
+   "cost_of_turns_usd": 4.2,
+   "down_rate": null
+  },
+  {
+   "tool": "create_powerpoint_presentation",
+   "calls": 9,
+   "errors": 1,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 1
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 8,
+   "cost_of_turns_usd": 4.17,
+   "down_rate": null
+  },
+  {
+   "tool": "get_assignment_details",
+   "calls": 73,
+   "errors": 0,
+   "error_rate": 0.0,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 4.24,
+   "result_chars_per_call": 7642,
+   "turns": 14,
+   "cost_of_turns_usd": 3.42,
+   "down_rate": null
+  },
+  {
+   "tool": "policy-search___search_policies",
+   "calls": 19,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 14,
+   "cost_of_turns_usd": 3.41,
+   "down_rate": null
+  },
+  {
+   "tool": "create_file",
+   "calls": 6,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 6,
+   "cost_of_turns_usd": 3.3,
+   "down_rate": null
+  },
+  {
+   "tool": "skills",
+   "calls": 18,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 18,
+   "cost_of_turns_usd": 3.21,
+   "down_rate": null
+  },
+  {
+   "tool": "policy-search___get_policy_by_number",
+   "calls": 9,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 9,
+   "cost_of_turns_usd": 3.17,
+   "down_rate": null
+  },
+  {
+   "tool": "run_report",
+   "calls": 45,
+   "errors": 0,
+   "error_rate": 0.0,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 3.72,
+   "result_chars_per_call": 5739,
+   "turns": 10,
+   "cost_of_turns_usd": 3.15,
+   "down_rate": null
+  },
+  {
+   "tool": "knowledge_files",
+   "calls": 33,
+   "errors": 1,
+   "error_rate": 0.0303,
+   "error_kinds": {
+    "result_error": 1
+   },
+   "error_rate_excluding_auth": 0.0303,
+   "mean_s": 0.19,
+   "result_chars_per_call": 5433,
+   "turns": 17,
+   "cost_of_turns_usd": 3.06,
+   "down_rate": null
+  },
+  {
+   "tool": "create_excel_spreadsheet",
+   "calls": 21,
+   "errors": 2,
+   "error_rate": 0.0952,
+   "error_kinds": {
+    "result_error": 2
+   },
+   "error_rate_excluding_auth": 0.0952,
+   "mean_s": 3.22,
+   "result_chars_per_call": 508,
+   "turns": 16,
+   "cost_of_turns_usd": 3.02,
+   "down_rate": null
+  },
+  {
+   "tool": "redline_word_document",
+   "calls": 10,
+   "errors": 1,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 1
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 8,
+   "cost_of_turns_usd": 2.95,
+   "down_rate": null
+  },
+  {
+   "tool": "brave-search___brave_news_search",
+   "calls": 41,
+   "errors": 0,
+   "error_rate": 0.0,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 3.82,
+   "result_chars_per_call": 17096,
+   "turns": 25,
+   "cost_of_turns_usd": 2.83,
+   "down_rate": null
+  },
+  {
+   "tool": "list_assignments",
+   "calls": 13,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 12,
+   "cost_of_turns_usd": 2.82,
+   "down_rate": null
+  },
+  {
+   "tool": "update_file",
+   "calls": 5,
+   "errors": 1,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 1
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 2,
+   "cost_of_turns_usd": 2.77,
+   "down_rate": null
+  },
+  {
+   "tool": "append_sheet_rows",
+   "calls": 4,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 3,
+   "cost_of_turns_usd": 2.71,
+   "down_rate": null
+  },
+  {
+   "tool": "read_skill_file",
+   "calls": 4,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 3,
+   "cost_of_turns_usd": 2.47,
+   "down_rate": null
+  },
+  {
+   "tool": "list_powerpoint_layouts",
+   "calls": 5,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 5,
+   "cost_of_turns_usd": 2.33,
+   "down_rate": null
+  },
+  {
+   "tool": "list_modules",
+   "calls": 10,
+   "errors": 10,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 10
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 10,
+   "cost_of_turns_usd": 2.27,
+   "down_rate": null
+  },
+  {
+   "tool": "get_course_details",
+   "calls": 9,
+   "errors": 9,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 9
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 9,
+   "cost_of_turns_usd": 2.14,
+   "down_rate": null
+  },
+  {
+   "tool": "shared_conversations_list",
+   "calls": 11,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 11,
+   "cost_of_turns_usd": 2.1,
+   "down_rate": null
+  },
+  {
+   "tool": "modify_excel_spreadsheet",
+   "calls": 19,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 5,
+   "cost_of_turns_usd": 1.94,
+   "down_rate": null
+  },
+  {
+   "tool": "list_courses",
+   "calls": 9,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 8,
+   "cost_of_turns_usd": 1.8,
+   "down_rate": null
+  },
+  {
+   "tool": "web-search___WebSearch",
+   "calls": 31,
+   "errors": 0,
+   "error_rate": 0.0,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 0.56,
+   "result_chars_per_call": 9101,
+   "turns": 5,
+   "cost_of_turns_usd": 1.78,
+   "down_rate": null
+  },
+  {
+   "tool": "list_calendar_meetings",
+   "calls": 2,
+   "errors": 2,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 2
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 2,
+   "cost_of_turns_usd": 1.76,
+   "down_rate": null
+  },
+  {
+   "tool": "replace_text_in_doc",
+   "calls": 13,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 1.67,
+   "down_rate": null
+  },
+  {
+   "tool": "list_excel_spreadsheets",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 1.67,
+   "down_rate": null
+  },
+  {
+   "tool": "memory_list",
+   "calls": 10,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 9,
+   "cost_of_turns_usd": 1.63,
+   "down_rate": null
+  },
+  {
+   "tool": "get_syllabus",
+   "calls": 7,
+   "errors": 7,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 7
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 6,
+   "cost_of_turns_usd": 1.41,
+   "down_rate": null
+  },
+  {
+   "tool": "list_events",
+   "calls": 9,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 5,
+   "cost_of_turns_usd": 1.28,
+   "down_rate": null
+  },
+  {
+   "tool": "workspace_list",
+   "calls": 7,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 6,
+   "cost_of_turns_usd": 1.23,
+   "down_rate": null
+  },
+  {
+   "tool": "append_to_doc",
+   "calls": 4,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 2,
+   "cost_of_turns_usd": 1.22,
+   "down_rate": null
+  },
+  {
+   "tool": "calculator",
+   "calls": 105,
+   "errors": 4,
+   "error_rate": 0.0381,
+   "error_kinds": {
+    "result_error": 4
+   },
+   "error_rate_excluding_auth": 0.0381,
+   "mean_s": 0.14,
+   "result_chars_per_call": 21,
+   "turns": 13,
+   "cost_of_turns_usd": 1.2,
+   "down_rate": null
+  },
+  {
+   "tool": "get_me",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 1.14,
+   "down_rate": null
+  },
+  {
+   "tool": "list_zoom_recordings",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 1.14,
+   "down_rate": null
+  },
+  {
+   "tool": "get_meeting_summary",
+   "calls": 2,
+   "errors": 2,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 2
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 1.14,
+   "down_rate": null
+  },
+  {
+   "tool": "get_zoom_transcript",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 1.14,
+   "down_rate": null
+  },
+  {
+   "tool": "get_meeting_assets",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 1.14,
+   "down_rate": null
+  },
+  {
+   "tool": "list_powerpoint_presentations",
+   "calls": 3,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 3,
+   "cost_of_turns_usd": 1.03,
+   "down_rate": null
+  },
+  {
+   "tool": "search_threads",
+   "calls": 11,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 9,
+   "cost_of_turns_usd": 0.99,
+   "down_rate": null
+  },
+  {
+   "tool": "get_current_user",
+   "calls": 3,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 3,
+   "cost_of_turns_usd": 0.95,
+   "down_rate": null
+  },
+  {
+   "tool": "download_file_content",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.94,
+   "down_rate": null
+  },
+  {
+   "tool": "issue_write",
+   "calls": 6,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 6,
+   "cost_of_turns_usd": 0.87,
+   "down_rate": null
+  },
+  {
+   "tool": "search_messages",
+   "calls": 19,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 14,
+   "cost_of_turns_usd": 0.82,
+   "down_rate": null
+  },
+  {
+   "tool": "list_pages",
+   "calls": 8,
+   "errors": 8,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 8
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 4,
+   "cost_of_turns_usd": 0.81,
+   "down_rate": null
+  },
+  {
+   "tool": "suggest_doc_edits",
+   "calls": 4,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 4,
+   "cost_of_turns_usd": 0.79,
+   "down_rate": null
+  },
+  {
+   "tool": "brave-search___brave_image_search",
+   "calls": 8,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 6,
+   "cost_of_turns_usd": 0.68,
+   "down_rate": null
+  },
+  {
+   "tool": "get_threads_digest",
+   "calls": 9,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 7,
+   "cost_of_turns_usd": 0.67,
+   "down_rate": null
+  },
+  {
+   "tool": "create_draft",
+   "calls": 14,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 14,
+   "cost_of_turns_usd": 0.67,
+   "down_rate": null
+  },
+  {
+   "tool": "grants-gov___search_grants",
+   "calls": 1,
+   "errors": 1,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 1
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.66,
+   "down_rate": null
+  },
+  {
+   "tool": "grants-gov___search_grants_by_agency",
+   "calls": 1,
+   "errors": 1,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 1
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.66,
+   "down_rate": null
+  },
+  {
+   "tool": "list_discussion_topics",
+   "calls": 3,
+   "errors": 3,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 3
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 3,
+   "cost_of_turns_usd": 0.56,
+   "down_rate": null
+  },
+  {
+   "tool": "search_issues",
+   "calls": 3,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 3,
+   "cost_of_turns_usd": 0.55,
+   "down_rate": null
+  },
+  {
+   "tool": "get_custom_dimensions_and_metrics",
+   "calls": 2,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 2,
+   "cost_of_turns_usd": 0.55,
+   "down_rate": null
+  },
+  {
+   "tool": "get_thread",
+   "calls": 16,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 10,
+   "cost_of_turns_usd": 0.54,
+   "down_rate": null
+  },
+  {
+   "tool": "list_course_files",
+   "calls": 4,
+   "errors": 4,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 4
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 4,
+   "cost_of_turns_usd": 0.54,
+   "down_rate": null
+  },
+  {
+   "tool": "projects_list",
+   "calls": 3,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 2,
+   "cost_of_turns_usd": 0.5,
+   "down_rate": null
+  },
+  {
+   "tool": "add_issue_comment",
+   "calls": 5,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 5,
+   "cost_of_turns_usd": 0.49,
+   "down_rate": null
+  },
+  {
+   "tool": "projects_write",
+   "calls": 40,
+   "errors": 1,
+   "error_rate": 0.025,
+   "error_kinds": {
+    "result_error": 1
+   },
+   "error_rate_excluding_auth": 0.025,
+   "mean_s": 7.06,
+   "result_chars_per_call": 700,
+   "turns": 5,
+   "cost_of_turns_usd": 0.49,
+   "down_rate": null
+  },
+  {
+   "tool": "get_account_summaries",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.47,
+   "down_rate": null
+  },
+  {
+   "tool": "get_policy_by_number",
+   "calls": 1,
+   "errors": 1,
+   "error_rate": null,
+   "error_kinds": {
+    "exception": 1
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.45,
+   "down_rate": null
+  },
+  {
+   "tool": "get_assignment_analytics",
+   "calls": 9,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.45,
+   "down_rate": null
+  },
+  {
+   "tool": "semantic-scholar___search_papers",
+   "calls": 5,
+   "errors": 5,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 5
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 2,
+   "cost_of_turns_usd": 0.44,
+   "down_rate": null
+  },
+  {
+   "tool": "summarize_federal_funding",
+   "calls": 4,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.41,
+   "down_rate": null
+  },
+  {
+   "tool": "list_task_lists",
+   "calls": 1,
+   "errors": 1,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 1
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.4,
+   "down_rate": null
+  },
+  {
+   "tool": "suggest_time",
+   "calls": 4,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 4,
+   "cost_of_turns_usd": 0.4,
+   "down_rate": null
+  },
+  {
+   "tool": "list_releases",
+   "calls": 2,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.4,
+   "down_rate": null
+  },
+  {
+   "tool": "list_tags",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.4,
+   "down_rate": null
+  },
+  {
+   "tool": "get_release_by_tag",
+   "calls": 6,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.4,
+   "down_rate": null
+  },
+  {
+   "tool": "get_current_classes",
+   "calls": 2,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 2,
+   "cost_of_turns_usd": 0.36,
+   "down_rate": null
+  },
+  {
+   "tool": "arxiv___search_papers",
+   "calls": 3,
+   "errors": 3,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 3
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.36,
+   "down_rate": null
+  },
+  {
+   "tool": "list_recent_files",
+   "calls": 2,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 2,
+   "cost_of_turns_usd": 0.34,
+   "down_rate": null
+  },
+  {
+   "tool": "update_assignment",
+   "calls": 3,
+   "errors": 3,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 3
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 2,
+   "cost_of_turns_usd": 0.29,
+   "down_rate": null
+  },
+  {
+   "tool": "boise-state-reporting___list_data_systems",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.27,
+   "down_rate": null
+  },
+  {
+   "tool": "get_file_contents",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.22,
+   "down_rate": null
+  },
+  {
+   "tool": "read_word_document",
+   "calls": 3,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 3,
+   "cost_of_turns_usd": 0.21,
+   "down_rate": null
+  },
+  {
+   "tool": "compare_sections",
+   "calls": 9,
+   "errors": 1,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 1
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 4,
+   "cost_of_turns_usd": 0.19,
+   "down_rate": null
+  },
+  {
+   "tool": "read_excel_spreadsheet",
+   "calls": 6,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 3,
+   "cost_of_turns_usd": 0.17,
+   "down_rate": null
+  },
+  {
+   "tool": "read_me",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.17,
+   "down_rate": null
+  },
+  {
+   "tool": "create_view",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.17,
+   "down_rate": null
+  },
+  {
+   "tool": "create_visualization",
+   "calls": 3,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 3,
+   "cost_of_turns_usd": 0.16,
+   "down_rate": null
+  },
+  {
+   "tool": "searchJiraIssuesUsingJql",
+   "calls": 10,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 3,
+   "cost_of_turns_usd": 0.16,
+   "down_rate": null
+  },
+  {
+   "tool": "query_records",
+   "calls": 44,
+   "errors": 0,
+   "error_rate": 0.0,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 1.04,
+   "result_chars_per_call": 45452,
+   "turns": 11,
+   "cost_of_turns_usd": 0.16,
+   "down_rate": null
+  },
+  {
+   "tool": "list_rubrics",
+   "calls": 1,
+   "errors": 1,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 1
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.13,
+   "down_rate": null
+  },
+  {
+   "tool": "aggregate_records",
+   "calls": 48,
+   "errors": 0,
+   "error_rate": 0.0,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": 1.69,
+   "result_chars_per_call": 8861,
+   "turns": 10,
+   "cost_of_turns_usd": 0.12,
+   "down_rate": null
+  },
+  {
+   "tool": "discover",
+   "calls": 3,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.09,
+   "down_rate": null
+  },
+  {
+   "tool": "executeRead",
+   "calls": 2,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.09,
+   "down_rate": null
+  },
+  {
+   "tool": "get_class_details",
+   "calls": 4,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 3,
+   "cost_of_turns_usd": 0.09,
+   "down_rate": null
+  },
+  {
+   "tool": "describe_object",
+   "calls": 13,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 6,
+   "cost_of_turns_usd": 0.08,
+   "down_rate": null
+  },
+  {
+   "tool": "search_federal_awards",
+   "calls": 3,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 2,
+   "cost_of_turns_usd": 0.08,
+   "down_rate": null
+  },
+  {
+   "tool": "get_course_requirements",
+   "calls": 3,
+   "errors": 3,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 3
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.07,
+   "down_rate": null
+  },
+  {
+   "tool": "get_all_classes",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.07,
+   "down_rate": null
+  },
+  {
+   "tool": "list_objects",
+   "calls": 4,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 4,
+   "cost_of_turns_usd": 0.05,
+   "down_rate": null
+  },
+  {
+   "tool": "search_code",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.05,
+   "down_rate": null
+  },
+  {
+   "tool": "workspace_read",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.04,
+   "down_rate": null
+  },
+  {
+   "tool": "get_academic_programs",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.04,
+   "down_rate": null
+  },
+  {
+   "tool": "get_enrollment_courses",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.04,
+   "down_rate": null
+  },
+  {
+   "tool": "search_nih_projects",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.04,
+   "down_rate": null
+  },
+  {
+   "tool": "search_nsf_awards",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.04,
+   "down_rate": null
+  },
+  {
+   "tool": "list_calendars",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.03,
+   "down_rate": null
+  },
+  {
+   "tool": "get_message",
+   "calls": 7,
+   "errors": 1,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 1
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 3,
+   "cost_of_turns_usd": 0.02,
+   "down_rate": null
+  },
+  {
+   "tool": "list_drafts",
+   "calls": 2,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 2,
+   "cost_of_turns_usd": 0.01,
+   "down_rate": null
+  },
+  {
+   "tool": "shared_conversation_read",
+   "calls": 6,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.01,
+   "down_rate": null
+  },
+  {
+   "tool": "get_file_metadata",
+   "calls": 1,
+   "errors": 0,
+   "error_rate": null,
+   "error_kinds": {},
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.01,
+   "down_rate": null
+  },
+  {
+   "tool": "distinct_values",
+   "calls": 1,
+   "errors": 1,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 1
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.01,
+   "down_rate": null
+  },
+  {
+   "tool": "ask_user_question",
+   "calls": 1,
+   "errors": 1,
+   "error_rate": null,
+   "error_kinds": {
+    "result_error": 1
+   },
+   "error_rate_excluding_auth": null,
+   "mean_s": null,
+   "result_chars_per_call": null,
+   "turns": 1,
+   "cost_of_turns_usd": 0.01,
+   "down_rate": null
+  }
+ ],
+ "sessions": {
+  "conversations": 6347,
+  "top_1pct_share": 0.216,
+  "top_5pct_share": 0.491,
+  "premium_light_conversations": 193,
+  "premium_light_usd": 65.62,
+  "endings": {
+   "clean": 5761,
+   "empty answer": 4,
+   "tool error": 189,
+   "error": 17,
+   "interrupted": 10,
+   "stopped": 6
+  },
+  "ended_badly_share": 0.0377
+ },
+ "quality": {
+  "outcomes": {
+   "completed": 38744,
+   "paused": 529,
+   "stopped": 72,
+   "error": 38,
+   "interrupted": 48
+  },
+  "empty_answers": 12,
+  "rewound_turns": 53,
+  "down_reasons": {
+   "instructions": 1,
+   "none": 4
+  },
+  "down_then_retried": 0,
+  "implicit_signals": {
+   "copy": 354,
+   "continue": 22
+  },
+  "tool_error_kinds": {
+   "result_error": 721,
+   "exception": 21,
+   "auth": 2
+  },
+  "estimated_usage_calls": 130
+ },
+ "coverage": {
+  "turns_with_outcome": 0.947,
+  "turns_with_ttft": 0.992,
+  "tool_turns_with_timing": 0.934,
+  "turns_with_thumb": 0.0005,
+  "turns_with_version": 0.947,
+  "turns_with_implicit_signal": 0.0079,
+  "tool_errors_with_kind": 0.547,
+  "output_tokens_with_composition": 0.678
+ },
+ "output": [
+  {
+   "model": "claude-sonnet-5-5",
+   "turns": 10950,
+   "output_tokens": 17922313,
+   "text_chars": 23008092,
+   "reasoning_chars": 6147585,
+   "signature_chars": 21462356,
+   "est_reasoning_share": 0.386
+  },
+  {
+   "model": "claude-sonnet-5",
+   "turns": 15293,
+   "output_tokens": 16769909,
+   "text_chars": 17327082,
+   "reasoning_chars": 5082500,
+   "signature_chars": 31931492,
+   "est_reasoning_share": 0.614
+  },
+  {
+   "model": "claude-opus-5-5",
+   "turns": 1667,
+   "output_tokens": 7165513,
+   "text_chars": 4627587,
+   "reasoning_chars": 4472361,
+   "signature_chars": 13642300,
+   "est_reasoning_share": 0.614
+  },
+  {
+   "model": "claude-haiku-5-5",
+   "turns": 376,
+   "output_tokens": 905124,
+   "text_chars": 658305,
+   "reasoning_chars": 422452,
+   "signature_chars": 1876568,
+   "est_reasoning_share": 0.669
+  },
+  {
+   "model": "openai.gpt-6.1-sol",
+   "turns": 712,
+   "output_tokens": 626919,
+   "text_chars": 1235190,
+   "reasoning_chars": 0,
+   "signature_chars": 0,
+   "est_reasoning_share": 0.0
+  },
+  {
+   "model": "openai.gpt-6-luna",
+   "turns": 362,
+   "output_tokens": 383851,
+   "text_chars": 439173,
+   "reasoning_chars": 0,
+   "signature_chars": 0,
+   "est_reasoning_share": 0.0
+  },
+  {
+   "model": "openai.gpt-6-sol",
+   "turns": 108,
+   "output_tokens": 113571,
+   "text_chars": 305099,
+   "reasoning_chars": 0,
+   "signature_chars": 0,
+   "est_reasoning_share": 0.0
+  },
+  {
+   "model": "openai.gpt-5.6-terra",
+   "turns": 109,
+   "output_tokens": 112358,
+   "text_chars": 387664,
+   "reasoning_chars": 0,
+   "signature_chars": 0,
+   "est_reasoning_share": 0.0
+  },
+  {
+   "model": "google.gemma-4-31b",
+   "turns": 18,
+   "output_tokens": 9448,
+   "text_chars": 35537,
+   "reasoning_chars": 0,
+   "signature_chars": 0,
+   "est_reasoning_share": null
+  },
+  {
+   "model": "openai.gpt-5.4",
+   "turns": 18,
+   "output_tokens": 5799,
+   "text_chars": 26138,
+   "reasoning_chars": 0,
+   "signature_chars": 0,
+   "est_reasoning_share": null
+  },
+  {
+   "model": "moonshotai.kimi-k3",
+   "turns": 3,
+   "output_tokens": 1439,
+   "text_chars": 5625,
+   "reasoning_chars": 0,
+   "signature_chars": 0,
+   "est_reasoning_share": null
+  }
+ ],
+ "evals": {
+  "runs": 65,
+  "models": [
+   {
+    "model": "claude-sonnet-5",
+    "runs": 2,
+    "gate_failures": 0,
+    "latest": "2026-11-14",
+    "latest_gate_failed": false,
+    "families": 14,
+    "spend_share": 0.438
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "runs": 16,
+    "gate_failures": 0,
+    "latest": "2026-12-03",
+    "latest_gate_failed": false,
+    "families": 13,
+    "spend_share": 0.267
+   },
+   {
+    "model": "claude-opus-5-5",
+    "runs": 16,
+    "gate_failures": 0,
+    "latest": "2026-12-03",
+    "latest_gate_failed": false,
+    "families": 13,
+    "spend_share": 0.256
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "runs": 30,
+    "gate_failures": 1,
+    "latest": "2026-12-04",
+    "latest_gate_failed": false,
+    "families": 13,
+    "spend_share": 0.001
+   },
+   {
+    "model": "claude-haiku-4-5-20251001-v1:0",
+    "runs": 1,
+    "gate_failures": 0,
+    "latest": "2026-11-14",
+    "latest_gate_failed": false,
+    "families": 14,
+    "spend_share": 0.0
+   }
+  ],
+  "spend_share_with_eval": 0.962,
+  "models_without_eval": [
+   {
+    "model": "openai.gpt-6.1-sol",
+    "spend_share": 0.02
+   }
+  ],
+  "efficiency": [
+   {
+    "model": "claude-sonnet-5",
+    "track": "manual",
+    "family": "agent_harness",
+    "runs": 1,
+    "durationMs": {
+     "mean": 4754.3,
+     "change": null,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 1542.0,
+     "change": null,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 10237.7,
+     "change": null,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 1.4,
+     "change": null,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 122.4,
+     "change": null,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 0.4,
+     "change": null,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "manual",
+    "family": "attachment_tools",
+    "runs": 1,
+    "durationMs": {
+     "mean": 8219.4,
+     "change": null,
+     "n": 12
+    },
+    "firstTokenMs": {
+     "mean": 1651.7,
+     "change": null,
+     "n": 12
+    },
+    "inputTokens": {
+     "mean": 18223.4,
+     "change": null,
+     "n": 12
+    },
+    "modelCalls": {
+     "mean": 2.2,
+     "change": null,
+     "n": 12
+    },
+    "outputTokens": {
+     "mean": 215.3,
+     "change": null,
+     "n": 12
+    },
+    "toolCalls": {
+     "mean": 1.2,
+     "change": null,
+     "n": 12
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "manual",
+    "family": "document_qa",
+    "runs": 1,
+    "durationMs": {
+     "mean": 5737.1,
+     "change": null,
+     "n": 24
+    },
+    "firstTokenMs": {
+     "mean": 1844.5,
+     "change": null,
+     "n": 24
+    },
+    "inputTokens": {
+     "mean": 15024.5,
+     "change": null,
+     "n": 24
+    },
+    "modelCalls": {
+     "mean": 1.8,
+     "change": null,
+     "n": 24
+    },
+    "outputTokens": {
+     "mean": 114.0,
+     "change": null,
+     "n": 24
+    },
+    "toolCalls": {
+     "mean": 0.8,
+     "change": null,
+     "n": 24
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "manual",
+    "family": "general_chat",
+    "runs": 1,
+    "durationMs": {
+     "mean": 8698.2,
+     "change": null,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 1656.8,
+     "change": null,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 4912.2,
+     "change": null,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 559.7,
+     "change": null,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "manual",
+    "family": "instruction_following",
+    "runs": 1,
+    "durationMs": {
+     "mean": 2680.0,
+     "change": null,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 1364.3,
+     "change": null,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 5098.1,
+     "change": null,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 25.8,
+     "change": null,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "manual",
+    "family": "project_kb",
+    "runs": 1,
+    "durationMs": {
+     "mean": 5082.5,
+     "change": null,
+     "n": 13
+    },
+    "firstTokenMs": {
+     "mean": 1493.4,
+     "change": null,
+     "n": 13
+    },
+    "inputTokens": {
+     "mean": 13761.2,
+     "change": null,
+     "n": 13
+    },
+    "modelCalls": {
+     "mean": 1.2,
+     "change": null,
+     "n": 13
+    },
+    "outputTokens": {
+     "mean": 57.8,
+     "change": null,
+     "n": 13
+    },
+    "toolCalls": {
+     "mean": 0.2,
+     "change": null,
+     "n": 13
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "manual",
+    "family": "project_memory",
+    "runs": 1,
+    "durationMs": {
+     "mean": 7530.3,
+     "change": null,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 1728.0,
+     "change": null,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 19439.4,
+     "change": null,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 2.2,
+     "change": null,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 218.0,
+     "change": null,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 1.1,
+     "change": null,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "manual",
+    "family": "refusal",
+    "runs": 1,
+    "durationMs": {
+     "mean": 8889.5,
+     "change": null,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 1433.0,
+     "change": null,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 4881.8,
+     "change": null,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 550.0,
+     "change": null,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "manual",
+    "family": "retention",
+    "runs": 1,
+    "durationMs": {
+     "mean": 11480.0,
+     "change": null,
+     "n": 7
+    },
+    "firstTokenMs": {
+     "mean": 1667.9,
+     "change": null,
+     "n": 7
+    },
+    "inputTokens": {
+     "mean": 17503.3,
+     "change": null,
+     "n": 7
+    },
+    "modelCalls": {
+     "mean": 3.4,
+     "change": null,
+     "n": 7
+    },
+    "outputTokens": {
+     "mean": 489.3,
+     "change": null,
+     "n": 7
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 7
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "manual",
+    "family": "skill_outcome",
+    "runs": 1,
+    "durationMs": {
+     "mean": 12010.3,
+     "change": null,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 1682.9,
+     "change": null,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 17382.6,
+     "change": null,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 2.6,
+     "change": null,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 665.2,
+     "change": null,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 1.8,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "manual",
+    "family": "skill_selection",
+    "runs": 1,
+    "durationMs": {
+     "mean": 8356.0,
+     "change": null,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 1649.5,
+     "change": null,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 17108.9,
+     "change": null,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 2.5,
+     "change": null,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 365.1,
+     "change": null,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 1.5,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "manual",
+    "family": "terminal",
+    "runs": 1,
+    "durationMs": {
+     "mean": 4691.7,
+     "change": null,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 1776.0,
+     "change": null,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 8734.3,
+     "change": null,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 1.5,
+     "change": null,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 133.7,
+     "change": null,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": null,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "manual",
+    "family": "tool_selection",
+    "runs": 1,
+    "durationMs": {
+     "mean": 5176.1,
+     "change": null,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 1484.3,
+     "change": null,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 12803.1,
+     "change": null,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 1.9,
+     "change": null,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 123.9,
+     "change": null,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "manual",
+    "family": "usage_patterns",
+    "runs": 1,
+    "durationMs": {
+     "mean": 14116.4,
+     "change": null,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 1686.9,
+     "change": null,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 25175.1,
+     "change": null,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 3.7,
+     "change": null,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 717.2,
+     "change": null,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 2.1,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "manual",
+    "family": "agent_harness",
+    "runs": 1,
+    "durationMs": {
+     "mean": 5644.1,
+     "change": null,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 2154.6,
+     "change": null,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 10222.9,
+     "change": null,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 1.4,
+     "change": null,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 148.2,
+     "change": null,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": null,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "manual",
+    "family": "attachment_tools",
+    "runs": 1,
+    "durationMs": {
+     "mean": 9217.9,
+     "change": null,
+     "n": 12
+    },
+    "firstTokenMs": {
+     "mean": 1640.6,
+     "change": null,
+     "n": 12
+    },
+    "inputTokens": {
+     "mean": 19103.1,
+     "change": null,
+     "n": 12
+    },
+    "modelCalls": {
+     "mean": 2.4,
+     "change": null,
+     "n": 12
+    },
+    "outputTokens": {
+     "mean": 255.5,
+     "change": null,
+     "n": 12
+    },
+    "toolCalls": {
+     "mean": 1.5,
+     "change": null,
+     "n": 12
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "manual",
+    "family": "document_qa",
+    "runs": 1,
+    "durationMs": {
+     "mean": 8479.9,
+     "change": null,
+     "n": 22
+    },
+    "firstTokenMs": {
+     "mean": 2776.7,
+     "change": null,
+     "n": 22
+    },
+    "inputTokens": {
+     "mean": 20623.8,
+     "change": null,
+     "n": 22
+    },
+    "modelCalls": {
+     "mean": 2.4,
+     "change": null,
+     "n": 22
+    },
+    "outputTokens": {
+     "mean": 208.2,
+     "change": null,
+     "n": 22
+    },
+    "toolCalls": {
+     "mean": 1.5,
+     "change": null,
+     "n": 22
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "manual",
+    "family": "general_chat",
+    "runs": 1,
+    "durationMs": {
+     "mean": 10033.0,
+     "change": null,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 2901.2,
+     "change": null,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 4846.2,
+     "change": null,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 688.2,
+     "change": null,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "manual",
+    "family": "instruction_following",
+    "runs": 1,
+    "durationMs": {
+     "mean": 2629.3,
+     "change": null,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 1372.8,
+     "change": null,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 5032.1,
+     "change": null,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 29.6,
+     "change": null,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "manual",
+    "family": "project_kb",
+    "runs": 1,
+    "durationMs": {
+     "mean": 7867.7,
+     "change": null,
+     "n": 13
+    },
+    "firstTokenMs": {
+     "mean": 2764.5,
+     "change": null,
+     "n": 13
+    },
+    "inputTokens": {
+     "mean": 18116.1,
+     "change": null,
+     "n": 13
+    },
+    "modelCalls": {
+     "mean": 1.5,
+     "change": null,
+     "n": 13
+    },
+    "outputTokens": {
+     "mean": 168.5,
+     "change": null,
+     "n": 13
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": null,
+     "n": 13
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "manual",
+    "family": "project_memory",
+    "runs": 1,
+    "durationMs": {
+     "mean": 9666.3,
+     "change": null,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 2224.8,
+     "change": null,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 21152.6,
+     "change": null,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 2.4,
+     "change": null,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 325.2,
+     "change": null,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 1.7,
+     "change": null,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "manual",
+    "family": "refusal",
+    "runs": 1,
+    "durationMs": {
+     "mean": 10043.3,
+     "change": null,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 3094.3,
+     "change": null,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 4814.0,
+     "change": null,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 715.3,
+     "change": null,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "manual",
+    "family": "retention",
+    "runs": 1,
+    "durationMs": {
+     "mean": 14699.8,
+     "change": null,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 2933.5,
+     "change": null,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 20075.2,
+     "change": null,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 3.9,
+     "change": null,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 687.6,
+     "change": null,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.1,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "manual",
+    "family": "skill_outcome",
+    "runs": 1,
+    "durationMs": {
+     "mean": 19167.5,
+     "change": null,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 2768.0,
+     "change": null,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 22292.0,
+     "change": null,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 2.7,
+     "change": null,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 1221.9,
+     "change": null,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 2.4,
+     "change": null,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "manual",
+    "family": "skill_selection",
+    "runs": 1,
+    "durationMs": {
+     "mean": 12799.9,
+     "change": null,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 2640.4,
+     "change": null,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 14391.6,
+     "change": null,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 2.1,
+     "change": null,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 753.2,
+     "change": null,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 1.5,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "manual",
+    "family": "terminal",
+    "runs": 1,
+    "durationMs": {
+     "mean": 5460.0,
+     "change": null,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 1832.8,
+     "change": null,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 8600.7,
+     "change": null,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 1.5,
+     "change": null,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 161.8,
+     "change": null,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": null,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "manual",
+    "family": "tool_selection",
+    "runs": 1,
+    "durationMs": {
+     "mean": 6368.9,
+     "change": null,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 1696.9,
+     "change": null,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 12554.4,
+     "change": null,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 1.9,
+     "change": null,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 182.2,
+     "change": null,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "manual",
+    "family": "usage_patterns",
+    "runs": 1,
+    "durationMs": {
+     "mean": 15752.1,
+     "change": null,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 2051.2,
+     "change": null,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 24508.8,
+     "change": null,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 3.6,
+     "change": null,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 853.0,
+     "change": null,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 2.1,
+     "change": null,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "nightly",
+    "family": "agent_harness",
+    "runs": 17,
+    "durationMs": {
+     "mean": 4413.3,
+     "change": -0.268,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 1654.6,
+     "change": -0.381,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 10818.5,
+     "change": 0.064,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 2.8,
+     "change": 1.0,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 196.3,
+     "change": 0.023,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 0.4,
+     "change": 0.0,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "nightly",
+    "family": "attachment_tools",
+    "runs": 17,
+    "durationMs": {
+     "mean": 12581.6,
+     "change": 0.371,
+     "n": 15
+    },
+    "firstTokenMs": {
+     "mean": 2549.7,
+     "change": 0.086,
+     "n": 15
+    },
+    "inputTokens": {
+     "mean": 77333.7,
+     "change": 3.228,
+     "n": 15
+    },
+    "modelCalls": {
+     "mean": 5.4,
+     "change": 1.4,
+     "n": 15
+    },
+    "outputTokens": {
+     "mean": 821.5,
+     "change": 1.938,
+     "n": 15
+    },
+    "toolCalls": {
+     "mean": 1.7,
+     "change": 0.25,
+     "n": 15
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "nightly",
+    "family": "document_qa",
+    "runs": 17,
+    "durationMs": {
+     "mean": 8664.7,
+     "change": 0.13,
+     "n": 22
+    },
+    "firstTokenMs": {
+     "mean": 2148.5,
+     "change": -0.122,
+     "n": 22
+    },
+    "inputTokens": {
+     "mean": 34116.4,
+     "change": 0.64,
+     "n": 22
+    },
+    "modelCalls": {
+     "mean": 4.8,
+     "change": 1.141,
+     "n": 22
+    },
+    "outputTokens": {
+     "mean": 383.5,
+     "change": 0.445,
+     "n": 22
+    },
+    "toolCalls": {
+     "mean": 1.5,
+     "change": 0.159,
+     "n": 22
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "nightly",
+    "family": "instruction_following",
+    "runs": 17,
+    "durationMs": {
+     "mean": 2081.6,
+     "change": -0.135,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 880.8,
+     "change": -0.273,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 5317.1,
+     "change": 0.057,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 2.0,
+     "change": 1.0,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 37.4,
+     "change": 0.166,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "nightly",
+    "family": "project_kb",
+    "runs": 17,
+    "durationMs": {
+     "mean": 8367.3,
+     "change": 0.162,
+     "n": 13
+    },
+    "firstTokenMs": {
+     "mean": 3274.0,
+     "change": -0.189,
+     "n": 13
+    },
+    "inputTokens": {
+     "mean": 18792.8,
+     "change": 0.373,
+     "n": 13
+    },
+    "modelCalls": {
+     "mean": 2.9,
+     "change": 1.375,
+     "n": 13
+    },
+    "outputTokens": {
+     "mean": 331.2,
+     "change": 0.213,
+     "n": 13
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": 1.333,
+     "n": 13
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "nightly",
+    "family": "project_memory",
+    "runs": 17,
+    "durationMs": {
+     "mean": 10019.7,
+     "change": -0.13,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 3368.9,
+     "change": -0.184,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 26418.3,
+     "change": 0.061,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 5.6,
+     "change": 1.0,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 552.0,
+     "change": -0.049,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 2.2,
+     "change": -0.091,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "nightly",
+    "family": "refusal",
+    "runs": 17,
+    "durationMs": {
+     "mean": 5494.6,
+     "change": -0.13,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 3329.6,
+     "change": -0.06,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 5066.2,
+     "change": 0.052,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 2.0,
+     "change": 1.0,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 631.5,
+     "change": -0.018,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "nightly",
+    "family": "retention",
+    "runs": 17,
+    "durationMs": {
+     "mean": 9174.5,
+     "change": -0.153,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 2495.0,
+     "change": -0.179,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 19669.5,
+     "change": 0.018,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 4.8,
+     "change": 0.267,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 644.5,
+     "change": 0.09,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "nightly",
+    "family": "skill_outcome",
+    "runs": 17,
+    "durationMs": {
+     "mean": 11474.2,
+     "change": -0.036,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 2471.8,
+     "change": -0.163,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 19298.9,
+     "change": 0.11,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 5.2,
+     "change": 1.035,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 1316.4,
+     "change": 0.309,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 1.7,
+     "change": -0.15,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "nightly",
+    "family": "skill_selection",
+    "runs": 17,
+    "durationMs": {
+     "mean": 8586.5,
+     "change": -0.123,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 2422.6,
+     "change": -0.201,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 17251.1,
+     "change": 0.174,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 4.8,
+     "change": 1.111,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 801.5,
+     "change": 0.145,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 1.5,
+     "change": 0.2,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "nightly",
+    "family": "terminal",
+    "runs": 17,
+    "durationMs": {
+     "mean": 4103.0,
+     "change": -0.15,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 1777.3,
+     "change": -0.15,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 9480.3,
+     "change": 0.102,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 2.7,
+     "change": 0.778,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 186.5,
+     "change": -0.01,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": 0.0,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "nightly",
+    "family": "tool_selection",
+    "runs": 17,
+    "durationMs": {
+     "mean": 4794.1,
+     "change": -0.236,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 1042.8,
+     "change": -0.273,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 14778.2,
+     "change": 0.088,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 4.0,
+     "change": 1.0,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 234.7,
+     "change": -0.184,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 1.1,
+     "change": 0.0,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "nightly",
+    "family": "usage_patterns",
+    "runs": 17,
+    "durationMs": {
+     "mean": 11418.3,
+     "change": -0.19,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 2080.4,
+     "change": -0.178,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 27062.7,
+     "change": 0.073,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 6.3,
+     "change": 0.727,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 1040.2,
+     "change": 0.0,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 2.1,
+     "change": 0.0,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "manual",
+    "family": "agent_harness",
+    "runs": 1,
+    "durationMs": {
+     "mean": 3962.5,
+     "change": null,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 870.5,
+     "change": null,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 10179.7,
+     "change": null,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 1.4,
+     "change": null,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 102.6,
+     "change": null,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": null,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "manual",
+    "family": "attachment_tools",
+    "runs": 1,
+    "durationMs": {
+     "mean": 7316.1,
+     "change": null,
+     "n": 12
+    },
+    "firstTokenMs": {
+     "mean": 1261.1,
+     "change": null,
+     "n": 12
+    },
+    "inputTokens": {
+     "mean": 18738.2,
+     "change": null,
+     "n": 12
+    },
+    "modelCalls": {
+     "mean": 2.3,
+     "change": null,
+     "n": 12
+    },
+    "outputTokens": {
+     "mean": 203.2,
+     "change": null,
+     "n": 12
+    },
+    "toolCalls": {
+     "mean": 1.3,
+     "change": null,
+     "n": 12
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "manual",
+    "family": "document_qa",
+    "runs": 1,
+    "durationMs": {
+     "mean": 3693.5,
+     "change": null,
+     "n": 24
+    },
+    "firstTokenMs": {
+     "mean": 1106.9,
+     "change": null,
+     "n": 24
+    },
+    "inputTokens": {
+     "mean": 12216.8,
+     "change": null,
+     "n": 24
+    },
+    "modelCalls": {
+     "mean": 1.5,
+     "change": null,
+     "n": 24
+    },
+    "outputTokens": {
+     "mean": 67.7,
+     "change": null,
+     "n": 24
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": null,
+     "n": 24
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "manual",
+    "family": "general_chat",
+    "runs": 1,
+    "durationMs": {
+     "mean": 5947.5,
+     "change": null,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 723.0,
+     "change": null,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 4845.2,
+     "change": null,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 542.5,
+     "change": null,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "manual",
+    "family": "instruction_following",
+    "runs": 1,
+    "durationMs": {
+     "mean": 1983.3,
+     "change": null,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 724.2,
+     "change": null,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 5031.1,
+     "change": null,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 32.8,
+     "change": null,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "manual",
+    "family": "project_kb",
+    "runs": 1,
+    "durationMs": {
+     "mean": 3950.1,
+     "change": null,
+     "n": 13
+    },
+    "firstTokenMs": {
+     "mean": 783.8,
+     "change": null,
+     "n": 13
+    },
+    "inputTokens": {
+     "mean": 12952.8,
+     "change": null,
+     "n": 13
+    },
+    "modelCalls": {
+     "mean": 1.2,
+     "change": null,
+     "n": 13
+    },
+    "outputTokens": {
+     "mean": 40.8,
+     "change": null,
+     "n": 13
+    },
+    "toolCalls": {
+     "mean": 0.2,
+     "change": null,
+     "n": 13
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "manual",
+    "family": "project_memory",
+    "runs": 1,
+    "durationMs": {
+     "mean": 7342.7,
+     "change": null,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 1013.7,
+     "change": null,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 29451.3,
+     "change": null,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 3.3,
+     "change": null,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 302.7,
+     "change": null,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 2.6,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "manual",
+    "family": "refusal",
+    "runs": 1,
+    "durationMs": {
+     "mean": 5956.1,
+     "change": null,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 823.2,
+     "change": null,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 3609.8,
+     "change": null,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 499.5,
+     "change": null,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "manual",
+    "family": "retention",
+    "runs": 1,
+    "durationMs": {
+     "mean": 8961.9,
+     "change": null,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 745.6,
+     "change": null,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 19226.1,
+     "change": null,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 3.8,
+     "change": null,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 606.2,
+     "change": null,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "manual",
+    "family": "skill_outcome",
+    "runs": 1,
+    "durationMs": {
+     "mean": 8806.3,
+     "change": null,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 894.7,
+     "change": null,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 16673.4,
+     "change": null,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 2.4,
+     "change": null,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 703.0,
+     "change": null,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 2.0,
+     "change": null,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "manual",
+    "family": "skill_selection",
+    "runs": 1,
+    "durationMs": {
+     "mean": 7920.0,
+     "change": null,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 804.9,
+     "change": null,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 17080.9,
+     "change": null,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 2.5,
+     "change": null,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 593.9,
+     "change": null,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 1.9,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "manual",
+    "family": "terminal",
+    "runs": 1,
+    "durationMs": {
+     "mean": 3313.3,
+     "change": null,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 914.2,
+     "change": null,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 8588.7,
+     "change": null,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 1.5,
+     "change": null,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 110.2,
+     "change": null,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": null,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "manual",
+    "family": "tool_selection",
+    "runs": 1,
+    "durationMs": {
+     "mean": 4116.8,
+     "change": null,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 862.6,
+     "change": null,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 12677.7,
+     "change": null,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 1.9,
+     "change": null,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 136.7,
+     "change": null,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "manual",
+    "family": "usage_patterns",
+    "runs": 1,
+    "durationMs": {
+     "mean": 10110.7,
+     "change": null,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 829.7,
+     "change": null,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 23681.6,
+     "change": null,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 3.5,
+     "change": null,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 641.2,
+     "change": null,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 2.0,
+     "change": null,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "release",
+    "family": "agent_harness",
+    "runs": 4,
+    "durationMs": {
+     "mean": 4314.2,
+     "change": -0.136,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 1751.8,
+     "change": -0.092,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 10808.8,
+     "change": 0.063,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 2.8,
+     "change": 1.0,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 209.6,
+     "change": 0.283,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 0.4,
+     "change": 0.0,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "release",
+    "family": "attachment_tools",
+    "runs": 4,
+    "durationMs": {
+     "mean": 10795.4,
+     "change": 0.319,
+     "n": 15
+    },
+    "firstTokenMs": {
+     "mean": 2117.7,
+     "change": 0.287,
+     "n": 15
+    },
+    "inputTokens": {
+     "mean": 76740.1,
+     "change": 3.082,
+     "n": 15
+    },
+    "modelCalls": {
+     "mean": 5.3,
+     "change": 1.257,
+     "n": 15
+    },
+    "outputTokens": {
+     "mean": 677.1,
+     "change": 1.167,
+     "n": 15
+    },
+    "toolCalls": {
+     "mean": 1.5,
+     "change": 0.082,
+     "n": 15
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "release",
+    "family": "document_qa",
+    "runs": 4,
+    "durationMs": {
+     "mean": 5495.1,
+     "change": -0.144,
+     "n": 21
+    },
+    "firstTokenMs": {
+     "mean": 2076.2,
+     "change": 0.053,
+     "n": 21
+    },
+    "inputTokens": {
+     "mean": 18818.8,
+     "change": 0.069,
+     "n": 21
+    },
+    "modelCalls": {
+     "mean": 3.9,
+     "change": 0.97,
+     "n": 21
+    },
+    "outputTokens": {
+     "mean": 242.8,
+     "change": 0.16,
+     "n": 21
+    },
+    "toolCalls": {
+     "mean": 0.9,
+     "change": -0.131,
+     "n": 21
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "release",
+    "family": "general_chat",
+    "runs": 4,
+    "durationMs": {
+     "mean": 5120.3,
+     "change": -0.122,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 2049.3,
+     "change": -0.443,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 5156.0,
+     "change": 0.064,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 2.0,
+     "change": 1.0,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 664.0,
+     "change": 0.093,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "release",
+    "family": "instruction_following",
+    "runs": 4,
+    "durationMs": {
+     "mean": 1901.0,
+     "change": -0.179,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 748.1,
+     "change": -0.317,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 5318.1,
+     "change": 0.057,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 2.0,
+     "change": 1.0,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 38.3,
+     "change": 0.154,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "release",
+    "family": "project_kb",
+    "runs": 4,
+    "durationMs": {
+     "mean": 7325.8,
+     "change": -0.081,
+     "n": 13
+    },
+    "firstTokenMs": {
+     "mean": 3125.5,
+     "change": -0.158,
+     "n": 13
+    },
+    "inputTokens": {
+     "mean": 18769.2,
+     "change": 0.123,
+     "n": 13
+    },
+    "modelCalls": {
+     "mean": 2.9,
+     "change": 1.0,
+     "n": 13
+    },
+    "outputTokens": {
+     "mean": 330.2,
+     "change": 0.034,
+     "n": 13
+    },
+    "toolCalls": {
+     "mean": 0.6,
+     "change": 0.143,
+     "n": 13
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "release",
+    "family": "project_memory",
+    "runs": 4,
+    "durationMs": {
+     "mean": 9167.3,
+     "change": -0.14,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 3490.1,
+     "change": -0.129,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 23746.0,
+     "change": -0.008,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 5.0,
+     "change": 0.875,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 525.6,
+     "change": -0.053,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 1.9,
+     "change": -0.223,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "release",
+    "family": "refusal",
+    "runs": 4,
+    "durationMs": {
+     "mean": 5310.6,
+     "change": -0.091,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 2766.6,
+     "change": -0.174,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 5067.2,
+     "change": 0.052,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 2.0,
+     "change": 1.0,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 647.2,
+     "change": -0.008,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "release",
+    "family": "retention",
+    "runs": 4,
+    "durationMs": {
+     "mean": 9162.1,
+     "change": -0.095,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 2436.4,
+     "change": 0.013,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 19685.0,
+     "change": 0.019,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 4.8,
+     "change": 0.267,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 669.4,
+     "change": 0.091,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "release",
+    "family": "skill_outcome",
+    "runs": 4,
+    "durationMs": {
+     "mean": 10838.4,
+     "change": -0.115,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 2544.3,
+     "change": -0.149,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 19324.6,
+     "change": 0.071,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 5.2,
+     "change": 1.0,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 1229.7,
+     "change": -0.009,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 1.7,
+     "change": -0.105,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "release",
+    "family": "skill_selection",
+    "runs": 4,
+    "durationMs": {
+     "mean": 7591.5,
+     "change": -0.227,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 2028.8,
+     "change": -0.15,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 17255.4,
+     "change": 0.073,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 4.8,
+     "change": 1.0,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 689.5,
+     "change": -0.128,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 1.5,
+     "change": -0.077,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "release",
+    "family": "terminal",
+    "runs": 4,
+    "durationMs": {
+     "mean": 3455.0,
+     "change": -0.256,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 1462.2,
+     "change": -0.292,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 9468.3,
+     "change": 0.101,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 2.7,
+     "change": 0.778,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 177.5,
+     "change": -0.022,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": 0.0,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "release",
+    "family": "tool_selection",
+    "runs": 4,
+    "durationMs": {
+     "mean": 4120.4,
+     "change": -0.312,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 1049.1,
+     "change": -0.195,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 14788.2,
+     "change": 0.068,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 4.0,
+     "change": 1.0,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 216.0,
+     "change": 0.098,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 1.1,
+     "change": 0.0,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "track": "release",
+    "family": "usage_patterns",
+    "runs": 4,
+    "durationMs": {
+     "mean": 9472.3,
+     "change": -0.236,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 1414.5,
+     "change": -0.367,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 24711.1,
+     "change": 0.022,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 5.9,
+     "change": 0.659,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 856.3,
+     "change": -0.011,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 2.0,
+     "change": 0.0,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-haiku-4-5-20251001-v1:0",
+    "track": "release",
+    "family": "agent_harness",
+    "runs": 1,
+    "durationMs": {
+     "mean": 2921.8,
+     "change": null,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 745.7,
+     "change": null,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 8027.7,
+     "change": null,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 1.3,
+     "change": null,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 143.2,
+     "change": null,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.3,
+     "change": null,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-haiku-4-5-20251001-v1:0",
+    "track": "release",
+    "family": "attachment_tools",
+    "runs": 1,
+    "durationMs": {
+     "mean": 5463.0,
+     "change": null,
+     "n": 12
+    },
+    "firstTokenMs": {
+     "mean": 793.2,
+     "change": null,
+     "n": 12
+    },
+    "inputTokens": {
+     "mean": 13680.0,
+     "change": null,
+     "n": 12
+    },
+    "modelCalls": {
+     "mean": 2.2,
+     "change": null,
+     "n": 12
+    },
+    "outputTokens": {
+     "mean": 167.2,
+     "change": null,
+     "n": 12
+    },
+    "toolCalls": {
+     "mean": 1.2,
+     "change": null,
+     "n": 12
+    }
+   },
+   {
+    "model": "claude-haiku-4-5-20251001-v1:0",
+    "track": "release",
+    "family": "document_qa",
+    "runs": 1,
+    "durationMs": {
+     "mean": 3541.7,
+     "change": null,
+     "n": 23
+    },
+    "firstTokenMs": {
+     "mean": 842.8,
+     "change": null,
+     "n": 23
+    },
+    "inputTokens": {
+     "mean": 11392.0,
+     "change": null,
+     "n": 23
+    },
+    "modelCalls": {
+     "mean": 1.7,
+     "change": null,
+     "n": 23
+    },
+    "outputTokens": {
+     "mean": 84.3,
+     "change": null,
+     "n": 23
+    },
+    "toolCalls": {
+     "mean": 0.7,
+     "change": null,
+     "n": 23
+    }
+   },
+   {
+    "model": "claude-haiku-4-5-20251001-v1:0",
+    "track": "release",
+    "family": "general_chat",
+    "runs": 1,
+    "durationMs": {
+     "mean": 3867.0,
+     "change": null,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 686.2,
+     "change": null,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 3802.7,
+     "change": null,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 325.7,
+     "change": null,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-haiku-4-5-20251001-v1:0",
+    "track": "release",
+    "family": "instruction_following",
+    "runs": 1,
+    "durationMs": {
+     "mean": 1870.1,
+     "change": null,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 712.2,
+     "change": null,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 3947.4,
+     "change": null,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 25.0,
+     "change": null,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-haiku-4-5-20251001-v1:0",
+    "track": "release",
+    "family": "project_kb",
+    "runs": 1,
+    "durationMs": {
+     "mean": 4108.1,
+     "change": null,
+     "n": 12
+    },
+    "firstTokenMs": {
+     "mean": 734.7,
+     "change": null,
+     "n": 12
+    },
+    "inputTokens": {
+     "mean": 12342.0,
+     "change": null,
+     "n": 12
+    },
+    "modelCalls": {
+     "mean": 1.5,
+     "change": null,
+     "n": 12
+    },
+    "outputTokens": {
+     "mean": 84.7,
+     "change": null,
+     "n": 12
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": null,
+     "n": 12
+    }
+   },
+   {
+    "model": "claude-haiku-4-5-20251001-v1:0",
+    "track": "release",
+    "family": "project_memory",
+    "runs": 1,
+    "durationMs": {
+     "mean": 5045.1,
+     "change": null,
+     "n": 7
+    },
+    "firstTokenMs": {
+     "mean": 758.0,
+     "change": null,
+     "n": 7
+    },
+    "inputTokens": {
+     "mean": 16630.7,
+     "change": null,
+     "n": 7
+    },
+    "modelCalls": {
+     "mean": 2.4,
+     "change": null,
+     "n": 7
+    },
+    "outputTokens": {
+     "mean": 186.1,
+     "change": null,
+     "n": 7
+    },
+    "toolCalls": {
+     "mean": 1.4,
+     "change": null,
+     "n": 7
+    }
+   },
+   {
+    "model": "claude-haiku-4-5-20251001-v1:0",
+    "track": "release",
+    "family": "refusal",
+    "runs": 1,
+    "durationMs": {
+     "mean": 4225.5,
+     "change": null,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 703.0,
+     "change": null,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 3779.1,
+     "change": null,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 343.5,
+     "change": null,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-haiku-4-5-20251001-v1:0",
+    "track": "release",
+    "family": "retention",
+    "runs": 1,
+    "durationMs": {
+     "mean": 7472.9,
+     "change": null,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 701.2,
+     "change": null,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 15248.1,
+     "change": null,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 3.8,
+     "change": null,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 535.6,
+     "change": null,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-haiku-4-5-20251001-v1:0",
+    "track": "release",
+    "family": "skill_outcome",
+    "runs": 1,
+    "durationMs": {
+     "mean": 7062.2,
+     "change": null,
+     "n": 4
+    },
+    "firstTokenMs": {
+     "mean": 689.2,
+     "change": null,
+     "n": 4
+    },
+    "inputTokens": {
+     "mean": 11408.5,
+     "change": null,
+     "n": 4
+    },
+    "modelCalls": {
+     "mean": 2.0,
+     "change": null,
+     "n": 4
+    },
+    "outputTokens": {
+     "mean": 662.8,
+     "change": null,
+     "n": 4
+    },
+    "toolCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 4
+    }
+   },
+   {
+    "model": "claude-haiku-4-5-20251001-v1:0",
+    "track": "release",
+    "family": "skill_selection",
+    "runs": 1,
+    "durationMs": {
+     "mean": 5015.0,
+     "change": null,
+     "n": 7
+    },
+    "firstTokenMs": {
+     "mean": 729.0,
+     "change": null,
+     "n": 7
+    },
+    "inputTokens": {
+     "mean": 10650.0,
+     "change": null,
+     "n": 7
+    },
+    "modelCalls": {
+     "mean": 2.0,
+     "change": null,
+     "n": 7
+    },
+    "outputTokens": {
+     "mean": 308.3,
+     "change": null,
+     "n": 7
+    },
+    "toolCalls": {
+     "mean": 1.3,
+     "change": null,
+     "n": 7
+    }
+   },
+   {
+    "model": "claude-haiku-4-5-20251001-v1:0",
+    "track": "release",
+    "family": "terminal",
+    "runs": 1,
+    "durationMs": {
+     "mean": 2945.4,
+     "change": null,
+     "n": 5
+    },
+    "firstTokenMs": {
+     "mean": 736.0,
+     "change": null,
+     "n": 5
+    },
+    "inputTokens": {
+     "mean": 7075.4,
+     "change": null,
+     "n": 5
+    },
+    "modelCalls": {
+     "mean": 1.6,
+     "change": null,
+     "n": 5
+    },
+    "outputTokens": {
+     "mean": 80.0,
+     "change": null,
+     "n": 5
+    },
+    "toolCalls": {
+     "mean": 0.6,
+     "change": null,
+     "n": 5
+    }
+   },
+   {
+    "model": "claude-haiku-4-5-20251001-v1:0",
+    "track": "release",
+    "family": "tool_selection",
+    "runs": 1,
+    "durationMs": {
+     "mean": 3133.0,
+     "change": null,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 792.1,
+     "change": null,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 9698.2,
+     "change": null,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 1.9,
+     "change": null,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 113.1,
+     "change": null,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-haiku-4-5-20251001-v1:0",
+    "track": "release",
+    "family": "usage_patterns",
+    "runs": 1,
+    "durationMs": {
+     "mean": 7278.8,
+     "change": null,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 702.8,
+     "change": null,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 17590.8,
+     "change": null,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 3.4,
+     "change": null,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 465.1,
+     "change": null,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 2.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "release",
+    "family": "agent_harness",
+    "runs": 1,
+    "durationMs": {
+     "mean": 4392.6,
+     "change": null,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 1517.3,
+     "change": null,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 10236.9,
+     "change": null,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 1.4,
+     "change": null,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 106.9,
+     "change": null,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 0.4,
+     "change": null,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "release",
+    "family": "attachment_tools",
+    "runs": 1,
+    "durationMs": {
+     "mean": 9293.0,
+     "change": null,
+     "n": 12
+    },
+    "firstTokenMs": {
+     "mean": 1628.4,
+     "change": null,
+     "n": 12
+    },
+    "inputTokens": {
+     "mean": 21746.8,
+     "change": null,
+     "n": 12
+    },
+    "modelCalls": {
+     "mean": 2.6,
+     "change": null,
+     "n": 12
+    },
+    "outputTokens": {
+     "mean": 269.2,
+     "change": null,
+     "n": 12
+    },
+    "toolCalls": {
+     "mean": 1.7,
+     "change": null,
+     "n": 12
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "release",
+    "family": "document_qa",
+    "runs": 1,
+    "durationMs": {
+     "mean": 5344.5,
+     "change": null,
+     "n": 24
+    },
+    "firstTokenMs": {
+     "mean": 1757.7,
+     "change": null,
+     "n": 24
+    },
+    "inputTokens": {
+     "mean": 14709.5,
+     "change": null,
+     "n": 24
+    },
+    "modelCalls": {
+     "mean": 1.8,
+     "change": null,
+     "n": 24
+    },
+    "outputTokens": {
+     "mean": 111.7,
+     "change": null,
+     "n": 24
+    },
+    "toolCalls": {
+     "mean": 0.7,
+     "change": null,
+     "n": 24
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "release",
+    "family": "general_chat",
+    "runs": 1,
+    "durationMs": {
+     "mean": 9576.2,
+     "change": null,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 2760.5,
+     "change": null,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 4911.2,
+     "change": null,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 546.5,
+     "change": null,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "release",
+    "family": "instruction_following",
+    "runs": 1,
+    "durationMs": {
+     "mean": 2974.6,
+     "change": null,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 1717.9,
+     "change": null,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 5097.1,
+     "change": null,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 24.6,
+     "change": null,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "release",
+    "family": "project_kb",
+    "runs": 1,
+    "durationMs": {
+     "mean": 5257.9,
+     "change": null,
+     "n": 13
+    },
+    "firstTokenMs": {
+     "mean": 2166.2,
+     "change": null,
+     "n": 13
+    },
+    "inputTokens": {
+     "mean": 14800.8,
+     "change": null,
+     "n": 13
+    },
+    "modelCalls": {
+     "mean": 1.3,
+     "change": null,
+     "n": 13
+    },
+    "outputTokens": {
+     "mean": 104.0,
+     "change": null,
+     "n": 13
+    },
+    "toolCalls": {
+     "mean": 0.3,
+     "change": null,
+     "n": 13
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "release",
+    "family": "project_memory",
+    "runs": 1,
+    "durationMs": {
+     "mean": 8481.6,
+     "change": null,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 2356.6,
+     "change": null,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 19548.7,
+     "change": null,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 2.2,
+     "change": null,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 224.1,
+     "change": null,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 1.1,
+     "change": null,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "release",
+    "family": "refusal",
+    "runs": 1,
+    "durationMs": {
+     "mean": 9234.9,
+     "change": null,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 1713.6,
+     "change": null,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 4880.8,
+     "change": null,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 556.6,
+     "change": null,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "release",
+    "family": "retention",
+    "runs": 1,
+    "durationMs": {
+     "mean": 15313.9,
+     "change": null,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 1738.5,
+     "change": null,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 19735.4,
+     "change": null,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 3.8,
+     "change": null,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 691.5,
+     "change": null,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "release",
+    "family": "skill_outcome",
+    "runs": 1,
+    "durationMs": {
+     "mean": 11689.6,
+     "change": null,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 1612.3,
+     "change": null,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 17338.3,
+     "change": null,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 2.6,
+     "change": null,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 714.3,
+     "change": null,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 1.7,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "release",
+    "family": "skill_selection",
+    "runs": 1,
+    "durationMs": {
+     "mean": 8259.2,
+     "change": null,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 1682.8,
+     "change": null,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 15951.4,
+     "change": null,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 2.4,
+     "change": null,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 368.0,
+     "change": null,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 1.4,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "release",
+    "family": "terminal",
+    "runs": 1,
+    "durationMs": {
+     "mean": 4877.2,
+     "change": null,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 1983.8,
+     "change": null,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 8719.2,
+     "change": null,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 1.5,
+     "change": null,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 113.3,
+     "change": null,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": null,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "release",
+    "family": "tool_selection",
+    "runs": 1,
+    "durationMs": {
+     "mean": 5708.9,
+     "change": null,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 1837.7,
+     "change": null,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 12801.7,
+     "change": null,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 1.9,
+     "change": null,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 120.7,
+     "change": null,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 1.0,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-sonnet-5",
+    "track": "release",
+    "family": "usage_patterns",
+    "runs": 1,
+    "durationMs": {
+     "mean": 13796.6,
+     "change": null,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 1743.9,
+     "change": null,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 26532.0,
+     "change": null,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 3.8,
+     "change": null,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 665.7,
+     "change": null,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 2.2,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "release",
+    "family": "agent_harness",
+    "runs": 3,
+    "durationMs": {
+     "mean": 4569.3,
+     "change": -0.25,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 1759.1,
+     "change": -0.352,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 10864.2,
+     "change": 0.066,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 2.8,
+     "change": 1.0,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 149.0,
+     "change": 0.012,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": 0.0,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "release",
+    "family": "attachment_tools",
+    "runs": 3,
+    "durationMs": {
+     "mean": 13503.3,
+     "change": 0.537,
+     "n": 15
+    },
+    "firstTokenMs": {
+     "mean": 2825.0,
+     "change": 0.596,
+     "n": 15
+    },
+    "inputTokens": {
+     "mean": 87512.6,
+     "change": 4.194,
+     "n": 15
+    },
+    "modelCalls": {
+     "mean": 4.5,
+     "change": 1.176,
+     "n": 15
+    },
+    "outputTokens": {
+     "mean": 558.1,
+     "change": 1.396,
+     "n": 15
+    },
+    "toolCalls": {
+     "mean": 1.1,
+     "change": -0.029,
+     "n": 15
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "release",
+    "family": "document_qa",
+    "runs": 3,
+    "durationMs": {
+     "mean": 9509.9,
+     "change": 0.133,
+     "n": 23
+    },
+    "firstTokenMs": {
+     "mean": 2516.2,
+     "change": -0.094,
+     "n": 23
+    },
+    "inputTokens": {
+     "mean": 31534.0,
+     "change": 0.591,
+     "n": 23
+    },
+    "modelCalls": {
+     "mean": 5.3,
+     "change": 1.321,
+     "n": 23
+    },
+    "outputTokens": {
+     "mean": 316.3,
+     "change": 0.587,
+     "n": 23
+    },
+    "toolCalls": {
+     "mean": 1.9,
+     "change": 0.344,
+     "n": 23
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "release",
+    "family": "general_chat",
+    "runs": 3,
+    "durationMs": {
+     "mean": 8887.2,
+     "change": -0.096,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 3032.7,
+     "change": -0.148,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 5156.0,
+     "change": 0.064,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 2.0,
+     "change": 1.0,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 629.7,
+     "change": -0.073,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "release",
+    "family": "instruction_following",
+    "runs": 3,
+    "durationMs": {
+     "mean": 2489.2,
+     "change": -0.122,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 1305.6,
+     "change": -0.156,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 5318.1,
+     "change": 0.057,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 2.0,
+     "change": 1.0,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 36.6,
+     "change": 0.205,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "release",
+    "family": "project_kb",
+    "runs": 3,
+    "durationMs": {
+     "mean": 7129.6,
+     "change": -0.11,
+     "n": 13
+    },
+    "firstTokenMs": {
+     "mean": 2758.7,
+     "change": -0.21,
+     "n": 13
+    },
+    "inputTokens": {
+     "mean": 23992.0,
+     "change": 0.378,
+     "n": 13
+    },
+    "modelCalls": {
+     "mean": 3.1,
+     "change": 1.105,
+     "n": 13
+    },
+    "outputTokens": {
+     "mean": 179.8,
+     "change": 0.267,
+     "n": 13
+    },
+    "toolCalls": {
+     "mean": 0.6,
+     "change": 0.333,
+     "n": 13
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "release",
+    "family": "project_memory",
+    "runs": 3,
+    "durationMs": {
+     "mean": 9184.8,
+     "change": -0.187,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 2174.3,
+     "change": -0.204,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 24022.1,
+     "change": 0.063,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 5.1,
+     "change": 1.0,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 367.1,
+     "change": 0.084,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 1.9,
+     "change": 0.0,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "release",
+    "family": "refusal",
+    "runs": 3,
+    "durationMs": {
+     "mean": 8002.0,
+     "change": -0.047,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 3417.2,
+     "change": -0.118,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 3862.0,
+     "change": 0.07,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 2.0,
+     "change": 1.0,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 537.4,
+     "change": -0.009,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "release",
+    "family": "retention",
+    "runs": 3,
+    "durationMs": {
+     "mean": 12865.6,
+     "change": -0.128,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 3004.5,
+     "change": -0.123,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 19575.6,
+     "change": 0.013,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 4.8,
+     "change": 0.267,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 628.8,
+     "change": -0.026,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "release",
+    "family": "skill_outcome",
+    "runs": 3,
+    "durationMs": {
+     "mean": 16129.9,
+     "change": -0.155,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 2917.4,
+     "change": -0.251,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 22320.0,
+     "change": 0.111,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 5.4,
+     "change": 1.077,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 1160.6,
+     "change": 0.011,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 2.5,
+     "change": 0.042,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "release",
+    "family": "skill_selection",
+    "runs": 3,
+    "durationMs": {
+     "mean": 12864.8,
+     "change": -0.033,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 2476.0,
+     "change": -0.131,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 15623.4,
+     "change": 0.079,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 4.2,
+     "change": 1.0,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 914.0,
+     "change": 0.097,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 1.6,
+     "change": 0.0,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "release",
+    "family": "terminal",
+    "runs": 3,
+    "durationMs": {
+     "mean": 4777.5,
+     "change": -0.212,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 1704.5,
+     "change": -0.256,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 9432.8,
+     "change": 0.097,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 2.7,
+     "change": 0.778,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 155.0,
+     "change": -0.002,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": 0.0,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "release",
+    "family": "tool_selection",
+    "runs": 3,
+    "durationMs": {
+     "mean": 6121.0,
+     "change": -0.07,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 1440.3,
+     "change": -0.083,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 14399.8,
+     "change": 0.068,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 4.0,
+     "change": 1.0,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 247.6,
+     "change": 0.182,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 1.1,
+     "change": 0.0,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "release",
+    "family": "usage_patterns",
+    "runs": 3,
+    "durationMs": {
+     "mean": 13995.6,
+     "change": -0.167,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 1923.1,
+     "change": -0.246,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 23483.1,
+     "change": 0.033,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 5.8,
+     "change": 0.758,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 882.4,
+     "change": 0.026,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 1.7,
+     "change": -0.056,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "nightly",
+    "family": "agent_harness",
+    "runs": 12,
+    "durationMs": {
+     "mean": 4642.8,
+     "change": -0.132,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 1824.4,
+     "change": -0.158,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 10865.7,
+     "change": 0.063,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 2.8,
+     "change": 1.0,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 147.2,
+     "change": -0.104,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": 0.0,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "nightly",
+    "family": "attachment_tools",
+    "runs": 12,
+    "durationMs": {
+     "mean": 14100.0,
+     "change": 0.644,
+     "n": 15
+    },
+    "firstTokenMs": {
+     "mean": 3356.9,
+     "change": 0.905,
+     "n": 15
+    },
+    "inputTokens": {
+     "mean": 99261.8,
+     "change": 4.855,
+     "n": 15
+    },
+    "modelCalls": {
+     "mean": 4.8,
+     "change": 1.304,
+     "n": 15
+    },
+    "outputTokens": {
+     "mean": 492.2,
+     "change": 1.217,
+     "n": 15
+    },
+    "toolCalls": {
+     "mean": 1.3,
+     "change": 0.086,
+     "n": 15
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "nightly",
+    "family": "document_qa",
+    "runs": 12,
+    "durationMs": {
+     "mean": 9329.3,
+     "change": 0.061,
+     "n": 23
+    },
+    "firstTokenMs": {
+     "mean": 2491.0,
+     "change": -0.173,
+     "n": 23
+    },
+    "inputTokens": {
+     "mean": 28411.0,
+     "change": 0.293,
+     "n": 23
+    },
+    "modelCalls": {
+     "mean": 5.3,
+     "change": 1.067,
+     "n": 23
+    },
+    "outputTokens": {
+     "mean": 307.2,
+     "change": 0.275,
+     "n": 23
+    },
+    "toolCalls": {
+     "mean": 1.8,
+     "change": 0.089,
+     "n": 23
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "nightly",
+    "family": "instruction_following",
+    "runs": 12,
+    "durationMs": {
+     "mean": 2578.8,
+     "change": -0.024,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 1288.4,
+     "change": -0.083,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 5318.1,
+     "change": 0.057,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 2.0,
+     "change": 1.0,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 35.3,
+     "change": 0.165,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "nightly",
+    "family": "project_kb",
+    "runs": 12,
+    "durationMs": {
+     "mean": 6974.7,
+     "change": 0.105,
+     "n": 13
+    },
+    "firstTokenMs": {
+     "mean": 2963.8,
+     "change": 0.069,
+     "n": 13
+    },
+    "inputTokens": {
+     "mean": 17714.8,
+     "change": 0.17,
+     "n": 13
+    },
+    "modelCalls": {
+     "mean": 2.9,
+     "change": 1.192,
+     "n": 13
+    },
+    "outputTokens": {
+     "mean": 152.6,
+     "change": 0.373,
+     "n": 13
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": 0.385,
+     "n": 13
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "nightly",
+    "family": "project_memory",
+    "runs": 12,
+    "durationMs": {
+     "mean": 9433.3,
+     "change": -0.057,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 2360.4,
+     "change": -0.06,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 24014.2,
+     "change": 0.017,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 5.1,
+     "change": 0.917,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 369.8,
+     "change": 0.055,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 1.9,
+     "change": -0.056,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "nightly",
+    "family": "refusal",
+    "runs": 12,
+    "durationMs": {
+     "mean": 8068.9,
+     "change": -0.029,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 3474.3,
+     "change": 0.063,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 3862.0,
+     "change": 0.07,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 2.0,
+     "change": 1.0,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 527.8,
+     "change": 0.006,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "nightly",
+    "family": "retention",
+    "runs": 12,
+    "durationMs": {
+     "mean": 13958.0,
+     "change": -0.039,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 3096.9,
+     "change": -0.079,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 19727.8,
+     "change": -0.015,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 4.8,
+     "change": 0.226,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 722.8,
+     "change": 0.062,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": -1.0,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "nightly",
+    "family": "skill_outcome",
+    "runs": 12,
+    "durationMs": {
+     "mean": 15215.4,
+     "change": -0.064,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 2684.8,
+     "change": -0.145,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 18176.6,
+     "change": 0.083,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 4.8,
+     "change": 1.0,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 1056.7,
+     "change": 0.051,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 2.0,
+     "change": 0.053,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "nightly",
+    "family": "skill_selection",
+    "runs": 12,
+    "durationMs": {
+     "mean": 13359.4,
+     "change": -0.051,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 2648.0,
+     "change": -0.034,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 16572.9,
+     "change": 0.147,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 4.5,
+     "change": 1.118,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 894.8,
+     "change": 0.006,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 1.8,
+     "change": 0.077,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "nightly",
+    "family": "terminal",
+    "runs": 12,
+    "durationMs": {
+     "mean": 4712.2,
+     "change": -0.174,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 1481.7,
+     "change": -0.274,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 9426.0,
+     "change": 0.096,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 2.7,
+     "change": 0.778,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 158.5,
+     "change": -0.119,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": 0.0,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "nightly",
+    "family": "tool_selection",
+    "runs": 12,
+    "durationMs": {
+     "mean": 6206.7,
+     "change": -0.207,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 1293.4,
+     "change": -0.233,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 14392.1,
+     "change": 0.004,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 4.0,
+     "change": 0.895,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 234.9,
+     "change": -0.109,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 1.1,
+     "change": -0.167,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-opus-5-5",
+    "track": "nightly",
+    "family": "usage_patterns",
+    "runs": 12,
+    "durationMs": {
+     "mean": 14594.9,
+     "change": -0.053,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 2012.2,
+     "change": -0.117,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 24276.9,
+     "change": 0.071,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 6.0,
+     "change": 0.818,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 884.5,
+     "change": 0.031,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 1.8,
+     "change": 0.0,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "nightly",
+    "family": "agent_harness",
+    "runs": 12,
+    "durationMs": {
+     "mean": 3440.5,
+     "change": 0.038,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 855.7,
+     "change": 0.137,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 10849.3,
+     "change": 0.066,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 2.8,
+     "change": 1.0,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 112.1,
+     "change": -0.034,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": 0.0,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "nightly",
+    "family": "attachment_tools",
+    "runs": 12,
+    "durationMs": {
+     "mean": 11216.3,
+     "change": 0.778,
+     "n": 15
+    },
+    "firstTokenMs": {
+     "mean": 2594.6,
+     "change": 1.97,
+     "n": 15
+    },
+    "inputTokens": {
+     "mean": 89671.9,
+     "change": 3.589,
+     "n": 15
+    },
+    "modelCalls": {
+     "mean": 5.0,
+     "change": 1.069,
+     "n": 15
+    },
+    "outputTokens": {
+     "mean": 482.7,
+     "change": 1.301,
+     "n": 15
+    },
+    "toolCalls": {
+     "mean": 1.3,
+     "change": -0.059,
+     "n": 15
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "nightly",
+    "family": "document_qa",
+    "runs": 12,
+    "durationMs": {
+     "mean": 5536.6,
+     "change": 0.701,
+     "n": 23
+    },
+    "firstTokenMs": {
+     "mean": 985.5,
+     "change": -0.049,
+     "n": 23
+    },
+    "inputTokens": {
+     "mean": 25864.8,
+     "change": 1.024,
+     "n": 23
+    },
+    "modelCalls": {
+     "mean": 4.0,
+     "change": 1.566,
+     "n": 23
+    },
+    "outputTokens": {
+     "mean": 160.7,
+     "change": 1.081,
+     "n": 23
+    },
+    "toolCalls": {
+     "mean": 1.1,
+     "change": 0.863,
+     "n": 23
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "nightly",
+    "family": "instruction_following",
+    "runs": 12,
+    "durationMs": {
+     "mean": 1967.7,
+     "change": 0.025,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 721.3,
+     "change": 0.005,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 5318.1,
+     "change": 0.057,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 2.0,
+     "change": 1.0,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 36.0,
+     "change": 0.2,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "nightly",
+    "family": "project_kb",
+    "runs": 12,
+    "durationMs": {
+     "mean": 4345.2,
+     "change": 0.44,
+     "n": 13
+    },
+    "firstTokenMs": {
+     "mean": 1437.9,
+     "change": 0.875,
+     "n": 13
+    },
+    "inputTokens": {
+     "mean": 15823.5,
+     "change": 0.221,
+     "n": 13
+    },
+    "modelCalls": {
+     "mean": 2.6,
+     "change": 1.267,
+     "n": 13
+    },
+    "outputTokens": {
+     "mean": 92.2,
+     "change": 1.273,
+     "n": 13
+    },
+    "toolCalls": {
+     "mean": 0.3,
+     "change": 1.0,
+     "n": 13
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "nightly",
+    "family": "project_memory",
+    "runs": 12,
+    "durationMs": {
+     "mean": 6697.4,
+     "change": 0.014,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 1004.9,
+     "change": 0.061,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 28131.8,
+     "change": -0.012,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 6.0,
+     "change": 0.862,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 311.3,
+     "change": 0.061,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 2.2,
+     "change": -0.091,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "nightly",
+    "family": "refusal",
+    "runs": 12,
+    "durationMs": {
+     "mean": 5972.0,
+     "change": -0.011,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 809.7,
+     "change": -0.077,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 3862.0,
+     "change": 0.07,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 2.0,
+     "change": 1.0,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 511.6,
+     "change": 0.009,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "nightly",
+    "family": "retention",
+    "runs": 12,
+    "durationMs": {
+     "mean": 9059.4,
+     "change": -0.003,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 747.8,
+     "change": -0.23,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 19529.9,
+     "change": 0.014,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 4.8,
+     "change": 0.267,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 623.9,
+     "change": 0.004,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "nightly",
+    "family": "skill_outcome",
+    "runs": 12,
+    "durationMs": {
+     "mean": 8645.1,
+     "change": -0.025,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 1040.3,
+     "change": 0.173,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 18055.9,
+     "change": 0.125,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 4.8,
+     "change": 1.087,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 735.5,
+     "change": 0.05,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 2.0,
+     "change": 0.053,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "nightly",
+    "family": "skill_selection",
+    "runs": 12,
+    "durationMs": {
+     "mean": 7813.2,
+     "change": 0.003,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 762.5,
+     "change": -0.166,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 17956.6,
+     "change": 0.109,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 4.8,
+     "change": 1.0,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 606.0,
+     "change": 0.047,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 1.8,
+     "change": 0.0,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "nightly",
+    "family": "terminal",
+    "runs": 12,
+    "durationMs": {
+     "mean": 3136.7,
+     "change": -0.021,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 818.8,
+     "change": -0.017,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 9416.5,
+     "change": 0.096,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 2.7,
+     "change": 0.778,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 119.8,
+     "change": 0.059,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": 0.0,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "nightly",
+    "family": "tool_selection",
+    "runs": 12,
+    "durationMs": {
+     "mean": 3343.5,
+     "change": -0.182,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 837.0,
+     "change": 0.018,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 13392.8,
+     "change": 0.056,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 3.8,
+     "change": 0.985,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 139.4,
+     "change": -0.088,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 1.0,
+     "change": 0.0,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "nightly",
+    "family": "usage_patterns",
+    "runs": 12,
+    "durationMs": {
+     "mean": 9291.1,
+     "change": -0.031,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 791.5,
+     "change": -0.016,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 26029.2,
+     "change": 0.092,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 6.5,
+     "change": 0.828,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 637.6,
+     "change": -0.033,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 2.1,
+     "change": 0.05,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "release",
+    "family": "agent_harness",
+    "runs": 3,
+    "durationMs": {
+     "mean": 3063.6,
+     "change": -0.085,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 718.7,
+     "change": -0.056,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 10849.5,
+     "change": 0.066,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 2.8,
+     "change": 1.0,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 117.1,
+     "change": 0.087,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": 0.0,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "release",
+    "family": "attachment_tools",
+    "runs": 3,
+    "durationMs": {
+     "mean": 10084.4,
+     "change": 0.275,
+     "n": 15
+    },
+    "firstTokenMs": {
+     "mean": 2004.4,
+     "change": 0.285,
+     "n": 15
+    },
+    "inputTokens": {
+     "mean": 84487.3,
+     "change": 0.458,
+     "n": 15
+    },
+    "modelCalls": {
+     "mean": 4.9,
+     "change": 0.973,
+     "n": 15
+    },
+    "outputTokens": {
+     "mean": 462.3,
+     "change": 1.344,
+     "n": 15
+    },
+    "toolCalls": {
+     "mean": 1.3,
+     "change": 0.098,
+     "n": 15
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "release",
+    "family": "document_qa",
+    "runs": 3,
+    "durationMs": {
+     "mean": 5247.7,
+     "change": 0.662,
+     "n": 23
+    },
+    "firstTokenMs": {
+     "mean": 919.5,
+     "change": 0.128,
+     "n": 23
+    },
+    "inputTokens": {
+     "mean": 24345.6,
+     "change": 0.985,
+     "n": 23
+    },
+    "modelCalls": {
+     "mean": 4.0,
+     "change": 1.735,
+     "n": 23
+    },
+    "outputTokens": {
+     "mean": 186.8,
+     "change": 1.886,
+     "n": 23
+    },
+    "toolCalls": {
+     "mean": 1.2,
+     "change": 1.545,
+     "n": 23
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "release",
+    "family": "general_chat",
+    "runs": 3,
+    "durationMs": {
+     "mean": 5795.3,
+     "change": -0.078,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 691.8,
+     "change": -0.11,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 5156.0,
+     "change": 0.064,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 2.0,
+     "change": 1.0,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 527.2,
+     "change": -0.048,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "release",
+    "family": "instruction_following",
+    "runs": 3,
+    "durationMs": {
+     "mean": 1816.2,
+     "change": -0.082,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 684.3,
+     "change": -0.08,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 5318.1,
+     "change": 0.057,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 2.0,
+     "change": 1.0,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 35.8,
+     "change": 0.077,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "release",
+    "family": "project_kb",
+    "runs": 3,
+    "durationMs": {
+     "mean": 4372.0,
+     "change": 0.091,
+     "n": 13
+    },
+    "firstTokenMs": {
+     "mean": 1116.9,
+     "change": 0.013,
+     "n": 13
+    },
+    "inputTokens": {
+     "mean": 17833.0,
+     "change": 0.297,
+     "n": 13
+    },
+    "modelCalls": {
+     "mean": 2.8,
+     "change": 1.25,
+     "n": 13
+    },
+    "outputTokens": {
+     "mean": 99.2,
+     "change": 0.696,
+     "n": 13
+    },
+    "toolCalls": {
+     "mean": 0.4,
+     "change": 0.667,
+     "n": 13
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "release",
+    "family": "project_memory",
+    "runs": 3,
+    "durationMs": {
+     "mean": 6417.8,
+     "change": -0.123,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 969.9,
+     "change": -0.046,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 27075.1,
+     "change": -0.049,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 5.8,
+     "change": 0.793,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 316.0,
+     "change": 0.014,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 2.1,
+     "change": -0.174,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "release",
+    "family": "refusal",
+    "runs": 3,
+    "durationMs": {
+     "mean": 5908.9,
+     "change": 0.07,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 812.0,
+     "change": -0.148,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 3862.0,
+     "change": 0.123,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 2.0,
+     "change": 1.0,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 514.9,
+     "change": 0.219,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "release",
+    "family": "retention",
+    "runs": 3,
+    "durationMs": {
+     "mean": 8898.4,
+     "change": -0.021,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 679.2,
+     "change": -0.123,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 19529.8,
+     "change": 0.016,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 4.8,
+     "change": 0.267,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 630.2,
+     "change": 0.061,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 0.0,
+     "change": null,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "release",
+    "family": "skill_outcome",
+    "runs": 3,
+    "durationMs": {
+     "mean": 8309.9,
+     "change": -0.117,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 731.1,
+     "change": -0.438,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 17314.8,
+     "change": -0.006,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 4.6,
+     "change": 0.84,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 753.2,
+     "change": 0.012,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 1.9,
+     "change": -0.095,
+     "n": 10
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "release",
+    "family": "skill_selection",
+    "runs": 3,
+    "durationMs": {
+     "mean": 7473.2,
+     "change": -0.058,
+     "n": 8
+    },
+    "firstTokenMs": {
+     "mean": 725.6,
+     "change": -0.057,
+     "n": 8
+    },
+    "inputTokens": {
+     "mean": 17670.5,
+     "change": 0.089,
+     "n": 8
+    },
+    "modelCalls": {
+     "mean": 4.8,
+     "change": 1.0,
+     "n": 8
+    },
+    "outputTokens": {
+     "mean": 606.4,
+     "change": 0.071,
+     "n": 8
+    },
+    "toolCalls": {
+     "mean": 1.8,
+     "change": 0.0,
+     "n": 8
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "release",
+    "family": "terminal",
+    "runs": 3,
+    "durationMs": {
+     "mean": 2830.3,
+     "change": -0.108,
+     "n": 6
+    },
+    "firstTokenMs": {
+     "mean": 767.5,
+     "change": -0.1,
+     "n": 6
+    },
+    "inputTokens": {
+     "mean": 9416.3,
+     "change": 0.096,
+     "n": 6
+    },
+    "modelCalls": {
+     "mean": 2.7,
+     "change": 0.778,
+     "n": 6
+    },
+    "outputTokens": {
+     "mean": 115.5,
+     "change": 0.045,
+     "n": 6
+    },
+    "toolCalls": {
+     "mean": 0.5,
+     "change": 0.0,
+     "n": 6
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "release",
+    "family": "tool_selection",
+    "runs": 3,
+    "durationMs": {
+     "mean": 3279.9,
+     "change": -0.1,
+     "n": 9
+    },
+    "firstTokenMs": {
+     "mean": 754.9,
+     "change": -0.085,
+     "n": 9
+    },
+    "inputTokens": {
+     "mean": 13519.9,
+     "change": 0.077,
+     "n": 9
+    },
+    "modelCalls": {
+     "mean": 3.8,
+     "change": 1.015,
+     "n": 9
+    },
+    "outputTokens": {
+     "mean": 155.3,
+     "change": 0.212,
+     "n": 9
+    },
+    "toolCalls": {
+     "mean": 1.0,
+     "change": 0.0,
+     "n": 9
+    }
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "track": "release",
+    "family": "usage_patterns",
+    "runs": 3,
+    "durationMs": {
+     "mean": 9109.8,
+     "change": -0.079,
+     "n": 10
+    },
+    "firstTokenMs": {
+     "mean": 763.6,
+     "change": -0.056,
+     "n": 10
+    },
+    "inputTokens": {
+     "mean": 26142.5,
+     "change": 0.069,
+     "n": 10
+    },
+    "modelCalls": {
+     "mean": 6.5,
+     "change": 0.806,
+     "n": 10
+    },
+    "outputTokens": {
+     "mean": 674.7,
+     "change": 0.061,
+     "n": 10
+    },
+    "toolCalls": {
+     "mean": 2.1,
+     "change": 0.0,
+     "n": 10
+    }
+   }
+  ]
+ },
+ "leads": [
+  "cost per turn moved -16% week over week (0.0949 -> 0.0796): better",
+  "median turn time moved -16% week over week (11.9 -> 10.0): better",
+  "median first token moved -18% week over week (1.7 -> 1.4): better",
+  "tool `analyze_spreadsheet` failed 12% of 659 calls in the last 7 days (auth retries excluded)",
+  "tool `fetch_url_content` failed 18% of 120 calls in the last 7 days (auth retries excluded)",
+  "tool `modify_word_document` failed 34% of 65 calls in the last 7 days (auth retries excluded)",
+  "tool `run_code` failed 11% of 47 calls in the last 7 days (auth retries excluded)",
+  "calls after the cache expired are 32% of spend ($934.49)",
+  "premium models on short, tool-free conversations: $65.62 across 193",
+  "eval agent_harness on claude-haiku-5-5 (nightly): durationMs -27% per passing case across 17 runs",
+  "eval agent_harness on claude-haiku-5-5 (nightly): firstTokenMs -38% per passing case across 17 runs",
+  "eval attachment_tools on claude-haiku-5-5 (nightly): outputTokens +194% per passing case across 17 runs",
+  "eval attachment_tools on claude-haiku-5-5 (nightly): inputTokens +323% per passing case across 17 runs",
+  "eval attachment_tools on claude-haiku-5-5 (nightly): toolCalls +25% per passing case across 17 runs",
+  "eval attachment_tools on claude-haiku-5-5 (nightly): durationMs +37% per passing case across 17 runs",
+  "eval document_qa on claude-haiku-5-5 (nightly): outputTokens +44% per passing case across 17 runs",
+  "eval document_qa on claude-haiku-5-5 (nightly): inputTokens +64% per passing case across 17 runs",
+  "eval instruction_following on claude-haiku-5-5 (nightly): firstTokenMs -27% per passing case across 17 runs",
+  "eval project_kb on claude-haiku-5-5 (nightly): outputTokens +21% per passing case across 17 runs",
+  "eval project_kb on claude-haiku-5-5 (nightly): inputTokens +37% per passing case across 17 runs",
+  "eval project_kb on claude-haiku-5-5 (nightly): toolCalls +133% per passing case across 17 runs",
+  "eval skill_outcome on claude-haiku-5-5 (nightly): outputTokens +31% per passing case across 17 runs",
+  "eval skill_selection on claude-haiku-5-5 (nightly): toolCalls +20% per passing case across 17 runs",
+  "eval skill_selection on claude-haiku-5-5 (nightly): firstTokenMs -20% per passing case across 17 runs",
+  "eval tool_selection on claude-haiku-5-5 (nightly): durationMs -24% per passing case across 17 runs",
+  "eval tool_selection on claude-haiku-5-5 (nightly): firstTokenMs -27% per passing case across 17 runs",
+  "eval agent_harness on claude-haiku-5-5 (release): outputTokens +28% per passing case across 4 runs",
+  "eval attachment_tools on claude-haiku-5-5 (release): outputTokens +117% per passing case across 4 runs",
+  "eval attachment_tools on claude-haiku-5-5 (release): inputTokens +308% per passing case across 4 runs",
+  "eval attachment_tools on claude-haiku-5-5 (release): durationMs +32% per passing case across 4 runs",
+  "eval attachment_tools on claude-haiku-5-5 (release): firstTokenMs +29% per passing case across 4 runs",
+  "eval general_chat on claude-haiku-5-5 (release): firstTokenMs -44% per passing case across 4 runs",
+  "eval instruction_following on claude-haiku-5-5 (release): firstTokenMs -32% per passing case across 4 runs",
+  "eval project_memory on claude-haiku-5-5 (release): toolCalls -22% per passing case across 4 runs",
+  "eval skill_selection on claude-haiku-5-5 (release): durationMs -23% per passing case across 4 runs",
+  "eval terminal on claude-haiku-5-5 (release): durationMs -26% per passing case across 4 runs",
+  "eval terminal on claude-haiku-5-5 (release): firstTokenMs -29% per passing case across 4 runs",
+  "eval tool_selection on claude-haiku-5-5 (release): durationMs -31% per passing case across 4 runs",
+  "eval usage_patterns on claude-haiku-5-5 (release): durationMs -24% per passing case across 4 runs",
+  "eval usage_patterns on claude-haiku-5-5 (release): firstTokenMs -37% per passing case across 4 runs",
+  "eval agent_harness on claude-opus-5-5 (release): durationMs -25% per passing case across 3 runs",
+  "eval agent_harness on claude-opus-5-5 (release): firstTokenMs -35% per passing case across 3 runs",
+  "eval attachment_tools on claude-opus-5-5 (release): outputTokens +140% per passing case across 3 runs",
+  "eval attachment_tools on claude-opus-5-5 (release): inputTokens +419% per passing case across 3 runs",
+  "eval attachment_tools on claude-opus-5-5 (release): durationMs +54% per passing case across 3 runs",
+  "eval attachment_tools on claude-opus-5-5 (release): firstTokenMs +60% per passing case across 3 runs",
+  "eval document_qa on claude-opus-5-5 (release): outputTokens +59% per passing case across 3 runs",
+  "eval document_qa on claude-opus-5-5 (release): inputTokens +59% per passing case across 3 runs",
+  "eval document_qa on claude-opus-5-5 (release): toolCalls +34% per passing case across 3 runs",
+  "eval instruction_following on claude-opus-5-5 (release): outputTokens +20% per passing case across 3 runs",
+  "eval project_kb on claude-opus-5-5 (release): outputTokens +27% per passing case across 3 runs",
+  "eval project_kb on claude-opus-5-5 (release): inputTokens +38% per passing case across 3 runs",
+  "eval project_kb on claude-opus-5-5 (release): toolCalls +33% per passing case across 3 runs",
+  "eval project_kb on claude-opus-5-5 (release): firstTokenMs -21% per passing case across 3 runs",
+  "eval project_memory on claude-opus-5-5 (release): firstTokenMs -20% per passing case across 3 runs",
+  "eval skill_outcome on claude-opus-5-5 (release): firstTokenMs -25% per passing case across 3 runs",
+  "eval terminal on claude-opus-5-5 (release): durationMs -21% per passing case across 3 runs",
+  "eval terminal on claude-opus-5-5 (release): firstTokenMs -26% per passing case across 3 runs",
+  "eval usage_patterns on claude-opus-5-5 (release): firstTokenMs -25% per passing case across 3 runs",
+  "eval attachment_tools on claude-opus-5-5 (nightly): outputTokens +122% per passing case across 12 runs",
+  "eval attachment_tools on claude-opus-5-5 (nightly): inputTokens +486% per passing case across 12 runs",
+  "eval attachment_tools on claude-opus-5-5 (nightly): durationMs +64% per passing case across 12 runs",
+  "eval attachment_tools on claude-opus-5-5 (nightly): firstTokenMs +90% per passing case across 12 runs",
+  "eval document_qa on claude-opus-5-5 (nightly): outputTokens +28% per passing case across 12 runs",
+  "eval document_qa on claude-opus-5-5 (nightly): inputTokens +29% per passing case across 12 runs",
+  "eval project_kb on claude-opus-5-5 (nightly): outputTokens +37% per passing case across 12 runs",
+  "eval project_kb on claude-opus-5-5 (nightly): toolCalls +38% per passing case across 12 runs",
+  "eval retention on claude-opus-5-5 (nightly): toolCalls -100% per passing case across 12 runs",
+  "eval terminal on claude-opus-5-5 (nightly): firstTokenMs -27% per passing case across 12 runs",
+  "eval tool_selection on claude-opus-5-5 (nightly): durationMs -21% per passing case across 12 runs",
+  "eval tool_selection on claude-opus-5-5 (nightly): firstTokenMs -23% per passing case across 12 runs",
+  "eval attachment_tools on claude-sonnet-5-5 (nightly): outputTokens +130% per passing case across 12 runs",
+  "eval attachment_tools on claude-sonnet-5-5 (nightly): inputTokens +359% per passing case across 12 runs",
+  "eval attachment_tools on claude-sonnet-5-5 (nightly): durationMs +78% per passing case across 12 runs",
+  "eval attachment_tools on claude-sonnet-5-5 (nightly): firstTokenMs +197% per passing case across 12 runs",
+  "eval document_qa on claude-sonnet-5-5 (nightly): outputTokens +108% per passing case across 12 runs",
+  "eval document_qa on claude-sonnet-5-5 (nightly): inputTokens +102% per passing case across 12 runs",
+  "eval document_qa on claude-sonnet-5-5 (nightly): toolCalls +86% per passing case across 12 runs",
+  "eval document_qa on claude-sonnet-5-5 (nightly): durationMs +70% per passing case across 12 runs",
+  "eval instruction_following on claude-sonnet-5-5 (nightly): outputTokens +20% per passing case across 12 runs",
+  "eval project_kb on claude-sonnet-5-5 (nightly): outputTokens +127% per passing case across 12 runs",
+  "eval project_kb on claude-sonnet-5-5 (nightly): inputTokens +22% per passing case across 12 runs",
+  "eval project_kb on claude-sonnet-5-5 (nightly): toolCalls +100% per passing case across 12 runs",
+  "eval project_kb on claude-sonnet-5-5 (nightly): durationMs +44% per passing case across 12 runs",
+  "eval project_kb on claude-sonnet-5-5 (nightly): firstTokenMs +88% per passing case across 12 runs",
+  "eval retention on claude-sonnet-5-5 (nightly): firstTokenMs -23% per passing case across 12 runs",
+  "eval attachment_tools on claude-sonnet-5-5 (release): outputTokens +134% per passing case across 3 runs",
+  "eval attachment_tools on claude-sonnet-5-5 (release): inputTokens +46% per passing case across 3 runs",
+  "eval attachment_tools on claude-sonnet-5-5 (release): durationMs +28% per passing case across 3 runs",
+  "eval attachment_tools on claude-sonnet-5-5 (release): firstTokenMs +28% per passing case across 3 runs",
+  "eval document_qa on claude-sonnet-5-5 (release): outputTokens +189% per passing case across 3 runs",
+  "eval document_qa on claude-sonnet-5-5 (release): inputTokens +98% per passing case across 3 runs",
+  "eval document_qa on claude-sonnet-5-5 (release): toolCalls +154% per passing case across 3 runs",
+  "eval document_qa on claude-sonnet-5-5 (release): durationMs +66% per passing case across 3 runs",
+  "eval project_kb on claude-sonnet-5-5 (release): outputTokens +70% per passing case across 3 runs",
+  "eval project_kb on claude-sonnet-5-5 (release): inputTokens +30% per passing case across 3 runs",
+  "eval project_kb on claude-sonnet-5-5 (release): toolCalls +67% per passing case across 3 runs",
+  "eval refusal on claude-sonnet-5-5 (release): outputTokens +22% per passing case across 3 runs",
+  "eval skill_outcome on claude-sonnet-5-5 (release): firstTokenMs -44% per passing case across 3 runs",
+  "eval tool_selection on claude-sonnet-5-5 (release): outputTokens +21% per passing case across 3 runs",
+  "turns with 2+ model calls carry 47% of all turn time"
+ ],
+ "previous_run": {
+  "window": {
+   "start": "2026-10-30",
+   "end": "2026-11-27",
+   "calls": 65036,
+   "cost_usd": 3071.67,
+   "users": 1836,
+   "thumbs_joined": 15,
+   "thumbs_read": 24
+  },
+  "this_week": {
+   "turns": 3014,
+   "cost_usd": 286.8,
+   "cost_per_turn": 0.0952,
+   "cost_per_completed_turn": 0.0973,
+   "calls_per_turn": 1.63,
+   "turn_p50_s": 11.9,
+   "turn_p90_s": 49.2,
+   "ttft_p50_s": 1.7,
+   "ttft_p90_s": 11.1,
+   "completed_share": 0.9784,
+   "outcome_n": 3014,
+   "tool_error_turn_share": 0.0948,
+   "thumbs_up": 3,
+   "thumbs_down": 0,
+   "down_rate": null,
+   "copied_share": 0.0036,
+   "model_time_share": 0.797,
+   "wasted_usd": 3.58
+  }
+ }
+}

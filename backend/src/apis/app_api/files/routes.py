@@ -35,6 +35,7 @@ from apis.shared.files.models import (
     MAX_PREVIEW_IDS,
     QuotaExceededError as QuotaExceededModel,
     ALLOWED_MIME_TYPES,
+    CONVERTED_IMAGE_MIME_TYPES,
 )
 from apis.shared.oauth.provider_repository import (
     OAuthProviderRepository,
@@ -107,7 +108,7 @@ async def request_presigned_url(
 
     except InvalidFileTypeError as e:
         logger.warning(f"Invalid file type from user {user.name}: {e.mime_type}")
-        allowed = ", ".join(ALLOWED_MIME_TYPES.values())
+        allowed = ", ".join([*ALLOWED_MIME_TYPES.values(), *CONVERTED_IMAGE_MIME_TYPES.values()])
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unsupported file type: {e.mime_type}. Supported: {allowed}",
@@ -243,7 +244,7 @@ async def import_file_from_source(
         )
     except InvalidFileTypeError as e:
         logger.warning(f"Unsupported file type imported by user {user.name}: {e.mime_type}")
-        allowed = ", ".join(ALLOWED_MIME_TYPES.values())
+        allowed = ", ".join([*ALLOWED_MIME_TYPES.values(), *CONVERTED_IMAGE_MIME_TYPES.values()])
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unsupported file type: {e.mime_type}. Supported: {allowed}",

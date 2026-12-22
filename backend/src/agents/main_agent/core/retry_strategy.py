@@ -33,8 +33,17 @@ A retry restarts generation from scratch. When the failed call already
 streamed text, the user sees the abandoned prefix followed by a second, full
 answer. The factory wraps every model's stream to tag such a failure
 (``apis.shared.models.stream_output``); that tag wins over everything below.
-``EventStreamError`` is also excluded outright: Bedrock raises it while
-iterating the response, after chunks may already be on the wire.
+
+A mid-stream Bedrock fault (``EventStreamError``) is judged by the same tag,
+not refused by type. It used to be refused outright because chunks *may* be on
+the wire, but the tag says whether any were, and a fault raised before the
+first content chunk is as invisible to retry as one raised before the stream
+opened. Ergo 1.0 on dev (2026-12-02) is the case: three turns stalled ~27s
+after a tool result, then ConverseStream raised ``serviceUnavailableException``
+with no content streamed, and each reached the user as "isn't responding"
+with every retry unspent. The only strategy is built by
+``AgentFactory._build_retry_strategy``, which tags that model's stream first,
+so the tag is always there to read.
 """
 
 import logging
@@ -42,7 +51,7 @@ from typing import Optional
 
 import openai
 from botocore.exceptions import ClientError, ConnectionError as BotoConnectionError
-from botocore.exceptions import EventStreamError, HTTPClientError, ReadTimeoutError
+from botocore.exceptions import HTTPClientError, ReadTimeoutError
 from google.genai import errors as genai_errors
 from strands import ModelRetryStrategy
 
@@ -73,6 +82,12 @@ RETRYABLE_BEDROCK_ERROR_CODES = frozenset(
         "RequestTimeoutException",
     }
 )
+
+# The same codes compared without case. A fault raised inside the response
+# stream (``EventStreamError``) carries the event-stream spelling, which starts
+# lowercase: the Ergo 1.0 fault above arrived as ``serviceUnavailableException``
+# and matched nothing in the set.
+_RETRYABLE_BEDROCK_ERROR_CODES_LOWER = frozenset(code.lower() for code in RETRYABLE_BEDROCK_ERROR_CODES)
 
 # HTTP statuses botocore's standard mode retries regardless of error code.
 # Covered here because the transport no longer retries them.
@@ -122,7 +137,8 @@ def is_transient_bedrock_fault(exception: BaseException) -> bool:
         return False
     if isinstance(exception, (BotoConnectionError, HTTPClientError)):
         return True
-    if bedrock_error_code(exception) in RETRYABLE_BEDROCK_ERROR_CODES:
+    code = bedrock_error_code(exception)
+    if code is not None and code.lower() in _RETRYABLE_BEDROCK_ERROR_CODES_LOWER:
         return True
     if isinstance(exception, ClientError):
         status = exception.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
@@ -172,16 +188,6 @@ class TransientModelRetryStrategy(ModelRetryStrategy):
                 "Not retrying mid-stream model failure (%s); partial output "
                 "already reached the client",
                 type(exception).__name__,
-            )
-            return False
-
-        # Mid-stream failure: chunks may already be on the wire. Restarting
-        # would duplicate visible output, so surface it as an error instead.
-        if isinstance(exception, EventStreamError):
-            logger.info(
-                "Not retrying mid-stream Bedrock failure (code=%s); "
-                "partial output may already have reached the client",
-                bedrock_error_code(exception),
             )
             return False
 

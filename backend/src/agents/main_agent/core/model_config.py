@@ -61,9 +61,32 @@ _FINE_GRAINED_TOOL_STREAMING_BETA = "fine-grained-tool-streaming-2025-05-14"
 # gives it the same "omitted" default display and history-editing check. A
 # second probe the same day, at effort `max` with this binding, did think: the
 # call returned a summarized reasoning block (2,348 signature characters).
+#
+# Fable 5.2 and Mythos 5.2 are on the list from Bedrock's preserved-thinking
+# page (re-read 2026-11-14), not a dev probe: dev cannot invoke them until the
+# account's data retention mode is `aws_review` (#1845). Both run the
+# conversation-prefix check on every account, take `block_binding` through
+# `additionalModelRequestFields` with the same beta, think by default with no
+# way to disable it, and default to the "omitted" display like the 5.5 models.
+#
+# Opus 5.6 and Sonnet 5.6 probed on dev 2026-12-22: without this dict, a
+# replayed thinking block behind a changed system prompt is a 400 on both
+# models (on 5.5 only some accounts enforced it); with it the call succeeds.
+# Their summaries arrive after the reasoning ends instead of during it, but
+# empty deltas keep the stream moving (largest gap 1.9 s at effort high).
+# Bedrock reports every bad request to these two as "The provided request is
+# not valid", so no recovery that reads the error text can fire for them.
 _THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
 _THINKING_BINDING_DROP_BLOCK = {"prefix_mismatch_behavior": "drop_block"}
-_BEDROCK_THINKING_BINDING_MARKERS = ("claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5")
+_BEDROCK_THINKING_BINDING_MARKERS = (
+    "claude-haiku-5-5",
+    "claude-opus-5-5",
+    "claude-opus-5-6",
+    "claude-sonnet-5-5",
+    "claude-sonnet-5-6",
+    "claude-fable-5-2",
+    "claude-mythos-5-2",
+)
 
 # Claude Sonnet 5 also thinks by default with display "omitted", but gets only
 # the display, not the binding. Prod 2026-11-14: a Sonnet 5 turn's first call
@@ -193,6 +216,13 @@ _BEDROCK_ADAPTIVE_THINKING_MARKERS = (
     "claude-opus-5-5",
     # Same as Opus 5.5: `budget_tokens` is a 400 on this model.
     "claude-sonnet-5-5",
+    # Thinking can't be turned off on either: `disabled` and `between_tools`
+    # are both 400s (probed 2026-12-22).
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
+    # Always thinks; `{type: "enabled", budget_tokens}` and `disabled` are
+    # both 400s (card). Mythos 5.2 is already covered by "claude-mythos".
+    "claude-fable-5-2",
 )
 
 
@@ -207,7 +237,8 @@ def _bedrock_uses_adaptive_thinking(model_id: Optional[str]) -> bool:
 #: stripped, everything else identical), at the thinking config each model's
 #: turns run under:
 #:
-#: - ``"bound"`` — Haiku 5.5, Opus 5.5 and Sonnet 5.5 (measured 2026-11-13:
+#: - ``"bound"`` — Haiku 5.5, Opus 5.5, Sonnet 5.5, Opus 5.6 and Sonnet 5.6
+#:   (5.6 measured 2026-12-22 with the same result; Sonnet 5.5 measured 2026-11-13:
 #:   the replayed block billed 706 input tokens with the system prompt
 #:   unchanged and 0 once it changed) with the ``drop_block`` binding
 #:   (``_apply_thinking_binding``): a block is billed, on every later turn,
@@ -215,6 +246,8 @@ def _bedrock_uses_adaptive_thinking(model_id: Optional[str]) -> bool:
 #:   when it was produced; once either changes (a compaction cut prepends the
 #:   summary to the first retained message) it is dropped and bills 0. A
 #:   thinking-only block (output cap hit while thinking) behaves the same.
+#:   Fable 5.2 and Mythos 5.2 are listed here by contract, not measurement:
+#:   they run the same prefix check, and dev cannot invoke them yet.
 #: - ``"preserved"`` — the other adaptive models (Sonnet 4.6, Opus 4.7): every
 #:   signed block is billed, whatever changed ahead of it.
 #: - ``"stripped"`` — budget ("enabled") thinking (Haiku 4.5): a block from an
@@ -240,7 +273,7 @@ def reasoning_replay_mode(model_id: Optional[str]) -> str:
 
 
 def _apply_thinking_binding(config: Dict[str, Any], model_id: Optional[str]) -> None:
-    """Ask a listed 5.5-generation model to drop stale replayed thinking blocks
+    """Ask a listed model (5.5 generation on) to drop stale replayed thinking blocks
     and to stream its reasoning.
 
     These models think by default, so a request that names no ``thinking``
@@ -274,7 +307,7 @@ def _apply_summarized_display(config: Dict[str, Any], mid: str) -> None:
     display: "summarized"}``, and an adaptive dict without a display gets
     ``display: "summarized"``. Anything else is left as written. The caller
     has already routed the binding models away, so ``claude-sonnet-5`` here
-    never means Sonnet 5.5."""
+    never means Sonnet 5.5 or 5.6."""
     if not any(marker in mid for marker in _BEDROCK_SUMMARIZED_DISPLAY_MARKERS):
         return
     arf = config.get("additional_request_fields") or {}
@@ -379,9 +412,10 @@ class RetryConfig:
     """
     # Transport timeouts (botocore). Retries happen only in the SDK layer.
     connect_timeout: int = 5            # Seconds to wait for connection
-    # Longest gap between bytes from Bedrock. Opus 5.5 and the other models
-    # whose thinking display defaults to "omitted" send nothing while they
-    # think, so this is the longest a model may reason silently. 600s matches
+    # Longest gap between bytes from Bedrock. A model whose thinking isn't
+    # streamed sends nothing while it reasons (the API's default display is
+    # "omitted"; `_apply_thinking_binding` asks the Claude 5.x models for
+    # "summarized"), so this is the longest such a model may reason silently. 600s matches
     # Claude Code's default API timeout. Must stay below app-api's proxy read
     # timeout (`_PROXY_READ_TIMEOUT_SECONDS`, 660s), or the proxy drops the
     # stream first and the user gets a lost connection instead of an
@@ -435,6 +469,19 @@ def static_prefix_cache_ttl() -> Optional[str]:
     return LONG_CACHE_TTL if raw == LONG_CACHE_TTL else None
 
 
+def normalize_static_prefix_ttl(value: Optional[str]) -> Optional[str]:
+    """``"1h"`` for the literal long TTL, ``None`` for anything else.
+
+    The per-agent counterpart of :func:`static_prefix_cache_ttl`: a quiet
+    watcher whose next run lands inside the hour asks for it on its own agent
+    (``docs/specs/quiet-watcher.md`` §6.2), so it never touches an interactive
+    turn's bytes.
+    """
+    if isinstance(value, str) and value.strip().lower() == LONG_CACHE_TTL:
+        return LONG_CACHE_TTL
+    return None
+
+
 @dataclass
 class ModelConfig:
     """Configuration for multi-provider LLM models.
@@ -446,6 +493,24 @@ class ModelConfig:
     Opus models that reject ``temperature`` outright.
     """
     model_id: str = Defaults.MODEL_ID
+    # Prompt caching, one platform-wide flag whose wiring is per provider
+    # (issue #642). It only changes requests on the Bedrock Converse path:
+    #
+    # - bedrock: turns the three cachePoints (tools, system, last user
+    #   message) and the memory-context cachePoint on or off.
+    # - bedrock-responses: ignored. The transport's per-model rules decide
+    #   (apis.shared.models.bedrock_responses): Kimi K3 always sends explicit
+    #   controls, GPT-5.6 sends them only under
+    #   BEDROCK_RESPONSES_EXPLICIT_CACHE_ENABLED, GPT-6.2 moves its system
+    #   prompt into a developer message, and the rest send nothing. The admin
+    #   form forces supportsCaching on here, and the cache-status classifiers
+    #   read the same per-model rules, so honoring a False would split them.
+    # - mantle, openai, gemini: sends nothing either way. These providers
+    #   cache implicitly, server-side, where the model supports it, and we
+    #   cannot turn that off.
+    #
+    # Pricing is separate. The managed model's supportsCaching and cache
+    # rates decide how cached tokens are priced, whatever this flag says.
     caching_enabled: bool = Defaults.CACHING_ENABLED
     provider: ModelProvider = ModelProvider.BEDROCK
     inference_params: Dict[str, Any] = field(default_factory=dict)
@@ -470,6 +535,12 @@ class ModelConfig:
     # document and video blocks with text. Not a cache-key element: it is a
     # function of `model_id`, which already is.
     text_only: bool = False
+    # A 1h TTL on the tools + system cachePoints for THIS agent only, whatever
+    # the deployment-wide AGENTCORE_PROMPT_CACHE_STATIC_PREFIX_TTL says. Set
+    # only for a quiet watcher whose cadence returns inside the hour
+    # (quiet-watcher spec §6.2); every other agent leaves it None and sends
+    # exactly the bytes it always has.
+    static_prefix_ttl: Optional[str] = None
 
     def get_provider(self) -> ModelProvider:
         """
@@ -504,7 +575,16 @@ class ModelConfig:
         Bedrock's 1h premium (2x base) instead of the 5m one (1.25x) — the
         correction that keeps the experiment arm's own cost rows honest.
         """
-        return bool(self.caching_enabled and self.bedrock_cache_points_supported() and static_prefix_cache_ttl())
+        return bool(self.caching_enabled and self.bedrock_cache_points_supported() and self.effective_static_prefix_ttl())
+
+    def effective_static_prefix_ttl(self) -> Optional[str]:
+        """The long TTL this agent's static cachePoints carry, or ``None``.
+
+        This agent's own ``static_prefix_ttl`` first, then the deployment-wide
+        experiment arm. Says nothing about whether the model takes cache points;
+        callers combine it with :meth:`bedrock_cache_points_supported`.
+        """
+        return normalize_static_prefix_ttl(self.static_prefix_ttl) or static_prefix_cache_ttl()
 
     def bedrock_cache_points_supported(self) -> bool:
         """Whether a hand-placed Bedrock system cachePoint may be sent.
@@ -685,7 +765,7 @@ class ModelConfig:
             # is the non-increasing order Bedrock requires. Off (the default)
             # emits exactly today's bytes.
             supported = self.bedrock_cache_points_supported()
-            long_ttl = static_prefix_cache_ttl() if supported else None
+            long_ttl = self.effective_static_prefix_ttl() if supported else None
             config["cache_config"] = CacheConfig(
                 strategy="auto",
                 system_prompt_ttl=long_ttl or True,
@@ -820,12 +900,14 @@ class ModelConfig:
         mantle_api_mode: Optional[str] = None,
         mantle_region: Optional[str] = None,
         text_only: bool = False,
+        static_prefix_ttl: Optional[str] = None,
     ) -> "ModelConfig":
         """Create ModelConfig from optional parameters.
 
         Args:
             model_id: Model ID (provider-specific format)
-            caching_enabled: Whether to enable prompt caching (Bedrock only)
+            caching_enabled: Prompt caching flag. Changes requests on the
+                Bedrock Converse path only; see the ``caching_enabled`` field.
             provider: Provider name ("bedrock", "openai", "gemini", "mantle",
                 or "bedrock-responses")
             inference_params: Canonical-name -> value map (temperature, top_p,
@@ -837,6 +919,8 @@ class ModelConfig:
             mantle_region: Bedrock Mantle region override. Only consulted on the
                 MANTLE provider path; ``None`` falls back to the agent's region.
             text_only: The model's catalog row declares TEXT input only.
+            static_prefix_ttl: ``"1h"`` puts the long TTL on this agent's tools
+                and system cachePoints; anything else leaves them as they are.
         """
         provider_enum = ModelProvider.BEDROCK
         if provider:
@@ -860,4 +944,5 @@ class ModelConfig:
             mantle_api_mode=api_mode,
             mantle_region=mantle_region,
             text_only=text_only,
+            static_prefix_ttl=normalize_static_prefix_ttl(static_prefix_ttl),
         )

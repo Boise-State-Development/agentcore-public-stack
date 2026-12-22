@@ -55,6 +55,8 @@ import { AppConfig,
   OBSERVABILITY_DEFAULT_LOG_RETENTION_DAYS,
   OBSERVABILITY_DEFAULT_P99_LATENCY_MS,
   OBSERVABILITY_DEFAULT_PROMPT_CACHE_AVOIDABLE_MISS_THRESHOLD,
+  OBSERVABILITY_DEFAULT_TURN_PRELUDE_MIN_TURNS,
+  OBSERVABILITY_DEFAULT_TURN_PRELUDE_P50_MS,
   OBSERVABILITY_DEFAULT_PROMPT_CACHE_SESSION_WASTED_USD_THRESHOLD,
   OBSERVABILITY_DEFAULT_PROMPT_CACHE_WASTED_USD_THRESHOLD,
   OBSERVABILITY_DEFAULT_XRAY_SAMPLING_RATE,
@@ -94,6 +96,7 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
       desiredCount: 1,
       maxCapacity: 2,
       apiConverseMaxInFlight: API_CONVERSE_MAX_IN_FLIGHT_DEFAULT,
+      nativeAuthRedirectUris: [],
     },
     inferenceApi: { runtimePlatformVersion: AGENTCORE_RUNTIME_PLATFORM_VERSION_DEFAULT },
     // Observability mirrors the shipped OSS defaults rather than hardcoded
@@ -123,6 +126,8 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
         OBSERVABILITY_DEFAULT_PROMPT_CACHE_WASTED_USD_THRESHOLD,
       promptCacheSessionWastedUsdThreshold:
         OBSERVABILITY_DEFAULT_PROMPT_CACHE_SESSION_WASTED_USD_THRESHOLD,
+      turnPreludeP50Ms: OBSERVABILITY_DEFAULT_TURN_PRELUDE_P50_MS,
+      turnPreludeMinTurns: OBSERVABILITY_DEFAULT_TURN_PRELUDE_MIN_TURNS,
       bedrockTpmQuotaPercent: OBSERVABILITY_DEFAULT_BEDROCK_TPM_QUOTA_PERCENT,
       // Deliberately NOT the empty default: two entries with deliberately
       // different orders of magnitude, so the per-model alarms exist in test
@@ -171,7 +176,15 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     scheduledRuns: {
       enabled: false,
     },
+    proactiveRuns: {
+      enabled: false,
+      watchTriageEnabled: false,
+      standingThreadsEnabled: false,
+    },
     platformCosts: {
+      enabled: false,
+    },
+    evalWorld: {
       enabled: false,
     },
     memorySpaces: {
@@ -185,16 +198,45 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     },
     sessionPrewarm: {
       enabled: false,
+      prepareEnabled: false,
+      prepareHoldoutPercent: 0,
     },
     quotaRequests: {
+      enabled: false,
+    },
+    apiKeyGateway: {
       enabled: false,
     },
     awsLimits: {
       enabled: false,
     },
+    personalAssistants: {
+      enabled: false,
+    },
+    pushNotifications: {
+      enabled: false,
+      apnsTeamId: '',
+      apnsKeyId: '',
+      apnsBundleId: '',
+    },
+    organizeLists: {
+      enabled: false,
+    },
     handoffs: {
       enabled: false,
       briefEnabled: false,
+      suggestionsEnabled: false,
+    },
+    workflowRuns: {
+      enabled: false,
+    },
+    workflows: {
+      enabled: false,
+      promptStepsEnabled: false,
+      checklistStepsEnabled: false,
+    },
+    agentVersionPinning: {
+      enabled: false,
     },
     sessionRewind: {
       enabled: false,
@@ -231,6 +273,9 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     },
     wordTrackedChanges: {
       enabled: false,
+    },
+    connectorToolAutoenable: {
+      enabled: true,
     },
     assistantKbFullContext: {
       enabled: false,
@@ -275,6 +320,12 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     wordSkillScripts: {
       enabled: false,
     },
+    codeSandbox: {
+      enabled: false,
+    },
+    codeSandboxOffice: {
+      enabled: false,
+    },
     converseDocumentsAsText: {
       enabled: false,
     },
@@ -286,6 +337,12 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
       modelId: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
     },
     fieldSetAuthoring: {
+      enabled: false,
+    },
+    skillBundleImport: {
+      enabled: false,
+    },
+    skillVersionHistory: {
       enabled: false,
     },
     agents: {

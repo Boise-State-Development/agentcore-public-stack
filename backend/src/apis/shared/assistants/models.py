@@ -1,6 +1,6 @@
 """Assistants API request/response models"""
 
-from typing import Any, Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -111,6 +111,11 @@ class AgentModelConfig(BaseModel):
 # runtime bound is this plus room for the platform text composed around it, so a saved
 # agent is never truncated. Prod's longest was 32,887 on 2026-09-24.
 MAX_AGENT_INSTRUCTIONS_CHARS = 100_000
+
+#: What an Agent record's ``kind`` may be. Absent for an ordinary Agent; ``project`` for a
+#: Shared Project's harness; ``personal`` for a user's personal assistant (personal-assistants
+#: §4.1). Both are hidden from every Agent surface (``is_hidden_agent``).
+AgentKind = Literal["project", "personal"]
 
 
 class AgentBinding(BaseModel):
@@ -303,6 +308,19 @@ class AgentVersion(BaseModel):
             "not read as a transfer of ownership."
         ),
     )
+    published_at: Optional[str] = Field(
+        None,
+        alias="publishedAt",
+        description=(
+            "ISO 8601 timestamp of the first time this version became the published one "
+            "(approval, an admin rollback, a D13 presentation edit). Stamped by "
+            "``version_repository.set_version_index`` in the write that sets its store key, "
+            "never cleared, and never part of the frozen surface: it is a fact about the "
+            "version's history, which the workflow pin rule reads (``version_pins``). "
+            "``None`` on a version that was never published, and on one superseded before "
+            "the stamp existed."
+        ),
+    )
 
     # ── the frozen surface ───────────────────────────────────────────────────────────
     name: str = Field(..., description="Agent display name as reviewed")
@@ -471,11 +489,35 @@ class Assistant(BaseModel):
     # Shared Projects (docs/specs/shared-projects.md §3.2). A project's harness is an
     # ordinary Agent record marked with the project that owns it: access resolves through
     # project membership, and it never appears in agent lists, pins or the store.
-    kind: Optional[Literal["project"]] = Field(
-        None, description="'project' for a Shared Project's hidden harness; absent for every other agent"
+    #
+    # Personal assistants (docs/specs/personal-assistants.md §4.1): ``"personal"`` marks a
+    # user's copy of an admin blueprint. It is hidden like a harness, but access is its
+    # owner's alone (``is_personal_assistant``), and only ``/assistant`` writes it.
+    kind: Optional[AgentKind] = Field(
+        None,
+        description="'project' for a Shared Project's hidden harness, 'personal' for a user's "
+        "personal assistant; absent for every other agent",
     )
     project_id: Optional[str] = Field(
         None, alias="projectId", description="The owning project when kind == 'project'"
+    )
+    # The personal copy's own fields (kind == "personal"); absent on every other agent.
+    blueprint_id: Optional[str] = Field(
+        None, alias="blueprintId", description="The blueprint a personal assistant follows"
+    )
+    blueprint_version: Optional[int] = Field(
+        None, alias="blueprintVersion", description="The blueprint version its instructions were materialized from"
+    )
+    about_user: Optional[str] = Field(
+        None, alias="aboutUser", description="The user's own part of a personal assistant's instructions"
+    )
+    sources: Optional[List[str]] = Field(
+        None, description="Tool refs the user chose for their personal assistant (bindings add the required ones)"
+    )
+    personal_space_id: Optional[str] = Field(
+        None,
+        alias="personalSpaceId",
+        description="A personal assistant's Memory Space, created at setup (personal-assistants §6.1)",
     )
 
 
@@ -516,6 +558,18 @@ class CreateAssistantRequest(BaseModel):
     voice_instructions_only: bool = Field(
         True, alias="voiceInstructionsOnly", description="Voice uses only the Agent's instructions (#625)"
     )
+    # skill-code-sandbox §8.5: the script sets the saver was shown and allowed,
+    # ``{skillId: scriptsHash}``. Records a review for an imported skill bound
+    # here (``script_reviews.record_binding_reviews``); a hand-written skill of
+    # the saver's own needs none. A newly bound or moved imported skill with
+    # scripts and neither field answers 409 ``skill_scripts_unreviewed``.
+    scripts_reviewed: Optional[Dict[str, str]] = Field(
+        None, alias="scriptsReviewed", description="Script sets the saver allowed, by skill id"
+    )
+    # The review sheet's "Add without scripts": skills bound with no review.
+    scripts_declined: Optional[List[str]] = Field(
+        None, alias="scriptsDeclined", max_length=100, description="Skills bound without allowing their scripts"
+    )
 
 
 class UpdateAssistantRequest(BaseModel):
@@ -551,6 +605,18 @@ class UpdateAssistantRequest(BaseModel):
     )
     voice_instructions_only: Optional[bool] = Field(
         None, alias="voiceInstructionsOnly", description="Voice uses only the Agent's instructions (#625); None = unchanged"
+    )
+    # skill-code-sandbox §8.5: the script sets the saver was shown and allowed,
+    # ``{skillId: scriptsHash}``. Records a review for an imported skill bound
+    # here (``script_reviews.record_binding_reviews``); a hand-written skill of
+    # the saver's own needs none. A newly bound or moved imported skill with
+    # scripts and neither field answers 409 ``skill_scripts_unreviewed``.
+    scripts_reviewed: Optional[Dict[str, str]] = Field(
+        None, alias="scriptsReviewed", description="Script sets the saver allowed, by skill id"
+    )
+    # The review sheet's "Add without scripts": skills bound with no review.
+    scripts_declined: Optional[List[str]] = Field(
+        None, alias="scriptsDeclined", max_length=100, description="Skills bound without allowing their scripts"
     )
 
 
@@ -600,8 +666,10 @@ class AssistantResponse(BaseModel):
 
     # Shared Projects: a project task binds the project's harness, and the chat's crumb
     # renders it as the project (not an Agent with Edit / Share, which the harness refuses).
-    kind: Optional[Literal["project"]] = Field(
-        None, description="'project' for a Shared Project's hidden harness; absent for every other agent"
+    kind: Optional[AgentKind] = Field(
+        None,
+        description="'project' for a Shared Project's hidden harness, 'personal' for a user's "
+        "personal assistant; absent for every other agent",
     )
     project_id: Optional[str] = Field(
         None, alias="projectId", description="The owning project when kind == 'project'"
@@ -941,6 +1009,12 @@ class SkillExposure(BaseModel):
 
     ref: str = Field(..., description="Skill identifier")
     label: str = Field(..., description="Skill display name, for the submit dialog's enumeration")
+    import_source: Optional[Dict[str, str]] = Field(
+        None,
+        alias="importSource",
+        description="Where an imported skill came from (SkillImportSource.provenance); "
+        "None when hand-written",
+    )
 
 
 class ShareSkillExposureResponse(BaseModel):
@@ -1632,6 +1706,13 @@ class UserPinState(BaseModel):
     dismissed: List[str] = Field(
         default_factory=list, description="Agent ids the user removed — the resolver MUST respect these (D9.3)"
     )
+    ordered: bool = Field(
+        False,
+        description=(
+            "The user has arranged their pins (agent-project-organization D7): unlocked rows they "
+            "own follow ``order`` rather than a role seed's priority"
+        ),
+    )
 
 
 class PinnedAgentResponse(BaseModel):
@@ -1669,6 +1750,16 @@ class AgentPinsResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     pins: List[PinnedAgentResponse] = Field(default_factory=list, description="Resolved pins, in order")
+
+
+class AgentPinOrderRequest(BaseModel):
+    """``PUT /agents/pins/order``: the caller's unlocked pins, top first (agent-project-organization D7)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    agent_ids: List[Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]] = Field(
+        ..., alias="agentIds", max_length=100, description="Agent ids in the order the user arranged them"
+    )
 
 
 # ── role-seeded default pins (D9, Phase 6) ──────────────────────────────────────────

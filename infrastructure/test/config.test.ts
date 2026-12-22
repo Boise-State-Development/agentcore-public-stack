@@ -103,6 +103,8 @@ const OBSERVABILITY_ENV_KEYS = [
   'CDK_OBSERVABILITY_PROMPT_CACHE_AVOIDABLE_MISS_THRESHOLD',
   'CDK_OBSERVABILITY_PROMPT_CACHE_WASTED_USD_THRESHOLD',
   'CDK_OBSERVABILITY_PROMPT_CACHE_SESSION_WASTED_USD_THRESHOLD',
+  'CDK_OBSERVABILITY_TURN_PRELUDE_P50_MS',
+  'CDK_OBSERVABILITY_TURN_PRELUDE_MIN_TURNS',
   'CDK_OBSERVABILITY_BEDROCK_TPM_QUOTA_PERCENT',
   'CDK_OBSERVABILITY_BEDROCK_TPM_QUOTAS',
   'CDK_OBSERVABILITY_RUNTIME_LOG_RETENTION_SWEEP_ENABLED',
@@ -746,21 +748,21 @@ describe('RAG Ingestion Configuration', () => {
       delete process.env.CDK_SOURCE_PROVENANCE_ENABLED;
     });
 
-    test('defaults to disabled, and "" (unset GitHub variable) is disabled', () => {
+    test('defaults to enabled, and "" (unset GitHub variable) is enabled', () => {
       delete process.env.CDK_SOURCE_PROVENANCE_ENABLED;
-      expect(loadConfig(app).sourceProvenance.enabled).toBe(false);
+      expect(loadConfig(app).sourceProvenance.enabled).toBe(true);
       process.env.CDK_SOURCE_PROVENANCE_ENABLED = '';
-      expect(loadConfig(app).sourceProvenance.enabled).toBe(false);
+      expect(loadConfig(app).sourceProvenance.enabled).toBe(true);
     });
 
-    test('only "true" enables it', () => {
-      process.env.CDK_SOURCE_PROVENANCE_ENABLED = 'True';
-      expect(loadConfig(app).sourceProvenance.enabled).toBe(true);
-      // Anything else a human might set is still off, because a half-built
-      // feature must not switch on for another deployment by accident.
-      for (const value of ['yes', '1', 'on', 'enabled', 'false']) {
+    test('only "false" turns it off (a kill switch)', () => {
+      for (const value of ['false', ' FALSE ']) {
         process.env.CDK_SOURCE_PROVENANCE_ENABLED = value;
         expect(loadConfig(app).sourceProvenance.enabled).toBe(false);
+      }
+      for (const value of ['true', 'yes', '1', 'on']) {
+        process.env.CDK_SOURCE_PROVENANCE_ENABLED = value;
+        expect(loadConfig(app).sourceProvenance.enabled).toBe(true);
       }
     });
   });
@@ -887,6 +889,58 @@ describe('RAG Ingestion Configuration', () => {
     });
   });
 
+  describe('Code sandbox office mount flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_CODE_SANDBOX_ENABLED;
+      delete process.env.CDK_CODE_SANDBOX_OFFICE_ENABLED;
+    });
+
+    test('defaults to disabled, and "" (unset GitHub variable) is disabled', () => {
+      delete process.env.CDK_CODE_SANDBOX_OFFICE_ENABLED;
+      expect(loadConfig(app).codeSandboxOffice.enabled).toBe(false);
+      process.env.CDK_CODE_SANDBOX_OFFICE_ENABLED = '';
+      expect(loadConfig(app).codeSandboxOffice.enabled).toBe(false);
+    });
+
+    test('only "true" enables it, with the code sandbox on', () => {
+      process.env.CDK_CODE_SANDBOX_ENABLED = 'true';
+      process.env.CDK_CODE_SANDBOX_OFFICE_ENABLED = 'True';
+      expect(loadConfig(app).codeSandboxOffice.enabled).toBe(true);
+      for (const value of ['yes', '1', 'on', 'enabled', 'false']) {
+        process.env.CDK_CODE_SANDBOX_OFFICE_ENABLED = value;
+        expect(loadConfig(app).codeSandboxOffice.enabled).toBe(false);
+      }
+    });
+
+    test('refuses to synthesize without the code sandbox, whose DNS Firewall it relies on', () => {
+      delete process.env.CDK_CODE_SANDBOX_ENABLED;
+      process.env.CDK_CODE_SANDBOX_OFFICE_ENABLED = 'true';
+      expect(() => loadConfig(app)).toThrow(/requires CDK_CODE_SANDBOX_ENABLED=true/);
+    });
+  });
+
+  describe('Code sandbox feature flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_CODE_SANDBOX_ENABLED;
+    });
+
+    test('defaults to disabled, and "" (unset GitHub variable) is disabled', () => {
+      delete process.env.CDK_CODE_SANDBOX_ENABLED;
+      expect(loadConfig(app).codeSandbox.enabled).toBe(false);
+      process.env.CDK_CODE_SANDBOX_ENABLED = '';
+      expect(loadConfig(app).codeSandbox.enabled).toBe(false);
+    });
+
+    test('only "true" enables it', () => {
+      process.env.CDK_CODE_SANDBOX_ENABLED = 'True';
+      expect(loadConfig(app).codeSandbox.enabled).toBe(true);
+      for (const value of ['yes', '1', 'on', 'enabled', 'false']) {
+        process.env.CDK_CODE_SANDBOX_ENABLED = value;
+        expect(loadConfig(app).codeSandbox.enabled).toBe(false);
+      }
+    });
+  });
+
   describe('Concurrent tool execution feature flag', () => {
     afterEach(() => {
       delete process.env.CDK_CONCURRENT_TOOL_EXECUTION_ENABLED;
@@ -932,7 +986,7 @@ describe('RAG Ingestion Configuration', () => {
   });
 
   // ============================================================
-  // Structured extraction — in development, so only "true" enables
+  // Structured extraction — default on with a kill switch
   // ============================================================
 
   describe('Document extract feature flag', () => {
@@ -941,19 +995,21 @@ describe('RAG Ingestion Configuration', () => {
       delete process.env.CDK_DOCUMENT_EXTRACT_MODEL_ID;
     });
 
-    test('defaults to disabled, and "" (unset GitHub variable) is disabled', () => {
+    test('defaults to enabled, and "" (unset GitHub variable) is enabled', () => {
       delete process.env.CDK_DOCUMENT_EXTRACT_ENABLED;
-      expect(loadConfig(app).documentExtract.enabled).toBe(false);
+      expect(loadConfig(app).documentExtract.enabled).toBe(true);
       process.env.CDK_DOCUMENT_EXTRACT_ENABLED = '';
-      expect(loadConfig(app).documentExtract.enabled).toBe(false);
+      expect(loadConfig(app).documentExtract.enabled).toBe(true);
     });
 
-    test('only "true" enables it', () => {
-      process.env.CDK_DOCUMENT_EXTRACT_ENABLED = 'True';
-      expect(loadConfig(app).documentExtract.enabled).toBe(true);
-      for (const value of ['yes', '1', 'on', 'enabled', 'false']) {
+    test('only "false" turns it off (a kill switch)', () => {
+      for (const value of ['false', ' FALSE ']) {
         process.env.CDK_DOCUMENT_EXTRACT_ENABLED = value;
         expect(loadConfig(app).documentExtract.enabled).toBe(false);
+      }
+      for (const value of ['true', 'yes', '1', 'on']) {
+        process.env.CDK_DOCUMENT_EXTRACT_ENABLED = value;
+        expect(loadConfig(app).documentExtract.enabled).toBe(true);
       }
     });
 
@@ -1037,6 +1093,46 @@ describe('RAG Ingestion Configuration', () => {
   });
 
   // ============================================================
+  // Native sign-in redirect allowlist (docs/specs/native-app-auth.md D7)
+  // ============================================================
+
+  describe('Native sign-in redirect allowlist', () => {
+    afterEach(() => {
+      delete process.env.CDK_NATIVE_AUTH_REDIRECT_URIS;
+    });
+
+    test('is empty by default, which keeps native sign-in off', () => {
+      delete process.env.CDK_NATIVE_AUTH_REDIRECT_URIS;
+      expect(loadConfig(app).appApi.nativeAuthRedirectUris).toEqual([]);
+    });
+
+    test('treats empty string (unset GitHub Actions variable) as empty', () => {
+      process.env.CDK_NATIVE_AUTH_REDIRECT_URIS = '';
+      expect(loadConfig(app).appApi.nativeAuthRedirectUris).toEqual([]);
+    });
+
+    test('splits and trims a comma-separated list', () => {
+      process.env.CDK_NATIVE_AUTH_REDIRECT_URIS =
+        ' edu.example.agentcore://auth/callback , http://127.0.0.1/callback ';
+      expect(loadConfig(app).appApi.nativeAuthRedirectUris).toEqual([
+        'edu.example.agentcore://auth/callback',
+        'http://127.0.0.1/callback',
+      ]);
+    });
+
+    test.each([
+      'edu.example.agentcore://*',
+      'edu.example.agentcore://auth/callback#x',
+      'auth/callback',
+      '/auth/callback',
+      'edu.example.agentcore:auth/callback',
+    ])('refuses %s at synth', (entry) => {
+      process.env.CDK_NATIVE_AUTH_REDIRECT_URIS = entry;
+      expect(() => loadConfig(app)).toThrow(/CDK_NATIVE_AUTH_REDIRECT_URIS/);
+    });
+  });
+
+  // ============================================================
   // Session prewarm feature flag — opt-in while in development
   // ============================================================
 
@@ -1063,6 +1159,54 @@ describe('RAG Ingestion Configuration', () => {
     test('anything but "true" leaves it off', () => {
       process.env.CDK_SESSION_PREWARM_ENABLED = 'yes';
       expect(loadConfig(app).sessionPrewarm.enabled).toBe(false);
+    });
+  });
+
+  describe('Session prewarm prepare feature flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_SESSION_PREWARM_PREPARE_ENABLED;
+    });
+
+    test('defaults to disabled when unset', () => {
+      delete process.env.CDK_SESSION_PREWARM_PREPARE_ENABLED;
+      expect(loadConfig(app).sessionPrewarm.prepareEnabled).toBe(false);
+    });
+
+    test('treats empty string (unset GitHub Actions variable) as disabled', () => {
+      process.env.CDK_SESSION_PREWARM_PREPARE_ENABLED = '';
+      expect(loadConfig(app).sessionPrewarm.prepareEnabled).toBe(false);
+    });
+
+    describe('holdout percent', () => {
+      afterEach(() => {
+        delete process.env.CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT;
+      });
+
+      test('defaults to 0 when unset or empty', () => {
+        delete process.env.CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT;
+        expect(loadConfig(app).sessionPrewarm.prepareHoldoutPercent).toBe(0);
+        process.env.CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT = '';
+        expect(loadConfig(app).sessionPrewarm.prepareHoldoutPercent).toBe(0);
+      });
+
+      test('a valid value passes through (trimmed), including 100', () => {
+        process.env.CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT = ' 25 ';
+        expect(loadConfig(app).sessionPrewarm.prepareHoldoutPercent).toBe(25);
+        process.env.CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT = '100';
+        expect(loadConfig(app).sessionPrewarm.prepareHoldoutPercent).toBe(100);
+      });
+
+      test.each(['101', '-5', '12.5', 'abc'])('"%s" fails synth', (value) => {
+        process.env.CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT = value;
+        expect(() => loadConfig(app)).toThrow(/CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT/);
+      });
+    });
+
+    test('"true" turns it on, anything else leaves it off', () => {
+      process.env.CDK_SESSION_PREWARM_PREPARE_ENABLED = ' TRUE ';
+      expect(loadConfig(app).sessionPrewarm.prepareEnabled).toBe(true);
+      process.env.CDK_SESSION_PREWARM_PREPARE_ENABLED = 'yes';
+      expect(loadConfig(app).sessionPrewarm.prepareEnabled).toBe(false);
     });
   });
 
@@ -1097,7 +1241,37 @@ describe('RAG Ingestion Configuration', () => {
   });
 
   // ============================================================
-  // Field-set authoring feature flag — opt-in while in development
+  // Coding-tool gateway feature flag — opt-in while in development
+  // ============================================================
+
+  describe('Coding-tool gateway feature flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_API_KEY_GATEWAY_ENABLED;
+    });
+
+    test('defaults to disabled when CDK_API_KEY_GATEWAY_ENABLED is unset', () => {
+      delete process.env.CDK_API_KEY_GATEWAY_ENABLED;
+      expect(loadConfig(app).apiKeyGateway.enabled).toBe(false);
+    });
+
+    test('treats empty string (unset GitHub Actions variable) as disabled', () => {
+      process.env.CDK_API_KEY_GATEWAY_ENABLED = '';
+      expect(loadConfig(app).apiKeyGateway.enabled).toBe(false);
+    });
+
+    test('CDK_API_KEY_GATEWAY_ENABLED="true" turns it on', () => {
+      process.env.CDK_API_KEY_GATEWAY_ENABLED = ' TRUE ';
+      expect(loadConfig(app).apiKeyGateway.enabled).toBe(true);
+    });
+
+    test('anything but "true" leaves it off', () => {
+      process.env.CDK_API_KEY_GATEWAY_ENABLED = 'yes';
+      expect(loadConfig(app).apiKeyGateway.enabled).toBe(false);
+    });
+  });
+
+  // ============================================================
+  // Field-set authoring feature flag — default on with a kill switch
   // ============================================================
 
   describe('Field-set authoring feature flag', () => {
@@ -1105,18 +1279,62 @@ describe('RAG Ingestion Configuration', () => {
       delete process.env.CDK_FIELD_SET_AUTHORING_ENABLED;
     });
 
-    test('defaults to disabled when unset or empty', () => {
+    test('defaults to enabled, and "" (unset GitHub variable) is enabled', () => {
       delete process.env.CDK_FIELD_SET_AUTHORING_ENABLED;
-      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(false);
+      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(true);
       process.env.CDK_FIELD_SET_AUTHORING_ENABLED = '';
-      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(false);
+      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(true);
+    });
+
+    test('only "false" turns it off (a kill switch)', () => {
+      for (const value of ['false', ' FALSE ']) {
+        process.env.CDK_FIELD_SET_AUTHORING_ENABLED = value;
+        expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(false);
+      }
+      for (const value of ['true', 'yes', '1', 'on']) {
+        process.env.CDK_FIELD_SET_AUTHORING_ENABLED = value;
+        expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(true);
+      }
+    });
+  });
+
+  describe('Skill bundle import feature flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_SKILL_BUNDLE_IMPORT_ENABLED;
+    });
+
+    test('defaults to disabled when unset or empty', () => {
+      delete process.env.CDK_SKILL_BUNDLE_IMPORT_ENABLED;
+      expect(loadConfig(app).skillBundleImport.enabled).toBe(false);
+      process.env.CDK_SKILL_BUNDLE_IMPORT_ENABLED = '';
+      expect(loadConfig(app).skillBundleImport.enabled).toBe(false);
     });
 
     test('only "true" turns it on', () => {
-      process.env.CDK_FIELD_SET_AUTHORING_ENABLED = ' True ';
-      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(true);
-      process.env.CDK_FIELD_SET_AUTHORING_ENABLED = 'yes';
-      expect(loadConfig(app).fieldSetAuthoring.enabled).toBe(false);
+      process.env.CDK_SKILL_BUNDLE_IMPORT_ENABLED = ' True ';
+      expect(loadConfig(app).skillBundleImport.enabled).toBe(true);
+      process.env.CDK_SKILL_BUNDLE_IMPORT_ENABLED = 'yes';
+      expect(loadConfig(app).skillBundleImport.enabled).toBe(false);
+    });
+  });
+
+  describe('Skill version history feature flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_SKILL_VERSION_HISTORY_ENABLED;
+    });
+
+    test('defaults to disabled when unset or empty', () => {
+      delete process.env.CDK_SKILL_VERSION_HISTORY_ENABLED;
+      expect(loadConfig(app).skillVersionHistory.enabled).toBe(false);
+      process.env.CDK_SKILL_VERSION_HISTORY_ENABLED = '';
+      expect(loadConfig(app).skillVersionHistory.enabled).toBe(false);
+    });
+
+    test('only "true" turns it on', () => {
+      process.env.CDK_SKILL_VERSION_HISTORY_ENABLED = ' True ';
+      expect(loadConfig(app).skillVersionHistory.enabled).toBe(true);
+      process.env.CDK_SKILL_VERSION_HISTORY_ENABLED = 'yes';
+      expect(loadConfig(app).skillVersionHistory.enabled).toBe(false);
     });
   });
 
@@ -1150,6 +1368,59 @@ describe('RAG Ingestion Configuration', () => {
     });
   });
 
+  describe('Eval world (test infrastructure)', () => {
+    afterEach(() => {
+      delete process.env.CDK_EVAL_WORLD_ENABLED;
+    });
+
+    test('defaults to off when CDK_EVAL_WORLD_ENABLED is unset', () => {
+      delete process.env.CDK_EVAL_WORLD_ENABLED;
+      expect(loadConfig(app).evalWorld.enabled).toBe(false);
+    });
+
+    test('treats empty string (unset GitHub Actions variable) as off', () => {
+      process.env.CDK_EVAL_WORLD_ENABLED = '';
+      expect(loadConfig(app).evalWorld.enabled).toBe(false);
+    });
+
+    test('only "true" turns it on', () => {
+      process.env.CDK_EVAL_WORLD_ENABLED = ' True ';
+      expect(loadConfig(app).evalWorld.enabled).toBe(true);
+      process.env.CDK_EVAL_WORLD_ENABLED = '1';
+      expect(loadConfig(app).evalWorld.enabled).toBe(false);
+    });
+  });
+
+  // ============================================================
+  // Organize lists feature flag — opt-in while in development
+  // ============================================================
+
+  describe('Organize lists feature flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_ORGANIZE_LISTS_ENABLED;
+    });
+
+    test('defaults to disabled when CDK_ORGANIZE_LISTS_ENABLED is unset', () => {
+      delete process.env.CDK_ORGANIZE_LISTS_ENABLED;
+      expect(loadConfig(app).organizeLists.enabled).toBe(false);
+    });
+
+    test('treats empty string (unset GitHub Actions variable) as disabled', () => {
+      process.env.CDK_ORGANIZE_LISTS_ENABLED = '';
+      expect(loadConfig(app).organizeLists.enabled).toBe(false);
+    });
+
+    test('CDK_ORGANIZE_LISTS_ENABLED="true" turns it on', () => {
+      process.env.CDK_ORGANIZE_LISTS_ENABLED = ' TRUE ';
+      expect(loadConfig(app).organizeLists.enabled).toBe(true);
+    });
+
+    test('anything but "true" leaves it off', () => {
+      process.env.CDK_ORGANIZE_LISTS_ENABLED = 'yes';
+      expect(loadConfig(app).organizeLists.enabled).toBe(false);
+    });
+  });
+
   // ============================================================
   // Handoffs feature flag — opt-in while in development
   // ============================================================
@@ -1180,6 +1451,136 @@ describe('RAG Ingestion Configuration', () => {
     });
   });
 
+  describe('Workflow runs feature flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_WORKFLOW_RUNS_ENABLED;
+    });
+
+    test('defaults to disabled when CDK_WORKFLOW_RUNS_ENABLED is unset', () => {
+      delete process.env.CDK_WORKFLOW_RUNS_ENABLED;
+      expect(loadConfig(app).workflowRuns.enabled).toBe(false);
+    });
+
+    test('treats empty string (unset GitHub Actions variable) as disabled', () => {
+      process.env.CDK_WORKFLOW_RUNS_ENABLED = '';
+      expect(loadConfig(app).workflowRuns.enabled).toBe(false);
+    });
+
+    test('CDK_WORKFLOW_RUNS_ENABLED="true" turns it on', () => {
+      process.env.CDK_WORKFLOW_RUNS_ENABLED = ' TRUE ';
+      expect(loadConfig(app).workflowRuns.enabled).toBe(true);
+    });
+
+    test('anything but "true" leaves it off', () => {
+      process.env.CDK_WORKFLOW_RUNS_ENABLED = 'yes';
+      expect(loadConfig(app).workflowRuns.enabled).toBe(false);
+    });
+  });
+
+  describe('Workflows feature flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_WORKFLOWS_ENABLED;
+    });
+
+    test('defaults to disabled when CDK_WORKFLOWS_ENABLED is unset', () => {
+      delete process.env.CDK_WORKFLOWS_ENABLED;
+      expect(loadConfig(app).workflows.enabled).toBe(false);
+    });
+
+    test('treats empty string (unset GitHub Actions variable) as disabled', () => {
+      process.env.CDK_WORKFLOWS_ENABLED = '';
+      expect(loadConfig(app).workflows.enabled).toBe(false);
+    });
+
+    test('CDK_WORKFLOWS_ENABLED="true" turns it on', () => {
+      process.env.CDK_WORKFLOWS_ENABLED = ' TRUE ';
+      expect(loadConfig(app).workflows.enabled).toBe(true);
+    });
+
+    test('anything but "true" leaves it off', () => {
+      process.env.CDK_WORKFLOWS_ENABLED = 'yes';
+      expect(loadConfig(app).workflows.enabled).toBe(false);
+    });
+  });
+
+  describe('Prompt steps feature flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_PROMPT_STEPS_ENABLED;
+    });
+
+    test('defaults to disabled when CDK_PROMPT_STEPS_ENABLED is unset', () => {
+      delete process.env.CDK_PROMPT_STEPS_ENABLED;
+      expect(loadConfig(app).workflows.promptStepsEnabled).toBe(false);
+    });
+
+    test('treats empty string (unset GitHub Actions variable) as disabled', () => {
+      process.env.CDK_PROMPT_STEPS_ENABLED = '';
+      expect(loadConfig(app).workflows.promptStepsEnabled).toBe(false);
+    });
+
+    test('CDK_PROMPT_STEPS_ENABLED="true" turns it on', () => {
+      process.env.CDK_PROMPT_STEPS_ENABLED = ' TRUE ';
+      expect(loadConfig(app).workflows.promptStepsEnabled).toBe(true);
+    });
+
+    test('anything but "true" leaves it off', () => {
+      process.env.CDK_PROMPT_STEPS_ENABLED = 'yes';
+      expect(loadConfig(app).workflows.promptStepsEnabled).toBe(false);
+    });
+  });
+
+  describe('Agent version pinning feature flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_AGENT_VERSION_PINNING_ENABLED;
+    });
+
+    test('defaults to disabled when CDK_AGENT_VERSION_PINNING_ENABLED is unset', () => {
+      delete process.env.CDK_AGENT_VERSION_PINNING_ENABLED;
+      expect(loadConfig(app).agentVersionPinning.enabled).toBe(false);
+    });
+
+    test('treats empty string (unset GitHub Actions variable) as disabled', () => {
+      process.env.CDK_AGENT_VERSION_PINNING_ENABLED = '';
+      expect(loadConfig(app).agentVersionPinning.enabled).toBe(false);
+    });
+
+    test('CDK_AGENT_VERSION_PINNING_ENABLED="true" turns it on', () => {
+      process.env.CDK_AGENT_VERSION_PINNING_ENABLED = ' TRUE ';
+      expect(loadConfig(app).agentVersionPinning.enabled).toBe(true);
+    });
+
+    test('anything but "true" leaves it off', () => {
+      process.env.CDK_AGENT_VERSION_PINNING_ENABLED = 'yes';
+      expect(loadConfig(app).agentVersionPinning.enabled).toBe(false);
+    });
+  });
+
+  describe('Checklist steps feature flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_CHECKLIST_STEPS_ENABLED;
+    });
+
+    test('defaults to disabled when CDK_CHECKLIST_STEPS_ENABLED is unset', () => {
+      delete process.env.CDK_CHECKLIST_STEPS_ENABLED;
+      expect(loadConfig(app).workflows.checklistStepsEnabled).toBe(false);
+    });
+
+    test('treats empty string (unset GitHub Actions variable) as disabled', () => {
+      process.env.CDK_CHECKLIST_STEPS_ENABLED = '';
+      expect(loadConfig(app).workflows.checklistStepsEnabled).toBe(false);
+    });
+
+    test('CDK_CHECKLIST_STEPS_ENABLED="true" turns it on', () => {
+      process.env.CDK_CHECKLIST_STEPS_ENABLED = ' TRUE ';
+      expect(loadConfig(app).workflows.checklistStepsEnabled).toBe(true);
+    });
+
+    test('anything but "true" leaves it off', () => {
+      process.env.CDK_CHECKLIST_STEPS_ENABLED = 'yes';
+      expect(loadConfig(app).workflows.checklistStepsEnabled).toBe(false);
+    });
+  });
+
   describe('Handoff brief feature flag', () => {
     afterEach(() => {
       delete process.env.CDK_HANDOFF_BRIEF_ENABLED;
@@ -1198,6 +1599,27 @@ describe('RAG Ingestion Configuration', () => {
     test('CDK_HANDOFF_BRIEF_ENABLED="true" turns it on', () => {
       process.env.CDK_HANDOFF_BRIEF_ENABLED = ' TRUE ';
       expect(loadConfig(app).handoffs.briefEnabled).toBe(true);
+    });
+  });
+
+  describe('Handoff suggestions feature flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_HANDOFF_SUGGESTIONS_ENABLED;
+    });
+
+    test('defaults to disabled when CDK_HANDOFF_SUGGESTIONS_ENABLED is unset', () => {
+      delete process.env.CDK_HANDOFF_SUGGESTIONS_ENABLED;
+      expect(loadConfig(app).handoffs.suggestionsEnabled).toBe(false);
+    });
+
+    test('treats empty string (unset GitHub Actions variable) as disabled', () => {
+      process.env.CDK_HANDOFF_SUGGESTIONS_ENABLED = '';
+      expect(loadConfig(app).handoffs.suggestionsEnabled).toBe(false);
+    });
+
+    test('CDK_HANDOFF_SUGGESTIONS_ENABLED="true" turns it on', () => {
+      process.env.CDK_HANDOFF_SUGGESTIONS_ENABLED = ' TRUE ';
+      expect(loadConfig(app).handoffs.suggestionsEnabled).toBe(true);
     });
   });
 
@@ -1457,18 +1879,20 @@ describe('RAG Ingestion Configuration', () => {
   });
 
   // ============================================================
-  // Managed_KB flags — default OFF, opt-in (the inverse posture of
-  // every kill-switch flag above, which is the whole point of these
+  // Managed_KB flags — newDefault is default ON with a `false` kill
+  // switch; the other three are default OFF, opt-in (the inverse posture
+  // of every kill-switch flag above, which is the whole point of these
   // tests). Validates Requirements 19.1-19.5, 19.8, 12.2, 14.7, 15.11.
   // ============================================================
 
   describe('Managed_KB feature flags', () => {
-    // --- Requirement 19.5: all three default to off ---
+    // --- newDefault defaults ON (promoted after running in production);
+    // the other three default off (Requirement 19.5) ---
 
-    test('newDefault defaults to false when CDK_MANAGED_KB_NEW_DEFAULT is unset', () => {
+    test('newDefault defaults to true when CDK_MANAGED_KB_NEW_DEFAULT is unset', () => {
       delete process.env.CDK_MANAGED_KB_NEW_DEFAULT;
 
-      expect(loadConfig(app).managedKb.newDefault).toBe(false);
+      expect(loadConfig(app).managedKb.newDefault).toBe(true);
     });
 
     test('migrationEnabled defaults to false when CDK_MANAGED_KB_MIGRATION_ENABLED is unset', () => {
@@ -1492,10 +1916,10 @@ describe('RAG Ingestion Configuration', () => {
     // read "" as the default — harmless when the default is on, and a silent
     // fleet migration when the default is off.
 
-    test('treats empty-string newDefault (unset GitHub Actions variable) as OFF', () => {
+    test('treats empty-string newDefault (unset GitHub Actions variable) as its default, ON', () => {
       process.env.CDK_MANAGED_KB_NEW_DEFAULT = '';
 
-      expect(loadConfig(app).managedKb.newDefault).toBe(false);
+      expect(loadConfig(app).managedKb.newDefault).toBe(true);
     });
 
     test('treats empty-string migrationEnabled (unset GitHub Actions variable) as OFF', () => {
@@ -1510,16 +1934,17 @@ describe('RAG Ingestion Configuration', () => {
       expect(loadConfig(app).managedKb.reconcilerArmed).toBe(false);
     });
 
-    test('an empty string leaves all three flags off simultaneously', () => {
+    test('empty strings leave the opt-in flags off and newDefault on', () => {
       // The realistic deploy: a fork sets none of them, so the workflow
-      // forwards three empty strings at once.
+      // forwards empty strings at once. New KBs are born managed; nothing
+      // existing migrates and nothing deletes.
       process.env.CDK_MANAGED_KB_NEW_DEFAULT = '';
       process.env.CDK_MANAGED_KB_MIGRATION_ENABLED = '';
       process.env.CDK_MANAGED_KB_RECONCILER_ARMED = '';
 
       const { managedKb } = loadConfig(app);
 
-      expect(managedKb.newDefault).toBe(false);
+      expect(managedKb.newDefault).toBe(true);
       expect(managedKb.migrationEnabled).toBe(false);
       expect(managedKb.reconcilerArmed).toBe(false);
     });
@@ -1574,8 +1999,9 @@ describe('RAG Ingestion Configuration', () => {
 
     // --- Requirement 19.4: the three flags are independently settable ---
 
-    test('arming migrationEnabled alone leaves the other two off', () => {
+    test('arming migrationEnabled alone leaves the other two at their defaults', () => {
       process.env.CDK_MANAGED_KB_MIGRATION_ENABLED = 'true';
+      process.env.CDK_MANAGED_KB_NEW_DEFAULT = 'false';
 
       const { managedKb } = loadConfig(app);
 
@@ -1584,7 +2010,7 @@ describe('RAG Ingestion Configuration', () => {
       expect(managedKb.reconcilerArmed).toBe(false);
     });
 
-    test('arming newDefault alone leaves the other two off', () => {
+    test('newDefault on leaves the other two off', () => {
       process.env.CDK_MANAGED_KB_NEW_DEFAULT = 'true';
 
       const { managedKb } = loadConfig(app);
@@ -1599,6 +2025,7 @@ describe('RAG Ingestion Configuration', () => {
       // reconciler is the one flag an operator flips WITHOUT any migration
       // running. It must not drag the others on with it.
       process.env.CDK_MANAGED_KB_RECONCILER_ARMED = 'true';
+      process.env.CDK_MANAGED_KB_NEW_DEFAULT = 'false';
 
       const { managedKb } = loadConfig(app);
 
@@ -1615,10 +2042,12 @@ describe('RAG Ingestion Configuration', () => {
     // accept the CLI flag and silently ignore it.
 
     test('the flat dotted context key from --context is honoured', () => {
+      // 'false', not 'true': newDefault defaults on, so only an opt-out
+      // proves the key was read.
       delete process.env.CDK_MANAGED_KB_NEW_DEFAULT;
-      app.node.setContext('managedKb.newDefault', 'true');
+      app.node.setContext('managedKb.newDefault', 'false');
 
-      expect(loadConfig(app).managedKb.newDefault).toBe(true);
+      expect(loadConfig(app).managedKb.newDefault).toBe(false);
     });
 
     test('a nested cdk.context.json managedKb object is honoured', () => {
@@ -1633,6 +2062,11 @@ describe('RAG Ingestion Configuration', () => {
       app.node.setContext('managedKb.newDefault', 'true');
 
       expect(loadConfig(app).managedKb.newDefault).toBe(false);
+
+      process.env.CDK_MANAGED_KB_NEW_DEFAULT = 'true';
+      app.node.setContext('managedKb.newDefault', 'false');
+
+      expect(loadConfig(app).managedKb.newDefault).toBe(true);
     });
 
     // --- Requirement 12.2: Byte_Cap defaults by role tier ---
@@ -2811,6 +3245,8 @@ describe('Observability Configuration', () => {
       app.node.setContext('observability.promptCacheAvoidableMissThreshold', '22');
       app.node.setContext('observability.promptCacheWastedUsdThreshold', '2.5');
       app.node.setContext('observability.promptCacheSessionWastedUsdThreshold', '23');
+      app.node.setContext('observability.turnPreludeP50Ms', '1250');
+      app.node.setContext('observability.turnPreludeMinTurns', '150');
 
       expect(loadConfig(app).observability).toEqual({
         alarmTopicEnabled: false,
@@ -2834,6 +3270,8 @@ describe('Observability Configuration', () => {
         promptCacheAvoidableMissThreshold: 22,
         promptCacheWastedUsdThreshold: 2.5,
         promptCacheSessionWastedUsdThreshold: 23,
+        turnPreludeP50Ms: 1250,
+        turnPreludeMinTurns: 150,
         bedrockTpmQuotaPercent: OBSERVABILITY_DEFAULT_BEDROCK_TPM_QUOTA_PERCENT,
         bedrockTpmQuotas: {},
       });

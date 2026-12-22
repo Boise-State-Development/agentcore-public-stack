@@ -669,3 +669,77 @@ class TestRewoundFlag:
         result = self._derive(_FakeTable([_prev_row(30, cache_read=4000)]), self._meta(0, cache_read=4000))
 
         assert "rewound" not in result
+
+
+class TestDeliberateRewriteFlags:
+    """A compaction cut or a document offload / rehydrate / image restore changes the
+    call's bytes on purpose before it is sent. ``compactionRewrite`` /
+    ``documentRewrite`` say so, read from the call's own ``compactionEvents``; like
+    ``agentSwitched`` they never change the verdict or the waste."""
+
+    def _derive(self, events, cache_read=0, cache_write=5000):
+        meta = _metadata(cache_read=cache_read, cache_write=cache_write, prints=("t", "s"))
+        meta.__pydantic_extra__["compactionEvents"] = events
+        table = _FakeTable([_prev_row(30, cache_read=40000, prints=("t", "s"))])
+        return md._derive_cache_observability(
+            session_id="sess-1", table=table, timestamp=NOW.isoformat(), message_metadata=meta,
+        )
+
+    def test_a_parked_cut_applied_at_the_head_of_turn_is_a_compaction_rewrite(self):
+        result = self._derive([{"kind": "applied", "checkpoint": 4, "promoted": 1}])
+
+        assert result["compactionRewrite"] is True
+        assert "documentRewrite" not in result
+        assert result["cacheStatus"] == "miss_avoidable"
+        assert result["wastedUsd"] > 0
+
+    def test_a_document_offload_is_a_document_rewrite_on_a_partial_miss_too(self):
+        result = self._derive([{"kind": "document_offload", "documents": 1}], cache_read=1500, cache_write=60000)
+
+        assert result["cacheStatus"] == "partial_miss"
+        assert result["documentRewrite"] is True
+        assert "compactionRewrite" not in result
+        assert result["wastedUsd"] > 0
+
+    @pytest.mark.parametrize("kind", ["document_rehydrated", "image_restored", "document_stripped"])
+    def test_restore_time_document_kinds_are_document_rewrites(self, kind):
+        assert self._derive([{"kind": kind}])["documentRewrite"] is True
+
+    @pytest.mark.parametrize("kind", ["checkpoint", "forced", "floor_unreachable"])
+    def test_a_post_turn_decision_does_not_explain_the_call_it_lands_on(self, kind):
+        """Decided after the call was sent, so it cannot be why that call missed."""
+        result = self._derive([{"kind": kind, "checkpoint": 4}])
+
+        assert "compactionRewrite" not in result
+        assert "documentRewrite" not in result
+
+    def test_no_events_and_malformed_events_flag_nothing(self):
+        for events in (None, [], "applied", [None, 3, {"nokind": 1}]):
+            result = self._derive(events)
+            assert "compactionRewrite" not in result and "documentRewrite" not in result
+
+
+class TestOpenAiResponsesCacheWindow:
+    """The classifier measures an OpenAI Responses call against the window the
+    transport actually asked for: 30 minutes in explicit mode, the measured
+    10 minutes otherwise."""
+
+    def _derive(self, gap_seconds, monkeypatch, explicit=None):
+        if explicit is not None:
+            monkeypatch.setenv("BEDROCK_RESPONSES_EXPLICIT_CACHE_ENABLED", "true" if explicit else "false")
+        meta = _metadata(cache_write=30000, prints=("t", "s"))
+        meta.model_info.provider = "bedrock-responses"
+        meta.model_info.model_id = "global.openai.gpt-6.1-sol"
+        table = _FakeTable([_prev_row(gap_seconds, cache_read=30000, prints=("t", "s"))])
+        return md._derive_cache_observability(
+            session_id="sess-1", table=table, timestamp=NOW.isoformat(), message_metadata=meta,
+        )
+
+    def test_a_fifteen_minute_gap_in_implicit_mode_is_an_expiry(self, monkeypatch):
+        assert self._derive(900, monkeypatch)["cacheStatus"] == "miss_ttl_expired"
+
+    def test_a_five_minute_gap_in_implicit_mode_is_still_avoidable(self, monkeypatch):
+        assert self._derive(400, monkeypatch)["cacheStatus"] == "miss_avoidable"
+
+    def test_explicit_mode_keeps_the_thirty_minute_window(self, monkeypatch):
+        assert self._derive(900, monkeypatch, explicit=True)["cacheStatus"] == "miss_avoidable"

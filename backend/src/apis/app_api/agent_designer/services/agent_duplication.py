@@ -23,6 +23,7 @@ from apis.shared.assistants.listing_repository import write_icon_key
 from apis.shared.assistants.models import Assistant
 from apis.shared.assistants.service import (
     create_assistant,
+    is_personal_assistant,
     is_project_harness,
     resolve_assistant_permission,
 )
@@ -52,6 +53,10 @@ async def duplicate_agent(agent_id: str, user: User) -> Assistant:
         raise AgentDuplicationError(f"Agent not found: {agent_id}", 404)
     if is_project_harness(source):
         raise AgentDuplicationError("This agent belongs to a project and can't be duplicated.", 409)
+    # A copy would be an ordinary Agent carrying the blueprint's locked instructions, which
+    # its owner could then rewrite (personal-assistants §2).
+    if is_personal_assistant(source):
+        raise AgentDuplicationError("Your personal assistant can't be duplicated.", 409)
     if permission not in _DUPLICATE_PERMISSIONS:
         raise AgentDuplicationError("You do not have permission to duplicate this agent", 403)
 

@@ -9,6 +9,7 @@ rule: **no audit record → no run** (no bearer mint, no HTTP).
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import httpx
@@ -136,6 +137,33 @@ async def test_auth_failure_still_writes_the_end_audit_record(monkeypatch, deliv
     (end,) = audit.ends
     assert end.status == "error"
     assert "auth" in (end.error or "")
+
+
+@pytest.mark.asyncio
+async def test_audit_started_skips_the_start_write_but_still_ends_the_run(monkeypatch, delivery_spy):
+    """"Run now" writes the start row itself before returning its 202."""
+    _mock_http(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=_HAPPY_STREAM
+        ),
+    )
+    audit = RecordingAudit()
+
+    result = await run_agent_headless(
+        user_id="user-1",
+        prompt="ping",
+        auth=SpyBearerAuth(),
+        run_id="run-0123456789ab",
+        invocations_base_url="http://localhost:8001",
+        governance=GovernanceFloor(audit=audit),
+        audit_started=True,
+    )
+
+    assert audit.starts == []
+    (end,) = audit.ends
+    assert end.run_id == "run-0123456789ab"
+    assert result.status == "completed"
 
 
 # ---------------------------------------------------------------------------
@@ -338,7 +366,7 @@ async def test_stream_without_done_event_is_an_error(monkeypatch, delivery_spy):
 
 
 @pytest.mark.asyncio
-async def test_timeout_surfaces_as_timeout_status(monkeypatch, delivery_spy):
+async def test_read_timeout_surfaces_as_timeout_status(monkeypatch, delivery_spy):
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("too slow")
 
@@ -349,11 +377,45 @@ async def test_timeout_surfaces_as_timeout_status(monkeypatch, delivery_spy):
         prompt="ping",
         auth=StaticBearerAuth("t"),
         invocations_base_url="http://localhost:8001",
-        timeout_seconds=1.0,
+        read_timeout_seconds=660.0,
         governance=GovernanceFloor(audit=RecordingAudit()),
     )
 
     assert result.status == "timeout"
+    # A read timeout is silence, not a total: say so, in the user's units.
+    assert result.error == "The agent sent nothing for 11 minutes, so the run was stopped."
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_keeps_streaming_still_stops_at_the_wall_clock_cap(monkeypatch, delivery_spy):
+    """The read timeout never fires on a stream that keeps sending bytes.
+
+    The cap is what ends such a run, so a scheduled run finishes before the
+    worker Lambda's own timeout (which Lambda would retry, re-running it).
+    """
+
+    async def endless():
+        yield b"event: message_start\ndata: {\"role\": \"assistant\"}\n\n"
+        while True:
+            await asyncio.sleep(0.01)
+            yield b": keepalive\n"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=endless())
+
+    _mock_http(monkeypatch, handler)
+
+    result = await run_agent_headless(
+        user_id="user-1",
+        prompt="ping",
+        auth=StaticBearerAuth("t"),
+        invocations_base_url="http://localhost:8001",
+        max_duration_seconds=0.2,
+        governance=GovernanceFloor(audit=RecordingAudit()),
+    )
+
+    assert result.status == "timeout"
+    assert result.error.startswith("The run hit its ")
 
 
 @pytest.mark.asyncio
@@ -479,3 +541,253 @@ def test_chat_proxy_uses_the_shared_resolver():
     from apis.app_api.chat import proxy_routes
 
     assert proxy_routes._build_invocations_url is build_invocations_url
+
+
+# ---------------------------------------------------------------------------
+# Quiet watcher (docs/specs/quiet-watcher.md §3.3)
+# ---------------------------------------------------------------------------
+
+
+_REPORT_STREAM = _sse(
+    ("message_start", '{"role": "assistant"}'),
+    ("tool_use", '{"tool_use": {"name": "report", "tool_use_id": "r1", "input": "{\\"outcome\\": \\"nothing_new\\"}"}}'),
+    ("tool_result", '{"toolUseId": "r1", "result": "Recorded."}'),
+    ("tool_use", '{"toolUseId": "r2", "name": "report", "input": {"outcome": "notify", "items": [{"key": "k1", "title": "T"}]}}'),
+    ("tool_result", '{"toolUseId": "r2", "result": "Recorded."}'),
+    ("message_stop", '{"stopReason": "end_turn"}'),
+    ("done", "{}"),
+)
+
+
+@pytest.mark.asyncio
+async def test_a_watch_run_sends_run_mode_and_incognito_and_leaves_unread_to_the_caller(monkeypatch, delivery_spy):
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["payload"] = json.loads(request.content)
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=_REPORT_STREAM)
+
+    _mock_http(monkeypatch, handler)
+    result = await run_agent_headless(
+        user_id="user-1", prompt="check", auth=StaticBearerAuth("t"), invocations_base_url="http://localhost:8001",
+        governance=GovernanceFloor(audit=RecordingAudit()),
+        trigger="schedule", run_mode="watch", incognito=True, mark_unread=False,
+    )
+    assert seen["payload"]["run_mode"] == "watch"
+    assert seen["payload"]["incognito"] is True
+    assert result.status == "completed"
+    assert delivery_spy["unread"] == []
+    # The last report call wins.
+    assert result.report_input == {"outcome": "notify", "items": [{"key": "k1", "title": "T"}]}
+
+
+@pytest.mark.asyncio
+async def test_static_prefix_ttl_is_sent_only_when_given(monkeypatch, delivery_spy):
+    payloads = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payloads.append(json.loads(request.content))
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=_REPORT_STREAM)
+
+    _mock_http(monkeypatch, handler)
+    for ttl in ("1h", None):
+        await run_agent_headless(
+            user_id="user-1", prompt="check", auth=StaticBearerAuth("t"), invocations_base_url="http://localhost:8001",
+            governance=GovernanceFloor(audit=RecordingAudit()),
+            trigger="schedule", run_mode="watch", static_prefix_ttl=ttl,
+        )
+    assert payloads[0]["static_prefix_ttl"] == "1h"
+    assert "static_prefix_ttl" not in payloads[1]
+
+
+@pytest.mark.asyncio
+async def test_run_mode_and_incognito_are_absent_unless_given(monkeypatch, delivery_spy):
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["payload"] = json.loads(request.content)
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=_HAPPY_STREAM)
+
+    _mock_http(monkeypatch, handler)
+    result = await run_agent_headless(
+        user_id="user-1", prompt="ping", auth=StaticBearerAuth("t"), invocations_base_url="http://localhost:8001",
+        governance=GovernanceFloor(audit=RecordingAudit()), trigger="schedule",
+    )
+    assert not {"run_mode", "incognito"} & set(seen["payload"])
+    assert result.report_input is None
+    assert delivery_spy["unread"] == [(result.session_id, "user-1", True)]
+
+
+# ---------------------------------------------------------------------------
+# needs_user (answer-from-inbox §3.1)
+# ---------------------------------------------------------------------------
+
+
+def _pause_stream(*frames: tuple[str, str]) -> bytes:
+    return _sse(
+        ("message_start", '{"role": "assistant"}'),
+        ("content_block_delta", '{"contentBlockIndex": 0, "type": "text", "text": "Drafted a reply."}'),
+        ("message_stop", '{"stopReason": "tool_use"}'),
+        *frames,
+        ("done", "{}"),
+    )
+
+
+_APPROVAL = ("tool_approval_required", '{"type": "tool_approval_required", "interruptId": "int-a", '
+             '"toolUseId": "tu-a", "toolName": "send_message", "toolInput": "{}", "message": "Send it?"}')
+_QUESTION = ("user_question_required", '{"type": "user_question_required", "interruptId": "int-q", '
+             '"toolUseId": "tu-q", "questions": []}')
+_FORM = ("mcp_elicitation_required", '{"type": "mcp_elicitation_required", "interruptId": "int-f"}')
+_LOGIN = ("browser_login_required", '{"type": "browser_login_required", "interruptId": "int-l"}')
+_OAUTH = ("oauth_required", '{"providerId": "github", "authorizationUrl": "https://example.test/consent"}')
+
+
+async def _run_stream(monkeypatch, stream: bytes, **kwargs):
+    _mock_http(monkeypatch, lambda request: httpx.Response(
+        200, headers={"content-type": "text/event-stream"}, content=stream))
+    return await run_agent_headless(
+        user_id="user-1", prompt="ping", auth=SpyBearerAuth("b"),
+        invocations_base_url="http://localhost:8001", governance=GovernanceFloor(audit=RecordingAudit()),
+        **kwargs,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_pause_on_the_user_is_needs_user_with_every_interrupt_id(monkeypatch, delivery_spy):
+    result = await _run_stream(monkeypatch, _pause_stream(_APPROVAL, _QUESTION, _FORM, _LOGIN, _APPROVAL))
+    assert result.status == "needs_user"
+    # In stream order, each once; ids only, no tool input.
+    assert result.pending_interrupt_ids == ["int-a", "int-q", "int-f", "int-l"]
+    assert result.to_dict()["pending_interrupt_ids"] == ["int-a", "int-q", "int-f", "int-l"]
+
+
+@pytest.mark.asyncio
+async def test_oauth_still_wins_over_a_pause_on_the_user(monkeypatch, delivery_spy):
+    result = await _run_stream(monkeypatch, _pause_stream(_APPROVAL, _OAUTH))
+    assert result.status == "oauth_required"
+
+
+@pytest.mark.asyncio
+async def test_an_error_wins_over_a_pause_on_the_user(monkeypatch, delivery_spy):
+    stream = _pause_stream(
+        _APPROVAL,
+        ("stream_error", '{"type": "stream_error", "code": "bad_request", "message": "Send your message again.", '
+                         '"metadata": {"error_kind": "resume_unavailable"}}'),
+    )
+    result = await _run_stream(monkeypatch, stream)
+    assert result.status == "error"
+    assert (result.error_code, result.error_kind) == ("bad_request", "resume_unavailable")
+
+
+@pytest.mark.asyncio
+async def test_a_paused_scheduled_run_keeps_its_unread_dot(monkeypatch, delivery_spy):
+    result = await _run_stream(monkeypatch, _pause_stream(_APPROVAL), trigger="schedule")
+    assert result.status == "needs_user"
+    assert delivery_spy["unread"] == [(result.session_id, "user-1", True)]
+
+
+@pytest.mark.asyncio
+async def test_a_turn_with_no_pause_is_completed_with_no_ids(monkeypatch, delivery_spy):
+    result = await _run_stream(monkeypatch, _HAPPY_STREAM)
+    assert (result.status, result.pending_interrupt_ids, result.error_kind) == ("completed", [], None)
+
+
+# ---------------------------------------------------------------------------
+# The action audit's request fields (docs/specs/proactive-trust.md §7.2)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "trigger, schedule_id, expected",
+    [
+        ("schedule", "sched-1", {"run_trigger": "schedule", "run_schedule_id": "sched-1"}),
+        ("run_now", None, {"run_trigger": "run_now"}),
+        ("inbox_respond", "sched-1", {"run_trigger": "inbox_respond"}),
+    ],
+)
+async def test_an_unattended_run_sends_its_run(monkeypatch, delivery_spy, trigger, schedule_id, expected):
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["payload"] = json.loads(request.content)
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=_HAPPY_STREAM)
+
+    _mock_http(monkeypatch, handler)
+    await run_agent_headless(
+        user_id="user-1", prompt="ping", auth=StaticBearerAuth("t"), invocations_base_url="http://localhost:8001",
+        governance=GovernanceFloor(audit=RecordingAudit()), run_id="run-abc", trigger=trigger,
+        schedule_id=schedule_id, act_without_asking=["mail/create_draft"],
+    )
+    payload = seen["payload"]
+    assert payload["run_id"] == "run-abc"
+    for field, value in expected.items():
+        assert payload[field] == value
+    if "run_schedule_id" not in expected:
+        assert "run_schedule_id" not in payload
+    assert payload["act_without_asking"] == ["mail/create_draft"]
+
+
+@pytest.mark.asyncio
+async def test_any_other_trigger_sends_no_run(monkeypatch, delivery_spy):
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["payload"] = json.loads(request.content)
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=_HAPPY_STREAM)
+
+    _mock_http(monkeypatch, handler)
+    await run_agent_headless(
+        user_id="user-1", prompt="ping", auth=StaticBearerAuth("t"), invocations_base_url="http://localhost:8001",
+        governance=GovernanceFloor(audit=RecordingAudit()), schedule_id="sched-1",
+    )
+    assert not {"run_id", "run_trigger", "run_schedule_id", "act_without_asking"} & set(seen["payload"])
+
+
+@pytest.mark.asyncio
+async def test_a_frames_source_lands_on_its_own_call(monkeypatch, delivery_spy):
+    """personal-assistants.md §6.4: the stamp the worker holds a loop closure to names one call,
+    and a flat frame's result and error status land on the call it names, not the latest one."""
+    stream = _sse(
+        ("tool_use", json.dumps({"toolUseId": "t1", "name": "get_thread", "input": {"id": "a"}})),
+        ("tool_use", json.dumps({"toolUseId": "t2", "name": "get_issue", "input": {"n": 1}})),
+        ("tool_result", json.dumps({"source": "google_workspace_gmail", "message": {"content": [
+            {"toolResult": {"toolUseId": "t1", "status": "success", "content": [{"text": "ok"}]}}]},
+            "tool_result": {"toolUseId": "t1", "status": "success"}})),
+        ("tool_result", json.dumps({"source": "github", "tool_result": {
+            "toolUseId": "t2", "status": "error", "content": [{"text": "404"}]}})),
+        ("done", "{}"),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=stream)
+
+    _mock_http(monkeypatch, handler)
+    result = await run_agent_headless(
+        user_id="user-1", prompt="ping", auth=StaticBearerAuth("t"), invocations_base_url="http://localhost:8001",
+        governance=GovernanceFloor(audit=RecordingAudit()), trigger="schedule",
+    )
+    by_id = {e.tool_use_id: e for e in result.tool_trace}
+    assert (by_id["t1"].source, by_id["t1"].is_error, by_id["t1"].result_preview) == ("google_workspace_gmail", False, "ok")
+    assert (by_id["t2"].source, by_id["t2"].is_error, by_id["t2"].result_preview) == ("github", True, "404")
+
+
+@pytest.mark.asyncio
+async def test_audited_frames_become_the_runs_write_count(monkeypatch, delivery_spy):
+    stream = _sse(
+        ("tool_result", json.dumps({"audited": "write", "tool_result": {"toolUseId": "t1", "status": "success"}})),
+        ("tool_result", json.dumps({"audited": "write", "message": {"content": [{"toolResult": {"toolUseId": "t1"}}]}})),
+        ("tool_result", json.dumps({"audited": "unclassified", "tool_result": {"toolUseId": "t2"}})),
+        ("tool_result", json.dumps({"tool_result": {"toolUseId": "t3"}})),
+        ("done", "{}"),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=stream)
+
+    _mock_http(monkeypatch, handler)
+    result = await run_agent_headless(
+        user_id="user-1", prompt="ping", auth=StaticBearerAuth("t"), invocations_base_url="http://localhost:8001",
+        governance=GovernanceFloor(audit=RecordingAudit()), trigger="schedule",
+    )
+    assert (result.write_count, result.unclassified_count) == (1, 1)

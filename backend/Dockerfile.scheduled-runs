@@ -18,7 +18,7 @@
 # Base image digest-pinned, same pin as the other Lambda images (see
 # backend/Dockerfile.kb-sync and the supply-chain dockerfile-pinning test).
 
-FROM public.ecr.aws/lambda/python:3.12@sha256:745b0eb8a9787e9c4bfd4fc4cae942399a2225831c96394ae70c0c2a7c7c6168
+FROM public.ecr.aws/lambda/python:3.12@sha256:ac81fb445707cc12a7779355c6665683dbe1b52df528b67d87965cce11726fc1
 
 # Dependencies (exact pins)
 COPY backend/src/lambdas/scheduled_runs_dispatcher/requirements.txt /tmp/requirements.txt
@@ -54,6 +54,13 @@ COPY backend/src/apis/shared/browser_takeover/ ${LAMBDA_TASK_ROOT}/apis/shared/b
 # sessions/metadata.py lazily reaches these on its storage + EMF paths.
 COPY backend/src/apis/shared/storage/ ${LAMBDA_TASK_ROOT}/apis/shared/storage/
 COPY backend/src/apis/shared/observability/ ${LAMBDA_TASK_ROOT}/apis/shared/observability/
+# sessions/metadata.py prices a call's wastedUsd and cache savings through
+# CostCalculator.rates_for_call (the long-context rule). The package's
+# __init__ imports only these two pure-python leaves; pricing_config, which
+# would pull in boto3 and the model catalog, is deliberately not copied.
+COPY backend/src/apis/shared/costs/__init__.py ${LAMBDA_TASK_ROOT}/apis/shared/costs/__init__.py
+COPY backend/src/apis/shared/costs/models.py ${LAMBDA_TASK_ROOT}/apis/shared/costs/models.py
+COPY backend/src/apis/shared/costs/calculator.py ${LAMBDA_TASK_ROOT}/apis/shared/costs/calculator.py
 # Schedules that run in a project (Shared Projects 3.2): the dispatcher checks
 # the project and the creator's role before each run (projects/schedules.py), and
 # the worker writes the project's run rows. Pauses notify through the inbox,
@@ -83,6 +90,15 @@ COPY backend/src/apis/shared/files/attachment_handle.py ${LAMBDA_TASK_ROOT}/apis
 # Handoff rows and a target's link, which `messages.py` replays the same way
 # (handoffs spec §4.3). Inert while HANDOFFS_ENABLED is off, but reachable.
 COPY backend/src/apis/shared/handoff/ ${LAMBDA_TASK_ROOT}/apis/shared/handoff/
+# Standing threads (chief-of-staff-thread.md §4.3): the worker posts and rotates, and
+# `messages.py` replays the posts. Inert while STANDING_THREADS_ENABLED is off, but reachable.
+COPY backend/src/apis/shared/threads/ ${LAMBDA_TASK_ROOT}/apis/shared/threads/
+# Personal assistants (personal-assistants.md §4.3): the worker adopts a copy's latest
+# blueprint version before its run. Only the lean modules, which import no Agent model.
+COPY backend/src/apis/shared/personal_assistants/__init__.py ${LAMBDA_TASK_ROOT}/apis/shared/personal_assistants/__init__.py
+COPY backend/src/apis/shared/personal_assistants/adoption.py ${LAMBDA_TASK_ROOT}/apis/shared/personal_assistants/adoption.py
+COPY backend/src/apis/shared/personal_assistants/materialize.py ${LAMBDA_TASK_ROOT}/apis/shared/personal_assistants/materialize.py
+COPY backend/src/apis/shared/personal_assistants/schedules.py ${LAMBDA_TASK_ROOT}/apis/shared/personal_assistants/schedules.py
 # Structured extraction's stored rows, replayed by `messages.py` for the same
 # reason the provenance store above is: a scheduled run reads a session's
 # messages, and that module imports the store at module level.

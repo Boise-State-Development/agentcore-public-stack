@@ -468,6 +468,10 @@ class TestRecordPoll:
         """``ADD`` rather than read-modify-write, so no count is lost."""
         grant = make_grant()
         await repository.create(grant)
+        # moto's update_item is not atomic, so unserialized concurrent ADDs can
+        # lose counts that DynamoDB never would (seen under the nightly's
+        # serial coverage run: 4 of 6). The lock stands in for DynamoDB.
+        serialize_writes(repository)
 
         await asyncio.gather(*(repository.record_poll(grant.device_code_hash) for _ in range(6)))
 

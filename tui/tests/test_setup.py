@@ -273,7 +273,7 @@ class TestAppIntegration:
             screen = app.screen
             assert isinstance(screen, SetupScreen)
             screen._probe = probe_ok
-            screen._device_client_factory = lambda url: FakeDeviceClient(url)  # type: ignore[assignment,arg-type,return-value]
+            screen._device_client_factory = FakeDeviceClient  # type: ignore[assignment,arg-type,return-value]
             screen._save_session = store.save_session
             screen._write_config = store.write_config
             screen._open_browser = store.open_browser
@@ -295,9 +295,7 @@ class TestAppIntegration:
             def run(self) -> str | None:
                 return next(results)
 
-        import aps_tui.app as app_module
-
-        monkeypatch.setattr(app_module, "ChatApp", FakeApp)
+        monkeypatch.setattr("aps_tui.app.ChatApp", FakeApp)
         monkeypatch.setattr(cli, "resolve_config", lambda **kw: make_config(force_banner=kw.get("force_banner", False)))
         assert cli.main(["--banner"]) == 0
         assert len(runs) == 2

@@ -1,8 +1,8 @@
 # Structured extraction: a named field set over a document, as rows that carry their own verdict
 
-**Status:** PR-1, PR-2 and PR-3 implemented, behind `DOCUMENT_EXTRACT_ENABLED`
-(off by default; only the literal `"true"` enables) and `features.documentExtract`
-(on in the deployed dev build only). PR-3 renders the rows under the answer: a field
+**Status:** PR-1, PR-2 and PR-3 implemented. `DOCUMENT_EXTRACT_ENABLED` and
+`features.documentExtract` are default on since 1.41.0, after running in prod from
+1.36.0; `=false` opts out (§12). PR-3 renders the rows under the answer: a field
 list for one document, a documents × fields grid for several (§8.1, §17). Source-provenance verification (G2) merged to `develop` on 2026-10-20, which
 unblocked this. **§16 records where this spec was wrong** — it was written before the
 code, and five of its decisions needed correcting on contact. Decisions recorded in §11. Revised 2026-10-20 after
@@ -573,7 +573,11 @@ this page*. The renderer says nothing more, and a column header must never read
 SPA on `document_extraction` (§9) while the turn continues, rendered as a table with a
 per-cell state affordance following G2's PR-3 vocabulary: a plain locator for
 `supported`, a warning for `quote_unsupported`, a "not confirmed" qualifier for
-`unassessed`, "no source found" for `unverified`.
+`unassessed`, "no source found" for `unverified`. As built, `DocumentExtractionComponent`
+renders one call's rows as one table under the answer (a documents × fields grid when
+the call covered several, §17). The live `document_extraction` events and the
+`extractions` replay both pass through one validator, `normalizeDocumentExtractionRun`
+(`shared/utils/stream-parser/stream-parser-core.ts`).
 
 **8.2 The reviewable record: a backend-authored markdown artifact.**
 `create_artifact_record(..., content_type="text/markdown")` with a table the *tool*
@@ -793,12 +797,12 @@ appears in exactly one place.
 
 | | |
 |---|---|
-| Backend | `DOCUMENT_EXTRACT_ENABLED`, read by `document_extract_enabled()` in `apis/shared/feature_flags.py`. **In-development: only the literal `"true"` enables**; an unset GitHub variable arrives as `""` |
-| Also | `DOCUMENT_EXTRACT_MODEL_ID` — the Bedrock-native Converse model id the extraction call uses. CDK-set per environment (`us.*` dev, `global.*` prod), and it must have a catalog row (§9) |
-| Set on | The AgentCore Runtime (mounts the tool, extracts, verifies, writes the artifact and the workbook, emits the event) and app-api (replays `EXTR#` rows on `GET /messages`). **The two look inconsistent on purpose, and it reads like a bug:** app-api always carries `DOCUMENT_EXTRACT_ENABLED`, as `'false'` while off, whereas the Runtime's copy is written **only while on** — so on a correctly deployed environment with the feature off, the variable is *present as `false`* on app-api and *entirely absent* from the Runtime. Absent is the right observation there, not a half-finished deploy. Anyone verifying a deploy by describing the Runtime's environment will otherwise go looking for a fault that is not there. **And a second asymmetry runs the opposite way:** `DOCUMENT_EXTRACT_MODEL_ID` is conditional on the Runtime (written only while on) and **never set on app-api at all**, in either state, because app-api never makes the extraction call. So "I turned it on and app-api has no model id" is correct — and is the more natural thing for someone to notice and misread, since turning a feature on is when people check |
-| CDK | `documentExtract.enabled` and `documentExtract.modelId` in `infrastructure/lib/config.ts` from `CDK_DOCUMENT_EXTRACT_ENABLED` / `CDK_DOCUMENT_EXTRACT_MODEL_ID`, forwarded in `.github/workflows/platform.yml`. Written to the Runtime's environment **only while on**, so the default costs nothing against the 2,560-byte V2 budget. A `config.test.ts` case pins both sides, and a second pins the model id |
-| SPA | `features.documentExtract`, `false` in all three `environment*.ts`, injected via the `FEATURES` token — never an environment file imported into a component. Added in slice one so the two sides land independently; the table render is slice three |
-| Kind | **Feature switch** — permanent. It spends money per run on a model call whose input scales with a document, it adds a tool to `toolConfig`, and it makes the product assert typed values about a document on a user's behalf. Every one of those is a judgement a deployment may reasonably decline, so it is configuration, not a rollout hedge, and it does not retire. Promoting it to default-on with an `=false` kill switch is its own deliberate change |
+| Backend | `DOCUMENT_EXTRACT_ENABLED`, read by `document_extract_enabled()` in `apis/shared/feature_flags.py`. **Default on since 1.41.0**: anything but `"false"` enables (`!= "false"`), so unset (`""`) is on |
+| Also | `DOCUMENT_EXTRACT_MODEL_ID` — the Bedrock-native Converse model id the extraction call uses. CDK-set per environment (`us.*` dev, `global.*` prod), and it must have a catalog row (§9). `DOCUMENT_EXTRACT_CONCURRENCY` (§17.4) is written only when a deployment overrides it |
+| Set on | The AgentCore Runtime (mounts the tool, extracts, verifies, writes the artifact and the workbook, emits the event) and app-api (replays `EXTR#` rows on `GET /messages`). **The two differ on purpose.** app-api always carries `DOCUMENT_EXTRACT_ENABLED` (`'true'` or `'false'`). The Runtime gets `DOCUMENT_EXTRACT_ENABLED=false` **only while off**, and `DOCUMENT_EXTRACT_MODEL_ID` **only while on**, so on a correctly deployed environment with the feature on, the flag is absent from the Runtime. That is the default, not a half-finished deploy. app-api also gets `DOCUMENT_EXTRACT_MODEL_ID` while on, but only to show the deployment's default on the admin Task models tab; it never makes the extraction call |
+| CDK | `documentExtract.enabled`, `documentExtract.modelId` and `documentExtract.concurrency` in `infrastructure/lib/config.ts` from `CDK_DOCUMENT_EXTRACT_ENABLED` / `CDK_DOCUMENT_EXTRACT_MODEL_ID` / `CDK_DOCUMENT_EXTRACT_CONCURRENCY`, forwarded in `.github/workflows/platform.yml`. CDK default `true`. The Runtime's copies cost the 2,560-byte V2 budget only the model id (about 70 bytes) while on. A `config.test.ts` case pins both sides, and a second pins the model id |
+| SPA | `features.documentExtract`, `true` in all three `environment*.ts`, injected via the `FEATURES` token — never an environment file imported into a component |
+| Kind | **Feature switch** — permanent. It spends money per run on a model call whose input scales with a document, it adds a tool to `toolConfig`, and it makes the product assert typed values about a document on a user's behalf. Every one of those is a judgement a deployment may reasonably decline, so it is configuration, not a rollout hedge, and it does not retire. It was promoted to default-on in 1.41.0, after running in prod from 1.36.0 |
 
 ## 13. PR sequence
 
@@ -1214,6 +1218,68 @@ that declares exactly one set. Neither ever picks between candidates: an
 ambiguous document or a skill with several sets is answered with the real
 choices. The `upload_ids` description now says filenames are accepted, which
 shortened the spec by 6 tokens.
+
+**16.13 A model that refuses forced tool choice reached the wrong mechanism, and
+the label did not say so (measured on dev, 2026-11-22).** §6 and §16.9 measured
+a **forced** strict tool call on Haiku 4.5. Bedrock refuses forced choice on
+Sonnet 5.5 and Opus 5.5 (`tool_choice: type "tool" and "any" are not supported
+for this model`), and Strands 1.65's `model_info.json` lists every 5.x Claude,
+Haiku 5.5 included, as `forcedToolChoice: false`. Haiku 5.5 actually accepts
+it on Bedrock. Strands therefore never sends the forced call on any of them. It
+tries `native` (Converse `outputConfig` json_schema), then `auto`. What
+`DOCUMENT_EXTRACT_MODEL_ID` set to a 5.x model actually did:
+
+| Field set | Mechanism Strands chose | Result before the fix |
+|---|---|---|
+| no `enum` field | `native`, sent **beside** the strict tool | 2 fields worked. **14 fields refused**: "The compiled grammar is too large, which would cause performance issues", raised as `SchemaTooComplexError`, which blames the author |
+| any `enum` field | `auto` (Strands reads our `enum` with `null` and no `type` as "untyped" and skips native) | Worked, `schemaEnforced: true`. But a text answer would be parsed as JSON by Strands and still reported as enforced |
+
+Direct Converse calls on Sonnet 5.5 at 14 fields isolate the cause. Native output
+alone compiles (8 s). The strict tool alone on auto compiles (10 s). Both in one
+request, which is what Strands sends, are refused in 0.9 s. Haiku 5.5 behaves
+the same. The ceilings are the same on either path alone: 14 compiles, and 16
+(strict tool, auto) or 18 (native alone) is refused with the same message.
+
+**The fix (`extractor._build_model`):** both model builds pass
+`model_info=ModelInfo(capabilities=ModelCapabilities(native_structured_output=False))`.
+A model that accepts forcing (Haiku 4.5, the default) is unchanged and still
+tries `forced` first. A model that refuses it goes straight to `auto` with the
+**same strict tool** §16.9 measured, so `MAX_FIELDS` and the union cap carry
+over. And `schema_enforced` is now read from the answer: `True` only when the
+final stop reason is `tool_use`. A text answer is validated by Pydantic but was
+constrained by no grammar, so it is marked `schemaEnforced: false` with no
+retry. After the fix, 14-field sets with and without an `enum` ran
+`auto → tool_use`, enforced, on Sonnet, Haiku and Opus 5.5 (9/9). Pinned by
+`TestMechanismOrderOnTheInstalledSdk` and `TestEnforcementIsReadFromTheAnswer`
+in `tests/shared/test_extraction_extractor.py`.
+
+Answers to the four questions this was opened with:
+
+1. On a model that refuses forcing, the schema was enforced by native output
+   for an enum-free set (when it compiled), or by auto with the strict tool for
+   a set with an enum. It is now always auto with the strict tool.
+2. Enforced in every observed run: all 15 auto calls answered with the tool.
+   The label was not truthful by construction: a text answer would have read
+   `true`. It now reads the stop reason.
+3. D11's unenforced fallback never fired on the refusal. Strands skips forcing
+   from `model_info` without a request, and it absorbs Bedrock's refusal message
+   itself if a model it does not know refuses. The wrong failure was the
+   other one: the doubled grammar was raised as an authoring error.
+4. The limits match on the strict-tool path (14 compiles on the 5.x models,
+   16 refused). Native output alone has the same order of limit (14 compiles,
+   18 refused). Native output beside the tool is about half: 14 refused.
+
+**Found in passing, not fixed here.** On Haiku 4.5 (the forced path, the
+default), a 14-field set with no `enum` and mixed types (date, currency,
+string, number, boolean, list) is refused with the same "grammar is too large"
+message. 13 such fields compile, and 14 with two `enum` fields compile.
+§16.9's 14 was measured on one shape, so `MAX_FIELDS` is the ceiling for that
+shape, not for every 14-field set. The parse-time check does not catch the
+difference, and the author only finds out at run time.
+
+Cost of the measurement: about 40 calls, ~$0.40 in all (Sonnet 5.5 ≈ $0.18,
+Opus 5.5 ≈ $0.12, Haiku 4.5 ≈ $0.03, Haiku 5.5 < $0.01). Refused requests bill
+nothing.
 
 ---
 

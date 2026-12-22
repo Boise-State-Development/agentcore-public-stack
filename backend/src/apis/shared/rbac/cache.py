@@ -52,7 +52,10 @@ class AppRoleCache:
 
     Cache invalidation occurs:
     - Automatically when TTL expires
-    - Manually when admin updates roles (via invalidate methods)
+    - Manually when admin updates roles (via invalidate methods), on the
+      task that served the write
+    - On every other app-api task within one poll, when
+      ``role_changes.run_role_change_watcher`` sees the shared counter move
     - On application restart (cache is not persistent)
 
     Cache Layers:

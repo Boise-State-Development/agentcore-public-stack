@@ -87,13 +87,7 @@ def run_block_reason(schedule: ScheduledPrompt, repository: Optional[ProjectRepo
 
 
 def next_run_at(schedule: ScheduledPrompt) -> str:
-    return schedules.compute_next_run_at(
-        schedule.cadence,
-        schedule.hour_local,
-        schedule.timezone,
-        weekday=schedule.weekday,
-        interval_minutes=schedules.interval_to_minutes(schedule.interval_value, schedule.interval_unit),
-    )
+    return schedules.next_run_for(schedule)
 
 
 class ProjectSchedules:

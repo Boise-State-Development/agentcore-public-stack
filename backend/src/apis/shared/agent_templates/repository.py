@@ -99,15 +99,18 @@ class AgentTemplatesRepository:
 
     def _scan_template_items(self) -> List[dict]:
         """Scan the raw TEMPLATE# items. Blocking; call via ``asyncio.to_thread``."""
+        # The table also holds personal-assistant blueprints under ``BLUEPRINT#``
+        # (``apis/shared/personal_assistants``), whose ``METADATA`` items are not
+        # templates: the prefix keeps them out of the picker.
         response = self._table.scan(
-            FilterExpression="SK = :sk",
-            ExpressionAttributeValues={":sk": "METADATA"},
+            FilterExpression="SK = :sk AND begins_with(PK, :pk)",
+            ExpressionAttributeValues={":sk": "METADATA", ":pk": "TEMPLATE#"},
         )
         items = response.get("Items", [])
         while "LastEvaluatedKey" in response:
             response = self._table.scan(
-                FilterExpression="SK = :sk",
-                ExpressionAttributeValues={":sk": "METADATA"},
+                FilterExpression="SK = :sk AND begins_with(PK, :pk)",
+                ExpressionAttributeValues={":sk": "METADATA", ":pk": "TEMPLATE#"},
                 ExclusiveStartKey=response["LastEvaluatedKey"],
             )
             items.extend(response.get("Items", []))

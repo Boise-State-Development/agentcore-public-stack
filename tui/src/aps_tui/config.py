@@ -45,6 +45,7 @@ ENV_MODEL_ID = "AGENTCORE_MODEL_ID"
 ENV_BANNER = "AGENTCORE_BANNER"
 ENV_LOCAL_TOOLS = "AGENTCORE_LOCAL_TOOLS"
 ENV_CREDENTIAL_STORE = "AGENTCORE_CREDENTIAL_STORE"
+ENV_UPDATE_CHECK = "AGENTCORE_UPDATE_CHECK"
 
 
 #: Bedrock model IDs known to this codebase. These mirror the platform's own
@@ -110,6 +111,14 @@ class Config:
     #: :func:`resolve_config` defaults it on, because a signed-in terminal with
     #: no local tools is the web app with worse fonts.
     local_tools: bool = False
+    # -- updates -------------------------------------------------------------
+    #: Look for a newer release at startup (cached for a day). Off here and on
+    #: in :func:`resolve_config`, like ``banner``, so a directly-constructed
+    #: Config never reaches GitHub.
+    update_check: bool = False
+    #: ``owner/repo`` to look in. None means "the repo this copy was installed
+    #: from", read from uv's receipt (see :mod:`aps_tui.update`).
+    update_repo: str | None = None
     # -- credentials ---------------------------------------------------------
     #: Which credential this client will present. Resolved by
     #: :func:`resolve_config`; the dataclass default is NONE so a
@@ -396,6 +405,20 @@ def resolve_config(
     if resolved_banner is None:
         resolved_banner = True
 
+    resolved_update_check = _as_bool(environ.get(ENV_UPDATE_CHECK), ENV_UPDATE_CHECK)
+    if resolved_update_check is None:
+        resolved_update_check = _as_bool(file_settings.get("update_check"), "update_check")
+    if resolved_update_check is None:
+        resolved_update_check = True
+
+    update_repo = _as_str(file_settings.get("update_repo"))
+    if update_repo is not None:
+        from .update import valid_repo
+
+        if not valid_repo(update_repo.strip()):
+            raise ConfigError(f'Config value `update_repo` must look like "owner/repo", got {update_repo!r}')
+        update_repo = update_repo.strip()
+
     resolved_local_tools = local_tools
     if resolved_local_tools is None:
         resolved_local_tools = _as_bool(environ.get(ENV_LOCAL_TOOLS), ENV_LOCAL_TOOLS)
@@ -419,6 +442,8 @@ def resolve_config(
         banner=resolved_banner or force_banner,
         force_banner=force_banner,
         local_tools=resolved_local_tools,
+        update_check=resolved_update_check,
+        update_repo=update_repo,
         credential_source=resolve_source(
             base_url=resolved_base,
             api_key=resolved_key,

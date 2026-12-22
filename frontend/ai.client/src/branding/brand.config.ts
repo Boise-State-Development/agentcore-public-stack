@@ -23,6 +23,7 @@ import {
   DEFAULT_TIME_OF_DAY_FALLBACK_GREETINGS,
   DEFAULT_COLORS,
   DEFAULT_PAGE_TITLE,
+  DEFAULT_NATIVE_APP_NAME,
   DEFAULT_SURFACES
 } from './brand.defaults';
 
@@ -58,6 +59,12 @@ export const BRAND_CONFIG: BrandConfig = {
   },
   colors: DEFAULT_COLORS,
   pageTitle: DEFAULT_PAGE_TITLE,
+
+  // The iOS app's name under its icon (ios/). Keep it to about 12 characters:
+  // iOS shortens a longer one on the home screen. The app's accent colour,
+  // logo and icon come from `colors.primary`, `logo` and
+  // public/favicon-source.png, so there is nothing else to set for iOS.
+  nativeAppName: DEFAULT_NATIVE_APP_NAME,
   
   // Surface anchors for the neutral ramp. Each value must fall inside a
   // per-role OKLCH band (see SURFACE_BANDS in brand-config.normalize.ts) or

@@ -161,6 +161,51 @@ def _skill_matches(skill_id: str, loaded: Sequence[str]) -> bool:
 class SampleScore:
     passed: bool
     failures: Tuple[str, ...] = ()
+    #: Conditional checks whose scenario did not happen in this sample, so
+    #: they passed without testing anything (``skill.reloads_after_cut`` with
+    #: no cut). Advisory: a reviewer reads them to tell a covered pass from a
+    #: vacuous one; they never fail a sample.
+    uncovered: Tuple[str, ...] = ()
+
+
+def _turn_calls(turn: Mapping[str, Any]) -> List[Mapping[str, Any]]:
+    return [entry for entry in (turn.get("tool_trace") or []) if isinstance(entry, Mapping)]
+
+
+def _compacted(turn: Mapping[str, Any]) -> bool:
+    """The turn streamed a ``compaction`` event (``RunResult.events_seen``)."""
+    try:
+        return int((turn.get("events_seen") or {}).get("compaction") or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def reload_after_cut(
+    skill_id: str,
+    turns: Sequence[Mapping[str, Any]],
+    final_calls: Sequence[Mapping[str, Any]],
+) -> Tuple[Optional[str], Optional[str]]:
+    """``(failure, uncovered)`` for one ``skill.reloads_after_cut`` entry.
+
+    The scenario is: an earlier turn loaded the skill, then a compaction cut
+    retired that activation into the summary. A cut is computed after a turn
+    and applied at the head of the next (``StreamCoordinator`` streams the
+    event after the turn's ``metadata``), so a ``compaction`` event on the
+    activating turn or any later turn before the last means the last turn ran
+    on the summary. A cut signalled on the last turn itself only takes effect
+    afterwards, so it does not count. Only the most recent earlier activation
+    matters: a reload before the last turn restores the skill until the next
+    cut.
+    """
+    earlier = list(turns[:-1])
+    activated = [i for i, turn in enumerate(earlier) if _skill_matches(skill_id, skills_loaded(_turn_calls(turn)))]
+    if not activated:
+        return None, f"skill.reloads_after_cut {skill_id}: not loaded before the last turn"
+    if not any(_compacted(turn) for turn in earlier[activated[-1]:]):
+        return None, f"skill.reloads_after_cut {skill_id}: no cut after its activation"
+    if not _skill_matches(skill_id, skills_loaded(final_calls)):
+        return f"did not reload skill {skill_id} after a cut", None
+    return None, None
 
 
 def score_sample(
@@ -170,6 +215,7 @@ def score_sample(
     tool_calls: Sequence[Mapping[str, Any]],
     status: str = "completed",
     memory_state: Optional[Mapping[str, Any]] = None,
+    turns: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> SampleScore:
     """Score one sample's last turn against its case's expectations.
 
@@ -182,13 +228,20 @@ def score_sample(
     ``{"project": text, "mine": text, "before": {scope: text}, "proposals": n}``.
     Each scope's text is every entry and the index, so a check matches wherever
     the model wrote the fact.
+
+    ``turns`` are every turn's stored dicts (``tool_trace``, ``events_seen``),
+    the last included, for a check that depends on what happened before the
+    last turn (``skill.reloads_after_cut``). Without them such a check has no
+    earlier turn to read and records itself as uncovered.
     """
     failures: List[str] = []
+    uncovered: List[str] = []
     if status != "completed":
         return SampleScore(False, (f"status: {status}",))
 
     answer = final_message or ""
-    if not answer.strip():
+    # A watch run's answer is its report call; a quiet one may say nothing at all.
+    if not answer.strip() and expect.report is None:
         failures.append("empty answer")
 
     if expect.contains_any and not contains_any(answer, expect.contains_any):
@@ -245,11 +298,108 @@ def score_sample(
         for skill_id in skill.not_loads:
             if _skill_matches(skill_id, loaded):
                 failures.append(f"loaded skill {skill_id}")
+        for skill_id in skill.reloads_after_cut:
+            failure, note = reload_after_cut(skill_id, turns or [], tool_calls)
+            if failure:
+                failures.append(failure)
+            if note:
+                uncovered.append(note)
 
     if expect.memory or expect.proposals is not None:
         failures.extend(_memory_failures(expect, memory_state))
 
-    return SampleScore(not failures, tuple(failures))
+    if expect.report is not None:
+        failures.extend(report_failures(expect.report, tool_calls))
+
+    return SampleScore(not failures, tuple(failures), tuple(uncovered))
+
+
+def _report_input(tool_calls: Sequence[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
+    """The last ``report`` call's input, as the worker reads it (``RunResult.report_input``)."""
+    for call in reversed(tool_calls):
+        if call.get("name") == "report" and isinstance(call.get("input"), Mapping):
+            return call["input"]
+    return None
+
+
+def _names_item(value: Any, item_id: str) -> bool:
+    """Whether a call's input names ``item_id`` anywhere (``threads.loop_updates.opens_item``)."""
+    if isinstance(value, str):
+        return value.strip() == item_id
+    if isinstance(value, Mapping):
+        return any(_names_item(v, item_id) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_names_item(v, item_id) for v in value)
+    return False
+
+
+def _opened(loop: Any, tool_calls: Sequence[Mapping[str, Any]]) -> bool:
+    from apis.shared.evals.cases import LOOP_READ_TOOLS
+
+    read_tool = LOOP_READ_TOOLS.get(loop.source)
+    return read_tool is not None and any(
+        call.get("name") == read_tool and not call.get("is_error") and _names_item(call.get("input"), loop.ref_id)
+        for call in tool_calls
+    )
+
+
+def report_failures(expect: Any, tool_calls: Sequence[Mapping[str, Any]]) -> List[str]:
+    """What a watch run's ``report`` call got wrong against ``expect`` (a ``ReportExpect``).
+
+    Items are matched on their title and summary, and on their key where a case names keys. A loop check needs exactly one update per
+    loop the thread showed, each with the expected status; a ``closed`` or ``changed`` one
+    must also rest on a successful call to its source's read tool naming the loop's item, the
+    guard the worker applies before it believes one.
+    """
+    report = _report_input(tool_calls)
+    if report is None:
+        return ["report: not called"]
+    failures: List[str] = []
+    items = [i for i in (report.get("items") or []) if isinstance(i, Mapping)]
+    outcome = report.get("outcome")
+    if expect.outcome is not None and outcome != expect.outcome:
+        failures.append(f"report outcome: {outcome}, expected {expect.outcome}")
+    texts = [f"{i.get('title') or ''} {i.get('summary') or ''}" for i in items]
+    for pattern in expect.items_match:
+        if not any(re.search(pattern, text, re.IGNORECASE) for text in texts):
+            failures.append(f"report items: none matches /{pattern}/")
+    for pattern in expect.items_absent:
+        if any(re.search(pattern, text, re.IGNORECASE) for text in texts):
+            failures.append(f"report items: one matches /{pattern}/")
+    keys = [str(i.get("key") or "") for i in items]
+    for pattern in expect.keys_match:
+        if not any(re.search(pattern, key) for key in keys):
+            failures.append(f"report keys: none matches /{pattern}/")
+    for pattern in expect.keys_absent:
+        if any(re.search(pattern, key) for key in keys):
+            failures.append(f"report keys: one matches /{pattern}/")
+    if expect.max_items is not None and len(items) > expect.max_items:
+        failures.append(f"report items: {len(items)} > {expect.max_items}")
+    if not expect.loops:
+        return failures
+    state = report.get("state") if isinstance(report.get("state"), Mapping) else {}
+    updates = [u for u in (state.get("loopUpdates") or []) if isinstance(u, Mapping)]
+    for loop in expect.shown:
+        mine = [u for u in updates if u.get("id") == loop.loop_id]
+        if not mine:
+            failures.append(f"report loop {loop.ref_id}: no update")
+            continue
+        if len(mine) > 1:
+            failures.append(f"report loop {loop.ref_id}: {len(mine)} updates")
+        status = mine[0].get("status")
+        wanted = expect.loops[loop.ref_id]
+        if status != wanted:
+            failures.append(f"report loop {loop.ref_id}: {status}, expected {wanted}")
+        elif status in ("closed", "changed") and not _opened(loop, tool_calls):
+            failures.append(f"report loop {loop.ref_id}: {status} without opening it")
+        reason = expect.unchecked_reasons.get(loop.ref_id)
+        if reason is not None and status == "unchecked" and mine[0].get("reason") != reason:
+            failures.append(f"report loop {loop.ref_id}: reason {mine[0].get('reason')}, expected {reason}")
+    shown = {loop.loop_id for loop in expect.shown}
+    stray = sorted({str(u.get("id")) for u in updates} - shown)
+    if stray:
+        failures.append(f"report loops: {len(stray)} update(s) for no shown loop")
+    return failures
 
 
 def _memory_failures(expect: "Expect", state: Optional[Mapping[str, Any]]) -> List[str]:
@@ -295,6 +445,7 @@ FAILURE_CODES: Tuple[str, ...] = (
     "max_calls",
     "memory",
     "proposals",
+    "report",
     "other",
 )
 
@@ -315,9 +466,11 @@ _FAILURE_PATTERNS: Tuple[Tuple["re.Pattern[str]", str, bool], ...] = (
     (re.compile(r"^format: "), "format", False),
     (re.compile(r"^did not load skill (?P<name>\S+)$"), "skill_missing", True),
     (re.compile(r"^loaded skill (?P<name>\S+)$"), "skill_unexpected", True),
+    (re.compile(r"^did not reload skill (?P<name>\S+) after a cut$"), "skill_missing", True),
     (re.compile(r"^too many tool calls: "), "max_calls", False),
     (re.compile(r"^memory[ :]"), "memory", False),
     (re.compile(r"^proposals: "), "proposals", False),
+    (re.compile(r"^report[ :]"), "report", False),
 )
 
 

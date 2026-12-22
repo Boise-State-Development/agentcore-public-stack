@@ -153,10 +153,29 @@ jobs:
       # reverts to V1 if this variable is deleted. See
       # docs/specs/agentcore-runtime-v2.md.
       CDK_AGENTCORE_RUNTIME_PLATFORM_VERSION: ${{ vars.CDK_AGENTCORE_RUNTIME_PLATFORM_VERSION }}
+      # Runtime V2 build warmup hook (in development): only `true` enables,
+      # and only on a V2 Runtime. AgentCore then calls POST /warmup on the
+      # container twice while it prepares each Runtime version. A failed call
+      # fails the deploy, so turn it on only once the deployed inference-api
+      # image serves the route. backend.yml reads the same variable. See
+      # docs/specs/agentcore-runtime-v2.md §5b.
+      CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED: ${{ vars.CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED }}
+      # AgentCore Runtime generation: unset by default. Setting it (e.g. `g2`)
+      # renames the Runtime, so this deploy creates a new one with no versions,
+      # repoints everything at it and deletes the old one. Live sessions and
+      # paused turns drop; conversations and connector tokens persist. For a
+      # Runtime at its 1,000-version quota. Runbook:
+      # docs/specs/agentcore-runtime-v2.md §11.
+      CDK_AGENTCORE_RUNTIME_GENERATION: ${{ vars.CDK_AGENTCORE_RUNTIME_GENERATION }}
       # Escape hatch for scripts/platform/check-runtime-env-contract.sh: set to
       # `true` only after confirming the live inference-api image derives its
       # resource names (docs/specs/agentcore-runtime-v2.md §8).
       SKIP_RUNTIME_ENV_CONTRACT_CHECK: ${{ vars.SKIP_RUNTIME_ENV_CONTRACT_CHECK }}
+      # With the build warmup hook switched on, the deploy refuses to configure
+      # it while the live inference-api image does not serve POST /warmup
+      # (scripts/platform/check-runtime-warmup-hook-image.sh). Set `true` only
+      # for a custom image you have checked.
+      SKIP_RUNTIME_WARMUP_HOOK_IMAGE_CHECK: ${{ vars.SKIP_RUNTIME_WARMUP_HOOK_IMAGE_CHECK }}
       CDK_ALB_SUBDOMAIN: ${{ vars.CDK_ALB_SUBDOMAIN }}
       CDK_CERTIFICATE_ARN: ${{ vars.CDK_CERTIFICATE_ARN }}
       # Shared us-east-1 CloudFront cert (wildcard covering {domain} + *.{domain}).
@@ -193,6 +212,12 @@ jobs:
       # them. Set to "true" only for an environment that wants open public
       # registration. Federated sign-in works either way.
       CDK_COGNITO_SELF_SIGNUP_ENABLED: ${{ vars.CDK_COGNITO_SELF_SIGNUP_ENABLED }}
+      # Native-app sign-in (docs/specs/native-app-auth.md). Comma-separated
+      # redirect URIs your own iOS build ends its sign-in on, matched exactly,
+      # e.g. `edu.example.agentcore://auth/callback` (the app's bundle id as the
+      # scheme). Unset/empty keeps native sign-in off: the login's
+      # `client=native` exit and POST /auth/native/exchange answer 404.
+      CDK_NATIVE_AUTH_REDIRECT_URIS: ${{ vars.CDK_NATIVE_AUTH_REDIRECT_URIS }}
       CDK_ARTIFACTS_CERTIFICATE_ARN: ${{ vars.CDK_ARTIFACTS_CERTIFICATE_ARN }}
       # Extra origins allowed to frame the artifacts iframe via CSP
       # frame-ancestors (beyond the deployed SPA origin) — e.g.
@@ -270,18 +295,57 @@ jobs:
       # "true" in an environment to turn it on there. app-api only. The SPA's
       # matching switch is `features.sessionPrewarm` in src/environments/*.ts.
       CDK_SESSION_PREWARM_ENABLED: ${{ vars.CDK_SESSION_PREWARM_ENABLED }}
+      # Session prewarm prepare: a prewarm request may carry the next send's
+      # selection and the Runtime builds that agent ahead of the send
+      # (docs/specs/turn-path-ttft.md). Opt-in while in development, true only
+      # while `CDK_SESSION_PREWARM_ENABLED` is. app-api only; the SPA's matching
+      # switch is `features.sessionPrewarmPrepare` in src/environments/*.ts.
+      CDK_SESSION_PREWARM_PREPARE_ENABLED: ${{ vars.CDK_SESSION_PREWARM_PREPARE_ENABLED }}
+      # Experiment knob for the prepare A/B readout: whole number 0..100, the
+      # share of conversations held out of prepare (default 0). app-api only.
+      CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT: ${{ vars.CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT }}
       # Quota requests and extensions: users ask for more quota, admins grant
       # additive extensions (docs/specs/quota-requests-and-extensions.md).
       # Opt-in while in development: set `CDK_QUOTA_REQUESTS_ENABLED` to "true"
       # in an environment to turn it on there. app-api only. The SPA's matching
-      # switch will be `features.quotaRequests` in src/environments/*.ts.
+      # switch is `features.quotaRequests` in src/environments/*.ts.
       CDK_QUOTA_REQUESTS_ENABLED: ${{ vars.CDK_QUOTA_REQUESTS_ENABLED }}
+      # Coding-tool gateway: /v1/messages and /v1/models for API-key holders
+      # (docs/specs/api-key-coding-tool-gateway.md). Opt-in while in
+      # development: set `CDK_API_KEY_GATEWAY_ENABLED` to "true" in an
+      # environment to turn it on there. app-api only.
+      CDK_API_KEY_GATEWAY_ENABLED: ${{ vars.CDK_API_KEY_GATEWAY_ENABLED }}
+      # Push notifications (docs/specs/push-notifications.md). Opt-in while in
+      # development: set `CDK_PUSH_NOTIFICATIONS_ENABLED` to "true" in an
+      # environment to turn it on there. It adds the projects table's stream,
+      # the push-sender Lambda and the `{prefix}-apns-signing-key` secret, which
+      # you fill once with `aws secretsmanager put-secret-value`. The three
+      # APNs ids come from your Apple Developer account (team id, the key's id,
+      # your app's bundle id); unset or empty means no iOS push. None of them
+      # belong in the repo.
+      CDK_PUSH_NOTIFICATIONS_ENABLED: ${{ vars.CDK_PUSH_NOTIFICATIONS_ENABLED }}
+      CDK_APNS_TEAM_ID: ${{ vars.CDK_APNS_TEAM_ID }}
+      CDK_APNS_KEY_ID: ${{ vars.CDK_APNS_KEY_ID }}
+      CDK_APNS_BUNDLE_ID: ${{ vars.CDK_APNS_BUNDLE_ID }}
       # AWS Limits admin page (GitHub issue #12): the account's Service Quotas
       # for this stack, with usage and increase requests. Opt-in while in
       # development: set `CDK_AWS_LIMITS_ENABLED` to "true" in an environment to
       # turn it on there. app-api only; the Service Quotas IAM grants exist only
       # while on. The SPA's matching switch is `features.awsLimits`.
       CDK_AWS_LIMITS_ENABLED: ${{ vars.CDK_AWS_LIMITS_ENABLED }}
+      # Personal assistants (docs/specs/personal-assistants.md §11): admin
+      # blueprints, and from PA.2 each user's copy. Opt-in while in development:
+      # set `CDK_PERSONAL_ASSISTANTS_ENABLED` to "true" in an environment to turn
+      # it on there; true only while CDK_STANDING_THREADS_ENABLED (and so
+      # CDK_PROACTIVE_RUNS_ENABLED) is. app-api only in PA.1; no Runtime copy.
+      # The SPA's matching switch is `features.personalAssistants`.
+      CDK_PERSONAL_ASSISTANTS_ENABLED: ${{ vars.CDK_PERSONAL_ASSISTANTS_ENABLED }}
+      # Organizing the Agents and Projects pages: members hide items and set a
+      # custom order (docs/specs/agent-project-organization.md). Opt-in while in
+      # development: set `CDK_ORGANIZE_LISTS_ENABLED` to "true" in an
+      # environment to turn it on there. app-api only. The SPA's matching
+      # switch will be `features.organizeLists` in src/environments/*.ts.
+      CDK_ORGANIZE_LISTS_ENABLED: ${{ vars.CDK_ORGANIZE_LISTS_ENABLED }}
       # Handoffs: a mid-thread @-mention hands off to an Agent with reviewed
       # context (docs/specs/agent-handoffs-and-consults.md, Phase 0). Opt-in
       # while in development: set `CDK_HANDOFFS_ENABLED` to "true" in an
@@ -293,6 +357,42 @@ jobs:
       # development; set `CDK_HANDOFF_BRIEF_ENABLED` to "true" to turn it on.
       # AgentCore Runtime only, and only while handoffs are on too.
       CDK_HANDOFF_BRIEF_ENABLED: ${{ vars.CDK_HANDOFF_BRIEF_ENABLED }}
+      # Suggested handoffs: the model may offer a chip with `suggest_handoff`
+      # (agent-handoffs-and-consults.md §4.4). Opt-in while in development; set
+      # `CDK_HANDOFF_SUGGESTIONS_ENABLED` to "true" to turn it on. AgentCore
+      # Runtime only, and only while handoffs are on too. Nobody gets the tool
+      # until a role is granted the `suggest_handoff` catalog row.
+      CDK_HANDOFF_SUGGESTIONS_ENABLED: ${{ vars.CDK_HANDOFF_SUGGESTIONS_ENABLED }}
+      # Workflow runs: several Agents handed work from one review sheet, approved
+      # once (docs/specs/workflow-runs.md). Opt-in while in development; set
+      # `CDK_WORKFLOW_RUNS_ENABLED` to "true" to turn it on. app-api only, and
+      # only while handoffs are on too. The SPA's matching switch is
+      # `features.workflowRuns`.
+      CDK_WORKFLOW_RUNS_ENABLED: ${{ vars.CDK_WORKFLOW_RUNS_ENABLED }}
+      # Saved workflows: a run's shape kept to start again, edited through
+      # `/workflows` (docs/specs/workflow-designer.md). Opt-in while in
+      # development; set `CDK_WORKFLOWS_ENABLED` to "true" to turn it on. app-api
+      # only, and only while workflow runs are on too. The SPA's matching switch
+      # is `features.workflows`.
+      CDK_WORKFLOWS_ENABLED: ${{ vars.CDK_WORKFLOWS_ENABLED }}
+      # Prompt steps: a workflow step that is one model call over the run's
+      # files, with no Agent (docs/specs/workflow-designer.md §21). Opt-in while
+      # in development; set `CDK_PROMPT_STEPS_ENABLED` to "true" to turn it on.
+      # Needs CDK_WORKFLOWS_ENABLED (and so workflow runs and handoffs) too.
+      # app-api, and the AgentCore Runtime only while on.
+      CDK_PROMPT_STEPS_ENABLED: ${{ vars.CDK_PROMPT_STEPS_ENABLED }}
+      # Checklist steps: a workflow step that runs named field sets over the
+      # run's files, one model call per set (docs/specs/workflow-designer.md
+      # §22). Opt-in while in development; set `CDK_CHECKLIST_STEPS_ENABLED` to
+      # "true" to turn it on. Needs CDK_PROMPT_STEPS_ENABLED (and its whole
+      # chain) too. app-api, and the AgentCore Runtime only while on.
+      CDK_CHECKLIST_STEPS_ENABLED: ${{ vars.CDK_CHECKLIST_STEPS_ENABLED }}
+      # Agent version pinning: a saved workflow's Agent step runs the version its
+      # file records, for everyone who starts it (docs/specs/workflow-designer.md
+      # §23). Opt-in while in development; set `CDK_AGENT_VERSION_PINNING_ENABLED`
+      # to "true" to turn it on. Needs CDK_WORKFLOWS_ENABLED (and so workflow runs
+      # and handoffs) too. app-api, and the AgentCore Runtime only while on.
+      CDK_AGENT_VERSION_PINNING_ENABLED: ${{ vars.CDK_AGENT_VERSION_PINNING_ENABLED }}
       # Conversation rewind: "Rewind to here" on a user message
       # (docs/specs/conversation-rewind-and-fork.md §4). Default ON with a kill
       # switch: set `CDK_SESSION_REWIND_ENABLED` to "false" in an environment to
@@ -358,6 +458,11 @@ jobs:
       # `CDK_WORD_TRACKED_CHANGES_ENABLED` variable to "false" in an environment
       # to turn it off there. Sets the flag on both app-api and the Runtime.
       CDK_WORD_TRACKED_CHANGES_ENABLED: ${{ vars.CDK_WORD_TRACKED_CHANGES_ENABLED }}
+      # Connecting a connector turns on its tools when none of them are on.
+      # Default ON with a kill switch: unset (empty string) means on; set the
+      # `CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED` variable to "false" in an
+      # environment to turn it off there. Sets the flag on app-api only.
+      CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED: ${{ vars.CDK_CONNECTOR_TOOL_AUTOENABLE_ENABLED }}
       # Assistant KB full-context mode: an assistant whose whole knowledge base
       # fits 50,000 tokens gets it in the system prompt instead of retrieved
       # chunks. Opt-in while in development: set the
@@ -410,9 +515,10 @@ jobs:
       CDK_FOLDER_SYNC_ENABLED: ${{ vars.CDK_FOLDER_SYNC_ENABLED }}
       # Source provenance verification: `verify_sources` checks whether a cited
       # passage is in the document and whether the asserted value appears in it
-      # (docs/specs/source-provenance-verification.md). In development, so only
-      # "true" enables. Sets the flag on the AgentCore Runtime and app-api; no
-      # resources. The SPA's matching switch is `features.sourceProvenance`.
+      # (docs/specs/source-provenance-verification.md). Default ON with a kill
+      # switch: set it to "false" to turn it off (unset or empty stays on). Sets
+      # it on app-api and on the AgentCore Runtime (only while off); no resources.
+      # The SPA's matching switch is `features.sourceProvenance`.
       CDK_SOURCE_PROVENANCE_ENABLED: ${{ vars.CDK_SOURCE_PROVENANCE_ENABLED }}
       # Attachment planner, token profile: attachments decided in tokens against
       # a per-model document budget (docs/specs/unified-attachment-delivery.md
@@ -452,6 +558,16 @@ jobs:
       # "true" enables. Sets the flag on the AgentCore Runtime only, and only
       # while on; no resources.
       CDK_WORD_SKILL_SCRIPTS_ENABLED: ${{ vars.CDK_WORD_SKILL_SCRIPTS_ENABLED }}
+      # Code sandbox (run_code): a skill's scripts, or Python the model writes,
+      # run in the isolated Code Interpreter. In development, so only "true"
+      # enables. Sets the flag on the AgentCore Runtime only, and only while
+      # on, and puts a DNS Firewall (4 resources) on the sandbox VPC.
+      CDK_CODE_SANDBOX_ENABLED: ${{ vars.CDK_CODE_SANDBOX_ENABLED }}
+      # LibreOffice for run_code (in development, off unless "true"; needs the
+      # code sandbox on): a read-only EFS mount in the sandbox, with the VPC's
+      # DNS on behind the DNS Firewall. Turn it on in a deploy AFTER the one that
+      # turned the code sandbox on, so the firewall is already associated.
+      CDK_CODE_SANDBOX_OFFICE_ENABLED: ${{ vars.CDK_CODE_SANDBOX_OFFICE_ENABLED }}
       # Documents as text on Converse: non-PDF attachments (docx, txt, md, csv,
       # html) reach a Bedrock Converse model as rendered text instead of
       # document blocks; PDFs stay native. In development, so only "true"
@@ -463,13 +579,28 @@ jobs:
       # enables. Sets the flag on the AgentCore Runtime only, and only while on;
       # no resources. The SPA half is features.projectFileReadiness.
       CDK_PROJECT_FILE_READINESS_ENABLED: ${{ vars.CDK_PROJECT_FILE_READINESS_ENABLED }}
+      # Structured extraction: `document_extract` runs a skill's field set over
+      # documents (docs/specs/structured-extraction.md). Default ON with a kill
+      # switch: set it to "false" to turn it off (unset or empty stays on). Sets
+      # it on app-api and on the AgentCore Runtime (only while off; while on the
+      # Runtime gets the model id). The model id must have a catalog row. The
+      # SPA's matching switch is `features.documentExtract`.
       CDK_DOCUMENT_EXTRACT_ENABLED: ${{ vars.CDK_DOCUMENT_EXTRACT_ENABLED }}
       CDK_DOCUMENT_EXTRACT_MODEL_ID: ${{ vars.CDK_DOCUMENT_EXTRACT_MODEL_ID }}
       CDK_DOCUMENT_EXTRACT_CONCURRENCY: ${{ vars.CDK_DOCUMENT_EXTRACT_CONCURRENCY }}
-      # Field-set authoring: the /skills/mine/{id}/field-sets routes. In
-      # development, so only "true" enables. Sets the flag on app-api only; no
-      # resources. The SPA half is features.fieldSetAuthoring.
+      # Field-set authoring: the /skills/mine/{id}/field-sets routes. Default ON
+      # with a kill switch: set it to "false" to turn it off (unset or empty
+      # stays on). Sets the flag on app-api only; no resources. The SPA half is
+      # features.fieldSetAuthoring.
       CDK_FIELD_SET_AUTHORING_ENABLED: ${{ vars.CDK_FIELD_SET_AUTHORING_ENABLED }}
+      # Skill bundle import: the /skills/mine/import* routes (a .zip or a public
+      # GitHub path). In development, so only "true" enables. app-api only; no
+      # resources. The SPA half is features.skillBundleImport.
+      CDK_SKILL_BUNDLE_IMPORT_ENABLED: ${{ vars.CDK_SKILL_BUNDLE_IMPORT_ENABLED }}
+      # Skill version history: every skill content write is kept as a version.
+      # In development, so only "true" enables. app-api and the Runtime (written
+      # there only while on); no resources.
+      CDK_SKILL_VERSION_HISTORY_ENABLED: ${{ vars.CDK_SKILL_VERSION_HISTORY_ENABLED }}
       # SageMaker fine-tuning. The tables, bucket, SageMaker role and IAM
       # grants deploy unconditionally, but these two decide whether the feature
       # is reachable and how it is rationed, and neither was forwarded before —
@@ -508,6 +639,10 @@ jobs:
       # the `CDK_PLATFORM_COSTS_ENABLED` variable to "true" in an environment to
       # deploy the daily sync Lambda there.
       CDK_PLATFORM_COSTS_ENABLED: ${{ vars.CDK_PLATFORM_COSTS_ENABLED }}
+      # Eval world (docs/specs/personal-assistants.md §14, PA.8): a synthetic MCP server
+      # for simulated users and the personal_assistant eval family. Test infrastructure,
+      # default OFF: only the literal "true" deploys it (a table, a Lambda, a function URL).
+      CDK_EVAL_WORLD_ENABLED: ${{ vars.CDK_EVAL_WORLD_ENABLED }}
       # MCP user-identity forwarding — optional Cognito Pre-Token-Generation v2
       # Lambda that copies user attributes into access-token claims so
       # personalized MCP tools can identify the caller
@@ -522,16 +657,18 @@ jobs:
       CDK_MCP_TOKEN_ENRICHMENT_ENABLED: ${{ vars.CDK_MCP_TOKEN_ENRICHMENT_ENABLED }}
       CDK_MCP_TOKEN_ENRICHMENT_CLAIMS: ${{ vars.CDK_MCP_TOKEN_ENRICHMENT_CLAIMS }}
       # Managed knowledge bases (.kiro/specs/managed-kb-migration). FOUR
-      # INDEPENDENT OPT-IN flags, all defaulting to OFF — the inverse of the
+      # INDEPENDENT flags. NEW_DEFAULT defaults ON (`false` opts out, so new
+      # KBs are created on the legacy pipeline that is being retired); the
+      # other three are OPT-IN, defaulting to OFF — the inverse of the
       # kill-switch flags above, and the difference matters here. An unset
       # GitHub Actions variable renders as an EMPTY STRING, not as absent, so
       # a `!== 'false'` reading of an unset variable would resolve to TRUE and
       # arm the feature on every fork. config.ts reads these with
       # parseBooleanEnv, which maps both unset and empty to undefined and falls
-      # through to `false` (Requirement 19.8). Leave all four unset to deploy
-      # the managed backend without starting a fleet migration.
+      # through to each flag's default (Requirement 19.8). Leave all four unset
+      # to have new KBs born managed without starting a fleet migration.
       #
-      #   CDK_MANAGED_KB_NEW_DEFAULT           new KBs are created managed
+      #   CDK_MANAGED_KB_NEW_DEFAULT           new KBs are created managed (default on)
       #   CDK_MANAGED_KB_MIGRATION_ENABLED     the background migrator runs at all
       #   CDK_MANAGED_KB_RECONCILER_ARMED      the daily reconciler DELETES orphans
       #                                        rather than only reporting them
@@ -590,6 +727,33 @@ jobs:
       # `CDK_CONVERSATION_INDEX_ENABLED` variable to "true" in an environment
       # to turn it on there. Unset (empty string) or anything else means off.
       CDK_CONVERSATION_INDEX_ENABLED: ${{ vars.CDK_CONVERSATION_INDEX_ENABLED }}
+      # Quiet watcher: a schedule's mode and model, the per-run history rows
+      # and the watcher-state routes (docs/specs/quiet-watcher.md). Set on
+      # app-api and both scheduled-runs Lambdas. Opt-in while in development:
+      # set the `CDK_PROACTIVE_RUNS_ENABLED` variable to "true" in an
+      # environment to turn it on there. Unset (empty string) or anything else
+      # means off.
+      CDK_PROACTIVE_RUNS_ENABLED: ${{ vars.CDK_PROACTIVE_RUNS_ENABLED }}
+      # The daily budget (USD) a schedule under 60 minutes gets when it names
+      # none (docs/specs/proactive-trust.md §4.3). Configuration, not a flag:
+      # unset (empty string) means $0.50; anything else must be a positive
+      # number or synth fails. Read by app-api only while proactive runs is on.
+      CDK_SCHEDULE_DEFAULT_MAX_COST_PER_DAY: ${{ vars.CDK_SCHEDULE_DEFAULT_MAX_COST_PER_DAY }}
+      # Quiet watcher triage (docs/specs/quiet-watcher-triage.md §8): a full
+      # watch run leaves a probe for the triage stage. Set on the scheduled-runs
+      # worker, and on the AgentCore Runtime only while on. True only while
+      # CDK_PROACTIVE_RUNS_ENABLED is. Opt-in while in development: set the
+      # `CDK_WATCH_TRIAGE_ENABLED` variable to "true" in an environment to turn
+      # it on there. Unset (empty string) or anything else means off.
+      CDK_WATCH_TRIAGE_ENABLED: ${{ vars.CDK_WATCH_TRIAGE_ENABLED }}
+      # Standing threads (docs/specs/chief-of-staff-thread.md): a watch schedule
+      # that sets postToThread posts into one ongoing conversation per user and
+      # scope. Set on app-api and the scheduled-runs worker; no Runtime copy.
+      # True only while CDK_PROACTIVE_RUNS_ENABLED is. Opt-in while in
+      # development: set the `CDK_STANDING_THREADS_ENABLED` variable to "true"
+      # in an environment to turn it on there. Unset (empty string) or anything
+      # else means off.
+      CDK_STANDING_THREADS_ENABLED: ${{ vars.CDK_STANDING_THREADS_ENABLED }}
       # Conversation search read path: GET /sessions/search on app-api
       # (docs/specs/conversation-search.md §5). Default on: set the
       # `CDK_CONVERSATION_SEARCH_ENABLED` variable to "false" in an environment
@@ -622,6 +786,10 @@ jobs:
       CDK_OBSERVABILITY_PROMPT_CACHE_AVOIDABLE_MISS_THRESHOLD: ${{ vars.CDK_OBSERVABILITY_PROMPT_CACHE_AVOIDABLE_MISS_THRESHOLD }}
       CDK_OBSERVABILITY_PROMPT_CACHE_WASTED_USD_THRESHOLD: ${{ vars.CDK_OBSERVABILITY_PROMPT_CACHE_WASTED_USD_THRESHOLD }}
       CDK_OBSERVABILITY_PROMPT_CACHE_SESSION_WASTED_USD_THRESHOLD: ${{ vars.CDK_OBSERVABILITY_PROMPT_CACHE_SESSION_WASTED_USD_THRESHOLD }}
+      # 6-hour PreludeTotalMs p50 (ms) for the turn-prelude-p50 alarm, 0 for no
+      # alarm, and the turns a period needs to count. Unset = 1500 / 200.
+      CDK_OBSERVABILITY_TURN_PRELUDE_P50_MS: ${{ vars.CDK_OBSERVABILITY_TURN_PRELUDE_P50_MS }}
+      CDK_OBSERVABILITY_TURN_PRELUDE_MIN_TURNS: ${{ vars.CDK_OBSERVABILITY_TURN_PRELUDE_MIN_TURNS }}
       CDK_OBSERVABILITY_BEDROCK_TPM_QUOTA_PERCENT: ${{ vars.CDK_OBSERVABILITY_BEDROCK_TPM_QUOTA_PERCENT }}
       # JSON object: Bedrock ModelId -> that model's TPM quota. Unset means no
       # per-model quota alarms. Read the live values with

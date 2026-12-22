@@ -4,10 +4,10 @@ import { Router, RouterLink, RouterLinkActive } from '@angular/router';
 import { Dialog } from '@angular/cdk/dialog';
 import { CdkMenuTrigger, CdkMenu, CdkMenuItem } from '@angular/cdk/menu';
 import { ConnectedPosition } from '@angular/cdk/overlay';
-import { CdkDrag, CdkDragDrop, CdkDropList } from '@angular/cdk/drag-drop';
+import { CdkDrag, CdkDragDrop, CdkDropList, moveItemInArray } from '@angular/cdk/drag-drop';
 import { firstValueFrom } from 'rxjs';
 import { NgIcon, provideIcons } from '@ng-icons/core';
-import { heroChatBubbleLeftRight, heroTrash, heroArrowPath, heroPencilSquare, heroArrowUpOnSquare, heroCloudArrowUp, heroEnvelope, heroEnvelopeOpen, heroRectangleStack } from '@ng-icons/heroicons/outline';
+import { heroChatBubbleLeftRight, heroTrash, heroArrowPath, heroPencilSquare, heroArrowUpOnSquare, heroCloudArrowUp, heroEnvelope, heroEnvelopeOpen, heroRectangleStack, heroChevronRight, heroArrowUp, heroArrowDown } from '@ng-icons/heroicons/outline';
 import { heroEllipsisHorizontalSolid } from '@ng-icons/heroicons/solid';
 import { SessionService } from '../../../../session/services/session/session.service';
 import { ChatStateService } from '../../../../session/services/chat/chat-state.service';
@@ -29,6 +29,9 @@ import { IncognitoChatService, incognitoIcon } from '../../../../session/service
 import { AgentPinService } from '../../../../agents/services/agent-pin.service';
 import { AgentIconComponent } from '../../../../agents/components/agent-icon.component';
 import { PinnedAgent } from '../../../../agents/models/store.model';
+import { WorkflowRunSidebarService } from '../../../../session/services/handoff/workflow-run-sidebar.service';
+import { SessionRunGroup, isRunSettled, nestRunSteps } from './run-nesting';
+import { LocalSettingsService } from '../../../../services/local-settings.service';
 
 /** Numbers each SessionList so its drop-list ids are unique on the page. */
 let nextSessionListId = 0;
@@ -46,11 +49,28 @@ function isPinnedAgent(data: DragData): data is PinnedAgent {
  * buckets and their order stay exactly as they were (shared-projects §6).
  */
 export type SessionListEntry =
-  | { kind: 'session'; session: SessionMetadata }
+  | { kind: 'session'; session: SessionMetadata; runs?: SessionRunGroup[] }
   | { kind: 'project'; projectId: string; name: string; sessions: SessionMetadata[] };
 
 /** The status dot a conversation row shows, if any (see `rowIndicator`). */
 export type SessionRowIndicator = 'streaming' | 'awaiting-input' | 'unread' | null;
+
+/** The disclosure line for one run's step conversations under their source (workflow-runs §20.4). */
+export interface RunLineView {
+  /**
+   * "4 Agents · 2 of 4 finished"; for a run the list says is done and that hasn't been read,
+   * "4 Agents · 4 of 4 finished" from the listed steps; else "4 Agents" until the run is read.
+   */
+  label: string;
+  expanded: boolean;
+  /** The strongest state among the steps, shown only while the line is collapsed. */
+  indicator: 'streaming' | 'awaiting-input' | null;
+}
+
+/** "1 Agent", "4 Agents". */
+function agentCount(n: number): string {
+  return `${n} ${n === 1 ? 'Agent' : 'Agents'}`;
+}
 
 /** Where a project's group sits: where its most recent task in the bucket would. */
 export function groupProjectSessions(
@@ -79,7 +99,7 @@ export function groupProjectSessions(
 @Component({
   selector: 'app-session-list',
   imports: [RouterLink, RouterLinkActive, NgIcon, NgTemplateOutlet, CdkMenuTrigger, CdkMenu, CdkMenuItem, CdkDrag, CdkDropList, InViewDirective, AgentIconComponent],
-  providers: [provideIcons({ heroChatBubbleLeftRight, heroTrash, heroArrowPath, heroEllipsisHorizontalSolid, heroPencilSquare, heroArrowUpOnSquare, heroCloudArrowUp, heroEnvelope, heroEnvelopeOpen, heroRectangleStack, appPin, appPinOff, incognitoIcon })],
+  providers: [provideIcons({ heroChatBubbleLeftRight, heroTrash, heroArrowPath, heroEllipsisHorizontalSolid, heroPencilSquare, heroArrowUpOnSquare, heroCloudArrowUp, heroEnvelope, heroEnvelopeOpen, heroRectangleStack, heroChevronRight, heroArrowUp, heroArrowDown, appPin, appPinOff, incognitoIcon })],
   templateUrl: './session-list.html',
   styleUrl: './session-list.css',
   changeDetection: ChangeDetectionStrategy.OnPush
@@ -97,8 +117,32 @@ export class SessionList {
   private projectsService = inject(ProjectsService);
   private incognitoChat = inject(IncognitoChatService);
   private agentPinService = inject(AgentPinService);
+  private localSettings = inject(LocalSettingsService);
   /** With Projects off in this build, project tasks list as plain rows (no heading to a dead link). */
   private readonly projectsOn = inject(FEATURES).projects;
+  /**
+   * Pinned Agents reorder in place, by drag or by Move up / Move down in the row menu
+   * (docs/specs/agent-project-organization.md §6.4). The order is the Pinned page's too.
+   */
+  protected readonly organizeLists = inject(FEATURES).organizeLists;
+  /**
+   * A workflow run's step conversations nest under their source (workflow-runs spec §20.4).
+   * Injected only while the flag is on, so a build without it never constructs the run services.
+   */
+  private readonly runSidebar = (() => {
+    const features = inject(FEATURES);
+    return features.handoffs && features.workflowRuns ? inject(WorkflowRunSidebarService) : null;
+  })();
+
+  /**
+   * The groups ("Pinned", "Today", "Older", …) the user has folded, by label. Kept in
+   * localStorage, so a fold survives a reload, and shared by the sidebar and the mobile
+   * drawer's list.
+   */
+  private readonly collapsedGroups = this.localSettings.collapsedSidebarGroups;
+
+  /** The runs whose line the user opened or closed; any other is open only while one of its steps is the current conversation. */
+  private readonly runExpansion = signal<ReadonlyMap<string, boolean>>(new Map());
 
   /** Project names for the group headings; a project not in the list reads "Project". */
   private readonly projectNames = computed(
@@ -195,12 +239,152 @@ export class SessionList {
     const names = this.projectNames();
     return groups
       .filter(g => g.sessions.length > 0)
-      .map(g => ({
-        ...g,
-        entries: (this.projectsOn
-          ? groupProjectSessions(g.sessions, names)
-          : g.sessions.map(session => ({ kind: 'session' as const, session }))) as SessionListEntry[],
-      }));
+      .map(g => {
+        const { sessions: listed, runsBySource } = this.nestRuns(g.sessions);
+        const entries = (this.projectsOn
+          ? groupProjectSessions(listed, names)
+          : listed.map(session => ({ kind: 'session' as const, session }))) as SessionListEntry[];
+        for (const entry of entries) {
+          if (entry.kind === 'session') {
+            const runs = runsBySource.get(entry.session.sessionId);
+            if (runs) entry.runs = runs;
+          }
+        }
+        return { ...g, sessions: listed, entries };
+      });
+  });
+
+  /**
+   * A bucket's step conversations taken out and grouped under their source, in each run's step
+   * order where the run is known. With the flag off, the bucket as it is.
+   */
+  private nestRuns(sessions: SessionMetadata[]): { sessions: SessionMetadata[]; runsBySource: ReadonlyMap<string, SessionRunGroup[]> } {
+    const sidebar = this.runSidebar;
+    if (!sidebar) return { sessions, runsBySource: new Map() };
+    const nested = nestRunSteps(
+      sessions,
+      session => sidebar.linkOf(session),
+      source => !(this.projectsOn && source.preferences?.projectId),
+    );
+    for (const groups of nested.runsBySource.values()) {
+      for (const group of groups) {
+        const run = sidebar.runFor(group);
+        if (!run) continue;
+        const order = (session: SessionMetadata): number => {
+          const index = sidebar.stepIndex(run, session.sessionId);
+          return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+        };
+        group.steps = [...group.steps].sort((a, b) => order(a) - order(b));
+      }
+    }
+    return nested;
+  }
+
+  /**
+   * Read the runs this tab doesn't hold, once per change in their step conversations' rows, so
+   * the line can count steps the way the run's row does. A run whose listed steps are all done is
+   * read only once its line is open. The sidebar's read, off the turn path.
+   */
+  private readonly runReadEffect = effect(() => {
+    const sidebar = this.runSidebar;
+    if (!sidebar) return;
+    for (const group of this.timeGroups()) {
+      for (const entry of group.entries) {
+        if (entry.kind !== 'session' || !entry.runs) continue;
+        for (const run of entry.runs) {
+          const listState = run.steps
+            .map(step => `${step.sessionId}:${step.lastMessageAt}:${step.awaitingInput ?? ''}`)
+            .sort()
+            .join('|');
+          const view = { settled: isRunSettled(run), expanded: this.isRunExpanded(run) };
+          untracked(() => sidebar.ensure(run, listState, view));
+        }
+      }
+    }
+  });
+
+  /** The line under a source for one of its runs: its count, whether it is open, and its mark. */
+  protected runLine(group: SessionRunGroup): RunLineView {
+    const sidebar = this.runSidebar;
+    const run = sidebar?.runFor(group) ?? null;
+    const progress = run && sidebar ? sidebar.progressFor(run) : null;
+    const listed = group.steps.length;
+    const label = progress && progress.total > 0
+      ? `${agentCount(progress.total)} · ${progress.done} of ${progress.total} finished`
+      : isRunSettled(group)
+        ? `${agentCount(listed)} · ${listed} of ${listed} finished`
+        : agentCount(listed);
+    const expanded = this.isRunExpanded(group);
+    return { label, expanded, indicator: expanded ? null : this.runIndicator(group, progress?.needsInput ?? 0) };
+  }
+
+  protected runListId(runId: string): string {
+    return `session-list-${this.instanceId}-run-${runId}`;
+  }
+
+  protected toggleRun(group: SessionRunGroup): void {
+    const open = !this.isRunExpanded(group);
+    this.runExpansion.update(map => new Map(map).set(group.runId, open));
+  }
+
+  /** Collapsed by default; open when the user opened it, or while one of its steps is the current conversation. */
+  private isRunExpanded(group: SessionRunGroup): boolean {
+    const chosen = this.runExpansion().get(group.runId);
+    if (chosen !== undefined) return chosen;
+    const current = this.sessionService.currentSession?.()?.sessionId;
+    return !!current && group.steps.some(step => step.sessionId === current);
+  }
+
+  /**
+   * The strongest state among a run's steps, for the collapsed line (§20.4): a step waiting on the
+   * user first (its own row's mark, or the run's count, which reads a relayed prompt the list may
+   * not have yet), then a response streaming. A waiting step is never hidden by the fold. Unread is
+   * left to the steps' own rows: the run's toast already says when its steps finish.
+   */
+  private runIndicator(group: SessionRunGroup, needsInput: number): 'streaming' | 'awaiting-input' | null {
+    if (needsInput > 0 || group.steps.some(step => this.isAwaitingInput(step))) return 'awaiting-input';
+    if (group.steps.some(step => this.isSessionStreaming(step.sessionId))) return 'streaming';
+    return null;
+  }
+
+  protected isGroupCollapsed(label: string): boolean {
+    return this.collapsedGroups().has(label);
+  }
+
+  protected toggleGroup(label: string): void {
+    this.localSettings.toggleSidebarGroup(label);
+  }
+
+  protected groupListId(label: string): string {
+    return `session-list-${this.instanceId}-group-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  }
+
+  /**
+   * The dot a folded group's heading shows: a hidden conversation waiting on the user first,
+   * then one streaming. As on a run's line, a waiting conversation is never hidden by the fold;
+   * unread is left to the rows.
+   */
+  protected foldIndicator(sessions: readonly SessionMetadata[]): 'streaming' | 'awaiting-input' | null {
+    if (sessions.some(session => this.isAwaitingInput(session))) return 'awaiting-input';
+    if (sessions.some(session => this.isSessionStreaming(session.sessionId))) return 'streaming';
+    return null;
+  }
+
+  /** Every conversation a time bucket holds, its run steps included, for its folded heading. */
+  protected bucketSessions(group: { sessions: SessionMetadata[]; entries: SessionListEntry[] }): SessionMetadata[] {
+    const steps = group.entries.flatMap(entry => (entry.kind === 'session' ? (entry.runs ?? []).flatMap(run => run.steps) : []));
+    return steps.length > 0 ? [...group.sessions, ...steps] : group.sessions;
+  }
+
+  /**
+   * Older is the last bucket, so every page past it lands there. While it is folded the
+   * end-of-list sentinel would stay on screen and pull the whole history in behind the fold,
+   * so pages wait until it is opened again.
+   */
+  protected readonly loadMorePaused = computed(() => {
+    const groups = this.timeGroups();
+    const last = groups[groups.length - 1];
+    return last?.label === 'Older' && this.collapsedGroups().has('Older');
   });
 
   /** The user's pinned conversations, most recently pinned first. */
@@ -237,6 +421,15 @@ export class SessionList {
   /** The dragged row is over the Pinned list. */
   protected readonly isOverPinned = signal(false);
 
+  /**
+   * A pinned Agent is being dragged. Its list draws itself as the drop zone, with a
+   * dashed slot where the Agent will land (agent-project-organization §6.4).
+   */
+  protected readonly isDraggingAgent = signal(false);
+
+  /** The dragged Agent has left its list, so letting go unpins it. */
+  protected readonly isAgentOutside = signal(false);
+
   /** Touch needs a short press-and-hold so a drag never fights the drawer's scroll. */
   protected readonly dragStartDelay = { touch: 300, mouse: 0 };
 
@@ -263,6 +456,7 @@ export class SessionList {
   private readonly instanceId = nextSessionListId++;
   protected readonly pinnedListId = `session-list-pinned-${this.instanceId}`;
   protected readonly unpinnedListId = `session-list-unpinned-${this.instanceId}`;
+  protected readonly pinnedAgentsListId = `session-list-pinned-agents-${this.instanceId}`;
 
   constructor() {
     // Pinned Agents load once the session list has loaded, which is also the
@@ -730,6 +924,14 @@ export class SessionList {
   protected onDragEnded(): void {
     this.isDragging.set(false);
     this.isOverPinned.set(false);
+    this.isDraggingAgent.set(false);
+    this.isAgentOutside.set(false);
+  }
+
+  /** A pinned Agent started dragging: show its list as the drop zone. */
+  protected onAgentDragStarted(): void {
+    this.isAgentOutside.set(false);
+    this.isDraggingAgent.set(true);
   }
 
   /**
@@ -753,6 +955,48 @@ export class SessionList {
     } else {
       this.setPinned(data, false);
     }
+  }
+
+  /** How many pinned Agents a role locks; they list first and nothing sorts above them. */
+  private readonly lockedPinCount = computed(() => this.pinnedAgents().filter(agent => agent.locked).length);
+
+  /** CDK asks before placing a dragged Agent: never above a locked one. */
+  protected readonly agentSortPredicate = (index: number): boolean => index >= this.lockedPinCount();
+
+  /** A pinned Agent dropped within the pinned Agents: save the new order. */
+  protected onPinnedAgentDrop(event: CdkDragDrop<unknown, unknown, DragData>): void {
+    if (event.previousContainer !== event.container || !this.organizeLists) return;
+    if (event.previousIndex === event.currentIndex) return;
+    const ids = this.pinnedAgents().map(agent => agent.agentId);
+    moveItemInArray(ids, event.previousIndex, event.currentIndex);
+    this.reorderAgents(ids);
+  }
+
+  /** Whether `agent` can move one place `delta` among the unlocked pinned Agents. */
+  protected canMoveAgent(agent: PinnedAgent, delta: -1 | 1): boolean {
+    const movable = this.pinnedAgents().filter(a => !a.locked);
+    const index = movable.findIndex(a => a.agentId === agent.agentId);
+    return index >= 0 && index + delta >= 0 && index + delta < movable.length;
+  }
+
+  /** Move up / Move down from the row menu, the keyboard path for the drag. */
+  protected onMoveAgentClick(event: Event, agent: PinnedAgent, delta: -1 | 1): void {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!this.canMoveAgent(agent, delta)) return;
+    const ids = this.pinnedAgents().filter(a => !a.locked).map(a => a.agentId);
+    const from = ids.indexOf(agent.agentId);
+    moveItemInArray(ids, from, from + delta);
+    // Deferred past the CDK menu's close, for the same reason as onToggleReadClick.
+    queueMicrotask(() => this.reorderAgents(ids));
+  }
+
+  /** The list moves at once; AgentPinService puts it back if the request fails. */
+  private reorderAgents(ids: string[]): void {
+    this.agentPinService.reorder(ids.filter(id => !this.agentPinService.isLocked(id))).catch(error => {
+      console.error('Failed to reorder pinned agents:', error);
+      this.toastService.error('Failed to save the order', 'There was an error saving your pinned agents. Please try again.');
+    });
   }
 
   /** A pinned Agent opens a new chat with it, as the store's Start chat does. */

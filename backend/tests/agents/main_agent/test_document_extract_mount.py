@@ -57,13 +57,17 @@ def flag_on(monkeypatch):
 
 
 class TestTheGate:
-    def test_off_by_default_nothing_is_mounted(self, monkeypatch) -> None:
-        """In-development semantics: only the literal "true" enables."""
-        monkeypatch.delenv("DOCUMENT_EXTRACT_ENABLED", raising=False)
-        assert Stub()._with_document_extract([], FIELD_SET_SKILL) == []
+    @pytest.mark.parametrize("value", [None, "", "true", "yes"])
+    def test_on_by_default_the_tool_is_mounted(self, monkeypatch, value) -> None:
+        """Default on with a kill switch: unset or empty stays on."""
+        if value is None:
+            monkeypatch.delenv("DOCUMENT_EXTRACT_ENABLED", raising=False)
+        else:
+            monkeypatch.setenv("DOCUMENT_EXTRACT_ENABLED", value)
+        assert len(Stub()._with_document_extract([], FIELD_SET_SKILL)) == 1
 
-    @pytest.mark.parametrize("value", ["", "false", "1", "yes", "on"])
-    def test_anything_but_true_leaves_it_off(self, monkeypatch, value) -> None:
+    @pytest.mark.parametrize("value", ["false", " FALSE "])
+    def test_only_false_turns_it_off(self, monkeypatch, value) -> None:
         monkeypatch.setenv("DOCUMENT_EXTRACT_ENABLED", value)
         assert Stub()._with_document_extract([], FIELD_SET_SKILL) == []
 

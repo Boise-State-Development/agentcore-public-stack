@@ -17,9 +17,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Dict, Iterable, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
+from pydantic import BaseModel
 
 from apis.app_api.agent_designer.services.binding_validation import BindingValidationError
 from apis.shared.assistants.models import AgentBinding, VersionFieldChange
@@ -40,6 +41,12 @@ from apis.shared.projects.service import (
 )
 from apis.shared.security.log_sanitize import scrub_log
 from apis.shared.sessions.metadata import list_project_sessions
+from apis.shared.skills.script_review_check import (
+    ScriptsUnreviewedError,
+    binding_script_status,
+    script_status_view,
+)
+from apis.shared.skills.pinning import PinStatus
 from apis.shared.skills.pins import public_skill_config
 from apis.shared.skills.resource_store import SkillResourceStoreError
 from apis.shared.skills.resource_types import resource_download_headers, safe_download_content_type
@@ -83,6 +90,7 @@ from .models import (
     ProjectListResponse,
     ProjectResponse,
     ProjectVoiceResponse,
+    PinSkillRequest,
     SettingsVersionResponse,
     SettingsVersionSummary,
     SettingsVersionsResponse,
@@ -255,6 +263,8 @@ async def _save(project_id: str, user: User, **changes) -> HarnessView:
         raise _translate(e)
     except BindingValidationError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
+    except ScriptsUnreviewedError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=e.detail())
 
 
 async def _view(project_id: str, user: User) -> HarnessView:
@@ -383,14 +393,50 @@ async def _skills(view: HarnessView, user: User) -> SkillBindingsResponse:
                 available=label is not None,
                 display_name=label[0] if label else None,
                 description=label[1] if label else None,
+                import_source=_pinned_import_source(pin, label[2]) if label else None,
             )
         )
     return SkillBindingsResponse(bindings=bindings, version=view.version, can_edit=view.can_edit)
 
 
+def _pinned_import_source(pin: Optional[PinStatus], live: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
+    """Where the content this binding runs came from, never where the live skill now points.
+
+    A re-import moves the live row's commit while a pinned project keeps running the
+    version it pinned, so the live provenance would name a commit the project isn't on.
+    A version cut before versions recorded their source shows the live one only while
+    the content still matches; once it differs, it says nothing rather than guess.
+    """
+    if pin is None or not pin.version:
+        return live
+    if pin.import_source is not None:
+        return pin.import_source
+    return None if pin.update_available else live
+
+
 @router.get("/{project_id}/skills", response_model=SkillBindingsResponse, response_model_by_alias=True)
 async def get_skills(project_id: str, user: User = Depends(require_projects_user)) -> SkillBindingsResponse:
     return await _skills(await _view(project_id, user), user)
+
+
+class SkillScriptsResponse(BaseModel):
+    """Per bound skill with scripts, whether they run for the project's members (§8.5–§8.6)."""
+
+    skills: List[Dict[str, Any]]
+
+
+@router.get("/{project_id}/skill-scripts", response_model=SkillScriptsResponse)
+async def get_skill_scripts(project_id: str, user: User = Depends(require_projects_user)) -> SkillScriptsResponse:
+    """The skills-page row notes for an owner or editor, and the badge for a member.
+
+    Editors see every bound skill with scripts and its script list; anyone else
+    sees only the skills whose scripts run for them (skill-code-sandbox §8.6).
+    """
+    view = await _view(project_id, user)
+    entries = await binding_script_status(view.harness.assistant_id, view.harness.bindings)
+    return SkillScriptsResponse(
+        skills=await script_status_view(entries, full=view.role in ("owner", "editor"))
+    )
 
 
 @router.put("/{project_id}/skills", response_model=SkillBindingsResponse, response_model_by_alias=True)
@@ -403,22 +449,37 @@ async def put_skills(
     already bound keeps its pin unless the request names another version.
     """
     bindings = [AgentBinding(kind=SKILL, ref=b.ref, config=b.config) for b in body.bindings]
-    return await _skills(await _save(project_id, user, kind=SKILL, bindings=bindings), user)
+    view = await _save(
+        project_id, user, kind=SKILL, bindings=bindings,
+        scripts_reviewed=body.scripts_reviewed, scripts_declined=body.scripts_declined,
+    )
+    return await _skills(view, user)
 
 
 @router.post(
     "/{project_id}/skills/{skill_id}/pin", response_model=SkillBindingsResponse, response_model_by_alias=True
 )
 async def pin_skill(
-    project_id: str, skill_id: str, user: User = Depends(require_projects_user)
+    project_id: str,
+    skill_id: str,
+    body: Optional[PinSkillRequest] = None,
+    user: User = Depends(require_projects_user),
 ) -> SkillBindingsResponse:
-    """Pin a bound skill to its current content (editor), the "update" for a newer version."""
+    """Pin a bound skill to its current content (editor), the "update" for a newer version.
+
+    The optional body's ``scriptsReviewed`` allows the new version's scripts for the
+    project's members (skill-code-sandbox §8.5).
+    """
     try:
-        view = await _settings().pin_skill(project_id, user, skill_id)
+        view = await _settings().pin_skill(
+            project_id, user, skill_id, scripts_reviewed=body.scripts_reviewed if body else None
+        )
     except ProjectError as e:
         raise _translate(e)
     except BindingValidationError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
+    except ScriptsUnreviewedError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=e.detail())
     return await _skills(view, user)
 
 
@@ -456,14 +517,16 @@ async def get_project_skill(
         compose=list(record.compose),
         allowed_tools=list(record.allowed_tools),
         files=[
-            ProjectSkillFile(filename=r.filename, kind=r.kind, size=r.size, content_type=r.content_type)
+            ProjectSkillFile(
+                filename=r.filename, kind=r.kind, size=r.size, content_type=r.content_type, path=r.path
+            )
             for r in record.resources
         ],
         is_owned=record.owner_id == user.user_id,
     )
 
 
-@router.get("/{project_id}/skills/{skill_id}/files/{filename}")
+@router.get("/{project_id}/skills/{skill_id}/files/{filename:path}")
 async def read_project_skill_file(
     project_id: str, skill_id: str, filename: str, user: User = Depends(require_projects_user)
 ) -> Response:

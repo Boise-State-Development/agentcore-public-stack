@@ -11,7 +11,7 @@
  *     for someone the guard will bounce, which reads as a broken console.
  */
 import { TestBed } from '@angular/core/testing';
-import { provideRouter, Routes, Route } from '@angular/router';
+import { provideRouter, Router, Routes, Route } from '@angular/router';
 import { signal } from '@angular/core';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 
@@ -76,7 +76,12 @@ describe('admin nav scope wiring', () => {
   let userService: { hasAdminScope: ReturnType<typeof vi.fn>; canAccessAdmin: () => boolean };
 
   // Quota requests on by default here, so the scope-agreement test covers its entry too.
-  function buildNav(hasScope: (scope: string) => boolean, quotaRequests = true, awsLimits = true) {
+  function buildNav(
+    hasScope: (scope: string) => boolean,
+    quotaRequests = true,
+    awsLimits = true,
+    personalAssistants = true,
+  ) {
     TestBed.resetTestingModule();
     userService = {
       hasAdminScope: vi.fn().mockImplementation(hasScope),
@@ -101,7 +106,7 @@ describe('admin nav scope wiring', () => {
           provide: QuotaRequestsAdminService,
           useValue: { pendingCount: signal(2), refreshSummary: vi.fn().mockResolvedValue(undefined) },
         },
-        { provide: FEATURES, useValue: { ...environment.features, quotaRequests, awsLimits } },
+        { provide: FEATURES, useValue: { ...environment.features, quotaRequests, awsLimits, personalAssistants } },
       ],
     });
 
@@ -155,6 +160,32 @@ describe('admin nav scope wiring', () => {
     expect(groups.length).toBe(1);
     expect(groups[0].items.length).toBe(1);
     expect(groups[0].items[0].route).toBe('/admin/skills');
+  });
+
+  it('gives a skill-scripts admin the Skill Scripts page alone', () => {
+    const nav = buildNav(scope => scope === 'admin.skill_scripts');
+
+    const items = nav.navGroups().flatMap(g => g.items);
+    expect(items.map(i => i.route)).toEqual(['/admin/skills/scripts']);
+  });
+
+  it('lights up Skill Scripts, not Skills, on the Skill Scripts page', async () => {
+    const nav = buildNav(() => true);
+    const items = nav.navGroups().flatMap(g => g.items);
+    const skills = items.find(i => i.route === '/admin/skills')!;
+    const scripts = items.find(i => i.route === '/admin/skills/scripts')!;
+    const active = (item: typeof skills) => (nav as unknown as { activeClassesFor(i: typeof skills): string }).activeClassesFor(item);
+
+    // The router has no navigation yet, so reach the URL through the test's own Router.
+    const router = TestBed.inject(Router);
+    vi.spyOn(router, 'url', 'get').mockReturnValue('/admin/skills/scripts?skillId=pdf');
+    const fresh = TestBed.createComponent(AdminNav).componentInstance as unknown as {
+      activeClassesFor(i: typeof skills): string;
+    };
+
+    expect(fresh.activeClassesFor(skills)).toBe('');
+    expect(fresh.activeClassesFor(scripts)).not.toBe('');
+    expect(active(skills)).not.toBe('');
   });
 
   it('drops a group whose items are all filtered out', () => {
@@ -217,6 +248,20 @@ describe('admin nav scope wiring', () => {
     expect(routes(buildNav(() => true, true, false))).not.toContain('/admin/aws-limits');
     const usage = buildNav(() => true, true, true).navGroups().find(g => g.label === 'Usage & Spend');
     expect(usage?.items.map(i => i.route)).toContain('/admin/aws-limits');
+  });
+
+  it('lists Personal Assistants under AI Configuration only in a build with the feature on', () => {
+    const routes = (nav: AdminNav) => nav.navGroups().flatMap(g => g.items.map(i => i.route));
+
+    expect(routes(buildNav(() => true, true, true, false))).not.toContain('/admin/personal-assistants');
+    const ai = buildNav(() => true).navGroups().find(g => g.label === 'AI Configuration');
+    expect(ai?.items.map(i => i.route)).toContain('/admin/personal-assistants');
+  });
+
+  it('shows an admin holding only personal_assistants exactly one entry', () => {
+    const groups = buildNav(scope => scope === 'admin.personal_assistants').navGroups();
+    expect(groups.length).toBe(1);
+    expect(groups[0].items.map(i => i.route)).toEqual(['/admin/personal-assistants']);
   });
 
   it('shows an admin holding only aws_limits exactly one entry', () => {

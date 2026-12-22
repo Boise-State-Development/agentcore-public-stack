@@ -12,6 +12,7 @@ import {
   CURATED_BEDROCK_RESPONSES_MODELS,
   CURATED_MANTLE_MODELS,
 } from './models/curated-models';
+import { requiresProviderReview } from './models/managed-model.model';
 
 function createMockManagedModelsService(overrides: Partial<{
   isModelAdded: (modelId: string) => boolean;
@@ -209,8 +210,30 @@ describe('ModelCatalogPage', () => {
     // The Qwen coder speaks Chat Completions.
     const qwen = page.visibleModels().find(m => m.key === 'qwen3-coder-30b');
     expect(qwen?.template.apiMode).toBe('chat');
-    // Mantle models never cache (model-bound to Claude/Nova).
+    // Open-weight Qwen does not cache.
     expect(qwen?.template.supportsCaching).toBe(false);
+  });
+
+  it.each([
+    ['grok-4-6', 0.55],
+    ['grok-4-3', 0.2],
+  ])('prices %s cache reads at its own rate with no write fee', (key, cacheRead) => {
+    // Grok caches implicitly on Mantle with a read SKU and no write SKU, at a
+    // read ratio that is NOT the 0.1x default (issue #642).
+    const grok = CURATED_MANTLE_MODELS.find(m => m.key === key);
+    expect(grok?.template.supportsCaching).toBe(true);
+    expect(grok?.template.cacheReadPricePerMillionTokens).toBe(cacheRead);
+    expect(grok?.template.cacheWritePricePerMillionTokens).toBe(0);
+    expect(grok?.template.apiMode).toBe('responses');
+  });
+
+  it('keeps Gemma 4 off caching, with no cache rates', () => {
+    // Its card claims implicit caching, but there is no cache-read SKU and a
+    // live probe read 0 cached tokens on a repeated prompt (issue #642).
+    const gemma = CURATED_MANTLE_MODELS.find(m => m.key === 'gemma-4-31b');
+    expect(gemma?.template.supportsCaching).toBe(false);
+    expect(gemma?.template.cacheReadPricePerMillionTokens).toBeUndefined();
+    expect(gemma?.template.modelId.startsWith('google.gemma-4-')).toBe(true);
   });
 
   it('ignores a second addCuratedModel while a create is in flight', async () => {
@@ -262,17 +285,28 @@ describe('ModelCatalogPage', () => {
       //  - Claude Sonnet 5.5 reads at 0.05x: Price List API, $0.11 against
       //    $2.20 Regional ($0.10 against $2.00 Global), 2026-11-13. Sonnet 5
       //    still reads at 0.1x.
+      //  - Claude Opus 5.6 and Sonnet 5.6 keep the 5.5 rates, 0.05x reads
+      //    included: Price List API, 2026-12-22.
+      //  - Claude Fable 5.2 reads at 0.025x: Price List API, $0.20 against
+      //    $8.00 Global ($0.22 against $8.80 Regional), 2026-11-14, matching
+      //    Anthropic's first-party $0.20 cache read.
       //  - GPT-6.1 Sol reads at 0.05x: its card states the multiplier and
       //    publishes $0.11 against $2.20 US CRIS ($0.10 against $2.00 Global).
       //  - Kimi K3.1 reads at 0.05x: its card publishes $0.22 against $4.40
       //    US CRIS ($0.20 against $4.00 Global). K3 still reads at 0.1x.
+      //  - Ergo 1.0 reads at 0.03x: Price List API, $0.033 against $1.10 US
+      //    CRIS, 2026-12-02, and its card's Global $0.03 against $1.00.
       //  - GPT-5.5 has no write bucket: its card's cache-write cell is an em
       //    dash, and a live probe reported `cache_write_tokens: 0` on every turn
       //    while reading the prefix back from cache.
       const WRITE_MULTIPLIER: Record<string, number> = { 'gpt-5-5': 0 };
       const READ_MULTIPLIER: Record<string, number> = {
         'claude-opus-5-5': 0.05,
+        'claude-opus-5-6': 0.05,
         'claude-sonnet-5-5': 0.05,
+        'claude-sonnet-5-6': 0.05,
+        'ergo-1-0': 0.03,
+        'claude-fable-5-2': 0.025,
         'gpt-6-1-sol': 0.05,
         'kimi-k3-1': 0.05,
       };
@@ -309,6 +343,79 @@ describe('ModelCatalogPage', () => {
         'effort',
         'max_tokens',
       ]);
+    });
+  });
+
+  describe('curated Claude Opus 5.6 and Sonnet 5.6', () => {
+    const find = (key: string) => CURATED_BEDROCK_MODELS.find(m => m.key === key)!;
+
+    it('adds Opus 5.6 disabled and marked for review, because it is a covered model', () => {
+      const opus = find('claude-opus-5-6').template;
+      expect(opus.modelId).toBe('us.anthropic.claude-opus-5-6');
+      expect(opus.enabled).toBe(false);
+      expect(opus.dataHandling).toBe('provider_review');
+      expect(requiresProviderReview(opus.modelId)).toBe(true);
+    });
+
+    it('leaves Sonnet 5.6 a standard model', () => {
+      const sonnet = find('claude-sonnet-5-6').template;
+      expect(sonnet.modelId).toBe('us.anthropic.claude-sonnet-5-6');
+      expect(sonnet.dataHandling ?? 'standard').toBe('standard');
+      expect(requiresProviderReview(sonnet.modelId)).toBe(false);
+    });
+
+    it('declares only effort and max_tokens; the backend owns thinking', () => {
+      for (const key of ['claude-opus-5-6', 'claude-sonnet-5-6']) {
+        expect(Object.keys(find(key).template.supportedParams?.params ?? {}).sort()).toEqual([
+          'effort',
+          'max_tokens',
+        ]);
+      }
+    });
+
+    it('draws the covered line for Opus at 5.6, and reads no date stamp as a version', () => {
+      expect(requiresProviderReview('us.anthropic.claude-opus-5-5')).toBe(false);
+      expect(requiresProviderReview('anthropic.claude-opus-4-20250514-v1:0')).toBe(false);
+      expect(requiresProviderReview('anthropic.claude-opus-5-20260701')).toBe(false);
+      expect(requiresProviderReview('anthropic.claude-opus-6')).toBe(true);
+      expect(requiresProviderReview('anthropic.claude-fable-5')).toBe(true);
+    });
+  });
+
+  describe('curated Claude Fable 5.2', () => {
+    const fable = CURATED_BEDROCK_MODELS.find(m => m.key === 'claude-fable-5-2')!;
+
+    it('names the Global id at Global rates, 0.025x cache read', () => {
+      expect(fable.template.modelId).toBe('global.anthropic.claude-fable-5-2');
+      expect(fable.pricingTier).toBe('global');
+      expect(fable.template.inputPricePerMillionTokens).toBeCloseTo(8.0, 6);
+      expect(fable.template.outputPricePerMillionTokens).toBeCloseTo(40.0, 6);
+      expect(fable.template.cacheWritePricePerMillionTokens).toBeCloseTo(10.0, 6);
+      expect(fable.template.cacheReadPricePerMillionTokens).toBeCloseTo(0.2, 6);
+    });
+
+    it('declares the 1M window, not the inherited 200K', () => {
+      expect(fable.template.maxInputTokens).toBe(1_000_000);
+      expect(fable.template.maxOutputTokens).toBe(128_000);
+    });
+
+    it('is marked as kept for provider review, so its card says so before the add', () => {
+      expect(fable.template.dataHandling).toBe('provider_review');
+    });
+
+    it('is added disabled, because the account must opt in to aws_review first', () => {
+      // A covered model: under any other data-retention mode every request
+      // 400s before inference. Enabling it is a governance decision (#1845).
+      expect(fable.template.enabled).toBe(false);
+      expect(fable.template.isDefault).toBe(false);
+    });
+
+    it('declares only effort and max_tokens; the backend owns thinking', () => {
+      expect(Object.keys(fable.template.supportedParams?.params ?? {}).sort()).toEqual([
+        'effort',
+        'max_tokens',
+      ]);
+      expect(fable.template.supportedParams?.params?.['effort']?.default).toBe('high');
     });
   });
 
@@ -649,6 +756,10 @@ describe('ModelCatalogPage', () => {
     // featured model but a specialist coding one, which the family check below
     // now catches. A template default cannot assume what else gets added.
     const DEMOTED = [
+      // A covered model: added disabled, so Opus 5.5 stays the featured Opus.
+      'claude-opus-5-6',
+      // Answers file questions from memory; Sonnet 5.5 stays featured for now.
+      'claude-sonnet-5-6',
       'claude-opus-4-7',
       // Superseded by Claude Sonnet 5.5 at the same Global rates.
       'claude-sonnet-5',

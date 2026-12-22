@@ -20,6 +20,8 @@ The application uses two logo images: a light-theme variant and a dark-theme var
 4. Keep the file names and extensions identical to the originals shown above. `Brand_Config` (see below) points at these exact paths (`img/logo-light.png` and `img/logo-dark.png`, resolved relative to `public/`), so renaming the files would require also editing `Brand_Config`.
 5. That's it — no component template or TypeScript file needs to change for a logo swap.
 
+The same two files are the iOS app's logo, and `public/favicon-source.png` (the favicon source) becomes its app icon. See [The iOS app](#8-the-ios-app).
+
 ## 2. Edit the Brand_Config values
 
 All non-logo rebrandable values live in one file:
@@ -35,7 +37,8 @@ src/branding/brand.config.ts
 3. **`Fallback_Greetings`** — edit the `fallbackGreetings` array. Each entry is a greeting shown on a new/empty chat when the current user's first name is not available. These strings should not rely on a name.
 4. **`Time_Of_Day_Greetings`** — edit the `timeOfDayGreetings` and `timeOfDayFallbackGreetings` objects. Each has a `morning`, `afternoon`, `evening`, and `night` bucket, shown only during that part of the viewer's own day. They are pooled *with* the two arrays above rather than replacing them, so if you edit `greetingTemplates` and leave these alone, roughly half the greetings your users see will still be the stock ones. Set a bucket to `[]` to say nothing special at that hour.
 5. **`Brand_Color`** — edit the `colors.primary`, `colors.secondary`, and `colors.tertiary` hex values. Each one is a single hex color that drives that role's entire color scale across both light and dark themes (see [Brand colors](#5-brand-colors-and-color-scale-regeneration) below).
-6. **`Brand_Surface`** — edit the `surfaces.light`, `surfaces.dark`, and `surfaces.raised` hex values. These drive the app's page background and raised-surface colors in both themes (see [Surface colors](#4-surface-colors-page-background-dark-background-raised-surfaces) below).
+6. **`Native_App_Name`** — edit `nativeAppName`, the iOS app's name under its icon on the home screen. Keep it to about 12 characters (see [The iOS app](#8-the-ios-app)).
+7. **`Brand_Surface`** — edit the `surfaces.light`, `surfaces.dark`, and `surfaces.raised` hex values. These drive the app's page background and raised-surface colors in both themes (see [Surface colors](#4-surface-colors-page-background-dark-background-raised-surfaces) below).
 
 ### A worked example
 
@@ -210,6 +213,35 @@ Chart series colors are the exception and live in TypeScript rather than CSS, be
 ### Adding a token
 
 Add status colors to `state.css` and category colors to `identity.css`. Copy the value verbatim from `node_modules/tailwindcss/theme.css` so the change is invisible, keeping it in `oklch()` — converting to hex clamps the color and shifts it on wide-gamut displays. Use a literal value rather than `var(--color-red-600)`, because unused Tailwind variables are dropped from the build and the reference would resolve to nothing. Define only the steps you actually need.
+
+## 8. The iOS app
+
+The iOS companion app (`ios/` at the repo root) takes its branding from this same `brand.config.ts`, so a fork rebrands the web app and the phone app in one edit. `scripts/branding/generate-ios-assets.ts` runs with the other generators in `prestart` / `prebuild` and writes:
+
+| iOS asset | Comes from |
+| --- | --- |
+| `ios/AgentCore/Assets.xcassets/AccentColor.colorset`, the app's tint in light and dark mode | `colors.primary` |
+| `ios/AgentCore/Assets.xcassets/AccentFill.colorset`, behind white text on filled buttons, in both modes | `colors.primary` |
+| `ios/AgentCore/Assets.xcassets/Logo.imageset`, on sign-in and on a new conversation | `logo.light` / `logo.dark` |
+| `ios/AgentCore/Assets.xcassets/AppIcon.appiconset`: the icon, plus iOS's dark and tinted icons | `public/favicon-source.png`, and `logo.dark` for the dark and tinted icons |
+| `ios/Config/Branding.xcconfig`, the name under the icon | `nativeAppName` |
+
+**After you rebrand, commit what changed under `ios/`.** The app has to build in Xcode with nothing else installed, so its assets are committed rather than generated during the Xcode build. `brand-ios-golden.spec.ts` fails in CI when they no longer match `brand.config.ts`, and tells you to run `npm run prebuild`.
+
+What carries over, and what deliberately doesn't, so the app still feels like an iOS app:
+
+- **Accent colour: yes.** `colors.primary` becomes the tint for buttons, links, toggles, selection and the tab bar. As with the web's `primary-accessible`, only its lightness is moved, and only far enough to reach WCAG AA (4.5:1). On iOS the check is against iOS's own backgrounds (`systemGroupedBackground` in light mode, `secondarySystemBackground` in dark mode), so the dark-mode tint is usually a lighter shade of the brand colour, as Apple's own blue is. That lighter shade is too light to carry white text, and no shade can do both, so filled buttons, bubbles and badges use a second colour, `AccentFill`: the light-mode shade in both modes, which clears AA under white text. This is the same rule as the web's `bg-primary-accessible`, which has no `dark:` override.
+- **Logo, icon and name: yes.**
+- **Fonts: no.** The app uses SF Pro with Dynamic Type, so text scales with the user's settings.
+- **Surfaces: no.** Backgrounds, bars and sheets are iOS's system colours and materials, which follow dark mode, Increase Contrast and Liquid Glass. `surfaces.raised` is used only behind an app icon whose source has a transparent edge.
+- **Status colours: no.** They keep their fixed meaning, as on the web. In Swift they are `.statusDanger`, `.statusWarning` and `.statusSuccess` (`ios/AgentCore/Theme.swift`): Apple's system red, orange and green in dark mode, and Apple's high-contrast shades of them in light mode, because the standard orange (2.2:1) and red (3.6:1) are too light for text on white.
+- **`colors.secondary` / `tertiary` and the numbered scales: no.** Nothing in the app uses them yet.
+
+**App icon source.** iOS needs a 1024×1024 icon, so give `public/favicon-source.png` at least that size: a smaller source is scaled up. iOS rounds the corners itself. If your favicon is drawn as a rounded square with transparent corners, the corners are filled with the colour at the middle of its top edge so the shape stays whole. The dark and tinted icons are the dark-theme logo on a transparent and a black background, which iOS then draws on its own dark background and tints.
+
+**`nativeAppName`** is 1–30 characters of letters, digits, spaces and `. ' & + -`, and can't start or end with a space. Anything else falls back to `AgentCore` and is reported in the build output, as an invalid colour is. iOS shortens names longer than about 12 characters on the home screen; the generator warns about that but keeps the name.
+
+Bundle id and signing team are not branding: they stay in the untracked `ios/Config/Local.xcconfig` (see `ios/README.md`).
 
 ## Non-Goals
 

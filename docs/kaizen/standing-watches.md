@@ -33,7 +33,8 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
    | `build_prompt_cache_key()` in `bedrock_responses.py` | `strands/models/_openai_cache.py::apply_cache_config` — **already on upstream main**, maps `CacheConfig.cache_key` → `prompt_cache_key`. **Keep ours; do not adopt this as a swap.** Ours is derived from the system-prompt and tool-spec fingerprints, so same-prefix requests from *different* conversations route to one cache. Upstream's default key is `strands-<session_id>` (#4083), so a swap makes every new GPT conversation's first call write the static prefix instead of reading it (`scoping/strands-1-55-to-1-63-adoption-audit.md` ▸ #3; the 1.65.0 readout's row 7 agrees). Passing our own key as `cache_key` would keep the routing, but that only moves the same line, and it buys the next hazard: ⚠️ **(checked on the 1.65.0 bump)** since 1.64.0 (#5418) any `cache_config` on `OpenAIResponsesModel` also places `prompt_cache_breakpoint` checkpoints through the history on GPT-5.6, the end-of-history placement measured at +11.8%. So any future `cache_config` on that path needs `messages_ttl=False` and a green `TestNoUpstreamMessageCheckpoints`. |
    | `apply_explicit_prompt_cache()` (breakpoints) | No upstream equivalent yet — `apply_cache_config` emits no `prompt_cache_breakpoint`. Ours is OFF by default (measured 57% worse); don't re-enable without re-running the probe. |
    | `cache_ttl_seconds_for()` in `observability/prompt_cache.py` | A model-derived TTL upstream. Note `apply_cache_config` maps ttl to `prompt_cache_retention` (`in_memory`/`24h`), *not* GPT-5.6's `prompt_cache_options.ttl: "30m"` — so these are not yet the same concept. |
-   | `bedrock_cache_points_supported()` + the hand-placed system cachePoint | **NOTHING upstream can retire this — settled by measurement 2026-09-11, do not re-propose.** `format_request` copies `system_prompt_content` verbatim and `_apply_system_cache_ttl` never removes a point, so the block reaches Bedrock, which answers `AccessDeniedException` on a model that can't cache. The rejection is Bedrock's, not the SDK's. Only its `tools_ttl` half is redundant (upstream applies the same test at `bedrock.py:579`). |
+   | `bedrock_cache_points_supported()` + the hand-placed system cachePoint | **NOTHING upstream can retire this — settled by measurement 2026-09-11, do not re-propose.** `format_request` copies `system_prompt_content` verbatim and `_apply_system_cache_ttl` never removes a point, so the block reaches Bedrock, which answers `AccessDeniedException` on a model that can't cache. The rejection is Bedrock's, not the SDK's. Only its `tools_ttl` half is redundant (upstream applies the same test at `bedrock.py:579`). ⚠️ **(2026-11-20; released in python/v1.66.0, 2026-11-27 check)** upstream (#6149/#6292) now places Nova *message* cache points under `strategy="auto"`, with no tools point and no TTL. Since `model_config.py:689` passes `auto` for every Bedrock model and `cache_points.py:19` still refuses Nova its system point, a cataloged Nova model would get message points with no system point ahead of them. On the 1.66 bump, probe Nova and decide whether to widen `cache_points.py` (system point only). |
+   | `DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES` in `bedrock_responses.py` (GPT-6.2/6.3 system prompt as a `developer` message) | **Retire on the first pinned release carrying [harness-sdk#7054](https://github.com/strands-agents/harness-sdk/pull/7054)** (merged 2026-12-11, unreleased as of 1.69.0): it gives `gpt-6.3-astra` `systemPromptPlacement: "message"`, which 6.2 already has (#6396, 1.66.0), so on 1.69 the shim is a no-op for 6.2 and live only for 6.3. Measured 2026-12-13: Astra 6.3 caches 0 of 7,248 `instructions` tokens, 7,246 as a developer message. Also watch [#7066](https://github.com/strands-agents/harness-sdk/pull/7066) (open): a `gpt-6*` family pattern would cover the next GPT-6.x before anyone writes its entry, and would move GPT-6 and 6.1 Sol too, which `test_every_other_model_keeps_instructions` flags on the bump |
 
    ⚠️ **harness-sdk#4618 (tracked from 2026-09-25) inverts our convention. It is a
    pin-bump hazard, not a subtraction.** #4618 proposes one canonical `Usage`
@@ -85,6 +86,38 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
      SDK half alone after a pin bump.
    - Movement on #3546 / #4617 / #4618, and whether #4193 has reached a release.
      All of them change what our cost math may assume.
+   - **Status 2026-12-18:** python/v1.70.0 (12-15) ships **#7054**, so the `DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES` row
+     above now meets its retire condition (6.3 Astra has `systemPromptPlacement: "message"`; #7066's `gpt-6*` pattern is
+     still open, so GPT-6 / 6.1 are unchanged). #7171 caches tools by default under `CacheConfig`, inert for us because
+     `model_config.py:757` always passes `tools_ttl`; #6917 drops cache points over four, inert (we place at most three
+     kinds). Golden-request + cache-point + tool-order tests: 40/40 on both wheels. #4618: no `Usage` change in 1.70.0;
+     not re-checked beyond the wheel diff. See `scoping/strands-1-70-0-readout.md`.
+   - **Status 2026-12-11:** no Python release since 1.69.0, so no new bump gate; #4618 not re-checked beyond that.
+     GLM 5.4 (GA 12-04) publishes a cache write labelled **30m** ($1.75 Global / $1.925 US per MTok), which matches
+     neither our 5m nor 1h TTL in `cache_ttl_seconds_for()`: probe it before curating. Claude Code 2.1.339 fixed a side
+     call that used the subagent TTL instead of the main prompt's and re-wrote the whole conversation, the same class
+     as our side calls next to `watch_static_prefix_ttl`.
+   - **Status 2026-12-04:** #4618 unchanged; no `Usage` change in python/v1.68.0 or v1.69.0, so still no bump
+     gate. New in 1.68.0: #6548/#6607 place cache points for GPT-5.6+ **on Converse**, falling back to implicit
+     caching (and remembering the refusal per region) when Converse refuses them. Inert for us, since every curated
+     GPT row is `apiMode: 'responses'`, but a hand-added GPT-5.6 Converse row would get upstream's points unmeasured:
+     probe it first. Also #6604: stateless Responses calls now replay encrypted reasoning
+     (`include: ["reasoning.encrypted_content"]`), a request-shape and per-turn input change on every GPT call; a
+     gate on the bump (`scoping/strands-1-69-0-readout.md`). Claude Code 2.1.334 prices `cacheWrite5m` /
+     `cacheWrite1h` separately and adds the Haiku 5.5 long-prompt card, matching our model.
+   - **Status 2026-11-27:** #4618 unchanged. `_total_prompt_tokens` is still at `telemetry/metrics.py:184` in
+     the python/v1.67.0 wheel, so there is no bump gate. #6399 (1.67.0) adds `usage_by_model` and a
+     genai-prices cost plugin. It doesn't change the `Usage` convention and isn't a swap for `CostCalculator`.
+     #6082/#6149 (Nova `auto` cache points) **shipped in 1.66.0**. A cataloged Nova chat model now gets up to
+     three message points and Strands' own system point, so the 09-11 coverage gap closes upstream for Nova.
+     No curated row is a Nova chat model, so the probe is owed only when one is added. #6396 (GPT-6.2 system
+     prompt cached as a `developer` message) also shipped in 1.66.0; it applies only to GPT-6.2, which we don't
+     curate yet. See `scoping/strands-1-67-0-readout.md`.
+   - **Status 2026-11-20:** #4618 still open (updated 11-18), no PR; the cost-estimation design
+     (#6298/#6399) explicitly defers to it. `_total_prompt_tokens` still at `telemetry/metrics.py:184`
+     on main, so no bump gate. #3546/#4617 closed 09-28. GPT-6.2 (Sol/Astra, GA 11-17) caches its
+     system prompt over Responses only as a `developer` message, never as `instructions` (#6396;
+     opencode measured ~14k → 3 uncached tokens a step). Probe it before curating.
 
    ⚠️ Never adopt an upstream caching default on inspection alone. This stack has
    already shipped one caching change whose premise was wrong and cost ~57% more
@@ -104,7 +137,7 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
 
    This is strategic: composing agents (agents as tools, Swarm, Graph, messages
    between conversations, and eventually a drag-and-drop canvas in the Agent
-   Designer) is where the platform is headed. Two living specs carry the plan,
+   Designer) is where the platform is headed. Three living specs carry the plan,
    and this watch keeps them true:
 
    - `docs/specs/multi-agent-patterns.md`: the pattern map, the shared sub-agent
@@ -112,17 +145,25 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
      composition model (§6), the sequence (§8)
    - `docs/specs/agent-handoffs-and-consults.md`: handoffs (Phase 0), deliveries
      (§4.8), consults (Phase 1), messages between conversations (Phase 2)
+   - Also read the header and Status of `docs/specs/chief-of-staff-thread.md` §9 (task
+     cards are the only headless handoffs) and `docs/specs/personal-assistants.md`
+     (a personal assistant's copy degrades like a project harness), added 2026-12-11
+   - `docs/specs/workflow-runs.md` (added 2026-11-20): several Agents handed work
+     under one approval, returned as one delivery with parts (step 1 built behind
+     `WORKFLOW_RUNS_ENABLED`, off; step 2's saved workflows, prompt and checklist
+     steps, version pinning and sharing live in `docs/specs/workflow-designer.md`)
 
-   Read both before scanning. Lens (b), **capability unlock**, usually dominates
+   Read all three before scanning. Lens (b), **capability unlock**, usually dominates
    here, but subtraction matters too: each upstream release that ships a piece of
    §4's substrate (nested interrupts, multi-agent session persistence, per-node
    metering, nested streaming) is a piece we shouldn't build.
 
    Sources:
    - **Strands multi-agent.** In each harness-sdk release, look for changes to
-     `strands/multiagent/` (`swarm.py`, `graph.py`, `a2a/`, `_snapshot.py`) and to
-     `strands-agents-tools`' `workflow`, `swarm`, `agent_graph`, `use_agent` and
-     `a2a_client` tools. Shares source 2's web requests; no extra budget.
+     `strands-py/src/strands/multiagent/` (`swarm.py`, `graph.py`, `a2a/`, `_snapshot.py`,
+     `_agent_tool_streamer.py`) and to the vended tools in `strands.vended_tools`
+     (`subagent`, `graph`, `swarm`, `programmatic_tool_caller`). (`strands-agents-tools`
+     is deprecated; its multi-agent tools moved there.) Shares source 2's web requests; no extra budget.
    - **A2A protocol.** The spec and SDK releases (confirm the current repo; it moved
      to the `a2aproject` org), and AgentCore Runtime A2A support in source 1.
    - **Inter-agent patterns in shipped harnesses.** Claude Code's changelog (source
@@ -143,7 +184,7 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
    - **Did our own code move?** `git log origin/develop --since="7 days ago"` plus a grep for
      the names the specs promise: `HANDOFF#`, `DELIVERY#`, `apis.shared.handoff`,
      `resolve_turn_agent`, `send_to_conversation`, `consult-`, `strands.multiagent`,
-     `Binding.kind` `'agent'`. A landed PR means a spec's **Status** line, phase
+     `Binding.kind` `'agent'`, `WFRUN#`, `workflow_runs_enabled`, `suggest_handoff`, `run_agent_headless`, `handoff_context`, `runClaimedAt`, `task_run`, `is_personal_assistant` / `degrade=`, `is_read_only`. A landed PR means a spec's **Status** line, phase
      table or "what already exists" section is now stale.
    - **Does any claim in either spec no longer hold?** A pinned version, a parameter
      name, a "not used in `backend/src`", a cost figure, a gate assumption.
@@ -154,3 +195,51 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
    item with **Surface: docs**. This skill still never edits the specs; the sync lands
    in its own small PR after review, like every other idea. An empty week says
    "no drift found" explicitly, so silence is distinguishable from not checking.
+
+   **Upstream signals to track (2026-12-18):** python/v1.70.0 (12-15) is the first release since #6093/#6281 to change
+   `strands/multiagent/`: #5476 request-wide `limits=` on Graph/Swarm (the [2026-11-03] row wrongly credited 1.63.0),
+   #6922 Graph order follows `add_node`, #4423 a cancelled child raises instead of a false `COMPLETED`, #4307 agent tools
+   receive the parent's `invocation_state`, #6417 vends `programmatic_tool_caller` (nested approvals still refused).
+   Around them: #6820 deep-copies interrupt state in snapshots, #4266 makes `BeforeModelCallEvent` interruptible, and
+   #4797/#6847 deprecate repository session managers and conversation managers (removal in v2.0.0). Our pin is 1.69.0,
+   so §4.2 hasn't moved for us; neither verify-first has an answer; no §4 row retires. Our code: #2822 adds the first
+   `HandoffTurn` refusals for workflow steps; `sort_tools` (`0da1a75b2`). 8 new Spec sync rows; the 9 from 12-11 applied
+   (#2888); [2026-12-04] chief §9.4 already applied; 40 earlier rows open. Claude Code 2.1.352 resumes workflow agents
+   after a usage-limit reset (third week of resume-without-rerun); opencode 2.6.0 lets sessions message sessions.
+
+   **Upstream signals to track (2026-12-11):** no Python release in the window. Unreleased on main: #6922 makes
+   Graph fan-in input, ready batches, interrupt-resume order and saved state follow `add_node` order (was
+   `PYTHONHASHSEED`-dependent), and #6417 vends `programmatic_tool_caller`, the first `_agent_tool_streamer.py` change
+   since #6281, which refuses an inner call that needs approval (nested interrupts still not carried). #6483 rejects
+   `toolUse` in user-role messages (inert for steering, check at the 1.70.0 readout). Watch python/v1.70.0 for both,
+   and #7006/#6456 (per-agent context-manager archive isolation). a2a-python 1.4.1 fixes only; spec v1.0.1. Claude
+   Code 2.1.345 resumes stopped workflows without re-running finished agents (Top 5 #4 this week). Our code: a
+   personal assistant's copy degrades like a project harness (`routes.py:5966`), and `is_read_only` moved to
+   `apis/shared/tools/read_only.py`. 9 new Spec sync rows; 44 earlier rows open, 0 fixed for the fourth week, and
+   [2026-11-06]'s patterns-§4 row is already fixed in the doc.
+
+   **Upstream signals to track (2026-12-04):** python/v1.68.0 and v1.69.0 left `strands/multiagent/`,
+   `vended_tools/subagent`, interrupts and `PresetOptions` untouched (last changes still #6093 and #6281), so
+   neither §4.2 verify-first has an answer and no §4 row retires. a2a-python 1.4.0 adds OTel and plugin hooks; the
+   A2A spec stays at v1.0.1. Claude Code 2.1.333–337 adds per-agent stop inside a workflow, expiry notices for held
+   cross-session messages, an `Interrupt` hook naming who stopped a turn, and workflow resume without re-running
+   finished agents (references for workflow-runs §8, step 3 and handoffs §13 Q11). Our code: standing-thread task
+   cards (ST.8) are the first headless handoffs (`run_agent_headless` + `handoff_context`), which de-risks
+   workflow-runs step 3. 8 new Spec sync rows plus one re-listed (11-13 S6); none of the 21 earlier rows is fixed,
+   so 30 rows now wait on one docs PR.
+
+   **Upstream signals to track (2026-11-27):** python/v1.66.0 and v1.67.0 change nothing in Python
+   `strands/multiagent/` beyond #6281's docstring. §4.2's two verify-firsts have no upstream answer, and no §4
+   substrate row retires. #6088 merged and shipped in 1.67.0: the harness now uses the vended `make_subagent`,
+   which removes §9 Q5's "#6088 is open" caveat. #5933's `sort_tools` shipped default `False`, but the PR says
+   sorting will become the default (#5700 closed), so a flip stays a bump gate under `test_tool_config_order.py`.
+   (#6536, stable MCP tool order, is TypeScript-only.) Watch next: `PresetOptions` leaving `api/needs-review`,
+   and any `multiagent/_agent_tool_streamer.py` or `_InterruptState` change. Our code: workflow step 2 (prompt
+   and checklist steps, version pinning) is built, and the patterns doc trails it by 11 new rows plus 10 still
+   open from 11-13 and 11-20. Fold them into one docs PR.
+
+   **Upstream signals to track (2026-11-20):** harness-sdk#6088 (the harness adopting the vended
+   `subagent` tool, which bears on §9 Q5's builder leaning) and #6281 (the default builder passes
+   neither hooks nor plugins to a child). #5933 adds `Agent(sort_tools=…)` default `False`; a later
+   default flip would rewrite every live session's prefix once, so treat it as a bump gate
+   (`test_tool_config_order.py` guards the order today).

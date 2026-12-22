@@ -218,6 +218,8 @@ class SessionFactory:
         compaction_threshold: Optional[int] = None,
         memory_retrieval: bool = True,
         memory_extraction: bool = True,
+        model_id: Optional[str] = None,
+        model_provider: Optional[str] = None,
     ) -> Any:
         """
         Create appropriate session manager based on environment configuration
@@ -225,7 +227,9 @@ class SessionFactory:
         Args:
             session_id: Session identifier for message persistence
             user_id: User identifier for cross-session preferences
-            caching_enabled: Whether to enable prompt caching
+            caching_enabled: Passed to AgentCore Memory as
+                ``enable_prompt_caching``. Takes effect on the Bedrock Converse
+                path only; see ``ModelConfig.caching_enabled``.
             compaction_enabled: Override AGENTCORE_MEMORY_COMPACTION_ENABLED env var
             compaction_threshold: Override AGENTCORE_MEMORY_COMPACTION_TOKEN_THRESHOLD env var
             memory_retrieval: False keeps the user's long-term memory out of the
@@ -233,6 +237,9 @@ class SessionFactory:
             memory_extraction: False keeps the conversation from becoming
                 long-term memory (Agent chats, memory modes "read only" and
                 "off"). See ``_create_cloud_session_manager``.
+            model_id / model_provider: The model the agent is built with, so the
+                restore judges prompt-cache expiry against that model's window
+                (``TurnBasedSessionManager._set_turn_cache_ttl``). No I/O.
 
         Returns:
             Session manager instance (TurnBasedSessionManager or PreviewSessionManager)
@@ -261,6 +268,8 @@ class SessionFactory:
             compaction_threshold=compaction_threshold,
             memory_retrieval=memory_retrieval,
             memory_extraction=memory_extraction,
+            model_id=model_id,
+            model_provider=model_provider,
         )
 
     @staticmethod
@@ -274,6 +283,8 @@ class SessionFactory:
         compaction_threshold: Optional[int] = None,
         memory_retrieval: bool = True,
         memory_extraction: bool = True,
+        model_id: Optional[str] = None,
+        model_provider: Optional[str] = None,
     ) -> Any:
         """
         Create AgentCore Memory session manager with built-in compaction
@@ -296,7 +307,8 @@ class SessionFactory:
             session_id: Session identifier
             user_id: User identifier
             aws_region: AWS region
-            caching_enabled: Whether to enable caching
+            caching_enabled: AgentCore Memory ``enable_prompt_caching``.
+                Bedrock Converse only; see ``ModelConfig.caching_enabled``.
             compaction_enabled: Override AGENTCORE_MEMORY_COMPACTION_ENABLED env var
             compaction_threshold: Override AGENTCORE_MEMORY_COMPACTION_TOKEN_THRESHOLD env var
 
@@ -410,6 +422,8 @@ class SessionFactory:
                 boto_session=shared_boto_session() if shared_clients else None,
                 memory_retrieval=memory_retrieval,
                 memory_extraction=memory_extraction,
+                model_id=model_id,
+                model_provider=model_provider,
             )
         finally:
             _use_shared_memory_clients.reset(token)

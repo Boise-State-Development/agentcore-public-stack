@@ -35,7 +35,7 @@ import statistics
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-RULES_VERSION = "2026-10-09.1"
+RULES_VERSION = "2026-11-30.1"
 
 # ---------------------------------------------------------------------------
 # Taxonomy
@@ -43,8 +43,20 @@ RULES_VERSION = "2026-10-09.1"
 
 Feat = Dict[str, Any]
 
+#: The /v1 gateway's routes, as cost rows name them (apiSurface).
+CODING_TOOL_SURFACES = ("v1-messages", "v1-chat-completions", "v1-responses")
+
 PATTERNS: List[Tuple[str, str, str, str, Callable[[Feat], bool]]] = [
     # (id, label, definition, engineering lever, rule)
+    # Both run under the key's api-converse-<key> pseudo-session; the C# row's
+    # apiSurface says which route served the call (v1-messages,
+    # v1-chat-completions or v1-responses: the coding-tool gateway; api-converse or absent: a
+    # script). A key used by both counts as
+    # a coding tool.
+    ("CODING_TOOL", "Coding tool",
+     "API-key traffic from a coding tool through the /v1 gateway (rows with apiSurface v1-messages, v1-chat-completions or v1-responses).",
+     "Pin a cheap background model (ANTHROPIC_DEFAULT_HAIKU_MODEL) and keep prompt caching on; each tool round trip is one call.",
+     lambda f: f["api"] and f["coding_tool"]),
     ("API_PIPELINE", "API pipeline",
      "Programmatic traffic through an API key (api-converse sessions).",
      "Make it visible: cost is stored as a bare number and these sessions are missing from the console list.",
@@ -248,6 +260,7 @@ def first_call_baselines(by_session: Dict[str, List[Dict[str, Any]]]) -> Dict[st
 def features(sid: str, calls: List[Dict[str, Any]], uploads: List[Tuple[str, float]],
              baselines: Dict[str, float]) -> Feat:
     f: Feat = {"sid": sid, "api": sid.startswith("api-converse"), "calls": len(calls)}
+    f["coding_tool"] = any(r.get("apiSurface") in CODING_TOOL_SURFACES for r in calls)
     f["cost"] = sum(cost_of(r) for r in calls)
     gaps: List[Optional[float]] = [None] + [
         (parse_ts(b) - parse_ts(a)).total_seconds() for a, b in zip(calls, calls[1:])]

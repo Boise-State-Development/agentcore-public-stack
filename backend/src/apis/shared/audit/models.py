@@ -124,6 +124,67 @@ class AuditAction:
     # increase history joins on it.
     AWS_LIMIT_INCREASE_REQUESTED = "aws_limit.increase_requested"
 
+    # Skills (docs/specs/agentskills-conformance.md §6.5), target ``skill`` keyed
+    # by the skill id, written for both tiers: a user's own skill can run in other
+    # people's sessions through a shared Agent or project, so its author's edits
+    # are as worth answering "who changed this?" for as an admin's. ``imported``
+    # creates a skill from a bundle and ``refreshed`` re-imports into one. The
+    # Runtime writes the ``my_skill_*`` tool edits and ``script_run``. Ids and
+    # hashes only (``apis/shared/skills/audit.py``), never instruction text.
+    SKILL_CREATED = "skill.created"
+    SKILL_UPDATED = "skill.updated"
+    SKILL_IMPORTED = "skill.imported"
+    SKILL_REFRESHED = "skill.refreshed"
+    SKILL_RESTORED = "skill.restored"
+    SKILL_DELETED = "skill.deleted"
+    SKILL_EXPORTED = "skill.exported"
+    SKILL_SCRIPT_RUN = "skill.script_run"
+    # Who allowed a skill's scripts to run for other people (skill-code-sandbox
+    # §8, §9), target ``skill``: a review recorded for an Agent or project at a
+    # script-set hash, one withdrawn (the skill unbound), and the author's or an
+    # admin's switch. Ids and hashes only.
+    SKILL_SCRIPTS_REVIEWED = "skill.scripts_reviewed"
+    SKILL_SCRIPTS_REVIEW_WITHDRAWN = "skill.scripts_review_withdrawn"
+    SKILL_SCRIPTS_SWITCHED = "skill.scripts_switched"
+
+    # ``run_code`` (docs/specs/skill-code-sandbox.md §8), target
+    # ``conversation`` keyed by the session id: Python the model wrote, run in
+    # the isolated sandbox. The code's hash and size, never its text. A skill
+    # script run through ``run_code`` writes ``skill.script_run`` instead.
+    SANDBOX_CODE_RUN = "sandbox.code_run"
+
+    # Task models (docs/specs/admin-model-assignments.md §4.5), target ``task_model``
+    # keyed by the slot (``session_title``, ``compaction_summary``, ...). One record per
+    # set or clear, with the model id and effort before and after.
+    TASK_MODEL_UPDATED = "task_model.updated"
+
+    # Signed-in apps and terminals (docs/specs/native-app-auth.md D9), target
+    # ``user`` keyed by the user id: an admin signed all of a user's native-app
+    # and terminal sessions out. ``after`` holds the count and whether the
+    # user's headless grant kept a token. A user signing out their own device
+    # is not an admin mutation and writes no record.
+    USER_DEVICES_REVOKED = "user.devices_revoked"
+    # An admin suspended or unsuspended a user (GitHub issue #797), target
+    # ``user`` keyed by the user id. A suspended user's API key is refused by
+    # every key route. ``before``/``after`` hold the status; a call that changes
+    # nothing (already suspended) writes no record.
+    USER_SUSPENDED = "user.suspended"
+    USER_UNSUSPENDED = "user.unsuspended"
+
+    # Personal-assistant blueprints (docs/specs/personal-assistants.md §3.3), target
+    # ``personal_assistant_blueprint`` keyed by the blueprint id. Ids, version numbers,
+    # field names and content hashes only, never instruction text.
+    PERSONAL_ASSISTANT_BLUEPRINT_CREATED = "personal_assistant.blueprint_created"
+    PERSONAL_ASSISTANT_BLUEPRINT_UPDATED = "personal_assistant.blueprint_updated"
+    PERSONAL_ASSISTANT_BLUEPRINT_PUBLISHED = "personal_assistant.blueprint_published"
+    PERSONAL_ASSISTANT_ROLES_CHANGED = "personal_assistant.roles_changed"
+
+    # A model whose provider keeps conversations for review was put in users'
+    # reach (``apis/shared/models/data_handling.py``): enabled, or marked while
+    # enabled. Target ``managed_model`` keyed by the catalog row id; ``after``
+    # carries the notice digest the admin acknowledged.
+    MANAGED_MODEL_PROVIDER_REVIEW_ENABLED = "managed_model.provider_review_enabled"
+
 
 ALL_ACTIONS: frozenset[str] = frozenset(
     v for k, v in vars(AuditAction).items() if not k.startswith("_") and isinstance(v, str)
@@ -142,6 +203,12 @@ TARGET_QUOTA_REQUEST = "quota_request"
 TARGET_QUOTA_EXTENSION = "quota_extension"
 TARGET_QUOTA_PERIOD = "quota_period"
 TARGET_AWS_LIMIT_REQUEST = "aws_limit_request"
+TARGET_SKILL = "skill"
+TARGET_CONVERSATION = "conversation"
+TARGET_TASK_MODEL = "task_model"
+TARGET_USER = "user"
+TARGET_PERSONAL_ASSISTANT_BLUEPRINT = "personal_assistant_blueprint"
+TARGET_MANAGED_MODEL = "managed_model"
 
 
 @dataclass

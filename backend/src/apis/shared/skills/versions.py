@@ -10,11 +10,12 @@ carries no ``status``, ``owner_id`` or ``visibility``. Those come from the live 
 every time, so a pinned skill an admin disables stops running, and one its author
 deletes is gone. A pin answers "which instructions", never "may this run".
 
-**Versions are cut when something pins, not on every skill save.** A version exists
-only where a binding runs it. Cutting on save would put a write (and a copy of every
-reference file) on each edit an author makes, for snapshots nothing reads. A pin
-reuses the latest version when the live skill still has the same content
-(``content_hash``), so pinning an unchanged skill twice is one version, not two.
+**When versions are cut.** Always when something pins the skill. With
+``SKILL_VERSION_HISTORY_ENABLED`` on, also on every content write, so history holds
+every content the skill ever had (``history.py``, docs/specs/skill-version-history.md
+D1). Either way a cut reuses the latest version when the live skill still has the
+same content (``content_hash``), so pinning or saving an unchanged skill twice is one
+version, not two, and a pin after a save reuses the save's version.
 
 **Reference files are frozen.** The live bundle keys
 (``skills/{id}/references/{filename}``) are overwritten in place on re-upload, so a
@@ -31,7 +32,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .models import SkillDefinition, SkillResourceRef
+from .models import SkillDefinition, SkillImportSource, SkillResourceRef, skill_provenance
 
 VERSION_SK_PREFIX = "VERSION#"
 VERSION_NUMBER_WIDTH = 8
@@ -56,7 +57,8 @@ def version_sk(number: int) -> str:
 def content_hash(skill: SkillDefinition) -> str:
     """A digest of what a pin would freeze, used to reuse an unchanged version.
 
-    Resources contribute their filename, kind and content hash, not their S3 key: a
+    Resources contribute their filename, kind and content hash (and their path
+    when it differs from the filename), not their S3 key: a
     version's key is the frozen copy and the live row's is the bundle path, and the
     two must hash the same when the bytes are the same.
     """
@@ -67,10 +69,23 @@ def content_hash(skill: SkillDefinition) -> str:
         "compose": list(skill.compose),
         "allowed_tools": list(skill.allowed_tools),
         "skill_metadata": skill.skill_metadata,
-        "resources": [[r.filename, r.kind, r.content_hash] for r in skill.resources],
+        "resources": [_resource_hash_entry(r) for r in skill.resources],
     }
     encoded = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _resource_hash_entry(ref: SkillResourceRef) -> List[str]:
+    """``[filename, kind, contentHash]``, plus the path only for a nested file.
+
+    A file at the top of its kind directory (every row written before nested
+    paths) hashes exactly as it did, so a pin cut before the change is still
+    "current" after it rather than reading as an update.
+    """
+    entry = [ref.filename, ref.kind, ref.content_hash]
+    if ref.path != ref.filename:
+        entry.append(ref.path)
+    return entry
 
 
 class SkillVersion(BaseModel):
@@ -98,6 +113,38 @@ class SkillVersion(BaseModel):
     allowed_tools: List[str] = Field(default_factory=list, alias="allowedTools")
     skill_metadata: Dict[str, Any] = Field(default_factory=dict, alias="skillMetadata")
     resources: List[SkillResourceRef] = Field(default_factory=list)
+    import_source: Optional[Dict[str, str]] = Field(
+        None,
+        alias="importSource",
+        description=(
+            "Where the live skill had been imported from when this was cut "
+            "(``SkillImportSource.provenance()``), for display only. Not a snapshot "
+            "field and not in ``content_hash``: re-importing identical content reuses "
+            "the version. None for a skill never imported, and on rows cut before "
+            "this was recorded."
+        ),
+    )
+
+    trigger: Optional[str] = Field(
+        None,
+        description=(
+            "What cut it (``history.VersionTrigger``): a save, a file write, an import, "
+            "a pin... Not in ``content_hash``. None on rows cut before it was recorded, "
+            "all of which were pins."
+        ),
+    )
+    restored_from: Optional[int] = Field(
+        None, alias="restoredFrom", description="On a restore's version, the one it put back"
+    )
+    import_source_record: Optional[SkillImportSource] = Field(
+        None,
+        alias="importSourceRecord",
+        description=(
+            "The live skill's whole ``import_source`` when this was cut, so a restore can "
+            "put it back (spec D6). Never served: read APIs show ``import_source``, the "
+            "provenance. Not in ``content_hash``."
+        ),
+    )
 
     def to_dynamo_item(self) -> Dict[str, Any]:
         """The row. Deliberately no ``GSI4PK``: the owner index lists skills, not versions."""
@@ -118,7 +165,15 @@ class SkillVersion(BaseModel):
             "compose": list(self.compose),
             "allowedTools": list(self.allowed_tools),
             "skillMetadata": dict(self.skill_metadata),
-            "resources": [r.model_dump(by_alias=True) for r in self.resources],
+            "resources": [r.to_item() for r in self.resources],
+            **({"importSource": dict(self.import_source)} if self.import_source else {}),
+            **({"trigger": self.trigger} if self.trigger else {}),
+            **({"restoredFrom": self.restored_from} if self.restored_from is not None else {}),
+            **(
+                {"importSourceRecord": self.import_source_record.to_item()}
+                if self.import_source_record
+                else {}
+            ),
         }
 
     @classmethod
@@ -136,17 +191,65 @@ class SkillVersion(BaseModel):
             compose=list(item.get("compose") or []),
             allowed_tools=list(item.get("allowedTools") or []),
             skill_metadata=dict(item.get("skillMetadata") or {}),
-            resources=[
-                SkillResourceRef(
-                    filename=r.get("filename", ""),
-                    content_hash=r.get("contentHash", ""),
-                    size=int(r.get("size", 0)),
-                    content_type=r.get("contentType", ""),
-                    s3_key=r.get("s3Key", ""),
-                    kind=r.get("kind", "reference"),
-                )
-                for r in (item.get("resources") or [])
-            ],
+            resources=[SkillResourceRef.from_item(r) for r in (item.get("resources") or [])],
+            import_source=dict(item["importSource"]) if item.get("importSource") else None,
+            trigger=item.get("trigger"),
+            restored_from=int(item["restoredFrom"]) if item.get("restoredFrom") is not None else None,
+            import_source_record=SkillImportSource.model_validate(item["importSourceRecord"])
+            if item.get("importSourceRecord")
+            else None,
+        )
+
+
+# What a history list reads: everything but the instructions and the frozen keys,
+# so a page of fifty versions stays small however long the skill is (spec §6.1).
+SUMMARY_ATTRIBUTES: Tuple[str, ...] = (
+    "skillId",
+    "version",
+    "contentHash",
+    "createdAt",
+    "createdBy",
+    "displayName",
+    "resources",
+    "importSource",
+    "trigger",
+    "restoredFrom",
+)
+
+
+class SkillVersionSummary(BaseModel):
+    """One row of a skill's history: a version without its instructions.
+
+    A distinct type from ``SkillVersion`` on purpose, so nothing can restore or
+    apply a projected row whose instructions were never read.
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    skill_id: str
+    version: int
+    content_hash: str
+    created_at: Optional[str] = None
+    created_by: Optional[str] = None
+    display_name: str = ""
+    file_count: int = 0
+    import_source: Optional[Dict[str, str]] = None
+    trigger: Optional[str] = None
+    restored_from: Optional[int] = None
+
+    @classmethod
+    def from_dynamo_item(cls, item: Dict[str, Any]) -> "SkillVersionSummary":
+        return cls(
+            skill_id=item.get("skillId", ""),
+            version=int(item["version"]),
+            content_hash=item.get("contentHash", ""),
+            created_at=item.get("createdAt"),
+            created_by=item.get("createdBy"),
+            display_name=item.get("displayName", ""),
+            file_count=len(item.get("resources") or []),
+            import_source=dict(item["importSource"]) if item.get("importSource") else None,
+            trigger=item.get("trigger"),
+            restored_from=int(item["restoredFrom"]) if item.get("restoredFrom") is not None else None,
         )
 
 
@@ -172,6 +275,7 @@ def snapshot_of(
         allowed_tools=list(skill.allowed_tools),
         skill_metadata=dict(skill.skill_metadata),
         resources=list(frozen_resources),
+        import_source=skill_provenance(skill),
     )
 
 

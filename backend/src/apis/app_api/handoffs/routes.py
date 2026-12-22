@@ -2,7 +2,8 @@
 
     POST /sessions/{session_id}/handoffs                         render the excerpt, open a handoff
     GET  /sessions/{session_id}/handoffs/{handoff_id}            read one
-    POST /sessions/{session_id}/handoffs/{handoff_id}/dismiss    cancel an open one
+    POST /sessions/{session_id}/handoffs/{handoff_id}/dismiss    cancel an open one, or dismiss a chip
+    POST /sessions/{session_id}/handoffs/{handoff_id}/start      a suggestion chip's Start (§4.4)
     POST /sessions/{session_id}/handoffs/{handoff_id}/notifications/read    mark its inbox entries read
     POST /sessions/{session_id}/handoffs/{handoff_id}/notifications/events  count a browser-side fact
     POST /sessions/{session_id}/handoffs/send-back                send a target's answer back (§4.3)
@@ -23,15 +24,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import uuid
+from dataclasses import dataclass
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from apis.app_api.runs import routes as runs_routes
 from apis.shared.assistants.service import get_assistant_with_access_check
 from apis.shared.auth import User, get_current_user_from_session
-from apis.shared.feature_flags import handoffs_enabled
+from apis.shared.feature_flags import handoffs_enabled, standing_thread_tasks_enabled
 from apis.shared.handoff import (
     Handoff,
     HandoffStore,
@@ -51,12 +55,13 @@ from apis.shared.handoff.delivery import (
     DeliveryStore,
     get_delivery_store,
 )
-from apis.shared.handoff.excerpt import CHARS_PER_TOKEN
+from apis.shared.handoff.excerpt import CHARS_PER_TOKEN, Excerpt
 from apis.shared.handoff.metrics import emit_handoff_metric
 from apis.shared.handoff.models import HANDOFF_REQUEST_MAX_CHARS, HandoffView
 from apis.shared.handoff.send_back import (
     DeliveryRefused,
     LinkedPair,
+    answer_message,
     load_linked_pair,
     offered_artifacts,
     offered_files,
@@ -68,7 +73,11 @@ from apis.shared.handoff.notify import HANDOFF_NOTIFICATION_KINDS
 from apis.shared.handoff.relay import load_relayed_prompts
 from apis.shared.notifications import NotificationService
 from apis.shared.sessions.messages import get_messages
-from apis.shared.sessions.metadata import get_session_compaction, get_session_metadata
+from apis.shared.harness import GovernanceFloor, RunResult
+from apis.shared.scheduled_prompts.models import HEADLESS_SESSION_PREFIX
+from apis.shared.sessions.metadata import get_session_compaction, get_session_metadata, load_session_meta
+from apis.shared.threads.models import DEFAULT_SCOPE
+from apis.shared.threads.tasks import TASK_RUN_PROMPT_MAX_CHARS, invoke_task_run, task_card_context
 from apis.shared.sessions.rewind import parse_message_index
 from apis.shared.timestamps import utc_now_iso
 
@@ -147,6 +156,100 @@ async def create_handoff(
     if agent is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
 
+    card = await _render_source_card(session_id, user)
+    row = await _open_mention(
+        store, user, session_id, source, card, agent_id=body.agent_id, agent_name=agent.name or "", request=body.request
+    )
+    emit_handoff_metric("HandoffCreated", body.kind, session_id=session_id)
+    return _card_response(row, card)
+
+
+async def _open_mention(
+    store: HandoffStore,
+    user: User,
+    session_id: str,
+    source: Any,
+    card: "_SourceCard",
+    *,
+    agent_id: str,
+    agent_name: str,
+    request: str,
+    run_id: Optional[str] = None,
+    step_id: Optional[str] = None,
+    agent_version: Optional[int] = None,
+    request_locked: bool = False,
+    reads_steps: bool = False,
+) -> Handoff:
+    """Write one ``open`` ``mention`` row for ``card``: a handoff of its own, or a workflow run's step.
+
+    The one place a mention row is built, so a run's step is accepted by ``HandoffTurn`` exactly as
+    a single mention is. ``agent_version`` is a pinned workflow step's version (workflow-designer
+    §23), absent from the row when ``None``. ``request_locked`` marks a step of a run whose workflow locks
+    its request (#2822), with ``reads_steps`` when it reads other steps; both absent when off. 503 when
+    the store isn't configured.
+    """
+    now = utc_now_iso()
+    row = Handoff(
+        handoff_id=str(uuid.uuid4()),
+        user_id=user.user_id,
+        session_id=session_id,
+        kind="mention",
+        status="open",
+        agent_id=agent_id,
+        agent_name=agent_name,
+        request=request.strip(),
+        source_title=source.title or "",
+        source_message_index=card.last_index,
+        excerpt_hash=context_hash(card.excerpt.text),
+        excerpt_tokens=card.excerpt.estimated_tokens,
+        turns_covered=card.turns,
+        source_project_id=_source_project_id(source),
+        created_at=now,
+        updated_at=now,
+        run_id=run_id,
+        step_id=step_id,
+        agent_version=agent_version,
+        request_locked=True if request_locked else None,
+        reads_steps=True if request_locked and reads_steps else None,
+    )
+    try:
+        await asyncio.to_thread(store.create, row)
+    except HandoffStoreUnavailable:
+        logger.error("Handoff store is not configured")
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Handoffs are unavailable")
+    return row
+
+
+def _card_response(row: Handoff, card: "_SourceCard") -> CreateHandoffResponse:
+    """The review sheet's answer for a mention row: the card and the exact prompt the Agent receives."""
+    context_block = wrap_handoff_context(card.excerpt.text, row.source_title)
+    return CreateHandoffResponse(
+        handoff_id=row.handoff_id,
+        excerpt=card.excerpt.text,
+        excerpt_hash=row.excerpt_hash or "",
+        excerpt_tokens=card.excerpt.estimated_tokens,
+        turns_covered=card.turns,
+        context_block=context_block,
+        prompt=build_handoff_message(context_block, row.request),
+        request=row.request,
+        source_message_index=row.source_message_index,
+        source_title=row.source_title,
+    )
+
+
+@dataclass(frozen=True)
+class _SourceCard:
+    """The source conversation as a card: its excerpt, and where a row placed after it sits."""
+
+    excerpt: Excerpt
+    turns: Optional[TurnsCovered]
+    messages: List[Dict[str, Any]]
+    #: The last visible message's index; -1 for an empty conversation.
+    last_index: int
+
+
+async def _render_source_card(session_id: str, user: User) -> _SourceCard:
+    """Render the excerpt from the persisted conversation (compaction-aware, bounded)."""
     try:
         listing = await get_messages(session_id=session_id, user_id=user.user_id)
     except FileNotFoundError:
@@ -157,11 +260,7 @@ async def create_handoff(
     # hides messages without renumbering, so the two differ once one has run.
     anchor = parse_message_index(session_id, visible[-1].id) if visible else None
     checkpoint, summary = await get_session_compaction(session_id, user.user_id)
-
     excerpt = render_excerpt(messages, compaction_checkpoint=checkpoint, compaction_summary=summary)
-    source_title = source.title or ""
-    context_block = wrap_handoff_context(excerpt.text, source_title)
-    request = body.request.strip()
     turns = (
         TurnsCovered(
             first=excerpt.first_turn, last=excerpt.last_turn, of=excerpt.total_turns, omitted=excerpt.omitted_turns
@@ -169,45 +268,25 @@ async def create_handoff(
         if not excerpt.is_empty
         else None
     )
-
-    now = utc_now_iso()
-    row = Handoff(
-        handoff_id=str(uuid.uuid4()),
-        user_id=user.user_id,
-        session_id=session_id,
-        kind=body.kind,
-        status="open",
-        agent_id=body.agent_id,
-        agent_name=agent.name or "",
-        request=request,
-        source_title=source_title,
-        source_message_index=anchor if anchor is not None else len(messages) - 1,
-        excerpt_hash=context_hash(excerpt.text),
-        excerpt_tokens=excerpt.estimated_tokens,
-        turns_covered=turns,
-        source_project_id=_source_project_id(source),
-        created_at=now,
-        updated_at=now,
+    return _SourceCard(
+        excerpt=excerpt,
+        turns=turns,
+        messages=messages,
+        last_index=anchor if anchor is not None else len(messages) - 1,
     )
-    try:
-        await asyncio.to_thread(store.create, row)
-    except HandoffStoreUnavailable:
-        logger.error("Handoff store is not configured")
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Handoffs are unavailable")
 
-    emit_handoff_metric("HandoffCreated", body.kind, session_id=session_id)
-    return CreateHandoffResponse(
-        handoff_id=row.handoff_id,
-        excerpt=excerpt.text,
-        excerpt_hash=row.excerpt_hash or "",
-        excerpt_tokens=excerpt.estimated_tokens,
-        turns_covered=turns,
-        context_block=context_block,
-        prompt=build_handoff_message(context_block, request),
-        request=request,
-        source_message_index=row.source_message_index,
-        source_title=source_title,
-    )
+
+def _message_index_with_tool_use(session_id: str, messages: List[Dict[str, Any]], tool_use_id: str) -> Optional[int]:
+    """The index of the message holding a ``toolUse`` block with this id, from its message id."""
+    if not tool_use_id:
+        return None
+    for message in messages:
+        for block in message.get("content") or []:
+            tool_use = block.get("toolUse") if isinstance(block, dict) else None
+            if isinstance(tool_use, dict) and tool_use.get("toolUseId") == tool_use_id:
+                message_id = message.get("id")
+                return parse_message_index(session_id, message_id) if isinstance(message_id, str) else None
+    return None
 
 
 def _source_project_id(source: Any) -> Optional[str]:
@@ -260,6 +339,251 @@ async def dismiss_handoff(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This handoff was already sent")
     emit_handoff_metric("HandoffCancelled", row.kind, session_id=session_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+class StartSuggestionRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    agent_id: str = Field(..., alias="agentId", min_length=1, max_length=256)
+
+
+@router.post(
+    "/{session_id}/handoffs/{handoff_id}/start",
+    response_model=CreateHandoffResponse,
+    response_model_by_alias=True,
+)
+async def start_suggestion(
+    session_id: str,
+    handoff_id: str,
+    body: StartSuggestionRequest,
+    user: User = Depends(require_handoffs_user),
+    store: HandoffStore = Depends(get_handoff_store),
+) -> CreateHandoffResponse:
+    """A suggestion chip's **Start** (§4.4, PR-0.5): the review sheet for a ``suggest_handoff`` row.
+
+    Answers exactly as ``POST /handoffs`` does for a mention, with the model's ``prompt`` as the
+    request, so the SPA opens the same sheet and sends the same way. The SPA names the Agent: it
+    matched the model's ``agentHint`` against the Agents the user can mention, or the user picked
+    one. The card is rendered from the conversation as it is now, and the row is placed under the
+    message that holds the suggestion. The row stays ``open``, so a cancelled sheet can be started
+    again. 404 for a row that isn't the caller's from this conversation or an Agent they can't use;
+    409 once the suggestion was sent or dismissed.
+    """
+    row = await _owned_row(store, user, session_id, handoff_id)
+    if row.kind != "suggested":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Handoff not found")
+    if row.status != "open":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This suggestion was already sent or dismissed")
+    source = await get_session_metadata(session_id, user.user_id)
+    if source is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+    agent, _permission = await get_assistant_with_access_check(
+        assistant_id=body.agent_id, user_id=user.user_id, user_email=user.email
+    )
+    if agent is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+
+    card = await _render_source_card(session_id, user)
+    anchor = _message_index_with_tool_use(session_id, card.messages, row.tool_use_id or "")
+    source_title = source.title or ""
+    excerpt_hash = context_hash(card.excerpt.text)
+    started = await asyncio.to_thread(
+        store.start_suggested,
+        user.user_id,
+        handoff_id,
+        agent_id=body.agent_id,
+        agent_name=agent.name or "",
+        source_title=source_title,
+        source_message_index=anchor if anchor is not None else card.last_index,
+        excerpt_hash=excerpt_hash,
+        excerpt_tokens=card.excerpt.estimated_tokens,
+        turns_covered=card.turns.model_dump() if card.turns else None,
+        source_project_id=_source_project_id(source),
+    )
+    if started is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This suggestion was already sent or dismissed")
+
+    emit_handoff_metric("HandoffSuggestionStarted", "suggested", session_id=session_id)
+    context_block = wrap_handoff_context(card.excerpt.text, source_title)
+    return CreateHandoffResponse(
+        handoff_id=handoff_id,
+        excerpt=card.excerpt.text,
+        excerpt_hash=excerpt_hash,
+        excerpt_tokens=card.excerpt.estimated_tokens,
+        turns_covered=card.turns,
+        context_block=context_block,
+        prompt=build_handoff_message(context_block, started.request),
+        request=started.request,
+        source_message_index=started.source_message_index,
+        source_title=source_title,
+    )
+
+
+class RunTaskRequest(BaseModel):
+    """A task card's **Run** (chief-of-staff-thread.md §9.4): the Agent and the prompt as the user left them."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    agent_id: Optional[str] = Field(None, alias="agentId", min_length=1, max_length=256)
+    prompt: Optional[str] = Field(None, min_length=1, max_length=TASK_RUN_PROMPT_MAX_CHARS)
+
+
+class RunTaskResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    handoff_id: str = Field(..., alias="handoffId")
+    run_id: str = Field(..., alias="runId")
+    target_session_id: str = Field(..., alias="targetSessionId")
+
+
+def _task_refused(code: int, detail: str) -> HTTPException:
+    return HTTPException(status_code=code, detail=detail)
+
+
+@router.post(
+    "/{session_id}/handoffs/{handoff_id}/run",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=RunTaskResponse,
+    response_model_by_alias=True,
+)
+async def run_task_card(
+    session_id: str,
+    handoff_id: str,
+    body: RunTaskRequest,
+    request: Request,
+    user: User = Depends(require_handoffs_user),
+    store: HandoffStore = Depends(get_handoff_store),
+) -> RunTaskResponse:
+    """Run a standing thread's task card in the background (chief-of-staff-thread.md §9.4).
+
+    Before the ``202``: the card (the caller's open suggestion in this thread session, not yet
+    run; a second Run is 409), its Agent (``agentId``, else the thread's own scope) with the
+    caller's access to it, the context the task is handed (the card itself: title, why and
+    proposal, ``task_card_context``, never the thread's excerpt; its hash written onto the row by
+    the same ``start_suggested`` as **Start**'s), the claim, the headless
+    grant renewed from the caller's session, the start audit row, and the async invoke of the
+    scheduled-runs worker. Any failure after the claim gives the card back. The worker runs the
+    target's first turn headlessly with ``handoff_context`` and posts the outcome into the thread.
+    404 while task cards are off (standing threads and handoffs).
+    """
+    if not standing_thread_tasks_enabled():
+        raise _task_refused(status.HTTP_404_NOT_FOUND, "Not found")
+    row = await _owned_row(store, user, session_id, handoff_id)
+    if row.kind != "suggested":
+        raise _task_refused(status.HTTP_404_NOT_FOUND, "Handoff not found")
+    if row.status != "open" or row.run_claimed_at:
+        raise _task_refused(status.HTTP_409_CONFLICT, "This task was already run or dismissed")
+    meta = (await load_session_meta(session_id, user.user_id)).row or {}
+    scope = meta.get("threadScope")
+    if not scope:
+        raise _task_refused(status.HTTP_404_NOT_FOUND, "Handoff not found")
+    source = await get_session_metadata(session_id, user.user_id)
+    if source is None:
+        raise _task_refused(status.HTTP_404_NOT_FOUND, "Conversation not found")
+
+    agent_id = body.agent_id or (scope if scope != DEFAULT_SCOPE else None)
+    if not agent_id:
+        raise _task_refused(status.HTTP_422_UNPROCESSABLE_CONTENT, "Choose an Agent to run this task")
+    agent, _permission = await get_assistant_with_access_check(
+        assistant_id=agent_id, user_id=user.user_id, user_email=user.email
+    )
+    if agent is None:
+        raise _task_refused(status.HTTP_404_NOT_FOUND, "Agent not found")
+
+    card = await _render_source_card(session_id, user)
+    # The task is handed the card, never the thread's excerpt (``task_card_context``).
+    context_text = task_card_context(title=row.title, why=row.tldr, kind=row.task_kind, proposal=row.proposal)
+    started = await asyncio.to_thread(
+        store.start_suggested,
+        user.user_id,
+        handoff_id,
+        agent_id=agent_id,
+        agent_name=agent.name or "",
+        source_title=source.title or "",
+        source_message_index=card.last_index,
+        excerpt_hash=context_hash(context_text),
+        excerpt_tokens=math.ceil(len(context_text) / CHARS_PER_TOKEN),
+        turns_covered=None,
+        source_project_id=_source_project_id(source),
+    )
+    if started is None:
+        raise _task_refused(status.HTTP_409_CONFLICT, "This task was already run or dismissed")
+    prompt = (body.prompt or "").strip() or started.request
+    claimed = await asyncio.to_thread(
+        store.claim_task_run,
+        user.user_id,
+        handoff_id,
+        request=prompt,
+        prompt_edited=prompt != started.request,
+    )
+    if claimed is None:
+        raise _task_refused(status.HTTP_409_CONFLICT, "This task was already run or dismissed")
+
+    async def _give_back() -> None:
+        try:
+            await asyncio.to_thread(store.release_task_run, user.user_id, handoff_id)
+        except Exception:
+            logger.warning("Task card %s: could not be given back", handoff_id, exc_info=True)
+
+    try:
+        # The worker mints from the headless grant; Run renews it, as Run now does.
+        await runs_routes._resolve_grant(request, user)
+    except HTTPException:
+        await _give_back()
+        raise
+
+    run_id = f"run-{uuid.uuid4().hex[:12]}"
+    target_session_id = f"{HEADLESS_SESSION_PREFIX}{uuid.uuid4().hex[:16]}"
+    title = claimed.title or "Task"
+    governance = GovernanceFloor(audit=runs_routes.get_run_audit_recorder())
+    try:
+        await governance.on_run_start(
+            run_id=run_id,
+            user_id=user.user_id,
+            session_id=target_session_id,
+            trigger="task",
+            prompt=prompt,
+            title=title,
+            extra={"handoffId": handoff_id, "threadSessionId": session_id},
+        )
+    except Exception:
+        logger.exception("Task card %s: could not write its audit row", handoff_id)
+        await _give_back()
+        raise _task_refused(status.HTTP_503_SERVICE_UNAVAILABLE, "Couldn't start the task. Try again.")
+
+    try:
+        await asyncio.to_thread(
+            invoke_task_run,
+            {
+                "userId": user.user_id,
+                "email": user.email,
+                "handoffId": handoff_id,
+                "runId": run_id,
+                "threadSessionId": session_id,
+                "targetSessionId": target_session_id,
+                "agentId": agent_id,
+                "prompt": prompt,
+                "contextText": context_text,
+                "title": title,
+            },
+        )
+    except Exception:
+        logger.exception("Task card %s: the worker could not be invoked", handoff_id)
+        await _give_back()
+        await governance.on_run_end(
+            result=RunResult(
+                run_id=run_id,
+                session_id=target_session_id,
+                user_id=user.user_id,
+                status="error",
+                error="The task could not be started.",
+                finished_at=utc_now_iso(),
+            )
+        )
+        raise _task_refused(status.HTTP_503_SERVICE_UNAVAILABLE, "Couldn't start the task. Try again.")
+
+    emit_handoff_metric("HandoffTaskRun", "suggested", session_id=session_id)
+    return RunTaskResponse(handoff_id=handoff_id, run_id=run_id, target_session_id=target_session_id)
 
 
 HandoffNotificationKind = Literal["handoff_needs_input", "handoff_done", "handoff_stopped"]
@@ -658,18 +982,10 @@ async def _deliver(
 
 async def _send_back_message(session_id: str, user_id: str, message_index: Optional[int]) -> Tuple[Dict[str, Any], int]:
     """The assistant message a send-back carries, and its index. 404 if there is no such answer."""
-    try:
-        listing = await get_messages(session_id=session_id, user_id=user_id)
-    except FileNotFoundError:
-        listing = None
-    for message in reversed(listing.messages if listing else []):
-        if message.role != "assistant":
-            continue
-        index = parse_message_index(session_id, message.id)
-        if index is None or (message_index is not None and index != message_index):
-            continue
-        return message.model_dump(by_alias=True, exclude_none=True), index
-    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found")
+    found = await answer_message(session_id, user_id, message_index=message_index)
+    if found is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found")
+    return found
 
 
 async def _owned_row(store: HandoffStore, user: User, session_id: str, handoff_id: str) -> Handoff:

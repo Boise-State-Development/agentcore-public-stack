@@ -20,6 +20,8 @@ export const environment = {
         conversationSearch: true,
         userGrants: true,
         sessionPrewarm: true,
+        // The backend builds the turn's agent while the user types (SESSION_PREWARM_PREPARE_ENABLED).
+        sessionPrewarmPrepare: false,
         clientTurnTiming: true,
         largeDocumentAttachments: true,
         folderAttachments: true,
@@ -36,16 +38,38 @@ export const environment = {
         // off by default; #1798).
         documentExtract: true,
         fieldSetAuthoring: true,
+        // The `production` GitHub environment sets CDK_SKILL_BUNDLE_IMPORT_ENABLED=true
+        // from 1.40.0 (in development, off by default; #1798).
+        skillBundleImport: true,
+        skillVersionHistory: true,
         handoffs: false,
         handoffBrief: false,
+        workflowRuns: false,
+        workflows: false,
+        promptSteps: false,
+        checklistSteps: false,
+        agentVersionPinning: false,
         sessionRewind: true,
         sessionFork: true,
-        quotaRequests: false,
-        projectFileReadiness: false,
+        // The `production` GitHub environment sets CDK_QUOTA_REQUESTS_ENABLED=true
+        // from 1.43.0 (in development, off by default; #1798).
+        quotaRequests: true,
+        // The `production` GitHub environment sets CDK_PROJECT_FILE_READINESS_ENABLED=true
+        // and CDK_RELEASE_LEDGER_ENABLED=true from 1.39.0 (in development, off by
+        // default; #1798).
+        projectFileReadiness: true,
         awsLimits: false,
+        personalAssistants: false,
+        organizeLists: true,
         knowledgeBaseMode: true,
-        releaseLedger: false,
+        releaseLedger: true,
         // On in our prod from 1.36.1 (UI only; in development, off by default; #1798).
         attachmentCards: true,
+        mcpElicitation: false,
+        proactiveRuns: false,
+        standingThreads: false,
+        pushNotifications: false,
+        // On in our prod (in development, off by default; #1798, #2695).
+        apiKeyGateway: true,
     } satisfies FeatureFlags,
 };

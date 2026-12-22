@@ -92,7 +92,6 @@ from apis.shared.evals.cases import (  # noqa: E402
     CEILING_ENV,
     CEILINGS,
     DEFAULT_FAMILIES,
-    DELIVERY_FAMILY,
     FAMILIES,
     OPT_IN_FAMILIES,
     PACED_FAMILIES,
@@ -137,6 +136,7 @@ from apis.shared.evals.report import (  # noqa: E402
     explain_family,
     format_judge_table,
     format_table,
+    format_uncovered,
     load_baseline,
     merge_family_baseline,
     read_rows,
@@ -169,9 +169,10 @@ RATES: Dict[str, Tuple[float, float]] = {
     "us.anthropic.claude-haiku-4-5-20251001-v1:0": (1.10, 5.50),
     "us.anthropic.claude-haiku-5-5": (0.11, 0.55),
     "us.anthropic.claude-sonnet-4-6": (3.30, 16.50),
-    "us.anthropic.claude-sonnet-5": (2.20, 11.00),
     "us.anthropic.claude-sonnet-5-5": (2.20, 11.00),
+    "us.anthropic.claude-sonnet-5-6": (2.20, 11.00),
     # Regional (CRIS) list price, from curated-models.ts.
+    "us.anthropic.claude-opus-5-6": (4.40, 22.00),
     "us.anthropic.claude-opus-5-5": (4.40, 22.00),
 }
 FALLBACK_RATE_MODEL = "us.anthropic.claude-sonnet-4-6"
@@ -299,6 +300,28 @@ def _eval_credentials(prefix: str, region: str, account: Any = None) -> Tuple[st
         ) from exc
     creds = json.loads(raw)
     return creds["username"], creds["password"]
+
+
+#: The eval user's world for the ``personal_assistant`` family (``evals/fixtures/personal_assistant``).
+WATCH_WORLD_FILE = Path(__file__).resolve().parent.parent / "evals" / "fixtures" / "personal_assistant" / "world.json"
+
+
+def seed_watch_world(prefix: str, user_id: str, *, now: Optional[datetime] = None) -> int:
+    """Replace the eval user's eval world with ``WATCH_WORLD_FILE``, its days counted from today.
+
+    Run before every run that has a watch case, so ``@D0`` is always the run's own day and
+    anything an earlier run wrote into the world (a reply, a completed task) is gone. Returns
+    the number of items written.
+    """
+    from zoneinfo import ZoneInfo
+
+    import eval_world
+
+    from apis.shared.evals.watch import WATCH_TIMEZONE
+
+    world = json.loads(WATCH_WORLD_FILE.read_text(encoding="utf-8"))
+    today = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo(WATCH_TIMEZONE)).date()
+    return eval_world.seed_world(prefix, user_id, eval_world.world_items(world, user_id, today, WATCH_TIMEZONE))
 
 
 async def sign_in_eval_user(
@@ -542,7 +565,8 @@ async def cmd_run(args: argparse.Namespace) -> int:
         print("signed in as the eval users; headless grants renewed")
         missing = [key for key in needed if key not in fixture_ids]
         if missing:
-            print(f"fixtures not seeded: {', '.join(missing)}; run scripts/seed_eval_fixtures.py first",
+            print(f"fixtures not seeded: {', '.join(missing)}; run scripts/seed_eval_fixtures.py "
+                  "(and scripts/seed_eval_personal_assistant.py for agent:personal_assistant) first",
                   file=sys.stderr)
             await accounts.close()
             return 2
@@ -557,7 +581,8 @@ async def cmd_run(args: argparse.Namespace) -> int:
         print("signed in as the eval user; headless grant renewed")
         missing = [key for key in needed if key not in fixture_ids]
         if missing:
-            print(f"fixtures not seeded: {', '.join(missing)}; run scripts/seed_eval_fixtures.py first",
+            print(f"fixtures not seeded: {', '.join(missing)}; run scripts/seed_eval_fixtures.py "
+                  "(and scripts/seed_eval_personal_assistant.py for agent:personal_assistant) first",
                   file=sys.stderr)
             return 2
     uploader = None
@@ -588,6 +613,16 @@ async def cmd_run(args: argparse.Namespace) -> int:
 
     auth = CachedBearerAuth(CognitoRefreshBearerAuth())
     fixtures_dir = Path(args.fixtures_dir)
+    if any(case.run.watch is not None for case, _ in todo):
+        if not args.prefix:
+            print("a personal_assistant case reads the eval world: pass --prefix", file=sys.stderr)
+            return 2
+        try:
+            seeded = seed_watch_world(args.prefix, args.user_id)
+        except Exception as exc:  # noqa: BLE001 — a run with no world measures nothing
+            print(f"could not seed the eval world: {exc}", file=sys.stderr)
+            return 2
+        print(f"eval world reseeded for today: {seeded} item(s)")
 
     async def run_turn(as_user: str = "eval", **kwargs: Any) -> Any:
         return await run_agent_headless(
@@ -595,7 +630,8 @@ async def cmd_run(args: argparse.Namespace) -> int:
             auth=auth,
             invocations_base_url=args.invocations_url,
             trigger=EVAL_TRIGGER,
-            timeout_seconds=args.timeout,
+            read_timeout_seconds=args.timeout,
+            max_duration_seconds=args.timeout,
             **kwargs,
         )
 
@@ -950,6 +986,7 @@ async def _sweep_orphans(args: argparse.Namespace) -> int:
     from apis.app_api.sessions.services.session_service import SessionService
     from apis.shared.evals.execute import EVAL_SESSION_PREFIX
     from apis.shared.evals.fixtures import delete_objects_under, delete_upload, stale_uploads
+    from apis.shared.evals.watch import WATCH_SESSION_PREFIX
     from apis.shared.sessions.metadata import list_user_sessions
 
     if not args.prefix:
@@ -983,7 +1020,8 @@ async def _sweep_orphans(args: argparse.Namespace) -> int:
         page, token = await list_user_sessions(user_id, limit=100, next_token=token)
         sessions.extend(
             m.session_id for m in page
-            if m.session_id.startswith(EVAL_SESSION_PREFIX) and _parse_iso(m.last_message_at) < cutoff
+            if m.session_id.startswith((EVAL_SESSION_PREFIX, WATCH_SESSION_PREFIX))
+            and _parse_iso(m.last_message_at) < cutoff
         )
         if not token:
             break
@@ -1130,7 +1168,7 @@ def _read_calls(out: Path) -> Dict[str, Dict[str, float]]:
 async def _record_calls(
     out: Path, meta: Dict[str, Any], rows: Sequence[Dict[str, Any]]
 ) -> Dict[str, Dict[str, float]]:
-    """Each sample session's totals over every model call, from its ``C#`` rows, kept in ``calls.json``.
+    """Each sample session's totals from its ``C#`` rows (turn calls; cost of every row), kept in ``calls.json``.
 
     The stream reports only a turn's last model call, so these are the only
     true token totals a run has (``apis.shared.evals.efficiency``). Sessions
@@ -1254,6 +1292,8 @@ def cmd_score(args: argparse.Namespace) -> int:
 
     print(f"run {out} on {meta['model_id']} (k={meta['k']}) vs baseline promoted {baseline.get('promotedAt')}\n")
     print(format_table(comparisons))
+    if uncovered := format_uncovered(rows):
+        print("\n" + uncovered)
     judgements = read_rows(out / JUDGEMENTS_FILE)
     judge_comparisons = []
     models: List[str] = []
@@ -1351,10 +1391,17 @@ def cmd_rescore(args: argparse.Namespace) -> int:
             tool_calls=row.get("tool_calls") or [],
             status=str(row.get("status") or "completed"),
             memory_state=row.get("memory"),
+            turns=row.get("turns") or [],
         )
-        if (scored.passed, list(scored.failures)) != (bool(row.get("passed")), list(row.get("failures") or [])):
+        if (scored.passed, list(scored.failures), list(scored.uncovered)) != (
+            bool(row.get("passed")), list(row.get("failures") or []), list(row.get("uncovered") or [])
+        ):
             rescored += 1
         row["passed"], row["failures"] = scored.passed, list(scored.failures)
+        if scored.uncovered:
+            row["uncovered"] = list(scored.uncovered)
+        else:
+            row.pop("uncovered", None)
     after = case_outcomes(rows)
     backup = results_path.with_suffix(".jsonl.bak")
     backup.write_text(results_path.read_text(encoding="utf-8"), encoding="utf-8")
@@ -1363,6 +1410,8 @@ def cmd_rescore(args: argparse.Namespace) -> int:
     (out / META_FILE).write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     flipped = sorted(cid for cid, o in after.items() if before.get(cid) != o.passed)
     print(f"rescored {out}: {rescored} sample(s) changed; case outcomes flipped: {', '.join(flipped) or 'none'}")
+    if uncovered := format_uncovered(rows):
+        print(uncovered)
     return 0
 
 
@@ -1453,7 +1502,10 @@ def cmd_baseline(args: argparse.Namespace) -> int:
     path = _baseline_path(args, meta["model_id"])
     if args.family and path.is_file():
         try:
-            baseline = merge_family_baseline(json.loads(path.read_text(encoding="utf-8")), baseline)
+            # With --match the run covered part of the family: replace only those
+            # cases and keep the family's other entries.
+            baseline = merge_family_baseline(json.loads(path.read_text(encoding="utf-8")), baseline,
+                                             partial=bool(getattr(args, "match", None)))
         except ReportError as exc:
             print(f"not promoting: {exc}", file=sys.stderr)
             return 2
@@ -1578,7 +1630,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     s.add_argument("--baseline", help="write here instead of baselines/<model>.json")
     s.add_argument("--family", type=families,
                    help="promote only these families' cases, keeping every other family's entries in the file")
-    s.add_argument("--match", help="promote only the cases whose id matches this regex (the subset the run covered)")
+    s.add_argument("--match", help="promote only the cases whose id matches this regex (the subset the run covered); "
+                                    "with --family, the family's other cases keep their entries")
 
     s = sub.add_parser("readout", help="per-case quality, cost and speed of a run (unified-attachment-delivery §8.5)")
     s.add_argument("--out", required=True)

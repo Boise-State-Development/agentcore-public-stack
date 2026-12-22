@@ -562,6 +562,28 @@ def test_baseline_family_splices_into_the_existing_file(tmp_path, golden, capsys
     assert "tool_selection" in after["familyPromotions"]
 
 
+def test_baseline_family_with_match_keeps_the_familys_other_cases(tmp_path, golden, capsys):
+    """``--family X --match Y`` updates the matched cases of X and keeps X's other entries."""
+    flags, baselines = golden
+    run1 = tmp_path / "run1"
+    _write_run(run1)
+    assert eval_harness.main(flags + ["baseline", "--out", str(run1)]) == 0
+    path = baselines / eval_harness.baseline_filename(MODEL)
+    before = json.loads(path.read_text())
+
+    run2 = tmp_path / "run2"
+    _write_run(run2, failing="ab")
+    assert eval_harness.main(flags + ["baseline", "--out", str(run2), "--family", "tool_selection",
+                                      "--match", r"\.[ab]$"]) == 0
+    after = json.loads(path.read_text())
+    assert sorted(after["cases"]) == sorted(before["cases"])
+    assert not after["cases"]["tool_selection.a"]["passed"] and not after["cases"]["tool_selection.b"]["passed"]
+    for cid in "cdefgh":
+        assert after["cases"][f"tool_selection.{cid}"] == before["cases"][f"tool_selection.{cid}"]
+    assert sorted(after["casePromotions"]) == ["tool_selection.a", "tool_selection.b"]
+    assert "2 case outcome(s) change" in capsys.readouterr().out
+
+
 def test_match_narrows_the_run_to_matching_case_ids(tmp_path, capsys):
     code = eval_harness.main([
         "run", "--out", str(tmp_path / "r"), "--model-id", MODEL, "--user-id", "u", "--prefix", "dev-example",
@@ -779,3 +801,26 @@ def test_rescore_reapplies_the_current_checks_without_touching_answers(tmp_path,
     assert "rescoredAt" in json.loads((run / "meta.json").read_text())
     out = capsys.readouterr().out
     assert "2 sample(s) changed" in out and "tool_selection.a, tool_selection.b" in out
+
+
+def test_scripts_call_the_headless_runner_with_arguments_it_takes():
+    """A renamed keyword on ``run_agent_headless`` broke every eval run with a TypeError.
+
+    ``run`` needs a deployed stack, so no offline test reached the call. This reads the
+    scripts' own calls and checks each keyword against the runner's signature.
+    """
+    import ast
+    import inspect
+
+    from apis.shared.harness import run_agent_headless
+
+    accepted = set(inspect.signature(run_agent_headless).parameters)
+    scripts = Path(eval_harness.__file__).parent
+    calls = 0
+    for path in sorted(scripts.glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "run_agent_headless":
+                calls += 1
+                unknown = {k.arg for k in node.keywords if k.arg} - accepted
+                assert not unknown, f"{path.name} passes {sorted(unknown)}"
+    assert calls >= 1

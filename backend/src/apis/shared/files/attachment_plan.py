@@ -212,6 +212,9 @@ REASON_FACTS_PENDING = "facts_pending"
 #: ``token``: a native PDF would take the turn's native pages past the model's
 #: per-request page limit, so it goes ``text`` (or ``on_demand``) instead.
 REASON_REQUEST_PAGE_LIMIT = "request_page_limit"
+#: The model refuses a native PDF (``ModelFacts.native_pdf``), so a PDF goes as
+#: its text layer, or ``on_demand`` when that is over the budget. Every profile.
+REASON_NO_NATIVE_PDF = "no_native_pdf"
 
 # Conversation-level steering (phase 5, :class:`ConversationPlan`). Stable strings.
 #: The on-demand set reached ``SEARCH_STEER_MIN_DOCUMENTS`` and some of it is indexed.
@@ -370,6 +373,10 @@ class ModelFacts:
     #: The compaction ceiling this model runs under (``CompactionPolicy``),
     #: which ``document_budget`` is a share of. ``None``: no token budget.
     chat_ceiling: Optional[int] = None
+    #: The model accepts a PDF as a native block. ``False`` for a model that
+    #: reads images but refuses PDFs (``apis.shared.models.native_pdf``), set by
+    #: the route; the planner sends such a model a PDF's text layer instead.
+    native_pdf: bool = True
 
 
 @dataclass(frozen=True)
@@ -1170,6 +1177,17 @@ def refine_for_model(
                 continue
             if e.file_class != CLASS_IMAGE and _extension(files[e.index].filename) in DOCUMENTS_AS_TEXT_EXTENSIONS:
                 entries[e.index] = replace(e, mode=MODE_TEXT, reason=reason)
+    if not model.native_pdf and not model.text_only:
+        # Whatever the branch above left native (the legacy profile leaves every
+        # PDF native), a PDF block would fail the whole request on this model.
+        for e in entries:
+            if e.mode == MODE_NATIVE and e.file_class == CLASS_PDF:
+                entries[e.index] = replace(
+                    e,
+                    mode=MODE_TEXT,
+                    reason=REASON_NO_NATIVE_PDF,
+                    tokens=min(e.tokens, profile.text_only_max_chars // CHARS_PER_TOKEN),
+                )
     return replace(plan, entries=tuple(entries), text_char_limit=text_char_limit)
 
 
@@ -1217,6 +1235,20 @@ def _token_ladder(
                 # The model reads no more than the compact copy: fewer bytes, same tokens.
                 variant = VARIANT_COMPACT
             take(MODE_NATIVE, REASON_INLINE, image_cost(facts, variant, model), variant)
+        elif cls == CLASS_PDF and not model.native_pdf:
+            # The model refuses a native PDF: its text layer when that is known
+            # and fits, else read on demand. With no row to read from later it
+            # goes as text anyway; the route caps the extraction at the budget
+            # (``no_native_pdf_text_limit``).
+            text_cost = document_cost(facts, cls, MODE_TEXT, model)
+            if facts.has_text_layer and facts.text_tokens is not None and text_cost <= remaining:
+                take(MODE_TEXT, REASON_NO_NATIVE_PDF, text_cost)
+            elif facts.has_row:
+                entries[e.index] = replace(
+                    e, mode=_on_demand_mode(facts, profile), reason=REASON_NO_NATIVE_PDF, tokens=0
+                )
+            else:
+                take(MODE_TEXT, REASON_NO_NATIVE_PDF, text_cost)
         elif cls == CLASS_PDF and facts.text_tokens is None:
             # No facts, so no measured cost. Today's rule sent a 159-page PDF
             # whole; judge it instead by its admission page count (else its
@@ -1266,6 +1298,20 @@ def _token_ladder(
                 over()
         # Anything else (a format the projection cannot render) keeps the legacy plan.
     return entries
+
+
+def no_native_pdf_text_limit(model: ModelFacts, profile: LimitsProfile) -> int:
+    """Characters of text layer a ``no_native_pdf`` PDF may carry.
+
+    The turn's document budget in characters on the ``token`` profile, which a
+    PDF planned from its facts already fits, so the cap only bounds one planned
+    without them; the text-only model's share otherwise, the legacy rules' bound.
+    """
+    budget = document_budget(model, profile)
+    floor = max(TEXT_ONLY_DOCUMENT_MIN_CHARS, profile.text_only_max_chars)
+    if budget is None:
+        return floor
+    return max(floor, budget * CHARS_PER_TOKEN)
 
 
 def _renders_as_text(facts: FileFacts) -> bool:

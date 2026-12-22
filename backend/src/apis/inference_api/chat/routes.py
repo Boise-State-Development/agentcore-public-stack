@@ -15,7 +15,7 @@ import logging
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from dataclasses import replace as dataclass_replace
-from typing import TYPE_CHECKING, Any, AsyncGenerator, Literal, Optional, Sequence, Tuple, Union
+from typing import TYPE_CHECKING, Any, AsyncGenerator, Iterable, Literal, Optional, Sequence, Tuple, Union
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -34,7 +34,9 @@ from apis.shared.errors import (
 from apis.inference_api.runtime_health import ping_payload
 from apis.shared.handoff.context import build_handoff_message
 from apis.shared.handoff.delivery_turn import DeliveryTurn, join_delivery_blocks
-from apis.shared.handoff.turn import HandoffTurn
+from apis.shared.threads.turn import ThreadTurn, thread_surface
+from apis.shared.handoff.turn import HANDOFF_REQUEST_LOCKED_MESSAGE, HANDOFF_VERSION_MISMATCH_MESSAGE, HandoffTurn
+from apis.shared.handoff.version_pin import turn_pinned_version
 from apis.shared.feature_flags import (
     agent_build_shared_session_enabled,
     kb_search_ahead_enabled,
@@ -71,12 +73,14 @@ from apis.shared.files.attachment_plan import (
     REASON_DOCUMENTS_AS_TEXT,
     REASON_FORCED,
     REASON_FACTS_PENDING,
+    REASON_NO_NATIVE_PDF,
     REASON_NO_ROW,
     REASON_PDF_PAGE_LIMIT,
     REASON_REQUEST_PAGE_LIMIT,
     REASON_WITHIN_BUDGET,
     VARIANT_COMPACT,
     VARIANT_HIGH,
+    no_native_pdf_text_limit,
     persist_document_handles,
     REASON_PROVIDER_NEEDS_TEXT,
     REASON_OVER_BUDGET,
@@ -104,7 +108,7 @@ from apis.shared.files.attachment_plan import (
     reads_from_original,
     refine_for_model,
 )
-from apis.shared.files.folder_attachments import FOLDERS_PER_MESSAGE, FolderAttachment
+from apis.shared.files.folder_attachments import FOLDERS_PER_MESSAGE
 from apis.shared.files.held_bytes import held_native_bytes
 from apis.shared.files.folder_manifest import (
     attached_entries,
@@ -118,6 +122,7 @@ from apis.shared.files.reference_attachments import (
     render_references_section,
 )
 from apis.shared.models.managed_models import get_default_managed_model, list_managed_models
+from apis.shared.models.native_pdf import reads_native_pdf
 from apis.shared.models.retirement import resolve_effective_model, retired_model_message
 from apis.shared.quota import (
     QuotaExceededEvent,
@@ -153,10 +158,12 @@ from apis.shared.tools.always_on import (
 )
 from apis.shared.tools.injected import (
     ARTIFACT_TOOL_IDS,
+    CODE_SANDBOX_TOOL_IDS,
     EXCEL_SPREADSHEET_TOOL_IDS,
     MEETING_TASKS_TOOL_IDS,
     POWERPOINT_PRESENTATION_TOOL_IDS,
     SKILL_AUTHORING_TOOL_IDS,
+    SUGGEST_HANDOFF_TOOL_IDS,
     SPREADSHEET_TOOL_IDS,
     WORD_DOCUMENT_TOOL_IDS,
     WORKSPACE_TOOL_IDS,
@@ -185,8 +192,10 @@ from .service import (
     get_agent,
     live_conversation_agents,
     process_build_count,
+    agent_cache_injected_tools_enabled,
 )
-from .turn_timing import TurnPrelude
+from .turn_timing import TurnPrelude, emit_prepare_record
+from . import prepare as prepare_mode
 from .role_instructions import compose_plain_turn_prompt, resolve_role_instructions
 from .system_prompt_resolver import (
     resolve_active_prompt_text,
@@ -196,8 +205,11 @@ from .system_prompt_resolver import (
 from apis.shared.security.log_sanitize import scrub_log
 
 if TYPE_CHECKING:
+    from agents.main_agent.session.hooks.watch_probe import WatchProbeRecorder
+    from apis.inference_api.chat.personal_memory import PersonalMemoryTurn
     from apis.inference_api.chat.project_memory import ProjectMemoryTurn
     from apis.shared.handoff.models import Handoff
+    from apis.shared.handoff.runs import WorkflowRun
     from apis.shared.projects.models import Project
 
 logger = logging.getLogger(__name__)
@@ -229,7 +241,12 @@ def _mark_session_cancelled(agent, cancel_signal: Optional[threading.Event] = No
       at a point where our own code regains control. Set FIRST, so the
       coordinator's in-loop check always sees it before any event that
       Strands' own cancellation produces, and the coordinator's stop arm
-      stays the single place a stopped turn is persisted.
+      stays the single place a stopped turn is persisted. Strands does act
+      before that event: a cut model call appends its own "Cancelled by
+      user" message, which ``append_message`` refuses while the flag is set,
+      and the stop arm takes it back out of the live list
+      (``StreamCoordinator._drop_unpersisted_tail``) before it persists the
+      partial.
     - ``cancel_signal`` is this turn's caller-owned event, passed to
       Strands' ``stream_async(cancel_signal=...)``. Strands mirrors it onto
       its internal signal, which it forwards into an **in-flight MCP tool
@@ -285,7 +302,37 @@ async def _lease_heartbeat_loop(lease, agent, cancel_signal: Optional[threading.
             return
 
 
-async def _release_turn_lease(heartbeat_task, lease) -> None:
+def _watch_resume_report(agent, messages_from: Optional[int]) -> Optional[dict]:
+    """A finished watch-run resume's ``report``, for the worker to save at its hold check (#2490).
+
+    ``None`` for any other resume. Read from the messages this resume appended, after the
+    stream; pure, no IO. A bell resume records one too, harmlessly: its worker ends the hold in
+    its own save, and the hold check is the only reader (``conversation_resume``).
+    """
+    if messages_from is None:
+        return None
+    from apis.shared.scheduled_prompts.conversation_resume import report_from_messages, resume_report_record
+    from apis.shared.timestamps import utc_now_iso
+
+    messages = list(getattr(getattr(agent, "agent", None), "messages", None) or [])
+    return resume_report_record(report_from_messages(messages[messages_from:]), utc_now_iso())
+
+
+async def _release_resume_claim(claim) -> None:
+    """Give a resume's claim on its pause back, so the next answer can run the turn.
+
+    A no-op unless this resume holds the claim. ``release_paused_turn_claim`` writes nothing
+    when the pause already ended or was replaced, which is how a finished or re-paused resume
+    leaves it. Best-effort, after the stream or on a pre-stream exit, never before a token.
+    """
+    if claim is None or claim.outcome != "claimed" or not claim.owner:
+        return
+    from apis.shared.sessions.metadata import release_paused_turn_claim
+
+    await release_paused_turn_claim(claim.session_id, claim.user_id, claim.owner)
+
+
+async def _release_turn_lease(heartbeat_task, lease, resume_claim=None) -> None:
     """End the turn's lease heartbeat and release the lease. Cancellation-proof.
 
     This runs from a stream generator's ``finally``, and the case that matters
@@ -311,6 +358,7 @@ async def _release_turn_lease(heartbeat_task, lease) -> None:
         from apis.shared.sessions.session_lease import release_session_lease
 
         await release_session_lease(lease)
+        await _release_resume_claim(resume_claim)
 
     try:
         await asyncio.shield(asyncio.ensure_future(_do()))
@@ -1055,6 +1103,8 @@ def _build_word_document_tools(
     session_id: str,
     user_id: str,
     user_name: Optional[str] = None,
+    scope_id: Optional[str] = None,
+    scope_kind: Optional[str] = None,
 ) -> list:
     """Create context-bound Word document tools if enabled by the user.
 
@@ -1092,7 +1142,9 @@ def _build_word_document_tools(
     if word_skill_scripts_enabled():
         from agents.main_agent.skills.skill_scripts import TurnSkillRecords
 
-        skill_records = TurnSkillRecords()
+        # The turn's Agent or project names whose review of a skill's scripts
+        # counts (skill-code-sandbox §8); it is agent-cache key material.
+        skill_records = TurnSkillRecords(scope_id, scope_kind)
 
     tools = [
         make_create_word_document_tool(session_id, user_id, skill_records),
@@ -1111,6 +1163,34 @@ def _build_word_document_tools(
 
     logger.info(f"Created {len(tools)} word document tools")
     return tools
+
+
+def _build_code_sandbox_tools(
+    enabled_tools: list | None,
+    session_id: str,
+    user_id: str,
+    scope_id: Optional[str] = None,
+    scope_kind: Optional[str] = None,
+) -> list:
+    """Create ``run_code`` if the turn enables it and ``CODE_SANDBOX_ENABLED`` is on.
+
+    Closes over ``(session_id, user_id)`` and a ``TurnSkillRecords`` holder that
+    ``ChatAgent`` fills from the turn's skill records, as the Word tools' script
+    path does (``docs/specs/skill-code-sandbox.md``). The holder also names the
+    turn's Agent or project (``scope_id``), whose review of another author's
+    scripts lets them run (§8); both are agent-cache key elements. Off, the
+    spec never reaches ``toolConfig``.
+    """
+    if not enabled_tools or not CODE_SANDBOX_TOOL_IDS.intersection(enabled_tools):
+        return []
+    from apis.shared.feature_flags import code_sandbox_enabled
+
+    if not code_sandbox_enabled():
+        return []
+    from agents.builtin_tools.code_sandbox import make_run_code_tool
+    from agents.main_agent.skills.skill_scripts import TurnSkillRecords
+
+    return [make_run_code_tool(session_id, user_id, TurnSkillRecords(scope_id, scope_kind))]
 
 
 # ============================================================
@@ -1150,6 +1230,207 @@ def _build_skill_authoring_tools(
     tools = build_skill_authoring_tools(session_id, user_id, user_email)
     logger.info(f"Created {len(tools)} skill authoring tools")
     return tools
+
+
+def _build_suggest_handoff_tools(
+    enabled_tools: list | None,
+    session_id: str,
+    user_id: str,
+) -> list:
+    """Create the context-bound ``suggest_handoff`` tool if enabled (handoffs spec §4.4).
+
+    Gated on the ``suggest_handoff`` catalog id in the turn's tools (seeded
+    ``enabledByDefault: false``) and on ``HANDOFF_SUGGESTIONS_ENABLED``, which
+    needs ``HANDOFFS_ENABLED`` too. No IO. Closes over ``(session_id,
+    user_id)`` only, which is why the id is in
+    ``KEY_DESCRIBED_INJECTED_TOOL_IDS``. Built last among the catalog-gated
+    families, so turning it on appends to the existing specs.
+    """
+    if not enabled_tools or not SUGGEST_HANDOFF_TOOL_IDS.intersection(enabled_tools):
+        return []
+
+    from apis.shared.feature_flags import handoff_suggestions_enabled
+
+    if not handoff_suggestions_enabled():
+        return []
+
+    from agents.builtin_tools.suggest_handoff_tool import make_suggest_handoff_tool
+
+    return [make_suggest_handoff_tool(session_id, user_id)]
+
+
+def _is_watch_run(input_data: InvocationRequest) -> bool:
+    """An unattended quiet-watcher run (quiet-watcher spec §3.3).
+
+    The request carries ``run_mode: "watch"``, the session is headless and the
+    Runtime's ``PROACTIVE_RUNS_ENABLED`` is on, so a web or terminal turn
+    (which never sends ``run_mode``) is never one. No IO.
+    """
+    if getattr(input_data, "run_mode", None) != "watch":
+        return False
+
+    from apis.shared.feature_flags import proactive_runs_enabled
+    from apis.shared.scheduled_prompts.models import is_headless_session
+
+    return is_headless_session(input_data.session_id) and proactive_runs_enabled()
+
+
+def _is_task_run(input_data: InvocationRequest) -> bool:
+    """A standing thread's task card run (chief-of-staff-thread.md §9.4).
+
+    The request carries ``run_mode: "task"`` on a headless session while the Runtime's
+    ``PROACTIVE_RUNS_ENABLED`` and ``HANDOFFS_ENABLED`` are on. Only the scheduled-runs worker
+    sends it. Its agent gets the write gate with nothing exempt and is never cached, so the gate
+    dies with the run. No IO.
+    """
+    if getattr(input_data, "run_mode", None) != "task":
+        return False
+
+    from apis.shared.feature_flags import handoffs_enabled, proactive_runs_enabled
+    from apis.shared.scheduled_prompts.models import is_headless_session
+
+    return is_headless_session(input_data.session_id) and proactive_runs_enabled() and handoffs_enabled()
+
+
+def _watch_static_prefix_ttl(input_data: InvocationRequest) -> Optional[str]:
+    """The 1h static-prefix TTL a watch run asked for, or ``None`` (quiet-watcher spec §6.2).
+
+    The scheduled-runs worker asks for it only when the schedule's next run lands
+    inside the hour (``watch_static_prefix_ttl``), so that run reads the tools and
+    system prompt this one writes. Honoured only on a watch run (:func:`_is_watch_run`):
+    an interactive request never carries the field, and one that did would still send
+    exactly today's bytes. A resume rebuilds without it. No IO.
+    """
+    if getattr(input_data, "static_prefix_ttl", None) != "1h":
+        return None
+    return "1h" if _is_watch_run(input_data) else None
+
+
+def _attach_watch_probe_recorder(
+    agent: Any,
+    input_data: InvocationRequest,
+    *,
+    is_resume: bool,
+    is_continuation: bool,
+) -> Optional["WatchProbeRecorder"]:
+    """Register a full watch run's ``WatchProbeRecorder`` on its agent (quiet-watcher triage §3.1).
+
+    Only where ``report`` is built (:func:`_is_watch_run`) and while the Runtime's
+    ``WATCH_TRIAGE_ENABLED`` is on, so an interactive turn never carries it. A watch run's agent
+    is never cached (``report`` is not a key element), so the hook dies with the run. Not on a
+    resume or a continuation: that leg sees only part of the run's calls, and a probe must
+    cover all of them, so the run leaves none. No IO.
+    """
+    if is_resume or is_continuation or not _is_watch_run(input_data):
+        return None
+
+    from apis.shared.feature_flags import watch_triage_enabled
+
+    if not watch_triage_enabled():
+        return None
+    strands_agent = getattr(agent, "agent", None)
+    if strands_agent is None:
+        return None
+
+    from agents.main_agent.session.hooks.watch_probe import WatchProbeRecorder
+
+    recorder = WatchProbeRecorder()
+    recorder.register(strands_agent)
+    return recorder
+
+
+def _unattended_run(
+    input_data: InvocationRequest, snapshot: Any, *, is_resume: bool, user_id: str
+) -> Optional["UnattendedRun"]:
+    """The unattended run this request belongs to, for the action audit (proactive-trust §7.2), or None.
+
+    Only the harness sends ``run_id`` and ``run_trigger``, and only on a headless session.
+    A resume takes the run from the paused run's snapshot, whoever answers it, so an
+    approval answered in the conversation lands on the run's rows with ``approvedVia:
+    conversation``; the worker's resume (``run_trigger: inbox_respond``) is ``inbox``. A
+    user's own follow-up turn carries neither and is not audited. While
+    ``HEADLESS_ACTION_AUDIT_ENABLED`` is off, nothing is. No I/O.
+    """
+    from apis.shared.feature_flags import headless_action_audit_enabled
+    from apis.shared.scheduled_prompts.models import is_headless_session
+
+    if not headless_action_audit_enabled() or not is_headless_session(input_data.session_id):
+        return None
+    from agents.main_agent.core.action_audit import UnattendedRun, approved_tool_use_ids
+
+    snapshot_run_id = getattr(snapshot, "run_id", None) if is_resume else None
+    if snapshot_run_id:
+        run_id = snapshot_run_id
+        trigger = getattr(snapshot, "run_trigger", None) or input_data.run_trigger or "schedule"
+        schedule_id = getattr(snapshot, "run_schedule_id", None)
+        act_without_asking = tuple(getattr(snapshot, "act_without_asking", None) or ())
+    elif input_data.run_id and input_data.run_trigger:
+        run_id = input_data.run_id
+        trigger = input_data.run_trigger
+        schedule_id = input_data.run_schedule_id
+        act_without_asking = tuple(input_data.act_without_asking or ())
+    else:
+        return None
+    approved_via = None
+    approving_run_id = None
+    if is_resume:
+        approved_via = "inbox" if input_data.run_trigger == "inbox_respond" else "conversation"
+        approving_run_id = input_data.run_id if approved_via == "inbox" else None
+    return UnattendedRun(
+        run_id=run_id,
+        user_id=user_id,
+        session_id=input_data.session_id,
+        trigger=trigger,
+        schedule_id=schedule_id,
+        approved=approved_tool_use_ids(input_data.interrupt_responses) if is_resume else frozenset(),
+        approved_via=approved_via,
+        approving_run_id=approving_run_id,
+        act_without_asking=act_without_asking,
+    )
+
+
+def _attach_watch_write_gate(agent: Any, run_request: InvocationRequest, act_without_asking: Iterable[str]) -> bool:
+    """Register the watch-run write gate (proactive-trust §7.5) on a watch or task run's agent. Returns whether it did.
+
+    A task card run (:func:`_is_task_run`, chief-of-staff-thread.md §9.4) gets it with nothing
+    exempt, and its agent is never cached either.
+
+    Only where ``report`` is built (:func:`_is_watch_run`, ``PROACTIVE_RUNS_ENABLED``),
+    on the first leg and on a resume alike (``run_request`` is the resume's request in
+    the paused turn's shape), so a later write in the resumed run is gated too. A watch
+    run's agent is never cached, so the hook dies with the run. No I/O.
+    """
+    task = _is_task_run(run_request)
+    if not task and not _is_watch_run(run_request):
+        return False
+    strands_agent = getattr(agent, "agent", None)
+    facts = getattr(agent, "tool_facts", None)
+    if strands_agent is None or not callable(facts):
+        return False
+    from agents.main_agent.session.hooks.watch_write_gate import WatchWriteGate
+
+    # A task the user approved never inherits a schedule's exemptions: every write asks (§9.4).
+    WatchWriteGate(facts, () if task else act_without_asking).register(strands_agent)
+    return True
+
+
+def _is_done_frame(frame: Any) -> bool:
+    return isinstance(frame, str) and frame.startswith("event: done\n")
+
+
+def _build_watch_report_tools(input_data: InvocationRequest) -> list:
+    """The quiet watcher's ``report`` tool on an unattended watch run (quiet-watcher spec §3.3).
+
+    Built only on a watch run (:func:`_is_watch_run`). Gated on the request
+    rather than the catalog, so it is in no ``INJECTED_TOOL_IDS`` set. A
+    constant spec with no closure and no IO.
+    """
+    if not _is_watch_run(input_data):
+        return []
+
+    from agents.builtin_tools.watch_report_tool import make_watch_report_tool
+
+    return [make_watch_report_tool()]
 
 
 # ============================================================
@@ -1554,6 +1835,7 @@ async def _build_document_tools(
     *,
     turn_has_image: bool = False,
     image_hint: Optional["asyncio.Task[bool]"] = None,
+    pdf_as_text: bool = False,
 ) -> Tuple[list, str]:
     """Context-bound ``document_read`` for a session that has a readable attachment,
     and the gate's kind (``documents``, ``images`` or ``""``).
@@ -1575,7 +1857,8 @@ async def _build_document_tools(
     anything" injects the tool for spreadsheet and deck attachments, which it
     cannot read. ``text_only`` (the turn's model reads TEXT only) makes its
     page-range reads return text; the model is in the cache key, so the flag
-    needs no key element of its own.
+    needs no key element of its own. ``pdf_as_text`` (the model refuses native
+    PDFs) does the same for PDF page ranges alone, on the same footing.
     """
     from apis.shared.files.document_read import ATTACHMENTS_DOCUMENTS
 
@@ -1594,7 +1877,11 @@ async def _build_document_tools(
 
     tools = [
         make_document_read_tool(
-            session_id, user_id, text_only=text_only, ancestor_session_ids=ancestor_session_ids
+            session_id,
+            user_id,
+            text_only=text_only,
+            ancestor_session_ids=ancestor_session_ids,
+            pdf_as_text=pdf_as_text,
         )
     ]
 
@@ -3039,6 +3326,24 @@ def _refuse_turn(
     )
 
 
+def _forbidden_stream(
+    input_data: InvocationRequest, user_id: str, message: str
+) -> AsyncGenerator[str, None]:
+    """``_forbidden_turn``'s frames, for a refusal decided once the stream has opened."""
+    return stream_conversational_message(
+        message=message,
+        stop_reason="error",
+        metadata_event=ConversationalErrorEvent(
+            code=ErrorCode.FORBIDDEN, message=message, recoverable=False
+        ),
+        session_id=input_data.session_id,
+        user_id=user_id,
+        user_input=input_data.message,
+        memory_mode="off" if input_data.rag_assistant_id else "on",
+        incognito_requested=bool(input_data.incognito),
+    )
+
+
 def _forbidden_turn(
     input_data: InvocationRequest, user_id: str, message: str, *, persist: bool = True
 ) -> StreamingResponse:
@@ -3052,6 +3357,55 @@ def _forbidden_turn(
             code=ErrorCode.FORBIDDEN, message=message, recoverable=False
         ),
         persist=persist,
+    )
+
+
+async def _model_notice_refusal(
+    input_data: InvocationRequest,
+    user_id: str,
+    *,
+    requested_model,
+    agent_model_override,
+    user_settings: dict,
+) -> Optional[StreamingResponse]:
+    """Refuse a turn on a ``provider_review`` model whose notice the user has
+    not confirmed (``apis/shared/model_notices/gate.py``), or ``None``.
+
+    The model is picked by the same precedence ``_resolve_turn_model`` applies
+    (the Agent's binding, the request's, the user's saved default; the catalog
+    default can never be ``provider_review``), from rows this turn has already
+    read: a plain chat turn uses ``requested_model.record`` and does no I/O, and
+    an Agent or default turn reads the cached catalog. Only a
+    ``provider_review`` model reaches the one ``GetItem`` on the user's
+    confirmations. Not persisted, like the access refusal: nothing ran, and the
+    remedy is to confirm and send again.
+    """
+    from apis.shared.model_notices import model_notice_message, unconfirmed_model_notice
+
+    via_agent = agent_model_override is not None
+    if via_agent:
+        record = await _find_managed_model(agent_model_override.model_id)
+    elif requested_model is not None:
+        record = requested_model.record
+    else:
+        default_id, _ = await _resolve_user_default_model(user_id, settings=user_settings)
+        record = await _find_managed_model(default_id) if default_id else None
+    required = await unconfirmed_model_notice(user_id, record)
+    if required is None:
+        return None
+    message = model_notice_message(required, via_agent=via_agent)
+    return _refuse_turn(
+        input_data,
+        user_id,
+        message=message,
+        stop_reason="error",
+        metadata_event=ConversationalErrorEvent(
+            code=ErrorCode.MODEL_NOTICE_REQUIRED,
+            message=message,
+            recoverable=True,
+            metadata=required.metadata(),
+        ),
+        persist=False,
     )
 
 
@@ -3762,6 +4116,9 @@ class ExtractedDocument:
     #: An eval fixture forced this file to ``text`` (``attachment_plan``); the
     #: model is not text-only, so the section's header says neither.
     forced: bool = False
+    #: A PDF sent as its text because the model refuses native PDFs
+    #: (``no_native_pdf``); the section's header says so.
+    pdf_as_text: bool = False
 
 
 def _extract_document_text(file, fmt: str, limit: int) -> Optional[ExtractedDocument]:
@@ -3802,6 +4159,7 @@ def _plan_for_model(attachments: TurnAttachments, turn_model: "TurnModel") -> No
             context_window=turn_model.context_window,
             model_id=turn_model.model_id,
             chat_ceiling=_chat_ceiling(turn_model.context_window) if budgeted else None,
+            native_pdf=reads_native_pdf(turn_model.model_id),
         )
     attachments.plan = refine_for_model(
         attachments.plan,
@@ -4044,14 +4402,20 @@ async def _carry_out_forced_modes(attachments: TurnAttachments, turn_model: "Tur
     document on a Converse model with documents-as-text off) becomes its
     extracted text layer in the user message, as a text-only model's does,
     held to ``FORCED_TEXT_MAX_CHARS``; one the projection renders is
-    pre-rendered with the rest by ``_prerender_documents_as_text``.
+    pre-rendered with the rest by ``_prerender_documents_as_text``. A PDF the
+    token profile sends as text (a page limit), and every PDF for a model that
+    refuses native PDFs (``no_native_pdf``, held to the turn's document budget),
+    are extracted the same way.
     """
     _plan_for_model(attachments, turn_model)
     if attachments.plan is None or not attachments.files_to_send:
         return
-    # A PDF the token profile sends as text (past the model's page limit) takes
-    # the same extraction as a forced ``text`` PDF.
-    forced = _inline_by_reason(attachments, REASON_FORCED, REASON_PDF_PAGE_LIMIT, REASON_REQUEST_PAGE_LIMIT)
+    # A PDF the token profile sends as text (past the model's page limit), and
+    # any PDF for a model that refuses native PDFs, take the same extraction as
+    # a forced ``text`` PDF.
+    forced = _inline_by_reason(
+        attachments, REASON_FORCED, REASON_PDF_PAGE_LIMIT, REASON_REQUEST_PAGE_LIMIT, REASON_NO_NATIVE_PDF
+    )
     if not forced:
         return
     entries = {e.index: e for e in attachments.plan.entries}
@@ -4076,15 +4440,23 @@ async def _carry_out_forced_modes(attachments: TurnAttachments, turn_model: "Tur
     if not to_extract:
         logger.info("forced delivery: %d native pinned, 0 converted to text", len(pins))
         return
+    pdf_limit = no_native_pdf_text_limit(attachments.model_facts, attachments.profile)
+
+    def limit_for(index: int) -> int:
+        return pdf_limit if entries[index].reason == REASON_NO_NATIVE_PDF else FORCED_TEXT_MAX_CHARS
+
     results = await asyncio.gather(
-        *(asyncio.to_thread(_extract_document_text, f, fmt, FORCED_TEXT_MAX_CHARS) for _, f, fmt in to_extract),
+        *(asyncio.to_thread(_extract_document_text, f, fmt, limit_for(i)) for i, f, fmt in to_extract),
         return_exceptions=True,
     )
     gone = set()
     for (index, file, fmt), result in zip(to_extract, results):
         gone.add(index)
         if isinstance(result, ExtractedDocument):
-            result.forced = True
+            if entries[index].reason == REASON_NO_NATIVE_PDF:
+                result.pdf_as_text = True
+            else:
+                result.forced = True
             attachments.extracted_documents.append(result)
             continue
         if isinstance(result, BaseException):
@@ -4165,14 +4537,22 @@ def _build_extracted_documents_section(extracted: list, document_read_available:
     """
     if not extracted:
         return ""
-    header = (
-        "_The attached document(s) below were converted to text. Layout, images, charts and scanned "
-        "pages are not included._"
-        if all(getattr(doc, "forced", False) for doc in extracted)
-        else "_The selected model reads text only, so the attached document(s) below "
-        "were converted to text. Layout, images, charts and scanned pages are not "
-        "included._"
-    )
+    if not all(getattr(doc, "forced", False) or getattr(doc, "pdf_as_text", False) for doc in extracted):
+        header = (
+            "_The selected model reads text only, so the attached document(s) below "
+            "were converted to text. Layout, images, charts and scanned pages are not "
+            "included._"
+        )
+    elif any(getattr(doc, "pdf_as_text", False) for doc in extracted):
+        header = (
+            "_The selected model can't read PDF files, so the attached PDF(s) below were "
+            "converted to text. Layout, images, charts and scanned pages are not included._"
+        )
+    else:
+        header = (
+            "_The attached document(s) below were converted to text. Layout, images, charts and scanned "
+            "pages are not included._"
+        )
     parts = [header]
     for doc in extracted:
         name = doc.filename.replace('"', "'")
@@ -4626,6 +5006,7 @@ async def _build_turn_tools(
     effective_enabled_tools: Optional[list],
     *,
     project_memory,
+    personal_memory: Optional["PersonalMemoryTurn"] = None,
     turn_has_document: bool,
     turn_has_image: bool = False,
     text_only_model: bool = False,
@@ -4633,6 +5014,7 @@ async def _build_turn_tools(
     document_ancestor_session_ids: Sequence[str] = (),
     document_hint: Optional["asyncio.Task[bool]"] = None,
     image_hint: Optional["asyncio.Task[bool]"] = None,
+    model_id: Optional[str] = None,
 ) -> TurnTools:
     """Map stage B11 (in ``tools``): every injected tool, and the key material
     that describes them. Closures only — no IO except the ``document_read``
@@ -4640,7 +5022,11 @@ async def _build_turn_tools(
     tools' connector lookup, served from the catalog snapshot already in
     memory. ``turn_project_id`` marks a project-harness turn, which also gets
     ``project_files``; any other Agent turn gets ``knowledge_files`` while
-    ``AGENT_KNOWLEDGE_FILES_ENABLED`` is on."""
+    ``AGENT_KNOWLEDGE_FILES_ENABLED`` is on. ``personal_memory`` marks a personal
+    assistant's turn, which gets its one space's memory tools in the harness's slot."""
+    # Whose review of a skill's scripts counts on this turn: the Agent's or
+    # the project's (skill-code-sandbox §8). Wording only; the id decides.
+    script_scope_kind = "project" if turn_project_id else "agent"
     extra_tools = _build_spreadsheet_tools(
         enabled_tools=effective_enabled_tools,
         assistant_id=input_data.rag_assistant_id,
@@ -4655,6 +5041,8 @@ async def _build_turn_tools(
         session_id=input_data.session_id,
         user_id=user_id,
         user_name=current_user.name,
+        scope_id=input_data.rag_assistant_id,
+        scope_kind=script_scope_kind,
     ) + _build_workspace_tools(
         enabled_tools=effective_enabled_tools,
         session_id=input_data.session_id,
@@ -4667,6 +5055,12 @@ async def _build_turn_tools(
         enabled_tools=effective_enabled_tools,
         session_id=input_data.session_id,
         user_id=user_id,
+    ) + _build_code_sandbox_tools(
+        enabled_tools=effective_enabled_tools,
+        session_id=input_data.session_id,
+        user_id=user_id,
+        scope_id=input_data.rag_assistant_id,
+        scope_kind=script_scope_kind,
     ) + _build_account_tools(effective_enabled_tools, current_user) + _build_skill_authoring_tools(
         enabled_tools=effective_enabled_tools,
         session_id=input_data.session_id,
@@ -4680,6 +5074,10 @@ async def _build_turn_tools(
     # carries one of the ids — and a set intersection on every other turn.
     extra_tools = extra_tools + await _build_meeting_tools(
         enabled_tools=effective_enabled_tools,
+        user_id=user_id,
+    ) + _build_suggest_handoff_tools(
+        enabled_tools=effective_enabled_tools,
+        session_id=input_data.session_id,
         user_id=user_id,
     )
 
@@ -4697,6 +5095,12 @@ async def _build_turn_tools(
             + build_project_memory_tools(project_memory, current_user)
             + build_shared_task_tools(project_memory.project_id, current_user)
         )
+    # A personal assistant addresses its user's one space (personal-assistants §6.1),
+    # in the same slot: a copy is never a harness, so the two never both fire.
+    elif personal_memory is not None:
+        from apis.inference_api.chat.personal_memory import build_personal_memory_tools
+
+        extra_tools = extra_tools + build_personal_memory_tools(personal_memory, current_user)
 
     # A project harness lists the project's Files and reads one by name
     # (`project_files`). Retrieval sees passages, never files, so "grade
@@ -4734,22 +5138,37 @@ async def _build_turn_tools(
         document_hint=document_hint,
         turn_has_image=turn_has_image,
         image_hint=image_hint,
+        pdf_as_text=not reads_native_pdf(model_id),
     )
     extra_tools = extra_tools + document_tools
+
+    # A watch run's `report` (quiet-watcher §3.3), after every other family so
+    # no spec moves. Empty on every turn that is not a headless watch run.
+    watch_report_tools = _build_watch_report_tools(input_data)
+    extra_tools = extra_tools + watch_report_tools
 
     # Can this turn's agent be cached despite carrying injected tools?
     # Only when every builder that fired closes over values the cache
     # key already carries (session, user, enabled_tools). Derived from
     # the same `effective_enabled_tools` that goes into the key below —
     # passing the request's list here instead would let the predicate
-    # and the key disagree about which builders ran.
-    extra_tools_key_described = injected_tools_are_key_described(
+    # and the key disagree about which builders ran. `report` is not a key
+    # element, so a watch run's agent is never cached: a later turn in the
+    # same conversation (the user opening a notifying run) must not be
+    # served an agent carrying it. Every watch run is a fresh session, so
+    # this costs no cache hit.
+    extra_tools_key_described = not watch_report_tools and injected_tools_are_key_described(
         enabled_tools=effective_enabled_tools,
     )
-    # Memory tools close over the project's resolved spaces, so the binding is
-    # a cache-key element (Shared Projects 2.1). Only set when the tools were
-    # built, so the key and the toolset cannot disagree.
-    memory_binding_key = project_memory.binding_key() if project_memory is not None else None
+    # Memory tools close over the resolved spaces, so the binding is a
+    # cache-key element (Shared Projects 2.1; a personal copy's space, PA.3).
+    # Each key comes from the object its tools were built from, so the key
+    # and the toolset cannot disagree.
+    memory_binding_key = None
+    if project_memory is not None:
+        memory_binding_key = project_memory.binding_key()
+    elif personal_memory is not None:
+        memory_binding_key = personal_memory.binding_key()
 
     return TurnTools(
         extra_tools=extra_tools,
@@ -4775,6 +5194,130 @@ def _record_client_tools_on(agent, input_data: InvocationRequest) -> None:
         snapshot["client_tools"] = json.dumps([spec.model_dump(by_alias=True) for spec in input_data.client_tools])
 
 
+def _record_run_mode_on(agent, input_data: InvocationRequest) -> None:
+    """Mark a watch or task run's agent so a pause snapshots ``run_mode`` (answer-from-inbox §3.7)."""
+    snapshot = getattr(agent, "_construction_snapshot", None)
+    if not isinstance(snapshot, dict):
+        return
+    if _is_watch_run(input_data):
+        snapshot["run_mode"] = "watch"
+    elif _is_task_run(input_data):
+        snapshot["run_mode"] = "task"
+
+
+def _record_project_on(agent, turn_project_id: Optional[str]) -> None:
+    """Mark a project harness's agent so a pause snapshots its project.
+
+    A resume builds ``project_files`` (and not ``knowledge_files``) only for a project's turn, and
+    the memory binding names the project only while memory spaces are on. The project follows from
+    the harness ``assistant_id``, a key element, so a cache hit carries the same value. No IO.
+    """
+    snapshot = getattr(agent, "_construction_snapshot", None)
+    if isinstance(snapshot, dict) and turn_project_id:
+        snapshot["project_id"] = turn_project_id
+
+
+def _resume_request(input_data: InvocationRequest, snapshot) -> InvocationRequest:
+    """The request a resume builds its tools from: this one, in the paused turn's shape.
+
+    No resume (the conversation's card, the inbox's worker) sends the run mode, the Agent or the
+    client tools; the snapshot recorded them. Snapshot wins, as it does for every other field, so
+    the turn finishes with the tools it was paused with. No IO.
+    """
+    return input_data.model_copy(
+        update={
+            "rag_assistant_id": snapshot.assistant_id,
+            "run_mode": snapshot.run_mode,
+            "client_tools": _client_tool_specs_from_snapshot(snapshot),
+        }
+    )
+
+
+def _project_memory_from_snapshot(snapshot) -> Optional["ProjectMemoryTurn"]:
+    """A project harness's memory scopes, from the binding the paused turn keyed on, or None.
+
+    The tools close over the scopes alone, and the rendered block rides the snapshot as
+    ``memory_context``, so nothing is re-read. An Agent's single-space binding has no
+    ``projectId`` and builds nothing here, as on the paused turn.
+    """
+    binding = snapshot.memory_binding or {}
+    if not binding.get("projectId"):
+        return None
+    from apis.inference_api.chat.project_memory import ProjectMemoryTurn
+
+    return ProjectMemoryTurn(
+        project_id=binding["projectId"],
+        shared_space_id=binding.get("sharedSpaceId"),
+        personal_space_id=binding.get("personalSpaceId"),
+        memory_context=snapshot.memory_context or "",
+    )
+
+
+def _personal_memory_from_snapshot(snapshot) -> Optional["PersonalMemoryTurn"]:
+    """A personal assistant's space, from the binding the paused turn keyed on, or None.
+
+    The personal shape (``assistantId``, no ``projectId``). The tools close over the
+    space alone and the block rides the snapshot as ``memory_context``, so nothing is
+    re-read.
+    """
+    binding = snapshot.memory_binding or {}
+    if binding.get("projectId") or not binding.get("assistantId") or not binding.get("personalSpaceId"):
+        return None
+    from apis.inference_api.chat.personal_memory import PersonalMemoryTurn
+
+    return PersonalMemoryTurn(
+        assistant_id=binding["assistantId"],
+        personal_space_id=binding["personalSpaceId"],
+        memory_context=snapshot.memory_context or "",
+    )
+
+
+def _project_id_from_snapshot(snapshot) -> Optional[str]:
+    """The paused turn's project, or None: recorded since this field, else the memory binding's."""
+    return snapshot.project_id or (snapshot.memory_binding or {}).get("projectId") or None
+
+
+async def _build_resume_tools(
+    input_data: InvocationRequest,
+    snapshot,
+    current_user: User,
+    user_id: str,
+    *,
+    document_ancestor_session_ids: Sequence[str] = (),
+) -> Tuple[InvocationRequest, TurnTools]:
+    """The paused turn's injected tools, built by the turn's own phase (``_build_turn_tools``).
+
+    The snapshot holds the paused turn's *effective* tool ids (``_resolve_effective_tools``'s
+    answer, auto-enables and admin pins included), so that phase is not run again: re-resolving
+    would read the catalog and the session's files again, and an admin pin changed during the
+    pause would move ``toolConfig``. Every family is rebuilt from it in the paused turn's order,
+    then the client tools, exactly as the turn appends them, so the resumed ``toolConfig`` is
+    byte-identical and the paused tool exists to be re-entered. A watch run's ``report`` comes
+    from ``run_mode`` on the request copy, in its slot. The one read is the ``document_read``
+    gate, which the resume made before this for its cache key.
+    """
+    resume_request = _resume_request(input_data, snapshot)
+    project_memory = _project_memory_from_snapshot(snapshot)
+    turn_tools = await _build_turn_tools(
+        resume_request,
+        current_user,
+        user_id,
+        snapshot.enabled_tools,
+        project_memory=project_memory,
+        personal_memory=_personal_memory_from_snapshot(snapshot),
+        # The gate is monotonic and asked with no turn kind, as the resume always asked it.
+        turn_has_document=False,
+        text_only_model=bool(snapshot.text_only_model),
+        turn_project_id=_project_id_from_snapshot(snapshot),
+        document_ancestor_session_ids=document_ancestor_session_ids,
+        model_id=snapshot.model_id,
+    )
+    client_tools = _build_client_tools(resume_request)
+    if client_tools:
+        turn_tools.extra_tools = turn_tools.extra_tools + client_tools
+    return resume_request, turn_tools
+
+
 def _client_tools_digest(input_data: InvocationRequest) -> str:
     if not input_data.client_tools:
         return ""
@@ -4783,33 +5326,39 @@ def _client_tools_digest(input_data: InvocationRequest) -> str:
     return client_tools_digest(input_data.client_tools)
 
 
-def _client_tools_from_snapshot(snapshot) -> Optional[list]:
-    """Rebuild the paused turn's client tools from its snapshot, or None."""
+def _client_tool_specs_from_snapshot(snapshot) -> Optional[list]:
+    """The paused turn's client tool specs, or None."""
     if not getattr(snapshot, "client_tools", None):
         return None
-    from apis.shared.client_tools import ClientToolSpec, build_client_tools
+    from apis.shared.client_tools import ClientToolSpec
 
     try:
-        specs = [ClientToolSpec.model_validate(item) for item in json.loads(snapshot.client_tools)]
+        return [ClientToolSpec.model_validate(item) for item in json.loads(snapshot.client_tools)] or None
     except Exception as e:  # noqa: BLE001 - a bad snapshot should miss, not 500
         logger.warning("Paused-turn snapshot carries unreadable client_tools: %s", e)
         return None
+
+
+def _client_tools_from_snapshot(snapshot) -> Optional[list]:
+    """Rebuild the paused turn's client tools from its snapshot, or None."""
+    specs = _client_tool_specs_from_snapshot(snapshot)
+    if not specs:
+        return None
+    from apis.shared.client_tools import build_client_tools
+
     return build_client_tools(specs) or None
 
 
 def _client_tools_digest_from_snapshot(snapshot) -> str:
-    if not getattr(snapshot, "client_tools", None):
+    specs = _client_tool_specs_from_snapshot(snapshot)
+    if not specs:
         return ""
-    from apis.shared.client_tools import ClientToolSpec, client_tools_digest
+    from apis.shared.client_tools import client_tools_digest
 
-    try:
-        specs = [ClientToolSpec.model_validate(item) for item in json.loads(snapshot.client_tools)]
-    except Exception:  # noqa: BLE001
-        return ""
     return client_tools_digest(specs)
 
 
-ResumeUnavailableReason = Literal["missing", "expired", "unknown_interrupt"]
+ResumeUnavailableReason = Literal["missing", "expired", "unknown_interrupt", "already_resumed"]
 
 
 class ResumeUnavailable(Exception):
@@ -4833,6 +5382,11 @@ _RESUME_UNAVAILABLE_CONSENT_MESSAGE = (
     "longer pick up where it left off. Send your message again and it will run "
     "with the connection in place."
 )
+_RESUME_ALREADY_ANSWERED_MESSAGE = (
+    "This was already answered, so this answer wasn't used. The request carries on "
+    "with the first answer it got."
+)
+
 _RESUME_UNAVAILABLE_MESSAGE = (
     "The request that was waiting for your answer can no longer pick up where "
     "it left off. Send your message again to start it fresh."
@@ -4862,6 +5416,23 @@ async def _resume_unavailable_turn(
         get_pending_interrupts,
         remove_pending_interrupts,
     )
+
+    if reason == "already_resumed":
+        # Another answer to the same pause holds it and is running the turn (#2486). Its
+        # snapshot and breadcrumbs are that resume's to settle, so nothing is retired here.
+        return _refuse_turn(
+            input_data,
+            user_id,
+            message=_RESUME_ALREADY_ANSWERED_MESSAGE,
+            stop_reason="error",
+            metadata_event=ConversationalErrorEvent(
+                code=ErrorCode.BAD_REQUEST,
+                message=_RESUME_ALREADY_ANSWERED_MESSAGE,
+                recoverable=False,
+                metadata={"error_kind": "resume_unavailable", "reason": reason},
+            ),
+            persist=False,
+        )
 
     submitted_ids = {
         entry.interruptId for entry in (input_data.interrupt_responses or [])
@@ -5077,22 +5648,31 @@ def _build_citations(assistant, context_chunks, rag_assistant_id: Optional[str])
     citations_for_storage = []
     if context_chunks and show_citations:
         for chunk in context_chunks:
-            citations_for_storage.append(
-                {
-                    "assistantId": rag_assistant_id,
-                    "documentId": chunk.get("metadata", {}).get("document_id", ""),
-                    # Managed KBs carry the filename under ``filename`` (set at ingest,
-                    # managed_backend.py); legacy S3-Vectors used ``source``. Read
-                    # managed first, fall back to legacy, then the placeholder — before
-                    # this, every managed-KB citation rendered "Unknown Source".
-                    "fileName": (
-                        chunk.get("metadata", {}).get("filename")
-                        or chunk.get("metadata", {}).get("source")
-                        or "Unknown Source"
-                    ),
-                    "text": chunk.get("text", "")[:500],  # Limit excerpt length
-                }
-            )
+            metadata = chunk.get("metadata", {})
+            citation = {
+                "assistantId": rag_assistant_id,
+                "documentId": metadata.get("document_id", ""),
+                # The document's own name from its row (rag_service.row_display_metadata),
+                # e.g. "Home - DRED at Boise State University.md". The index's names are
+                # fallbacks: managed carries ``filename`` (the sanitized form in the S3
+                # key), legacy S3-Vectors ``source``. Before either, every managed-KB
+                # citation rendered "Unknown Source".
+                "fileName": (
+                    metadata.get("display_name")
+                    or metadata.get("filename")
+                    or metadata.get("source")
+                    or "Unknown Source"
+                ),
+                "text": chunk.get("text", "")[:500],  # Limit excerpt length
+            }
+            # A crawled web page: the address it came from, read off the
+            # document's row by the status filter (rag_service.web_source_url).
+            # Display metadata on the SSE frame and the stored message only;
+            # the model's excerpts are built from ``text`` and never carry it.
+            source_url = metadata.get("source_url")
+            if source_url:
+                citation["sourceUrl"] = source_url
+            citations_for_storage.append(citation)
     return citations_for_storage
 
 
@@ -5116,6 +5696,8 @@ class ResolvedTurnAgent:
     project_member_note: Optional[str] = None
     project_files_note_task: Optional["asyncio.Task[Optional[str]]"] = None
     project_memory_task: Optional["asyncio.Task[ProjectMemoryTurn]"] = None
+    #: A personal assistant's memory load (personal-assistants §6.1), started like a harness's.
+    personal_memory_task: Optional["asyncio.Task[PersonalMemoryTurn]"] = None
     model_override: Any = None
     tools_override: Any = None
     skills_override: Any = None
@@ -5131,6 +5713,7 @@ async def resolve_turn_agent(
     is_continuation: bool,
     record_use: bool = True,
     kb_budget_tokens: Optional[int] = None,
+    pinned_version: Optional[int] = None,
 ) -> Union[StreamingResponse, ResolvedTurnAgent]:
     """Resolve the Agent a turn runs, for this caller (route step 8, the ``rag`` stage's first half).
 
@@ -5147,12 +5730,18 @@ async def resolve_turn_agent(
     the Agent. A turn that must not run gets its conversational refusal back instead, to
     stream as is. ``kb_budget_tokens`` replaces the full-context budget: voice mode (#625)
     has no retrieval, so it asks for the whole knowledge base under its own ceiling.
+
+    ``pinned_version`` is a saved workflow step's pin (workflow-designer §23.3), from
+    ``turn_pinned_version``: that version runs for everyone, the owner included, while the pin
+    rule allows it, and a refused pin is answered in the conversation. ``None`` takes exactly
+    the unpinned path. A reviewer preview never pins.
     """
     from apis.shared.assistants.kb_access import granted
     from apis.shared.assistants.service import (
         get_assistant_with_access_check,
         mark_share_as_interacted,
     )
+    from apis.shared.assistants.version_pins import AgentPinRefusedError, pin_refusal_message
     from apis.shared.assistants.version_resolution import (
         AgentVersionUnavailableError,
         resolve_invocation_agent,
@@ -5180,6 +5769,7 @@ async def resolve_turn_agent(
     project_member_note: Optional[str] = None
     project_files_note_task = None
     project_memory_task = None
+    personal_memory_task = None
     agent_model_override = None
     agent_tools_override = None
     agent_skills_override = None
@@ -5298,7 +5888,19 @@ async def resolve_turn_agent(
             # disagree about what is under review.
             assistant, resolved_version = await resolve_review_agent(assistant)
         else:
-            assistant, resolved_version = await resolve_invocation_agent(assistant, user_id)
+            assistant, resolved_version = await resolve_invocation_agent(
+                assistant, user_id, pinned_version=pinned_version
+            )
+    except AgentPinRefusedError as refused:
+        # A decision, not an outage: the step's version may no longer run (a takedown, a
+        # rollback below it, a version never published). Said in the conversation, never a 503,
+        # and never a fall forward to the draft (workflow-designer §23.2).
+        logger.warning("Pinned Agent version refused for this turn: %s", refused.reason)
+        return _forbidden_turn(
+            input_data,
+            user_id,
+            pin_refusal_message(refused.reason, refused.number, refused.published),
+        )
     except AgentVersionUnavailableError as unavailable:
         # A published Agent whose snapshot is missing fails the turn rather than
         # falling back to the draft — the fallback would serve unreviewed instructions
@@ -5350,7 +5952,7 @@ async def resolve_turn_agent(
 
     # 2a'. Shared Projects — a project's harness only runs while its project is
     # active. Access (membership) was already settled by the check above.
-    from apis.shared.assistants.service import is_project_harness
+    from apis.shared.assistants.service import is_personal_assistant, is_project_harness
 
     runs_project_harness = is_project_harness(assistant)
     if runs_project_harness:
@@ -5379,16 +5981,38 @@ async def resolve_turn_agent(
             project_memory_task = asyncio.create_task(
                 load_project_memory(turn_project_id, turn_project.shared_space_id, user_id)
             )
+    # Personal assistants §6.1: the copy's one space, named on the record just read, so
+    # the only read is the space's META and MEMORY.md. Started here and awaited at prompt
+    # assembly (5b), exactly as a harness's, so it overlaps binding resolution and the
+    # knowledge-base search.
+    elif (
+        is_personal_assistant(assistant)
+        and getattr(assistant, "personal_space_id", None)
+        # Only the owner's own turn: a reviewer preview skips the ownership check, and the
+        # space is theirs alone. (The read and the tools refuse anyone else as well.)
+        and getattr(assistant, "owner_id", None) == user_id
+        and not is_review_preview
+        and memory_spaces_enabled()
+    ):
+        from apis.inference_api.chat.personal_memory import load_personal_memory
+
+        personal_memory_task = asyncio.create_task(
+            load_personal_memory(input_data.rag_assistant_id, assistant.personal_space_id, user_id)
+        )
 
     # 2b. Agent Designer Phase 3 — resolve the Agent's governed capabilities
     # for the INVOKING user (D5), before the expensive KB search. v1 blocks
     # with a conversational message when the invoker lacks a required model.
     # A project's harness degrades instead (shared-projects §9.6): a member missing
-    # one bound tool still gets to work, and is told what was left out.
+    # one bound tool still gets to work, and is told what was left out. So does a
+    # personal assistant (personal-assistants §5.3): its required tools are the
+    # blueprint's, and an admin removing one from a role must not stop a brief.
     if agents_enabled():
         try:
             agent_plan = await resolve_agent_invocation(
-                assistant, current_user, degrade=runs_project_harness
+                assistant,
+                current_user,
+                degrade=runs_project_harness or is_personal_assistant(assistant),
             )
             agent_model_override = agent_plan.model_override
             agent_tools_override = agent_plan.tools
@@ -5399,6 +6023,7 @@ async def resolve_turn_agent(
                     session_id=input_data.session_id,
                     agent_id=input_data.rag_assistant_id,
                     project_id=turn_project_id,
+                    personal=is_personal_assistant(assistant),
                 )
         except AgentBindingBlockedError as block:
             return _forbidden_turn(input_data, user_id, block.message)
@@ -5429,6 +6054,7 @@ async def resolve_turn_agent(
         project_member_note=project_member_note,
         project_files_note_task=project_files_note_task,
         project_memory_task=project_memory_task,
+        personal_memory_task=personal_memory_task,
         model_override=agent_model_override,
         tools_override=agent_tools_override,
         skills_override=agent_skills_override,
@@ -5613,15 +6239,33 @@ class HandoffBriefResponse(StreamingResponse):
     """
 
 
-def _brief_fallback_response(handoff_id: str, kind: str, session_id: str, reason: str) -> HandoffBriefResponse:
-    """A brief that will not be written: one fallback frame and ``done``. The card stays the excerpt."""
+def _brief_fallback_response(
+    handoff_id: str,
+    kind: str,
+    session_id: str,
+    reason: str,
+    *,
+    run_id: Optional[str] = None,
+    run_step_count: int = 0,
+) -> HandoffBriefResponse:
+    """A brief that will not be written: one fallback frame and ``done``. The card stays the excerpt.
+
+    ``run_id`` marks a run brief's fallback (``runId`` on both frames, ``briefScope: "run"`` on the
+    metric, with ``run_step_count`` once the run has been read).
+    """
     from apis.shared.handoff.brief import brief_done_frame, brief_fallback_frame
     from apis.shared.handoff.metrics import emit_handoff_metric
 
     async def _frames() -> AsyncGenerator[str, None]:
-        emit_handoff_metric("HandoffBriefFallback", kind, session_id=session_id, detail=reason)
-        yield brief_fallback_frame(handoff_id, reason)
-        yield brief_done_frame(handoff_id, brief_hash=None, cache_status=None)
+        emit_handoff_metric(
+            "HandoffBriefFallback",
+            kind,
+            session_id=session_id,
+            detail=reason,
+            run_step_count=run_step_count if run_id else None,
+        )
+        yield brief_fallback_frame(handoff_id, reason, run_id=run_id)
+        yield brief_done_frame(handoff_id, brief_hash=None, cache_status=None, run_id=run_id)
 
     return HandoffBriefResponse(_frames(), media_type="text/event-stream", headers=_sse_headers(session_id))
 
@@ -5643,6 +6287,117 @@ async def _handoff_target_description(agent_id: str, current_user: User) -> Opti
     return getattr(agent, "description", None) if agent is not None else None
 
 
+async def _run_step_descriptions(run: "WorkflowRun", current_user: User) -> list[Optional[str]]:
+    """Each kept step's Agent description, read concurrently, in step order (workflow-runs.md §6.3).
+
+    A prompt or checklist step has no Agent to read, so its slot is ``None`` without a read.
+    """
+    async def _none() -> Optional[str]:
+        return None
+
+    return list(
+        await asyncio.gather(
+            *(
+                _none() if step.is_model_step else _handoff_target_description(step.agent_id, current_user)
+                for step in run.kept_steps()
+            )
+        )
+    )
+
+
+async def _watch_triage_tool_inputs(input_data: InvocationRequest, current_user: User) -> Optional[dict]:
+    """The tools a watcher's full run would carry, through the turn's own phases (triage §4.1).
+
+    The Agent (``resolve_turn_agent``, with no use recorded), then the effective tool ids
+    (``_resolve_effective_tools``), then the injected families (``_build_turn_tools``): the same
+    phases, in the same order, as the full run, so RBAC, the schedule's ``enabled_tools``, an
+    Agent's bindings and the admin's always-on set are the full run's own. A fresh headless
+    session holds no files, so no attachment auto-enable or document tool applies, as on the
+    run's first turn. ``None`` when the turn would not run for this caller. No ``report``: the
+    request carries no ``run_mode``, and the probe never includes it.
+    """
+    user_id = current_user.user_id
+    agent_tools_override = None
+    if input_data.rag_assistant_id:
+        resolved = await resolve_turn_agent(input_data, current_user, user_id, is_continuation=False, record_use=False)
+        if isinstance(resolved, StreamingResponse):
+            return None
+        for task in (
+            resolved.project_files_note_task,
+            resolved.project_memory_task,
+            resolved.personal_memory_task,
+            resolved.kb_full_context_task,
+        ):
+            if task is not None:
+                task.cancel()
+        if resolved.project_id:
+            # Watch mode is personal only (quiet-watcher §2); a project's tools need its memory.
+            return None
+        # A personal assistant's memory tools are left out on purpose (its load was just
+        # cancelled): none is in PARALLEL_SAFE_TOOLS, so a probe never records one and
+        # triage never replays one. Building them would only cost the memory read.
+        agent_tools_override = resolved.tools_override
+    effective_enabled_tools = await _resolve_effective_tools(
+        input_data,
+        current_user,
+        user_id,
+        agent_tools_override,
+        turn_has_tabular=False,
+    )
+    turn_tools = await _build_turn_tools(
+        input_data,
+        current_user,
+        user_id,
+        effective_enabled_tools,
+        project_memory=None,
+        turn_has_document=False,
+    )
+    return {
+        "user_id": user_id,
+        "auth_token": current_user.raw_token,
+        "enabled_tools": effective_enabled_tools,
+        "extra_tools": turn_tools.extra_tools,
+    }
+
+
+def _watch_triage_invocation(request: InvocationRequest, current_user: User) -> StreamingResponse:
+    """A ``watch_triage`` invocation (quiet-watcher triage §4.1): replay a watcher's probe.
+
+    Never a turn and never ``_run_invocation``: no agent build, no history, no session row, no
+    lease, no model call. Honoured only on a headless session while the Runtime's
+    ``WATCH_TRIAGE_ENABLED`` is on, otherwise it answers ``flag_off``.
+    """
+    from apis.inference_api.chat.watch_triage import stream_watch_triage
+    from apis.shared.feature_flags import watch_triage_enabled
+    from apis.shared.scheduled_prompts.models import is_headless_session
+
+    enabled = watch_triage_enabled() and is_headless_session(request.session_id)
+    return StreamingResponse(
+        stream_watch_triage(
+            request.watch_triage,
+            enabled=enabled,
+            resolve_inputs=lambda: _watch_triage_tool_inputs(request, current_user),
+        ),
+        media_type="text/event-stream",
+        headers=_sse_headers(request.session_id),
+    )
+
+
+def _thread_sweep_invocation(request: InvocationRequest, current_user: User) -> StreamingResponse:
+    """A ``thread_sweep`` invocation (chief-of-staff-thread.md §7.2): a standing thread's notes sweep.
+
+    Never a turn and never ``_run_invocation``: no agent build, no history, no lease. One model
+    call on the ``thread_sweep`` slot, checked and metered in ``chat/thread_sweep.py``.
+    """
+    from apis.inference_api.chat.thread_sweep import stream_thread_sweep
+
+    return StreamingResponse(
+        stream_thread_sweep(request.thread_sweep, user_id=current_user.user_id, session_id=request.session_id),
+        media_type="text/event-stream",
+        headers=_sse_headers(request.session_id),
+    )
+
+
 async def _handoff_brief_invocation(request: InvocationRequest, current_user: User):
     """A ``handoff_brief`` invocation (agent-handoffs-and-consults.md §4.5.1).
 
@@ -5656,37 +6411,160 @@ async def _handoff_brief_invocation(request: InvocationRequest, current_user: Us
     from apis.shared.handoff import get_handoff_store
 
     handoff_id = request.handoff_brief.handoff_id
+    run_id = request.handoff_brief.run_id
     if not handoff_brief_enabled():
-        return _brief_fallback_response(handoff_id, "mention", request.session_id, "flag_off")
-    try:
-        handoff = await asyncio.to_thread(get_handoff_store().get, current_user.user_id, handoff_id)
-    except Exception:
-        logger.warning("handoff brief: reading the handoff failed", exc_info=True)
-        handoff = None
+        return _brief_fallback_response(handoff_id, "mention", request.session_id, "flag_off", run_id=run_id)
+    reads = [asyncio.to_thread(get_handoff_store().get, current_user.user_id, handoff_id)]
+    if run_id:
+        # A run's brief (workflow-runs.md §6.3) also reads the run row, beside the handoff read.
+        # Only here: an ordinary turn and a single handoff's brief never reach this read.
+        from apis.shared.handoff.runs import get_workflow_run_store
+
+        reads.append(asyncio.to_thread(get_workflow_run_store().get, current_user.user_id, run_id))
+    handoff, run = None, None
+    results = await asyncio.gather(*reads, return_exceptions=True)
+    if isinstance(results[0], BaseException):
+        logger.warning("handoff brief: reading the handoff failed", exc_info=results[0])
+    else:
+        handoff = results[0]
+    if run_id:
+        if isinstance(results[1], BaseException):
+            logger.warning("handoff brief: reading the workflow run failed", exc_info=results[1])
+        else:
+            run = results[1]
+    steps = len(run.kept_steps()) if run is not None else 0
     if handoff is None or handoff.session_id != request.session_id or handoff.effective_status() != "open":
         kind = handoff.kind if handoff is not None else "mention"
-        return _brief_fallback_response(handoff_id, kind, request.session_id, "not_open")
+        return _brief_fallback_response(
+            handoff_id, kind, request.session_id, "not_open", run_id=run_id, run_step_count=steps
+        )
+    if run_id and not _is_open_run_step(run, handoff_id, request.session_id):
+        return _brief_fallback_response(
+            handoff_id, handoff.kind, request.session_id, "not_open", run_id=run_id, run_step_count=steps
+        )
 
     try:
-        response = await _run_invocation(request, current_user, brief=handoff)
+        response = await _run_invocation(request, current_user, brief=handoff, brief_run=run)
     except HTTPException as exc:
         reason = "busy" if exc.status_code == status.HTTP_409_CONFLICT else "refused"
-        return _brief_fallback_response(handoff_id, handoff.kind, request.session_id, reason)
+        return _brief_fallback_response(
+            handoff_id, handoff.kind, request.session_id, reason, run_id=run_id, run_step_count=steps
+        )
     if isinstance(response, HandoffBriefResponse):
         return response
     body = getattr(response, "body_iterator", None)
     if body is not None and hasattr(body, "aclose"):
         await body.aclose()
-    return _brief_fallback_response(handoff_id, handoff.kind, request.session_id, "refused")
+    return _brief_fallback_response(
+        handoff_id, handoff.kind, request.session_id, "refused", run_id=run_id, run_step_count=steps
+    )
+
+
+def _is_open_run_step(run: Optional["WorkflowRun"], handoff_id: str, session_id: str) -> bool:
+    """Whether ``run`` (already read under the caller's partition) can be briefed for ``handoff_id``.
+
+    It must start from this conversation, still be at its sheet (``open``), and keep ``handoff_id``
+    as one of its steps. Anything else is the ``not_open`` fallback, as a handoff that is not this
+    conversation's open one is.
+    """
+    if run is None or run.session_id != session_id or run.effective_status() != "open":
+        return False
+    return any(step.handoff_id == handoff_id for step in run.kept_steps())
+
+
+def _workflow_prompt_invocation(request: InvocationRequest, current_user: User) -> StreamingResponse:
+    """A ``workflow_prompt`` invocation (workflow-designer.md §21.3): a run's prompt steps.
+
+    Never a turn and never ``_run_invocation``: no agent build, no history, no tools, no session
+    lease. ``inference_api/chat/workflow_prompt.py`` runs its own checks and claims each step; the
+    stream carries its frames and ``done``.
+    """
+    from apis.inference_api.chat.workflow_prompt import stream_workflow_prompt
+
+    return StreamingResponse(
+        stream_workflow_prompt(request.workflow_prompt, current_user, request.session_id),
+        media_type="text/event-stream",
+        headers=_sse_headers(request.session_id),
+    )
+
+
+async def _prepare_precheck(
+    session_id: str, user_id: str, session_meta: "SessionMetaSnapshot"
+) -> Optional[prepare_mode.PrepareOutcome]:
+    """Why a prepare should build nothing for this conversation right now, or None.
+
+    A paused turn's agent is the one its resume needs, and a non-resume ``get_agent`` evicts a
+    paused agent. A turn that is streaming owns the conversation's agent; a second build for
+    another selection beside it is not worth the risk for a send that cannot happen until that
+    turn ends. A preview session persists nothing and is rebuilt each time.
+    """
+    if is_preview_session(session_id):
+        return prepare_mode.PrepareOutcome(False, "preview")
+    if session_meta.row and "pausedTurn" in session_meta.row:
+        return prepare_mode.PrepareOutcome(False, "paused")
+    from apis.shared.sessions.session_lease import is_session_lease_held
+
+    if await is_session_lease_held(session_id, user_id):
+        return prepare_mode.PrepareOutcome(False, "turn_active")
+    return None
+
+
+async def _prepare_invocation(request: InvocationRequest, current_user: User) -> dict:
+    """A prewarm call in prepare mode (``chat/prepare.py``): JSON, always 200.
+
+    Runs the turn path with ``prepare=True`` over the request's allowlisted selection. A refusal
+    the shared phases produce (model access, a retired model, an Agent the caller cannot use) is
+    discarded unstreamed, exactly as a handoff brief discards one: a refusal persists only when
+    its generator runs. Nothing a prepare meets is an error to the caller, because the send that
+    follows will meet it too and answer it properly.
+    """
+    started = time.perf_counter()
+    user_id = current_user.user_id
+    session_id = request.session_id
+    # The line the V2 cost readout counts warm calls by; a prepare is one.
+    logger.info("prewarm invocation for session %s", _sanitize_log(session_id))
+    if not prepare_mode.begin(user_id, session_id):
+        outcome = prepare_mode.PrepareOutcome(False, "in_flight")
+        return outcome.body(int((time.perf_counter() - started) * 1000))
+    outcome = prepare_mode.PrepareOutcome(False, "error")
+    try:
+        response = await _run_invocation(prepare_mode.prepare_request(request), current_user, prepare=True)
+        if isinstance(response, prepare_mode.PrepareOutcome):
+            outcome = response
+        else:
+            body = getattr(response, "body_iterator", None)
+            if body is not None and hasattr(body, "aclose"):
+                await body.aclose()
+            outcome = prepare_mode.PrepareOutcome(False, "refused")
+    except HTTPException:
+        outcome = prepare_mode.PrepareOutcome(False, "refused")
+    except Exception:  # noqa: BLE001 - a prepare is best-effort; the send builds its own agent
+        logger.warning("prewarm prepare failed for session %s", _sanitize_log(session_id), exc_info=True)
+    finally:
+        prepare_mode.finish(user_id, session_id, prepared=outcome.prepared)
+    elapsed_ms = int((time.perf_counter() - started) * 1000)
+    emit_prepare_record(session_id=session_id, outcome=outcome, elapsed_ms=elapsed_ms)
+    return outcome.body(elapsed_ms)
 
 
 @router.post("/invocations")
 async def invocations(request: InvocationRequest, current_user: User = Depends(get_current_user_trusted)):
-    """The AgentCore Runtime invocation endpoint: a conversation turn, or a handoff brief.
+    """The AgentCore Runtime invocation endpoint: a turn, a handoff brief, a run's prompt steps, a watcher's triage, or a thread's sweep.
 
-    A ``handoff_brief`` request goes through ``_handoff_brief_invocation``; everything else is a
-    turn, ``_run_invocation``.
+    A ``workflow_prompt`` request goes through ``_workflow_prompt_invocation``, a
+    ``watch_triage`` request through ``_watch_triage_invocation``, a ``thread_sweep`` request
+    through ``_thread_sweep_invocation`` and a ``handoff_brief``
+    request through ``_handoff_brief_invocation``; a prewarm call in prepare mode through
+    ``_prepare_invocation``; everything else is a turn, ``_run_invocation``.
     """
+    if request.warm and request.prepare:
+        return await _prepare_invocation(request, current_user)
+    if request.workflow_prompt is not None and not request.warm:
+        return _workflow_prompt_invocation(request, current_user)
+    if request.watch_triage is not None and not request.warm:
+        return _watch_triage_invocation(request, current_user)
+    if request.thread_sweep is not None and not request.warm:
+        return _thread_sweep_invocation(request, current_user)
     if request.handoff_brief is not None and not request.warm:
         return await _handoff_brief_invocation(request, current_user)
     return await _run_invocation(request, current_user)
@@ -5697,8 +6575,17 @@ async def _run_invocation(
     current_user: User,
     *,
     brief: Optional["Handoff"] = None,
+    brief_run: Optional["WorkflowRun"] = None,
+    prepare: bool = False,
 ):
     """One conversation turn, or with ``brief`` the agent build for a handoff brief.
+
+    ``prepare`` is session prewarm's prepare mode (``chat/prepare.py``): the same phases, with
+    everything a brief skips skipped, no lease, and a ``PrepareOutcome`` returned once the
+    agent is built into the cache.
+
+    ``brief_run`` makes that brief a workflow run's (``brief`` is one of its kept steps): the
+    agent build is the same, only the side call's final message differs.
 
     Runs the sequence docs/specs/turn-path-ttft.md maps, in this order. The
     marks are the `turn_prelude` stage names; everything up to `stream_setup`
@@ -5742,6 +6629,10 @@ async def _run_invocation(
     # app-api's `POST /chat/prewarm` is the gate.
     if request.warm:
         logger.info("prewarm invocation for session %s", _sanitize_log(request.session_id))
+        if request.prepare_arm == prepare_mode.ARM_HOLDOUT:
+            # The prepare A/B's control arm: app-api held this conversation's prepare out.
+            # A dictionary write, so the turn that follows can say which arm it was in.
+            prepare_mode.note_arm(current_user.user_id, request.session_id, prepare_mode.ARM_HOLDOUT)
         return {"warmed": True}
 
     input_data = request
@@ -5751,6 +6642,11 @@ async def _run_invocation(
     # recovery, the session-state writes, the KB search, binding validation and persistence. It
     # returns its own stream where a turn would start one.
     is_brief = brief is not None
+    # A prepare builds the agent the next send would use and stops. It skips what a brief
+    # skips, for the same reason (no turn is running), and also the lease: it invokes nothing,
+    # and holding the lease would turn the user's send into a 409.
+    is_prepare = prepare
+    builds_only = is_brief or is_prepare
     auth_token = current_user.raw_token
 
     # Where the pre-stream time goes. Everything between here and the
@@ -5802,11 +6698,19 @@ async def _run_invocation(
             _sanitize_log(input_data.session_id),
         )
         raise HTTPException(status_code=404, detail="Session not found")
+    # A standing thread's day session runs on the `thread` surface (chief-of-staff-thread.md
+    # §5.5), chosen from the row just read, so every phase below (the agent build, its cache
+    # key, a pause's snapshot, a brief's prompt, a prepare) sees the same one. No I/O.
+    input_data.client_surface = thread_surface(session_meta.row, input_data.client_surface)
     # First of the preamble's five sub-stages (docs/specs/turn-latency-preamble.md).
     # The coarse `preamble` number survives as `groups.preamble` in the emitted
     # line, so the four-turn baseline in the agent-state-feedback spec stays
     # comparable across this split.
     prelude.mark("preamble.ownership")
+    if is_prepare:
+        early = await _prepare_precheck(input_data.session_id, user_id, session_meta)
+        if early is not None:
+            return early
     # Resume requests reuse the cached agent and its paused interrupt state;
     # they bypass quota, file resolution, and RAG augmentation because those
     # already ran on the original turn that got paused.
@@ -6025,12 +6929,12 @@ async def _run_invocation(
     session_files_task = _start_session_files_read(
         input_data.session_id,
         user_id,
-        is_brief=is_brief,
+        is_brief=builds_only,
         is_resume=is_resume,
         is_continuation=is_continuation,
         ancestor_session_ids=fork_ancestor_session_ids(input_data.session_id, session_meta.row),
     )
-    attachments = TurnAttachments() if is_brief else await _resolve_turn_attachments(
+    attachments = TurnAttachments() if builds_only else await _resolve_turn_attachments(
         input_data,
         user_id,
         session_meta,
@@ -6048,7 +6952,7 @@ async def _run_invocation(
     # write-ahead attachment marker, all answered from `session_meta`.
     # A brief must leave the session as it was: an interrupted-turn note in particular has to
     # survive for the next real turn, and the stale-marker clears here would drop it.
-    is_new_session, interrupted_turn_reason = (False, None) if is_brief else await _prepare_session_state(
+    is_new_session, interrupted_turn_reason = (False, None) if builds_only else await _prepare_session_state(
         input_data,
         user_id,
         session_meta,
@@ -6062,13 +6966,40 @@ async def _run_invocation(
     # the post-stream _update_session_metadata write. The task handle is
     # kept so stream_with_quota_warning can push the finished title to the
     # client mid-stream as a `session_title` SSE event.
+    # Handoffs (docs/specs/agent-handoffs-and-consults.md §4.2): decided here with no IO, from
+    # the request and the B1 snapshot. Acceptance starts at the head of the stream, beside the
+    # agent build, and is awaited only where the message is assembled. Decided before the title
+    # task so a workflow run step's title can name its Agent (workflow-runs spec §19): the task
+    # waits on that same acceptance after Nova answers, and reads nothing of its own.
+    handoff_turn = HandoffTurn.for_turn(
+        user_id=user_id,
+        session_id=input_data.session_id,
+        agent_id=input_data.rag_assistant_id,
+        handoff_context=input_data.handoff_context,
+        session_row=session_meta.row,
+        is_resume=is_resume,
+        is_continuation=is_continuation,
+        is_preview=is_preview_session(input_data.session_id),
+        user_email=current_user.email,
+        message=input_data.message,
+    )
+
+    # A watch run makes neither side call: its conversation is deleted when the
+    # run is quiet, and the worker names it after the schedule when it is kept,
+    # so a Nova title or tool summary would be paid for and never read.
+    watch_run = _is_watch_run(input_data)
     title_task: Optional["asyncio.Task[str]"] = None
-    if is_new_session and input_data.message:
+    if is_new_session and input_data.message and not watch_run:
         title_task = asyncio.create_task(
             generate_conversation_title(
                 session_id=input_data.session_id,
                 user_id=user_id,
                 user_input=input_data.message,
+                agent_name_for_title=(
+                    handoff_turn.run_step_agent_name
+                    if handoff_turn is not None and handoff_turn.request is not None
+                    else None
+                ),
             )
         )
 
@@ -6100,6 +7031,8 @@ async def _run_invocation(
     # If quota exceeded, stream the quota exceeded message instead of agent response
     if quota_exceeded_event and is_brief:
         return _brief_fallback_response(brief.handoff_id, brief.kind, input_data.session_id, "quota")
+    if quota_exceeded_event and is_prepare:
+        return prepare_mode.PrepareOutcome(False, "quota")
     if quota_exceeded_event:
         return _refuse_turn(
             input_data,
@@ -6178,6 +7111,9 @@ async def _run_invocation(
     # memory tools and their cache-key element.
     project_memory_task: Optional["asyncio.Task[ProjectMemoryTurn]"] = None
     project_memory: Optional["ProjectMemoryTurn"] = None
+    # Personal assistants §6.1: a copy's memory load and its result, the same three uses.
+    personal_memory_task: Optional["asyncio.Task[PersonalMemoryTurn]"] = None
+    personal_memory: Optional["PersonalMemoryTurn"] = None
 
     logger.info(
         "Invocation request - processing with assistant context"
@@ -6226,7 +7162,7 @@ async def _run_invocation(
         if (
             is_agent_mention
             and not is_continuation
-            and not is_brief
+            and not builds_only
             and not is_preview_session(input_data.session_id)
         ):
             thread_is_empty = not await _session_has_messages(
@@ -6247,7 +7183,7 @@ async def _run_invocation(
         # below is untouched either way: this relaxes *binding* semantics, never
         # authorization. Rule in ``agent_binding_policy`` so it is testable without
         # this stack.
-        if not is_continuation and not is_brief and binds_conversation(
+        if not is_continuation and not builds_only and binds_conversation(
             is_agent_mention=is_agent_mention,
             is_preview=is_preview_session(input_data.session_id),
             thread_is_empty=bool(thread_is_empty),
@@ -6302,8 +7238,18 @@ async def _run_invocation(
             # A brief, like a continuation, sends no message of its own, so the project
             # file-status note it would carry is not loaded; and it is not the user using
             # the Agent, so the share and last-used writes are skipped.
-            is_continuation=is_continuation or is_brief,
-            record_use=not is_brief,
+            is_continuation=is_continuation or builds_only,
+            record_use=not builds_only,
+            # A saved workflow step's version (workflow-designer §23.3): the step's first
+            # turn's request, held to the run's record by acceptance, or the pin on the row
+            # B1 already read. No IO.
+            pinned_version=turn_pinned_version(
+                handoff_turn=handoff_turn,
+                handoff_context=input_data.handoff_context,
+                session_row=session_meta.row,
+                agent_id=input_data.rag_assistant_id,
+                is_agent_mention=is_agent_mention,
+            ),
         )
         if isinstance(resolved_agent, StreamingResponse):
             return resolved_agent
@@ -6313,6 +7259,7 @@ async def _run_invocation(
         project_member_note = resolved_agent.project_member_note
         project_files_note_task = resolved_agent.project_files_note_task
         project_memory_task = resolved_agent.project_memory_task
+        personal_memory_task = resolved_agent.personal_memory_task
         agent_model_override = resolved_agent.model_override
         agent_tools_override = resolved_agent.tools_override
         agent_skills_override = resolved_agent.skills_override
@@ -6323,7 +7270,7 @@ async def _run_invocation(
         # knowledge-base search would spend a query on "" and augment nothing. The
         # context the original turn retrieved is already in the history being continued.
         # Skipped on a brief too: its message is an instruction, not something to search for.
-        if not is_continuation and not is_brief:
+        if not is_continuation and not builds_only:
             # 3–4. Search the assistant's knowledge base and augment the message.
             # Started here, awaited after the agent build: the build reads
             # neither the chunks nor the augmented message — only the stream
@@ -6362,6 +7309,12 @@ async def _run_invocation(
 
             project_memory = await await_project_memory(project_memory_task)
             memory_context = project_memory.memory_context or None
+        # A personal assistant's one `mine` block, read by the task started at 2a'.
+        elif personal_memory_task is not None:
+            from apis.inference_api.chat.personal_memory import await_personal_memory
+
+            personal_memory = await await_personal_memory(personal_memory_task)
+            memory_context = personal_memory.memory_context or None
 
         # 6. Save assistant_id to session preferences (persist for future loads)
         # Skip persistence for preview sessions and for continuations (a continuation
@@ -6373,7 +7326,7 @@ async def _run_invocation(
         # history was produced under other instructions. `thread_is_empty` is the
         # argument that makes a thread-starting mention bind, so it has to be passed
         # here too — dropping it is a silent one-turn Agent all over again.
-        if not is_continuation and not is_brief and binds_conversation(
+        if not is_continuation and not builds_only and binds_conversation(
             is_agent_mention=is_agent_mention,
             is_preview=is_preview_session(input_data.session_id),
             thread_is_empty=bool(thread_is_empty),
@@ -6442,6 +7395,22 @@ async def _run_invocation(
     # Zero on a plain chat turn, which is what makes it worth separating.
     prelude.mark("rag")
 
+    # A provider_review model runs only for a user who confirmed its current
+    # notice, however the turn reached it: the picker, an Agent or project
+    # binding, a saved default, a scheduled run or another client. A resume or
+    # continuation finishes a turn that already passed; a brief or prepare
+    # builds only. A standard model returns before any I/O.
+    if not (is_resume or is_continuation or builds_only):
+        notice_refusal = await _model_notice_refusal(
+            input_data,
+            user_id,
+            requested_model=requested_model,
+            agent_model_override=agent_model_override,
+            user_settings=user_settings,
+        )
+        if notice_refusal is not None:
+            return notice_refusal
+
     # Without an Agent: role instructions, the active mode and personal instructions (#13).
     system_prompt = await apply_turn_prompt_extras(
         input_data,
@@ -6463,20 +7432,6 @@ async def _run_invocation(
     # already ended, so they take the lease with force=True (never blocked, but
     # still install it so a fresh duplicate during them is rejected). Preview
     # sessions and the local no-DynamoDB path (lease None) skip the guard.
-    # Handoffs (docs/specs/agent-handoffs-and-consults.md §4.2): decided here with no IO, from
-    # the request and the B1 snapshot. Acceptance starts at the head of the stream, beside the
-    # agent build, and is awaited only where the message is assembled.
-    handoff_turn = HandoffTurn.for_turn(
-        user_id=user_id,
-        session_id=input_data.session_id,
-        agent_id=input_data.rag_assistant_id,
-        handoff_context=input_data.handoff_context,
-        session_row=session_meta.row,
-        is_resume=is_resume,
-        is_continuation=is_continuation,
-        is_preview=is_preview_session(input_data.session_id),
-        user_email=current_user.email,
-    )
     # Deliveries (§4.8): the composer cards this send carries. Decided with no IO; the attaches
     # start beside the agent build and are awaited only where the message is assembled.
     delivery_turn = DeliveryTurn.for_turn(
@@ -6488,6 +7443,21 @@ async def _run_invocation(
         is_preview=is_preview_session(input_data.session_id),
     )
 
+    # A standing thread's posts and seed (chief-of-staff-thread.md §4.4, §6.2): rendered from the
+    # row this turn already read, so no I/O before the first token. A brief and a prepare build
+    # only, and carry no user message.
+    thread_turn = (
+        None
+        if builds_only
+        else ThreadTurn.for_turn(
+            session_meta.row,
+            user_id=user_id,
+            session_id=input_data.session_id,
+            is_resume=is_resume,
+            is_continuation=is_continuation,
+        )
+    )
+
     # Read-only prefetches for the files a handoff or delivery carries (§4.9): started now, so
     # they overlap the lease and the attachments phase, and classify for the document_read gate.
     # A send without files starts nothing.
@@ -6496,8 +7466,22 @@ async def _run_invocation(
     if delivery_turn is not None:
         delivery_turn.prefetch()
 
+    # A resume claims its pause first, in the write that also reads the snapshot (it replaces
+    # the read below took), so two answers to one pause never both run the turn (#2486). One
+    # that lost the claim, or found the pause gone, is refused before it touches the lease: a
+    # resume takes the lease with `force`, and taking it here would orphan the running turn's.
+    resume_claim = None
+    if is_resume:
+        from apis.shared.sessions.metadata import claim_paused_turn
+
+        resume_claim = await claim_paused_turn(input_data.session_id, user_id, session_meta)
+
     session_lease = None
-    if not is_preview_session(input_data.session_id):
+    if (
+        not is_preview_session(input_data.session_id)
+        and not is_prepare
+        and (resume_claim is None or resume_claim.outcome in ("claimed", "unguarded"))
+    ):
         from apis.shared.sessions.session_lease import (
             acquire_session_lease,
             SessionBusyError,
@@ -6560,9 +7544,11 @@ async def _run_invocation(
         document_read_available = False
         if is_resume:
             from datetime import datetime, timezone
-            from apis.shared.sessions.metadata import get_paused_turn
 
-            snapshot = await get_paused_turn(input_data.session_id, user_id)
+            if resume_claim.outcome == "taken":
+                logger.warning("Resume rejected: another answer is already resuming this pause")
+                raise ResumeUnavailable("already_resumed")
+            snapshot = resume_claim.snapshot
             if not snapshot:
                 logger.warning("Resume rejected: no paused_turn snapshot found")
                 raise ResumeUnavailable("missing")
@@ -6584,6 +7570,19 @@ async def _run_invocation(
                     resume_inference_params["temperature"] = snapshot.temperature
                 if snapshot.max_tokens is not None:
                     resume_inference_params["max_tokens"] = snapshot.max_tokens
+            # Every injected family the paused turn carried, built by the turn's own phase
+            # from what the snapshot recorded, in the turn's order: an approved call must
+            # find its tool, and the resumed toolConfig must be the paused one or the
+            # cached prefix is re-written. A watch run (never cached) always takes this.
+            resume_request, resume_tools = await _build_resume_tools(
+                input_data,
+                snapshot,
+                current_user,
+                user_id,
+                document_ancestor_session_ids=fork_ancestor_session_ids(input_data.session_id, session_meta.row),
+            )
+            # A resumed watch run skips the tool summaries, as its first leg did.
+            watch_run = _is_watch_run(resume_request)
             agent = await get_agent(
                 session_id=input_data.session_id,
                 user_id=user_id,
@@ -6600,20 +7599,17 @@ async def _run_invocation(
                 is_resume=True,
                 # A key dimension for non-web surfaces; replay the paused turn's.
                 client_surface=snapshot.client_surface or input_data.client_surface,
-                # Client-executed tools are the one injected family a resume
-                # MUST rebuild: Strands re-enters the paused tool body with the
-                # client's response, so the tool has to exist on the rebuilt
-                # agent or the resume fails. The specs ride the snapshot; the
-                # digest is replayed so the key lands on the paused agent.
-                extra_tools=_client_tools_from_snapshot(snapshot),
-                client_tools_digest=_client_tools_digest_from_snapshot(snapshot),
+                # Strands re-enters the paused tool body with the response, so the
+                # tool has to exist on the rebuilt agent: every family, then the
+                # client tools (their digest replayed so the key lands on the paused
+                # agent), then nothing. A watch run's `report` sits in its slot.
+                extra_tools=resume_tools.extra_tools or None,
+                extra_tools_key_described=resume_tools.extra_tools_key_described,
+                client_tools_digest=_client_tools_digest(resume_request),
                 # The original turn's key carried what the session had that
                 # document_read returns; the gate is monotonic, so re-asking
                 # it rebuilds the same key (an orphaned paused agent otherwise).
-                has_document_tools=await _document_tools_gate(
-                    input_data.session_id, user_id,
-                    ancestor_session_ids=fork_ancestor_session_ids(input_data.session_id, session_meta.row),
-                ),
+                has_document_tools=resume_tools.document_tools_kind,
                 # The assistant the original turn ran against is a key element
                 # (spreadsheet tools close over it). Replay the snapshot's
                 # value, not the request's: a snapshot written before the
@@ -6636,12 +7632,9 @@ async def _run_invocation(
                 # pre-existing eviction path.
                 knowledge_context=await _resume_knowledge_context(snapshot.assistant_id, current_user, user_id),
                 text_only_model=bool(snapshot.text_only_model),
-                # Resume never builds injected tools, so an agent built on a
-                # resume *miss* lacks them. Writing it would put a tool-less
-                # agent in the slot the next plain turn hits (same key), and
-                # that turn would silently lose its artifact / document /
-                # spreadsheet / memory tools. Read the paused agent if it is
-                # still cached; never populate.
+                # Read the paused agent if it is still cached; never populate. A
+                # resume's agent is built for one interrupted turn, and a next plain
+                # turn rebuilds from its own request rather than inherit it.
                 cache_write=False,
                 # Resume must rebuild the SAME cache key the original turn used,
                 # or the paused agent is orphaned. New snapshots carry the
@@ -6674,6 +7667,11 @@ async def _run_invocation(
             # container and a 424 Failed Dependency to the caller. Bind it to the
             # snapshot's toolset, the same source the resume `get_agent` used.
             effective_enabled_tools = snapshot.enabled_tools
+            # So a second pause snapshots the same shape: a rebuilt agent's
+            # construction dict has only what get_agent stamps.
+            _record_client_tools_on(agent, resume_request)
+            _record_run_mode_on(agent, resume_request)
+            _record_project_on(agent, _project_id_from_snapshot(snapshot))
         else:
             # The model: the Agent's binding, else the request's, else the
             # user's default, else the catalog's; then the registry's settings.
@@ -6725,6 +7723,7 @@ async def _run_invocation(
                 user_id,
                 effective_enabled_tools,
                 project_memory=project_memory,
+                personal_memory=personal_memory,
                 turn_has_document=attachments.turn_has_document,
                 turn_has_image=attachments.turn_has_image,
                 text_only_model=turn_model.text_only,
@@ -6736,6 +7735,7 @@ async def _run_invocation(
                 # rows read before the lease; None when the send carries neither.
                 document_hint=_turn_file_hint(handoff_turn, delivery_turn, KIND_DOCUMENT),
                 image_hint=_turn_file_hint(handoff_turn, delivery_turn, KIND_IMAGE),
+                model_id=turn_model.model_id,
             )
             # Client-executed tools (terminal only; the SPA never declares any).
             # Key-described by construction: the digest is a cache-key element,
@@ -6783,6 +7783,10 @@ async def _run_invocation(
                     # of the build was done: ~0 on a warm turn, its downloads on a
                     # conversation's first.
                     prelude.mark("agent_build.kb_full_context")
+                if not is_prepare:
+                    # A prepare may be building this very agent; wait for it rather than
+                    # build twice. A dictionary lookup when none is in flight.
+                    await prepare_mode.wait_for_in_flight(user_id, input_data.session_id)
                 built_agent = await get_agent(
                     session_id=input_data.session_id,
                     user_id=user_id,
@@ -6811,14 +7815,43 @@ async def _run_invocation(
                     text_only_model=turn_model.text_only,
                     knowledge_context=knowledge_context,
                     memory_mode=turn_memory_mode,
+                    static_prefix_ttl=_watch_static_prefix_ttl(input_data),
+                    # A task run's agent carries its write gate, so it must die with the run.
+                    cache_write=not _is_task_run(input_data),
                 )
                 if client_tools:
                     # The paused-turn snapshot is written from this dict; a
                     # resume rebuilds the client tools from it (see
-                    # `_client_tools_from_snapshot`). Same specs for a cache hit
+                    # `_build_resume_tools`). Same specs for a cache hit
                     # by construction — the digest is in the key.
                     _record_client_tools_on(built_agent, input_data)
+                # A watch run's agent is never cached, so this marks only its own.
+                _record_run_mode_on(built_agent, input_data)
+                _record_project_on(built_agent, turn_project_id)
                 return built_agent
+
+            # A prepare stops here too, with the agent in the cache for the send that follows.
+            # One that could not be cached is not built: nothing would be left of it.
+            if is_prepare:
+                if turn_tools.extra_tools and not (
+                    turn_tools.extra_tools_key_described and agent_cache_injected_tools_enabled()
+                ):
+                    return prepare_mode.PrepareOutcome(False, "uncacheable", stages=prelude.stage_summary())
+                builds_before = process_build_count()
+                try:
+                    await _build_main_agent()
+                except Exception:  # noqa: BLE001 - reported as its own reason, never as a refusal
+                    logger.warning(
+                        "prewarm prepare: the agent build failed for session %s",
+                        _sanitize_log(input_data.session_id),
+                        exc_info=True,
+                    )
+                    return prepare_mode.PrepareOutcome(False, "error", stages=prelude.stage_summary())
+                return prepare_mode.PrepareOutcome(
+                    True,
+                    cache_hit=process_build_count() == builds_before,
+                    stages=prelude.stage_summary(),
+                )
 
             # A handoff brief stops here, with the agent a turn would build: the same phases above,
             # the same `_build_main_agent`. It streams the brief from a side call over a copy of
@@ -6835,11 +7868,15 @@ async def _run_invocation(
                         build_agent=_build_main_agent,
                         release_lease=lambda: _release_turn_lease(None, session_lease),
                         lease=session_lease,
-                        agent_description=asyncio.create_task(
+                        agent_description=None if brief_run is not None else asyncio.create_task(
                             _handoff_target_description(brief.agent_id, current_user)
                         ),
                         turn_agent_id=input_data.rag_assistant_id,
                         turn_project_id=turn_project_id,
+                        run=brief_run,
+                        run_descriptions=None if brief_run is None else asyncio.create_task(
+                            _run_step_descriptions(brief_run, current_user)
+                        ),
                     ),
                     media_type="text/event-stream",
                     headers=_sse_headers(input_data.session_id),
@@ -6867,8 +7904,13 @@ async def _run_invocation(
 
         # Resume requests must target interrupts that the cached agent
         # actually has paused; see `_validate_resume_interrupts`.
+        # A quiet watcher's paused run resumed here (from the bell or its conversation) saves
+        # its resumed `report` at the end; where its messages start is all it needs now (#2490).
+        watch_resume_from: Optional[int] = None
         if is_resume:
             _validate_resume_interrupts(agent, input_data)
+            if snapshot.run_mode == "watch":
+                watch_resume_from = len(getattr(getattr(agent, "agent", None), "messages", None) or [])
 
         # Citations to persist and to stream ahead of the answer. Empty when
         # the Agent hides them, which switches off every downstream consumer.
@@ -6912,6 +7954,26 @@ async def _run_invocation(
                     "title": generated_title,
                 }
                 return f"event: session_title\ndata: {json.dumps(payload)}\n\n"
+
+            # A workflow step's first turn whose version isn't the one its run recorded
+            # (workflow-designer §23.3): the agent was built on the request's version, so the
+            # turn ends here, before any model call. Awaits only the acceptance the message
+            # assembly below awaits anyway, and only while pinning is on and the turn takes
+            # a handoff; every other turn answers False without waiting.
+            if handoff_turn is not None and await handoff_turn.version_refused():
+                async for frame in _forbidden_stream(
+                    input_data, user_id, HANDOFF_VERSION_MISMATCH_MESSAGE
+                ):
+                    yield frame
+                return
+            # A step of a run whose workflow locks its request (#2822) sent other words than the
+            # run recorded: the Agent reads this message, so it ends here too, before any model call.
+            if handoff_turn is not None and await handoff_turn.request_refused():
+                async for frame in _forbidden_stream(
+                    input_data, user_id, HANDOFF_REQUEST_LOCKED_MESSAGE
+                ):
+                    yield frame
+                return
 
             # Yield quota warning event first if applicable
             if quota_warning_event:
@@ -6993,6 +8055,10 @@ async def _run_invocation(
                 handoff_block = await handoff_turn.context_block()
                 if handoff_block:
                     final_message = build_handoff_message(handoff_block, final_message)
+            # A standing thread's seed and posts (chief-of-staff-thread.md §4.4): before the rest,
+            # persisted with the message, hidden from the bubble by the displayText split.
+            if thread_turn is not None:
+                final_message = thread_turn.prepend(final_message)
             if attachment_guidance:
                 final_message = f"{final_message}\n\n{attachment_guidance}"
             # Project files the model cannot see yet (`kb_readiness`). Persisted with
@@ -7108,6 +8174,30 @@ async def _run_invocation(
                 if input_data.browser_frame_height is not None
                 else None
             )
+            # The unattended run, for the action audit's middleware and the pause's
+            # snapshot (proactive-trust §7.2). Per request, never on the agent.
+            unattended_run = _unattended_run(
+                input_data, snapshot if is_resume else None, is_resume=is_resume, user_id=user_id
+            )
+            if unattended_run is not None:
+                from agents.main_agent.core.action_audit import RUN_STATE_KEY
+
+                turn_invocation_state = {**(turn_invocation_state or {}), RUN_STATE_KEY: unattended_run}
+            # A watch run asks before a write-class call unless the schedule exempts it (§7.5).
+            _attach_watch_write_gate(
+                agent,
+                _resume_request(input_data, snapshot) if is_resume else input_data,
+                (unattended_run.act_without_asking if unattended_run is not None else None)
+                or (getattr(snapshot, "act_without_asking", None) if is_resume else input_data.act_without_asking)
+                or (),
+            )
+
+            # A full watch run's probe (quiet-watcher triage §3.1), streamed once, just
+            # before `done`. None on every turn that is not a headless watch run while
+            # WATCH_TRIAGE_ENABLED is on, and on a resume or a continuation.
+            watch_probe = _attach_watch_probe_recorder(
+                agent, input_data, is_resume=is_resume, is_continuation=is_continuation
+            )
 
             async for event in agent.stream_async(
                 final_message,
@@ -7153,7 +8243,11 @@ async def _run_invocation(
                 turn_clock=prelude,
                 invocation_state=turn_invocation_state,
                 cancel_signal=turn_cancel_signal,
+                turn_tool_summaries=not watch_run,
             ):
+                if watch_probe is not None and _is_done_frame(event):
+                    yield watch_probe.sse_frame()
+                    watch_probe = None
                 yield event
                 # Interleave the finished title between agent events (same
                 # non-blocking drain pattern as the MCP Apps broker in the
@@ -7203,6 +8297,7 @@ async def _run_invocation(
                         await clear_paused_turn(
                             session_id=input_data.session_id,
                             user_id=user_id,
+                            watch_resume_report=_watch_resume_report(agent, watch_resume_from),
                         )
                 except Exception as cleanup_err:
                     logger.error("Failed to clear resolved pending_interrupts: %s", cleanup_err, exc_info=True)
@@ -7218,6 +8313,9 @@ async def _run_invocation(
 
             heartbeat_task = None
             disconnected = False
+            # Whether the model began answering, so the user's message (and the thread posts in
+            # it) was persisted; only then are the posts settled as delivered.
+            thread_started = False
             if handoff_turn is not None:
                 # Beside the build, so the acceptance round trips cost the first token nothing.
                 handoff_turn.start()
@@ -7331,6 +8429,10 @@ async def _run_invocation(
                     )
                     prelude.mark("rag_wait")
 
+                # A prepare is compared on the first turn after it, so this
+                # turn takes the two facts and every later one reports none.
+                prepared_age_ms, prepare_arm = prepare_mode.claim_for_turn(user_id, input_data.session_id)
+
                 # Emitted here rather than before the return: with the build
                 # deferred, "the window before the client can hear anything"
                 # ends at the agent, not at the response.
@@ -7348,6 +8450,13 @@ async def _run_invocation(
                         # always a fresh Runtime process.
                         "sharedSession": agent_build_shared_session_enabled(),
                         "processBuilds": process_build_count(),
+                        # Milliseconds since a prewarm prepare built this
+                        # conversation's agent in this process, on the first
+                        # send after it only; None on every other turn.
+                        "preparedAgeMs": prepared_age_ms,
+                        # The prepare A/B's arm ("treated" or "holdout"), on
+                        # the first send after the prepare or the holdout only.
+                        "prepareArm": prepare_arm,
                     },
                 )
 
@@ -7362,16 +8471,21 @@ async def _run_invocation(
                 async for chunk in stream_with_quota_warning():
                     if handoff_turn is not None:
                         handoff_turn.observe(chunk)
+                    if thread_turn is not None and not thread_started and "message_start" in chunk:
+                        thread_started = True
                     yield chunk
             except (asyncio.CancelledError, GeneratorExit):
                 disconnected = True
                 raise
             finally:
-                await _release_turn_lease(heartbeat_task, session_lease)
+                await _release_turn_lease(heartbeat_task, session_lease, resume_claim)
                 if handoff_turn is not None:
                     # After the stream, never before a token: what this turn ended as, onto the
                     # source conversation's handoff row (§4.3).
                     handoff_turn.schedule_status_write(disconnected=disconnected)
+                if thread_turn is not None and thread_started:
+                    # After the stream, never before a token (chief-of-staff-thread.md §8.2).
+                    thread_turn.schedule_settle(input_data.message)
 
         # Everything after the agent build: citation assembly, the title task,
         # the lease acquire and the generator wiring. The `turn_prelude` line
@@ -7394,6 +8508,7 @@ async def _run_invocation(
         # won't stream an agent, so its generator finally never runs.
         from apis.shared.sessions.session_lease import release_session_lease
         await release_session_lease(session_lease)
+        await _release_resume_claim(resume_claim)
         return await _resume_unavailable_turn(input_data, user_id, e.reason)
     except HTTPException:
         # Re-raise HTTP exceptions as-is (e.g., from auth). Release the lease
@@ -7401,6 +8516,7 @@ async def _run_invocation(
         # so its generator finally never runs.
         from apis.shared.sessions.session_lease import release_session_lease
         await release_session_lease(session_lease)
+        await _release_resume_claim(resume_claim)
         raise
     except Exception as e:
         # Stream error as a conversational assistant message for better UX.
@@ -7409,6 +8525,7 @@ async def _run_invocation(
         logger.error("Error in invocations", exc_info=True)
         from apis.shared.sessions.session_lease import release_session_lease
         await release_session_lease(session_lease)
+        await _release_resume_claim(resume_claim)
 
         error_event = build_conversational_error_event(code=ErrorCode.AGENT_ERROR, error=e, session_id=input_data.session_id, recoverable=True)
 

@@ -16,6 +16,7 @@ from apis.shared.rbac.admin_service import AppRoleAdminService, get_app_role_adm
 from apis.shared.tools.models import (
     ToolDefinition,
     ToolProtocol,
+    ToolStatus,
     UserToolAccess,
     UserToolServerTool,
     UserToolPreference,
@@ -273,6 +274,71 @@ class ToolCatalogService:
 
         # Save preferences
         return await self.repository.save_user_preferences(user.user_id, preferences)
+
+    async def enable_connector_tools(self, user: User, provider_id: str) -> List[str]:
+        """Turn on a connector's tools after the user connects it.
+
+        Called once consent for ``provider_id`` completes, which is the only
+        step where a connector goes from not connected to connected. Without
+        it a user can connect a connector whose tools are all off, and the
+        agent never gets them: nothing prompts, because the consent prompt
+        only fires for a tool that is on.
+
+        **Only when none of the connector's tools are on.** If the user has
+        any of them on, they have already chosen a subset, and connecting
+        again (for example after a token expired, from a chat prompt) must
+        not undo that. Stored preferences can't tell "never chosen" from
+        "turned off", because the terminal client writes an explicit value
+        for every tool, so the rule looks at the connector as a whole.
+
+        Always-on tools are neither counted nor written: the user did not
+        choose them, and they are on regardless. A retiring tool counts if it
+        is on but is never turned on (``docs/specs/mcp-server-retirement.md``
+        §7). An MCP server's sub-tools are written with it, as the picker's
+        whole-server toggle does, so a stale per-tool ``False`` can't leave
+        the server looking on with nothing in it.
+
+        Returns the ids of the tools turned on, empty when nothing changed.
+        """
+        tools = [
+            t
+            for t in await self.get_user_accessible_tools(user)
+            if t.requires_oauth_provider == provider_id and not t.always_on
+        ]
+        if any(self._user_has_on(t) for t in tools):
+            return []
+
+        preferences: Dict[str, bool] = {}
+        enabled_ids: List[str] = []
+        for tool in tools:
+            if getattr(tool.status, "value", tool.status) != ToolStatus.ACTIVE.value:
+                continue
+            preferences[tool.tool_id] = True
+            for sub in tool.server_tools:
+                if not sub.always_on:
+                    preferences[f"{tool.tool_id}{SCOPE_DELIMITER}{sub.name}"] = True
+            enabled_ids.append(tool.tool_id)
+
+        if not preferences:
+            return []
+        await self.save_user_preferences(user, preferences)
+        logger.info(
+            "Turned on %d tool(s) for connector %s after consent",
+            len(enabled_ids),
+            provider_id,
+        )
+        return enabled_ids
+
+    @staticmethod
+    def _user_has_on(tool: UserToolAccess) -> bool:
+        """Whether the user has any part of this tool on by their own choice.
+
+        A server's row reads as on when an always-on sub-tool is, which the
+        user did not choose, so sub-tools are checked one by one.
+        """
+        if tool.server_tools:
+            return any(st.enabled and not st.always_on for st in tool.server_tools)
+        return tool.is_enabled
 
     @staticmethod
     def _drop_always_on_opt_outs(

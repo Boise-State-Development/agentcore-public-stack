@@ -27,6 +27,7 @@ import {
   heroCheck,
   heroChevronRight,
   heroClock,
+  heroLockClosed,
   heroMicrophone,
   heroXMark,
 } from '@ng-icons/heroicons/outline';
@@ -111,7 +112,7 @@ import {
 import { SkillCommandMenuComponent } from './skill-command-menu.component';
 import { SteeringService } from '../../services/chat/steering.service';
 import { ChatStateService } from '../../services/chat/chat-state.service';
-import { ComposerDraftService } from '../../services/session/composer-draft.service';
+import { ComposerDraftService, withQuote } from '../../services/session/composer-draft.service';
 import { SessionPrewarmService } from '../../services/session/session-prewarm.service';
 import {
   ComposerDraftStorageService,
@@ -120,7 +121,10 @@ import {
   StoredComposerDraft,
   StoredFolder,
 } from '../../services/session/composer-draft-storage.service';
+import { ComposerEmptyService } from '../../services/session/composer-empty.service';
 import { ComposerHandoffService } from './composer-handoff.service';
+import { MAX_RUN_STEPS } from '../../services/handoff/workflow-run.models';
+import { WorkflowRunStateService } from '../../services/handoff/workflow-run-state.service';
 import { IncognitoToggleComponent } from './incognito-toggle.component';
 import { IncognitoChatService } from '../../services/incognito';
 import { ComposerSegment, findHighlightRanges, toSegments } from './composer-highlights';
@@ -197,7 +201,7 @@ const HINT_ROTATION_MS = 4500;
 const HINT_PASSES = 3;
 
 /** Attachments a TEXT-only model never sees: the backend drops them. */
-const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp'];
+const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif'];
 
 /**
  * Attachments a TEXT-only model reads as extracted text instead of a native
@@ -217,6 +221,12 @@ interface Message {
    * not bound to it — the next message with no mention is plain chat again.
    */
   mentionAgentId?: string;
+  /**
+   * Every Agent mentioned, in order, when there are two or more (workflow runs,
+   * `features.workflowRuns`): one handoff to several Agents from one review sheet.
+   * `mentionAgentId` is the first of them. Absent for a single mention.
+   */
+  mentionAgentIds?: string[];
   /**
    * Skills the user invoked with a `/` slash command in this message. Derived from the
    * message text, so it is always exactly what the thread will show.
@@ -260,6 +270,7 @@ interface QueuedMessage {
   folders?: FolderAttachmentData[];
   storedFolders?: StoredFolder[];
   mentionAgentId?: string;
+  mentionAgentIds?: string[];
   invokedSkillIds?: string[];
   /** Characters of `content` that were pasted, counted when it was queued. */
   pastedChars?: number;
@@ -358,6 +369,7 @@ export const PROJECT_SKILLS_HINT = "Skills for this project are chosen on its Sk
       heroCheck,
       heroChevronRight,
       heroClock,
+      heroLockClosed,
       heroMicrophone,
       heroXMark,
       heroStopSolid,
@@ -394,6 +406,8 @@ export class ChatInputComponent {
   private pastedChars = 0;
   private readonly composerDraft = inject(ComposerDraftService);
   private readonly draftStorage = inject(ComposerDraftStorageService);
+  /** Whether this composer is empty, for readers off the composer (the automatic merge, PR-D.5b). */
+  private readonly composerEmpty = inject(ComposerEmptyService);
   private readonly toolService = inject(ToolService);
   private readonly modelService = inject(ModelService);
   private readonly voiceChatService = inject(VoiceChatService);
@@ -405,6 +419,7 @@ export class ChatInputComponent {
   private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
   private readonly shortcutTargets = inject(ShortcutTargetsService);
+  private readonly workflowRunState = inject(WorkflowRunStateService);
 
   // Input: session ID for file uploads
   readonly sessionId = input<string | null>(null);
@@ -442,6 +457,14 @@ export class ChatInputComponent {
   // another Agent makes no sense — the Agent editor's own preview, which is already
   // running the Agent being edited.
   readonly showAgentMentions = input<boolean>(true);
+
+  /**
+   * Whether one message may mention several Agents, to hand work to all of them from one
+   * review sheet (workflow runs, docs/specs/workflow-runs.md §20.1). Only where a mention is a
+   * mid-thread handoff, and only with `features.handoffs` and `features.workflowRuns`; off,
+   * the composer keeps one mention per turn.
+   */
+  readonly offerMultipleMentions = input<boolean>(false);
 
   // Input: offer the `/` skill-command menu (defaults to true). Off in the embedded
   // previews for the same reason as `@`-mentions — those panes exercise one Agent whose
@@ -508,6 +531,13 @@ export class ChatInputComponent {
    * while the account's memory mode is "on".
    */
   readonly offerIncognito = input<boolean>(false);
+
+  /**
+   * A standing thread's composer (chief-of-staff-thread.md §5.5): no model picker and nothing
+   * projected beside it. The thread sends its scope's own choices on every turn, so the cached
+   * prefix stays the one the scope set.
+   */
+  readonly plain = input<boolean>(false);
   private readonly incognitoChat = inject(IncognitoChatService);
   protected readonly incognitoOffered = computed(
     () => this.offerIncognito() && !this.compact() && this.incognitoChat.available(),
@@ -533,6 +563,28 @@ export class ChatInputComponent {
    */
   protected readonly agentMentionsOffered = computed(
     () => this.showAgentMentions() && this.project() === null,
+  );
+
+  /**
+   * The `+` menu's Workflows submenu (workflow-designer.md §8.3, PR-D.2): saved workflows start
+   * wherever several Agents could, so never in a Shared Project or an embedded preview. A pick
+   * opens the run sheet in this conversation, or a new one when there is none yet.
+   */
+  protected readonly workflowsOffered = computed(
+    () =>
+      this.agentMentionsOffered() &&
+      this.features.handoffs &&
+      this.features.workflowRuns &&
+      this.features.workflows,
+  );
+
+  /** Several `@`-mentions in one message (workflow runs). Never without `agentMentionsOffered`. */
+  protected readonly multipleMentionsOffered = computed(
+    () =>
+      this.agentMentionsOffered() &&
+      this.offerMultipleMentions() &&
+      this.features.handoffs &&
+      this.features.workflowRuns,
   );
 
   private readonly messageInput = viewChild<ElementRef<HTMLTextAreaElement>>('messageInput');
@@ -588,6 +640,9 @@ export class ChatInputComponent {
    * removed.
    */
   private readonly pendingMentionAgentId = signal<string | null>(null);
+
+  /** Further mentions restored from a draft, re-bound as `pendingMentionAgentId` is. */
+  private readonly pendingAdditionalMentionIds = signal<readonly string[]>([]);
 
   // Output events
   fileAttached = output<File>();
@@ -776,6 +831,8 @@ export class ChatInputComponent {
    * ends, learns not to trust the affordance.
    */
   protected readonly placeholder = computed(() => {
+    const locked = this.lockedReason();
+    if (locked) return locked;
     // Shown only until the first words arrive; after that the transcript is
     // the textarea's value.
     if (this.isDictating()) {
@@ -812,6 +869,15 @@ export class ChatInputComponent {
   protected readonly queueHeld = computed(() =>
     this.steering.shouldHoldQueue(this.sessionId()),
   );
+
+  /**
+   * Why nothing can go into this conversation from here, or null (#2863): a saved workflow that
+   * locks the start has its run sheet open on this conversation, so the starter attaches the file
+   * and presses Start, and types once the run has begun. Read from the run state for this
+   * composer's own conversation rather than passed in, so every layout that renders a composer
+   * follows it. Every path that adds content checks it, not only the template's `disabled`.
+   */
+  readonly lockedReason = computed(() => this.workflowRunState.chatLockFor(this.sessionId()));
 
   // =========================================================================
   // Layout
@@ -1002,6 +1068,7 @@ export class ChatInputComponent {
       !this.isDictating() &&
       !this.isLoading() &&
       !this.queueHeld() &&
+      !this.lockedReason() &&
       this.composerHints().length > 1,
   );
 
@@ -1222,6 +1289,18 @@ export class ChatInputComponent {
   /** The Agent this turn will be handed to, once picked. Cleared on submit. */
   readonly mentionedAgent = signal<MentionableAgent | null>(null);
 
+  /**
+   * The second to eighth Agents, when one message mentions several (workflow runs). Empty
+   * unless `multipleMentionsOffered`, and cleared with `mentionedAgent`.
+   */
+  readonly additionalMentions = signal<readonly MentionableAgent[]>([]);
+
+  /** Every Agent this message is handed to, in the order they were mentioned. */
+  readonly mentionedAgents = computed<readonly MentionableAgent[]>(() => {
+    const first = this.mentionedAgent();
+    return first ? [first, ...this.additionalMentions()] : [];
+  });
+
   /** The `@…` token under the caret, or null when the caret is not in one. */
   private readonly mentionToken = signal<MentionToken | null>(null);
 
@@ -1229,8 +1308,35 @@ export class ChatInputComponent {
 
   readonly mentionResults = computed(() => {
     const token = this.mentionToken();
-    return token ? this.mentionService.search(token.query) : [];
+    if (!token) return [];
+    // An Agent already mentioned is not offered twice.
+    const taken = new Set(this.mentionedAgents().map((agent) => agent.agentId));
+    const results = this.mentionService.search(token.query);
+    return taken.size ? results.filter((agent) => !taken.has(agent.agentId)) : results;
   });
+
+  /**
+   * The caret is inside a `@Name` already committed. Names contain spaces, so without this a
+   * click back into one would re-open the menu on its first word.
+   */
+  private readonly tokenOnCommittedMention = computed(() => {
+    const token = this.mentionToken();
+    if (!token) return false;
+    const text = this.userInput();
+    return this.mentionedAgents().some((agent) => text.startsWith(`@${agent.name}`, token.start));
+  });
+
+  /**
+   * With several mentions offered, a ninth is refused: the menu gives way to a helper line
+   * (§20.5, "Up to 8 Agents in one handoff").
+   */
+  readonly mentionLimitReached = computed(
+    () =>
+      this.multipleMentionsOffered() &&
+      this.mentionToken() !== null &&
+      this.mentionedAgents().length >= MAX_RUN_STEPS &&
+      !this.tokenOnCommittedMention(),
+  );
 
   /**
    * The menu opens only when there is something to offer, and only when the turn is not
@@ -1251,7 +1357,11 @@ export class ChatInputComponent {
     () =>
       this.agentMentionsOffered() &&
       this.mentionToken() !== null &&
-      this.mentionedAgent() === null &&
+      (this.mentionedAgent() === null ||
+        // Workflow runs: further Agents for the same handoff, up to the run's limit.
+        (this.multipleMentionsOffered() &&
+          this.mentionedAgents().length < MAX_RUN_STEPS &&
+          !this.tokenOnCommittedMention())) &&
       this.mentionService.mentionable().length > 0,
   );
 
@@ -1355,7 +1465,7 @@ export class ChatInputComponent {
     const text = this.userInput();
     const ranges = findHighlightRanges(
       text,
-      this.mentionedAgent()?.name ?? null,
+      this.mentionedAgents().map((agent) => agent.name),
       this.invokedSkills().map((command) => command.slug),
     );
     return toSegments(text, ranges);
@@ -1410,7 +1520,8 @@ export class ChatInputComponent {
 
     // Shift+Esc, from anywhere on the page, comes back to this field.
     this.destroyRef.onDestroy(
-      this.shortcutTargets.registerComposer(() => this.messageInput()?.nativeElement),
+      // A locked composer is no place to land (#2863): the shortcut finds nothing rather than a dead field.
+      this.shortcutTargets.registerComposer(() => (this.lockedReason() ? undefined : this.messageInput()?.nativeElement)),
     );
 
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
@@ -1480,6 +1591,17 @@ export class ChatInputComponent {
       });
     });
 
+    // A saved workflow's run started with files from this composer, and they went to the run
+    // (`releaseAttachments`): take those cards down and leave the rest of the draft as it is.
+    effect(() => {
+      const released = this.draftStorage.released();
+      if (!released) return;
+      untracked(() => {
+        if (released.key !== this.mirroredDraftKey) return;
+        for (const uploadId of released.uploadIds) this.onFileRemove(uploadId);
+      });
+    });
+
     // Picking a project after an `@`-mention un-hands the turn: the `@Name`
     // stays in the text as prose, but the send must not carry the Agent past
     // a project that offers no mentions.
@@ -1487,7 +1609,9 @@ export class ChatInputComponent {
       if (this.agentMentionsOffered()) return;
       untracked(() => {
         this.mentionedAgent.set(null);
+        this.additionalMentions.set([]);
         this.pendingMentionAgentId.set(null);
+        this.pendingAdditionalMentionIds.set([]);
         this.mentionToken.set(null);
       });
     });
@@ -1508,6 +1632,18 @@ export class ChatInputComponent {
       untracked(() => {
         this.pendingMentionAgentId.set(null);
         if (match) this.mentionedAgent.set(match);
+        // A draft's further mentions come back only with the first, and only where several
+        // are still offered; each resolves or drops as the first does.
+        const more = this.pendingAdditionalMentionIds();
+        this.pendingAdditionalMentionIds.set([]);
+        if (match && more.length && this.multipleMentionsOffered()) {
+          this.additionalMentions.set(
+            more
+              .map(id => candidates.find(agent => agent.agentId === id))
+              .filter((agent): agent is MentionableAgent => !!agent && agent.agentId !== match.agentId)
+              .slice(0, MAX_RUN_STEPS - 1),
+          );
+        }
       });
     });
 
@@ -1520,13 +1656,15 @@ export class ChatInputComponent {
       if (!draft || draft.sessionId !== sessionId) return;
       const taken = untracked(() => this.composerDraft.consume(sessionId));
       if (!taken) return;
-      this.userInput.set(taken.text);
+      // A reply's quote goes ahead of what the user has typed, replacing an earlier quote.
+      const text = taken.quote ? withQuote(taken.text, untracked(this.userInput)) : taken.text;
+      this.userInput.set(text);
       const textarea = this.messageInput()?.nativeElement;
       if (textarea) {
-        textarea.value = taken.text;
+        textarea.value = text;
         this.autoResize(textarea);
         textarea.focus();
-        textarea.setSelectionRange(taken.text.length, taken.text.length);
+        textarea.setSelectionRange(text.length, text.length);
       }
     });
 
@@ -1596,6 +1734,8 @@ export class ChatInputComponent {
       // so the hold is always bounded by an action the user already has.
       // See docs/specs/mid-turn-steering.md ("Paused turns").
       if (this.steering.shouldHoldQueue(this.sessionId())) return;
+      // A locked workflow's sheet opened here (#2863): what was queued waits for Start, or Cancel.
+      if (this.lockedReason()) return;
       // A turn that ended in an error hands the queue back instead of
       // sending it. What was typed while a failing turn sat silent ("is this
       // working?", or the next request) was written against a turn the user
@@ -1626,6 +1766,7 @@ export class ChatInputComponent {
         fileUploadIds: next.fileUploadIds,
         folders: next.folders,
         mentionAgentId: next.mentionAgentId,
+        mentionAgentIds: next.mentionAgentIds,
         invokedSkillIds: next.invokedSkillIds,
         pastedChars: next.pastedChars,
       });
@@ -1657,6 +1798,16 @@ export class ChatInputComponent {
     });
 
     inject(DestroyRef).onDestroy(() => this.cancelDictation());
+    // A locked workflow's sheet opening here ends a dictation, which would otherwise land text in
+    // a box the starter can't send from, and a voice conversation, which would keep talking into
+    // the conversation (#2863).
+    effect(() => {
+      if (!this.lockedReason()) return;
+      untracked(() => {
+        this.cancelDictation();
+        if (this.isVoiceActive()) void this.voiceChatService.disconnect();
+      });
+    });
     // File this composer's uploads under its draft and release them, as a
     // conversation change does (`syncDraft`). `FileUploadService` outlives the
     // composer, so without this the composer that replaces it (another Agent's
@@ -1664,7 +1815,9 @@ export class ChatInputComponent {
     // A replacement with the same key gets them back from the draft.
     inject(DestroyRef).onDestroy(() => {
       if (!this.mirroredDraftKey) return;
-      this.draftStorage.write(this.mirroredDraftKey, this.composerDraftSnapshot());
+      const draft = this.composerDraftSnapshot();
+      this.draftStorage.write(this.mirroredDraftKey, draft);
+      this.composerEmpty.note(this.mirroredDraftKey, draft);
       this.fileUploadService.clearReadyUploads();
     });
     // A folder card's poll must not outlive the composer that shows it.
@@ -1688,7 +1841,8 @@ export class ChatInputComponent {
   }
 
   private focusInput(): void {
-    if (this.autoFocus()) {
+    // Never into a locked field (#2863): the run sheet takes focus when it opens.
+    if (this.autoFocus() && !untracked(this.lockedReason)) {
       this.messageInput()?.nativeElement.focus();
     }
   }
@@ -1722,6 +1876,7 @@ export class ChatInputComponent {
     return {
       text: this.userInput(),
       mentionAgentId: this.mentionedAgent()?.agentId ?? this.pendingMentionAgentId() ?? undefined,
+      additionalMentionAgentIds: this.additionalMentionDraft(),
       queued: queuedEntries.map(entry => entry.content).filter(content => !!content),
       attachments: dedupeAttachments(attachments),
       folders: dedupeFolders(folders),
@@ -1749,12 +1904,14 @@ export class ChatInputComponent {
   private syncDraft(key: string | null, draft: StoredComposerDraft): void {
     if (key === this.mirroredDraftKey) {
       if (key !== null) this.draftStorage.write(key, draft);
+      this.composerEmpty.note(key, draft);
       return;
     }
     // `draft` is the outgoing conversation's — park it there first. `undefined`
     // is first mount, where there is nothing to park.
     if (this.mirroredDraftKey) {
       this.draftStorage.write(this.mirroredDraftKey, draft);
+      this.composerEmpty.note(this.mirroredDraftKey, draft);
       // `FileUploadService` is application-wide, so its pending list is not
       // scoped to a conversation by itself. The line above just filed these
       // under the conversation being left; releasing them here is what stops
@@ -1767,7 +1924,11 @@ export class ChatInputComponent {
     // change. On first mount there is nothing to wait for, and a file staged
     // from the empty-state page before this composer rendered would otherwise
     // never be filed against the conversation at all.
-    if (key !== null) this.draftStorage.write(key, this.composerDraftSnapshot());
+    if (key !== null) {
+      const adopted = this.composerDraftSnapshot();
+      this.draftStorage.write(key, adopted);
+      this.composerEmpty.note(key, adopted);
+    }
   }
 
   /**
@@ -1781,7 +1942,9 @@ export class ChatInputComponent {
    */
   private persistDraftNow(): void {
     if (this.mirroredDraftKey) {
-      this.draftStorage.write(this.mirroredDraftKey, this.composerDraftSnapshot());
+      const draft = this.composerDraftSnapshot();
+      this.draftStorage.write(this.mirroredDraftKey, draft);
+      this.composerEmpty.note(this.mirroredDraftKey, draft);
     }
   }
 
@@ -1809,7 +1972,9 @@ export class ChatInputComponent {
 
     this.userInput.set(text);
     this.mentionedAgent.set(null);
+    this.additionalMentions.set([]);
     this.pendingMentionAgentId.set(draft.mentionAgentId ?? null);
+    this.pendingAdditionalMentionIds.set(draft.additionalMentionAgentIds ?? []);
     if (draft.mentionAgentId) void this.mentionService.load();
     this.closeMentionMenu();
     this.closeSkillMenu();
@@ -1908,6 +2073,7 @@ export class ChatInputComponent {
    * anything that would not have been sendable is not queueable either.
    */
   private queueChatRequest(): void {
+    if (this.lockedReason()) return;
     const content = this.userInput().trim();
     const fileUploadIds = this.attachmentIds();
     const folders = this.folderSendData();
@@ -1929,6 +2095,7 @@ export class ChatInputComponent {
       folders: folders.length > 0 ? folders : undefined,
       storedFolders: folders.length > 0 ? this.folderDraft() : undefined,
       mentionAgentId: this.mentionedAgent()?.agentId,
+      mentionAgentIds: this.mentionAgentIdsForSend(),
       invokedSkillIds: this.invokedSkillIds(),
       pastedChars: this.takePastedChars(content),
     };
@@ -1945,6 +2112,7 @@ export class ChatInputComponent {
     // its own files.
     this.userInput.set('');
     this.mentionedAgent.set(null);
+    this.additionalMentions.set([]);
     this.closeMentionMenu();
     this.closeSkillMenu();
     this.resetTextareaHeight();
@@ -2026,9 +2194,10 @@ export class ChatInputComponent {
     }
 
     if (!this.mentionedAgent() && !this.pendingMentionAgentId()) {
-      const mentionAgentId = entries.find(entry => entry.mentionAgentId)?.mentionAgentId;
-      if (mentionAgentId) {
-        this.pendingMentionAgentId.set(mentionAgentId);
+      const mentioned = entries.find(entry => entry.mentionAgentId);
+      if (mentioned?.mentionAgentId) {
+        this.pendingMentionAgentId.set(mentioned.mentionAgentId);
+        this.pendingAdditionalMentionIds.set((mentioned.mentionAgentIds ?? []).slice(1));
         void this.mentionService.load();
       }
     }
@@ -2053,6 +2222,8 @@ export class ChatInputComponent {
   }
 
   submitChatRequest() {
+    // Enter, touch Send and a starter prompt all end here (#2863).
+    if (this.lockedReason()) return;
     const content = this.userInput().trim();
     const fileUploadIds = this.attachmentIds();
     const folders = this.folderSendData();
@@ -2093,6 +2264,7 @@ export class ChatInputComponent {
       fileUploadIds: fileUploadIds.length > 0 ? fileUploadIds : undefined,
       folders: folders.length > 0 ? folders : undefined,
       mentionAgentId: this.mentionedAgent()?.agentId,
+      mentionAgentIds: this.mentionAgentIdsForSend(),
       invokedSkillIds: this.invokedSkillIds(),
       pastedChars: this.takePastedChars(content),
     });
@@ -2102,6 +2274,7 @@ export class ChatInputComponent {
     // — they are derived from the text, so emptying the text un-invokes them.
     this.userInput.set('');
     this.mentionedAgent.set(null);
+    this.additionalMentions.set([]);
     this.closeMentionMenu();
     this.closeSkillMenu();
     this.resetTextareaHeight();
@@ -2129,7 +2302,7 @@ export class ChatInputComponent {
   }
 
   async startDictation(): Promise<void> {
-    if (this.isDictating() || this.isVoiceActive()) return;
+    if (this.isDictating() || this.isVoiceActive() || this.lockedReason()) return;
     const textarea = this.messageInput()?.nativeElement;
     const text = this.userInput();
     const start = textarea?.selectionStart ?? text.length;
@@ -2215,6 +2388,8 @@ export class ChatInputComponent {
     if (this.isVoiceActive()) {
       await this.voiceChatService.disconnect();
     } else {
+      // Ending a voice conversation stays allowed; starting one is talking in the chat (#2863).
+      if (this.lockedReason()) return;
       try {
         await this.voiceChatService.connect(this.sessionId() || undefined, this.voiceAgentId());
       } catch (err) {
@@ -2225,6 +2400,7 @@ export class ChatInputComponent {
 
   /** The `+` menu's "Add files or photos": open the browser's own picker. */
   openFilePicker(): void {
+    if (this.lockedReason()) return;
     this.fileInput()?.nativeElement.click();
   }
 
@@ -2234,6 +2410,7 @@ export class ChatInputComponent {
    * conversation; this composer shows a card per file while that happens.
    */
   onSourceFilesPicked(selection: AttachSelection): void {
+    if (this.lockedReason()) return;
     void this.processSourceFiles(selection.connector, selection.files);
   }
 
@@ -2243,6 +2420,7 @@ export class ChatInputComponent {
    * the background; the card polls the row until it settles.
    */
   onSourceFolderPicked(selection: FolderAttachSelection): void {
+    if (this.lockedReason()) return;
     void this.attachFolder(selection);
   }
 
@@ -2368,6 +2546,7 @@ export class ChatInputComponent {
    * (see `onSkillPicked`).
    */
   insertSkillCommand(command: SkillCommand): void {
+    if (this.lockedReason()) return;
     const textarea = this.messageInput()?.nativeElement;
     const current = textarea?.value ?? this.userInput();
     const caret = textarea?.selectionStart ?? current.length;
@@ -2461,6 +2640,10 @@ export class ChatInputComponent {
    * the composer's own handling of the paste is untouched.
    */
   onTextareaPaste(event: ClipboardEvent): void {
+    if (this.lockedReason()) {
+      event.preventDefault();
+      return;
+    }
     this.pastedChars += event.clipboardData?.getData('text/plain').length ?? 0;
   }
 
@@ -2478,7 +2661,9 @@ export class ChatInputComponent {
     // First keystroke or paste in an existing conversation: start its Runtime
     // microVM while the user finishes typing (session prewarm). A no-op unless
     // the conversation page armed it, and deduped per conversation.
-    this.sessionPrewarm.noteTyping();
+    this.sessionPrewarm.noteTyping({
+      mention: Boolean(this.mentionedAgent() || this.pendingMentionAgentId()),
+    });
     this.settleHints();
     const textarea = event.target as HTMLTextAreaElement;
     // Text cleared by hand: whatever was pasted into it is gone too.
@@ -2505,6 +2690,30 @@ export class ChatInputComponent {
     if (agent && !text.includes(`@${agent.name}`)) {
       this.mentionedAgent.set(null);
     }
+    // Several mentions: each one stays only while its `@Name` does, and the first one left
+    // becomes the turn's mention.
+    const more = this.additionalMentions();
+    if (more.length === 0) return;
+    const kept = more.filter(candidate => text.includes(`@${candidate.name}`));
+    if (!this.mentionedAgent() && kept.length > 0) {
+      this.mentionedAgent.set(kept[0]);
+      this.additionalMentions.set(kept.slice(1));
+    } else if (kept.length !== more.length) {
+      this.additionalMentions.set(kept);
+    }
+  }
+
+  /** Every mentioned Agent's id for the send, only when there are two or more. */
+  private mentionAgentIdsForSend(): string[] | undefined {
+    const agents = this.mentionedAgents();
+    return agents.length > 1 ? agents.map(agent => agent.agentId) : undefined;
+  }
+
+  /** The further mentions a draft keeps: the bound ones, or those still waiting to re-bind. */
+  private additionalMentionDraft(): string[] | undefined {
+    const bound = this.additionalMentions().map(agent => agent.agentId);
+    const ids = bound.length ? bound : [...this.pendingAdditionalMentionIds()];
+    return ids.length ? ids : undefined;
   }
 
   /** The mirror behind the textarea has to scroll with it, or the tint slides off its token. */
@@ -2578,7 +2787,15 @@ export class ChatInputComponent {
       textarea.value.slice(0, token.start) + replacement + textarea.value.slice(caret);
 
     this.userInput.set(next);
-    this.mentionedAgent.set(agent);
+    if (this.mentionedAgent() === null) {
+      this.mentionedAgent.set(agent);
+    } else if (
+      this.multipleMentionsOffered() &&
+      !this.mentionedAgents().some(candidate => candidate.agentId === agent.agentId)
+    ) {
+      // A further Agent for the same handoff (workflow runs).
+      this.additionalMentions.update(more => [...more, agent]);
+    }
     this.mentionToken.set(null);
 
     // Write through to the element and restore the caret: the textarea is not bound to
@@ -2923,8 +3140,8 @@ export class ChatInputComponent {
     event.stopPropagation();
     this.dragCounter++;
 
-    // Check if dragging files
-    if (event.dataTransfer?.types.includes('Files')) {
+    // Check if dragging files. A locked composer offers no drop (#2863).
+    if (event.dataTransfer?.types.includes('Files') && !this.lockedReason()) {
       this.isDraggingOver.set(true);
     }
   }
@@ -2935,7 +3152,7 @@ export class ChatInputComponent {
 
     // Set the drop effect
     if (event.dataTransfer) {
-      event.dataTransfer.dropEffect = 'copy';
+      event.dataTransfer.dropEffect = this.lockedReason() ? 'none' : 'copy';
     }
   }
 
@@ -2971,6 +3188,9 @@ export class ChatInputComponent {
    * Process files for upload (shared by file input and drag-drop)
    */
   private async processFiles(newFiles: File[]): Promise<void> {
+    // A drop, a pick or a paste while a locked workflow's sheet is open goes nowhere (#2863).
+    // `onDrop` has already prevented the browser's default, so the file isn't opened either.
+    if (this.lockedReason()) return;
     // Emit fileAttached for each file FIRST to trigger session creation if needed
     for (const file of newFiles) {
       this.fileAttached.emit(file);

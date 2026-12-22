@@ -11,6 +11,7 @@ import pytest
 from apis.shared.observability import content_policy as cp
 from apis.shared.sessions import ledger_rollups as lr
 from apis.shared.sessions.ledger_rollups import (
+    CALL_KINDS,
     LedgerUpdate,
     call_kind,
     ledger_updates,
@@ -112,6 +113,12 @@ def test_version_counters():
         "turnDurationMsSum": 4200,
         "outcomeTurns": 1,
         "completedTurns": 1,
+        "splitCalls": 1,
+        "splitTurns": 1,
+        "rewriteCauseCalls": 1,
+        "chatCost": Decimal("0.0123"),
+        "chatFirstTokenMsSum": 800,
+        "chatFirstTokenCount": 1,
     }
 
 
@@ -158,6 +165,7 @@ def test_an_empty_answer_needs_the_turn_row():
     "overrides, kind",
     [
         pytest.param({"callKind": "handoff_brief", "messageId": None}, "handoff_brief", id="brief"),
+        pytest.param({"callKind": "workflow_prompt", "messageId": None}, "workflow_prompt", id="workflow-prompt"),
         pytest.param({"messageId": "voice:12"}, "voice", id="voice"),
         pytest.param({"sessionId": "api-converse-key9", "messageId": 0}, "api_converse", id="api-converse"),
         pytest.param({"messageId": "extract:tooluse-1"}, "document_extract", id="extract"),
@@ -173,6 +181,10 @@ def test_a_call_that_is_not_a_turn_counts_under_its_kind(overrides, kind):
     # Even with a duration on the row, only a chat call is a turn.
     assert "turns" not in version
     assert "outcomeTurns" not in version
+
+
+def test_every_known_kind_is_listed():
+    assert {"chat", "handoff_brief", "workflow_prompt", "document_extract", "other"} <= set(CALL_KINDS)
 
 
 def test_cache_status_counters_split_explained_misses_like_the_anatomy():
@@ -394,3 +406,114 @@ def test_nothing_here_runs_before_the_first_token():
         if path.name != "ledger_rollups.py" and "bump_ledger_for_row" in path.read_text(encoding="utf-8")
     )
     assert callers == ["apis/shared/sessions/metadata.py"]
+
+
+def test_a_checklist_call_counts_under_its_own_kind():
+    assert "workflow_checklist" in CALL_KINDS
+    assert call_kind(_row(callKind="workflow_checklist", messageId=None)) == "workflow_checklist"
+
+
+# ---------------------------------------------------------------------------
+# The chat split the turn KPIs read
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["workflow_prompt", "workflow_checklist", "handoff_brief"])
+def test_a_non_turn_call_adds_its_cost_and_first_byte_to_its_kind_never_to_chat(kind):
+    row = _row(callKind=kind, messageId=None, latency={"timeToFirstToken": 12_000})
+    version, model = ledger_updates(row)[0].add, ledger_updates(row)[1].add
+    assert version["splitCalls"] == 1
+    assert version[f"callKindCost.{kind}"] == Decimal("0.0123")
+    assert version[f"callKindFirstTokenMsSum.{kind}"] == 12_000
+    assert version[f"callKindFirstTokenCount.{kind}"] == 1
+    # Still in the every-call totals, but nowhere a turn KPI reads.
+    assert version["cost"] == Decimal("0.0123") and version["firstTokenMsSum"] == 12_000
+    for counter in ("chatCost", "chatFirstTokenMsSum", "chatFirstTokenCount", "splitTurns"):
+        assert counter not in version
+        assert counter not in model
+    assert model["splitCalls"] == 1
+
+
+def test_a_chat_call_adds_the_chat_split_on_the_version_and_model_rows():
+    earlier = _row()
+    earlier.pop("turnDurationMs")
+    updates = ledger_updates(earlier)
+    for counters in (updates[0].add, updates[1].add):
+        assert counters["chatCost"] == Decimal("0.0123")
+        assert counters["chatFirstTokenMsSum"] == 800
+        assert counters["chatFirstTokenCount"] == 1
+        assert counters["splitCalls"] == 1
+        assert "splitTurns" not in counters  # not the turn's last row
+    assert not any(name.startswith("callKindCost.") for name in updates[0].add)
+    last = ledger_updates(_row())
+    assert last[0].add["splitTurns"] == 1 and last[1].add["splitTurns"] == 1
+
+
+def test_a_call_with_no_first_byte_adds_no_first_byte_sample():
+    row = _row(callKind="workflow_prompt", messageId=None, latency={})
+    version = ledger_updates(row)[0].add
+    assert "callKindFirstTokenCount.workflow_prompt" not in version
+    assert version["callKindCost.workflow_prompt"] == Decimal("0.0123")
+
+
+def test_the_split_counters_are_aliased_like_call_kind():
+    update = ledger_updates(_row(callKind="workflow_prompt", messageId=None))[0]
+    names = update_item_kwargs(update)["ExpressionAttributeNames"].values()
+    assert "callKindCost.workflow_prompt" in names
+
+
+# -- deliberate re-writes -----------------------------------------------------
+
+
+def _events(*kinds: str):
+    return [{"kind": k} for k in kinds]
+
+
+def test_a_compaction_cut_on_a_miss_is_its_own_subset_of_the_waste():
+    add = ledger_updates(_row(cacheStatus="partial_miss", wastedUsd=Decimal("0.62"),
+                              compactionEvents=_events("applied")))[0].add
+    assert add["compactionRewriteMissCount"] == 1
+    assert add["compactionRewriteUsd"] == Decimal("0.62")
+    assert add["wastedUsd"] == Decimal("0.62")  # split off, never deducted
+    assert "documentRewriteUsd" not in add
+
+
+@pytest.mark.parametrize("kind", ["document_offload", "document_rehydrated", "image_restored", "document_stripped"])
+def test_a_document_rewrite_on_a_miss_is_its_own_subset(kind):
+    add = ledger_updates(_row(cacheStatus="miss_avoidable", wastedUsd=Decimal("0.25"),
+                              compactionEvents=_events(kind)))[0].add
+    assert add["documentRewriteMissCount"] == 1
+    assert add["documentRewriteUsd"] == Decimal("0.25")
+    assert "compactionRewriteUsd" not in add
+
+
+def test_a_cut_and_an_offload_on_one_call_count_once_as_compaction():
+    add = ledger_updates(_row(cacheStatus="partial_miss", wastedUsd=Decimal("0.1"),
+                              compactionEvents=_events("document_offload", "applied")))[0].add
+    assert add["compactionRewriteUsd"] == Decimal("0.1")
+    assert "documentRewriteUsd" not in add
+
+
+@pytest.mark.parametrize("kind", ["checkpoint", "forced", "floor_unreachable"])
+def test_a_post_turn_decision_explains_nothing(kind):
+    add = ledger_updates(_row(cacheStatus="miss_avoidable", wastedUsd=Decimal("0.39"),
+                              compactionEvents=_events(kind)))[0].add
+    assert "compactionRewriteUsd" not in add and "documentRewriteUsd" not in add
+
+
+def test_the_switch_subsets_win_so_no_dollar_is_explained_twice():
+    for flag in ("agentSwitched", "modelSwitched"):
+        add = ledger_updates(_row(cacheStatus="miss_avoidable", wastedUsd=Decimal("0.4"),
+                                  compactionEvents=_events("applied"), **{flag: True}))[0].add
+        assert "compactionRewriteUsd" not in add
+
+
+def test_a_hit_carrying_a_cut_is_not_a_rewrite_miss():
+    add = ledger_updates(_row(cacheStatus="hit", compactionEvents=_events("applied", "document_offload")))[0].add
+    assert "compactionRewriteMissCount" not in add and "documentRewriteMissCount" not in add
+
+
+def test_every_call_says_the_rewrite_split_saw_it():
+    """`rewriteCauseCalls` is what tells "no re-writes" from "ledgered before the split"."""
+    assert ledger_updates(_row())[0].add["rewriteCauseCalls"] == 1
+    assert ledger_updates(_row(compactionEvents=None, turnDurationMs=None))[0].add["rewriteCauseCalls"] == 1

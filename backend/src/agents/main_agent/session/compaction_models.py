@@ -200,6 +200,10 @@ class CompactionConfig:
     # Token bound on the protected tail (spec §3.2). A rollout switch: off
     # keeps the last ``protected_turns`` turns whole whatever their size.
     tail_token_bound_enabled: bool = Defaults.COMPACTION_TAIL_TOKEN_BOUND_ENABLED
+    # Thresholds raised over the fixed system + tools prefix
+    # (``CompactionPolicy.over_fixed_prefix``). A rollout switch: off judges
+    # the whole prompt against the window-only ceiling.
+    prefix_aware_enabled: bool = Defaults.COMPACTION_PREFIX_AWARE_ENABLED
 
     @classmethod
     def from_env(cls) -> "CompactionConfig":
@@ -222,4 +226,5 @@ class CompactionConfig:
             summary_extract_enabled=compaction_summary_extract_enabled(),
             deferred_apply_enabled=_env_flag_default_on(EnvVars.COMPACTION_DEFERRED_APPLY_ENABLED),
             tail_token_bound_enabled=_env_flag_default_on(EnvVars.COMPACTION_TAIL_TOKEN_BOUND_ENABLED),
+            prefix_aware_enabled=_env_flag_default_on(EnvVars.COMPACTION_PREFIX_AWARE_ENABLED),
         )

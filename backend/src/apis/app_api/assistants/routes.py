@@ -10,11 +10,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from apis.app_api.agent_designer.services.binding_validation import (
     BindingValidationError,
+    pin_imported_skills,
     validate_agent_write,
 )
 from apis.app_api.agent_designer.services.agent_deletion import delete_owned_agent
 from apis.shared.auth.dependencies import get_current_user_from_session
 from apis.shared.auth.models import User
+from apis.shared.skills.script_reviews import record_binding_reviews
+from apis.shared.skills.script_review_check import ScriptsUnreviewedError, require_script_reviews
 from apis.shared.assistants.models import (
     AssistantResponse,
     AssistantSharesResponse,
@@ -28,13 +31,13 @@ from apis.shared.assistants.models import (
     UpdateSharePermissionRequest,
 )
 from apis.shared.assistants.service import (
-    PROJECT_HARNESS_EDIT_MESSAGE,
     assistant_exists,
     create_assistant,
     create_assistant_draft,
     AssistantListedError,
     get_assistant_with_access_check,
-    is_project_harness,
+    hidden_agent_edit_message,
+    is_hidden_agent,
     list_assistant_shares,
     list_shared_with_user,
     list_user_assistants,
@@ -124,8 +127,15 @@ async def create_assistant_endpoint(request: CreateAssistantRequest, current_use
         await validate_agent_write(
             current_user, bindings=request.bindings, model_settings=request.model_settings
         )
+        bindings = await pin_imported_skills(current_user, request.bindings)
+        await require_script_reviews(
+            None, None, bindings, current_user.user_id,
+            scripts_reviewed=request.scripts_reviewed, scripts_declined=request.scripts_declined,
+        )
     except BindingValidationError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
+    except ScriptsUnreviewedError as e:
+        raise HTTPException(status_code=409, detail=e.detail())
 
     try:
         # Create complete assistant
@@ -140,7 +150,7 @@ async def create_assistant_endpoint(request: CreateAssistantRequest, current_use
             tags=request.tags,
             starters=request.starters,
             emoji=request.emoji,
-            bindings=request.bindings,
+            bindings=bindings,
             model_settings=request.model_settings,
             show_citations=request.show_citations,
             allow_document_download=request.allow_document_download,
@@ -148,6 +158,11 @@ async def create_assistant_endpoint(request: CreateAssistantRequest, current_use
             voice_enabled=request.voice_enabled,
             voice_instructions_only=request.voice_instructions_only,
         )
+        if request.bindings is not None:
+            await record_binding_reviews(
+                assistant.assistant_id, None, assistant.bindings, current_user,
+                scripts_reviewed=request.scripts_reviewed,
+            )
 
         # Convert to response model (excludes owner_id for privacy)
         assistant_dict = assistant.model_dump(by_alias=True, exclude={"ownerId"})
@@ -358,9 +373,10 @@ async def update_assistant_endpoint(assistant_id: str, request: UpdateAssistantR
                 status_code=400,
                 detail="Only the owner can change assistant visibility",
             )
-        # A project's harness is edited only through the project, which versions every save.
-        if is_project_harness(assistant):
-            raise HTTPException(status_code=409, detail=PROJECT_HARNESS_EDIT_MESSAGE)
+        # A project's harness is edited only through the project, which versions every save;
+        # a personal assistant only through /assistant (personal-assistants §4.1).
+        if is_hidden_agent(assistant):
+            raise HTTPException(status_code=409, detail=hidden_agent_edit_message(assistant))
 
         # Design-time binding/model validation (D4/D5), after the auth gate above.
         try:
@@ -371,8 +387,17 @@ async def update_assistant_endpoint(assistant_id: str, request: UpdateAssistantR
                 existing_bindings=assistant.bindings,
                 existing_model_settings=assistant.model_settings,
             )
+            bindings = await pin_imported_skills(
+                current_user, request.bindings, assistant.bindings
+            )
+            await require_script_reviews(
+                assistant_id, assistant.bindings, bindings, current_user.user_id,
+                scripts_reviewed=request.scripts_reviewed, scripts_declined=request.scripts_declined,
+            )
         except BindingValidationError as e:
             raise HTTPException(status_code=e.status_code, detail=e.message)
+        except ScriptsUnreviewedError as e:
+            raise HTTPException(status_code=409, detail=e.detail())
 
         # Mutation functions are keyed on the assistant's real owner_id, not the requester
         updated_assistant = await update_assistant(
@@ -387,7 +412,7 @@ async def update_assistant_endpoint(assistant_id: str, request: UpdateAssistantR
             emoji=request.emoji,
             status=request.status,
             image_url=request.image_url,
-            bindings=request.bindings,
+            bindings=bindings,
             model_settings=request.model_settings,
             show_citations=request.show_citations,
             allow_document_download=request.allow_document_download,
@@ -398,6 +423,11 @@ async def update_assistant_endpoint(assistant_id: str, request: UpdateAssistantR
 
         if not updated_assistant:
             raise HTTPException(status_code=404, detail=f"Assistant not found: {assistant_id}")
+        if request.bindings is not None:
+            await record_binding_reviews(
+                assistant_id, assistant.bindings, updated_assistant.bindings, current_user,
+                scripts_reviewed=request.scripts_reviewed,
+            )
 
         # Surface the requester's permission on the response so the SPA stays consistent
         updated_assistant.user_permission = permission

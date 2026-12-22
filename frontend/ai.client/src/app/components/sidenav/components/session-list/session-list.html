@@ -38,12 +38,61 @@
                      once, or on touch after a press-and-hold (dragStartDelay) so a
                      drag doesn't fight the drawer's scroll; not while renaming.
                      The Pin/Unpin menu item stays the keyboard path.
-                     Pinned Agents (#712) list first, in the same drop list:
+                     Pinned Agents (#712) list first, in their own sortable list:
                      dragging one out unpins it, like a conversation. They are
                      pinned from the store, never by a drop here. -->
                 @if (hasPins() || isDragging()) {
+                    @let pinnedCollapsed = isGroupCollapsed('Pinned');
                     <section>
-                        <h3 class="px-2 pb-0.5 text-[11px]/5 font-medium text-gray-600 dark:text-gray-300">Pinned</h3>
+                        <ng-container *ngTemplateOutlet="groupHeading; context: { $implicit: 'Pinned', sessions: pinnedSessions() }" />
+                        <!-- Folded, Pinned keeps its conversations' drop list (empty) so a
+                             row dragged onto it still pins, with the drop slot shown while
+                             a drag is on. -->
+                        <div [id]="groupListId('Pinned')">
+                        <!-- Pinned Agents are their own list so they can reorder in place
+                             (agent-project-organization §6.4) while conversations keep
+                             the unsorted drop zone below. Dragging one out still unpins
+                             it. No (cdkDragStarted): they start inside Pinned, so there is
+                             no drop zone to reveal first. -->
+                        @if (!pinnedCollapsed && pinnedAgents().length > 0) {
+                            <ul
+                                role="list"
+                                cdkDropList
+                                [id]="pinnedAgentsListId"
+                                [cdkDropListConnectedTo]="[unpinnedListId]"
+                                [cdkDropListSortingDisabled]="!organizeLists"
+                                [cdkDropListSortPredicate]="agentSortPredicate"
+                                (cdkDropListDropped)="onPinnedAgentDrop($event)"
+                                (cdkDropListEntered)="isAgentOutside.set(false)"
+                                (cdkDropListExited)="isAgentOutside.set(true)"
+                                [attr.data-zone]="isDraggingAgent() && organizeLists && !isAgentOutside() ? '' : null"
+                                aria-label="Pinned agents"
+                                class="pinned-agents-list mb-0.5 flex flex-col gap-y-0.5 rounded-md outline-offset-2 outline-transparent transition-colors data-zone:outline-dashed data-zone:outline-1 data-zone:outline-gray-300 dark:data-zone:outline-white/15"
+                            >
+                                @for (agent of pinnedAgents(); track agent.agentId) {
+                                    <li
+                                        cdkDrag
+                                        [cdkDragData]="agent"
+                                        [cdkDragStartDelay]="dragStartDelay"
+                                        [cdkDragDisabled]="agent.locked"
+                                        [cdkDragPreviewClass]="dragPreviewClass"
+                                        (cdkDragStarted)="onAgentDragStarted()"
+                                        (cdkDragEnded)="onDragEnded()"
+                                        class="group relative"
+                                    >
+                                        <ng-container *ngTemplateOutlet="agentRow; context: { $implicit: agent }" />
+                                    </li>
+                                }
+                            </ul>
+                            @if (isDraggingAgent() && isAgentOutside()) {
+                                <p
+                                    class="mb-1 flex min-h-8 items-center justify-center gap-1.5 rounded-md border border-dashed border-gray-300 px-2 py-1.5 text-xs/5 text-gray-600 dark:border-white/15 dark:text-gray-400"
+                                >
+                                    <ng-icon name="appPinOff" class="size-3.5 shrink-0" aria-hidden="true" />
+                                    <span>Release to unpin</span>
+                                </p>
+                            }
+                        }
                         <ul
                             role="list"
                             cdkDropList
@@ -56,36 +105,23 @@
                             [attr.data-over]="isOverPinned() ? '' : null"
                             class="group/pinned flex flex-col gap-y-0.5 rounded-md transition-colors data-over:bg-primary-50 dark:data-over:bg-white/5"
                         >
-                            <!-- No (cdkDragStarted) on Agent rows: they start inside
-                                 Pinned, so there is no drop zone to reveal first. -->
-                            @for (agent of pinnedAgents(); track agent.agentId) {
-                                <li
-                                    cdkDrag
-                                    [cdkDragData]="agent"
-                                    [cdkDragStartDelay]="dragStartDelay"
-                                    [cdkDragDisabled]="agent.locked"
-                                    [cdkDragPreviewClass]="dragPreviewClass"
-                                    (cdkDragEnded)="onDragEnded()"
-                                    class="group relative"
-                                >
-                                    <ng-container *ngTemplateOutlet="agentRow; context: { $implicit: agent }" />
-                                </li>
+                            @if (!pinnedCollapsed) {
+                                @for (session of pinnedSessions(); track session.sessionId) {
+                                    <li
+                                        cdkDrag
+                                        [cdkDragData]="session"
+                                        [cdkDragStartDelay]="dragStartDelay"
+                                        [cdkDragDisabled]="renamingSessionId() === session.sessionId"
+                                        [cdkDragPreviewClass]="dragPreviewClass"
+                                        (cdkDragStarted)="onDragStarted()"
+                                        (cdkDragEnded)="onDragEnded()"
+                                        class="group relative"
+                                    >
+                                        <ng-container *ngTemplateOutlet="sessionRow; context: { $implicit: session }" />
+                                    </li>
+                                }
                             }
-                            @for (session of pinnedSessions(); track session.sessionId) {
-                                <li
-                                    cdkDrag
-                                    [cdkDragData]="session"
-                                    [cdkDragStartDelay]="dragStartDelay"
-                                    [cdkDragDisabled]="renamingSessionId() === session.sessionId"
-                                    [cdkDragPreviewClass]="dragPreviewClass"
-                                    (cdkDragStarted)="onDragStarted()"
-                                    (cdkDragEnded)="onDragEnded()"
-                                    class="group relative"
-                                >
-                                    <ng-container *ngTemplateOutlet="sessionRow; context: { $implicit: session }" />
-                                </li>
-                            }
-                            @if (!hasPins()) {
+                            @if (!hasPins() || (pinnedCollapsed && isDragging())) {
                                 <li
                                     class="flex min-h-8 items-center justify-center gap-1.5 rounded-md border border-dashed border-gray-300 group-data-over/pinned:hidden px-2 py-1.5 text-xs/5 text-gray-600 transition-colors group-data-over/pinned:border-primary-500 group-data-over/pinned:text-gray-900 dark:border-white/15 dark:text-gray-400 dark:group-data-over/pinned:border-primary-400 dark:group-data-over/pinned:text-white"
                                 >
@@ -94,6 +130,7 @@
                                 </li>
                             }
                         </ul>
+                        </div>
                     </section>
                 }
 
@@ -110,8 +147,9 @@
                 >
                 @for (group of timeGroups(); track group.label; let gi = $index) {
                     <section>
-                        <h3 class="px-2 pb-0.5 text-[11px]/5 font-medium text-gray-600 dark:text-gray-300">{{ group.label }}</h3>
-                        <ul role="list" class="flex flex-col gap-y-0.5">
+                        <ng-container *ngTemplateOutlet="groupHeading; context: { $implicit: group.label, sessions: bucketSessions(group) }" />
+                        @if (!isGroupCollapsed(group.label)) {
+                        <ul role="list" [id]="groupListId(group.label)" class="flex flex-col gap-y-0.5">
                             @for (entry of group.entries; track entry.kind === 'session' ? entry.session.sessionId : 'project:' + entry.projectId) {
                                 @if (entry.kind === 'session') {
                                     <li
@@ -126,6 +164,64 @@
                                     >
                                         <ng-container *ngTemplateOutlet="sessionRow; context: { $implicit: entry.session }" />
                                     </li>
+                                    <!-- A workflow run's step conversations, under their source
+                                         (workflow-runs spec §20.4): one disclosure line per run,
+                                         collapsed by default. Inline rather than in a template so
+                                         each step's cdkDrag finds the drop list through DI, as the
+                                         rows above do: a step drags and pins as any row. -->
+                                    @for (run of entry.runs ?? []; track run.runId) {
+                                        @let line = runLine(run);
+                                        <li>
+                                            <button
+                                                type="button"
+                                                data-run-line
+                                                (click)="toggleRun(run)"
+                                                [attr.aria-expanded]="line.expanded"
+                                                [attr.aria-controls]="line.expanded ? runListId(run.runId) : null"
+                                                class="relative flex min-h-7 w-full items-center gap-1 rounded-md px-2 py-1 pr-10 text-left text-xs/5 text-gray-600 hover:bg-gray-50 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-white dark:focus-visible:outline-primary-300"
+                                            >
+                                                <ng-icon
+                                                    name="heroChevronRight"
+                                                    class="size-3.5 shrink-0 transition-transform motion-reduce:transition-none"
+                                                    [class.rotate-90]="line.expanded"
+                                                    aria-hidden="true"
+                                                />
+                                                <span class="min-w-0 truncate">{{ line.label }}</span>
+                                                @switch (line.indicator) {
+                                                    @case ('streaming') {
+                                                        <span class="sr-only"> (response in progress)</span>
+                                                        <span class="pointer-events-none absolute right-3 top-1/2 size-2 -translate-y-1/2 rounded-full bg-secondary-500 animate-pulse motion-reduce:animate-none" aria-hidden="true"></span>
+                                                    }
+                                                    @case ('awaiting-input') {
+                                                        <span class="sr-only"> (needs your input)</span>
+                                                        <span class="pointer-events-none absolute right-3 top-1/2 size-2 -translate-y-1/2 rounded-full bg-state-warning-700 dark:bg-state-warning-400" aria-hidden="true"></span>
+                                                    }
+                                                }
+                                            </button>
+                                            @if (line.expanded) {
+                                                <ul
+                                                    role="list"
+                                                    [id]="runListId(run.runId)"
+                                                    class="ml-3.5 flex flex-col gap-y-0.5 border-l border-gray-200 pl-1 dark:border-white/10"
+                                                >
+                                                    @for (step of run.steps; track step.sessionId) {
+                                                        <li
+                                                            cdkDrag
+                                                            [cdkDragData]="step"
+                                                            [cdkDragStartDelay]="dragStartDelay"
+                                                            [cdkDragDisabled]="renamingSessionId() === step.sessionId"
+                                                            [cdkDragPreviewClass]="dragPreviewClass"
+                                                            (cdkDragStarted)="onDragStarted()"
+                                                            (cdkDragEnded)="onDragEnded()"
+                                                            class="group relative"
+                                                        >
+                                                            <ng-container *ngTemplateOutlet="sessionRow; context: { $implicit: step }" />
+                                                        </li>
+                                                    }
+                                                </ul>
+                                            }
+                                        </li>
+                                    }
                                 } @else {
                                     <!-- A project's tasks in this bucket, under the project's name. -->
                                     <li>
@@ -133,7 +229,7 @@
                                             [routerLink]="['/projects', entry.projectId]"
                                             [id]="'session-group-' + gi + '-' + entry.projectId"
                                             (click)="onProjectHeadingClick()"
-                                            class="flex min-h-7 items-center gap-1.5 rounded-md px-2 py-1 text-xs/5 font-medium text-gray-600 hover:bg-gray-50 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-white"
+                                            class="flex min-h-7 items-center gap-1.5 rounded-md px-2 py-1 text-xs/5 font-medium text-gray-600 hover:bg-gray-50 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:focus-visible:outline-primary-300 dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-white"
                                         >
                                             <ng-icon name="heroRectangleStack" class="size-3.5 shrink-0" aria-hidden="true" />
                                             <span class="min-w-0 truncate">{{ entry.name }}</span>
@@ -154,6 +250,7 @@
                                 }
                             }
                         </ul>
+                        }
                     </section>
                 }
                 </div>
@@ -174,7 +271,7 @@
          (see loadMoreEffect), drawn as the same skeleton the first load
          uses so the list simply keeps going. -->
     <ng-template #loadMoreSentinel>
-        @if (nextToken()) {
+        @if (nextToken() && !loadMorePaused()) {
             <div appInView [appInViewMargin]="240" [appInViewRemeasure]="endOfListRemeasure()" (inView)="endOfListVisible.set($event)">
                 @if (loadMoreError()) {
                     <div class="flex items-center justify-between gap-2 px-2 py-1.5 text-xs text-gray-600 dark:text-gray-400">
@@ -199,6 +296,44 @@
         }
     </ng-template>
 
+    <!-- A group's heading ("Pinned", "Today", …), a disclosure button that folds the
+         group. The chevron shows on hover or focus while open, and always while folded,
+         so a folded group reads as one. A folded group's heading carries the dot for a
+         hidden conversation waiting on the user, or streaming. -->
+    <ng-template #groupHeading let-label let-sessions="sessions">
+        @let collapsed = isGroupCollapsed(label);
+        <h3>
+            <button
+                type="button"
+                data-group-toggle
+                (click)="toggleGroup(label)"
+                [attr.aria-expanded]="!collapsed"
+                [attr.aria-controls]="collapsed ? null : groupListId(label)"
+                [attr.data-collapsed]="collapsed ? '' : null"
+                class="group/heading relative flex w-full items-center gap-1 rounded-md px-2 pb-0.5 text-left text-[11px]/5 font-medium text-gray-600 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-gray-300 dark:hover:text-white dark:focus-visible:outline-primary-300"
+            >
+                <span>{{ label }}</span>
+                <ng-icon
+                    name="heroChevronRight"
+                    class="size-3 shrink-0 rotate-90 opacity-0 transition-[transform,opacity] group-hover/heading:opacity-100 group-focus-visible/heading:opacity-100 group-data-collapsed/heading:rotate-0 group-data-collapsed/heading:opacity-100 motion-reduce:transition-none"
+                    aria-hidden="true"
+                />
+                @if (collapsed) {
+                    @switch (foldIndicator(sessions)) {
+                        @case ('streaming') {
+                            <span class="sr-only"> (a response in progress)</span>
+                            <span class="pointer-events-none absolute right-3 top-1/2 size-2 -translate-y-1/2 rounded-full bg-secondary-500 animate-pulse motion-reduce:animate-none" aria-hidden="true"></span>
+                        }
+                        @case ('awaiting-input') {
+                            <span class="sr-only"> (a conversation needs your input)</span>
+                            <span class="pointer-events-none absolute right-3 top-1/2 size-2 -translate-y-1/2 rounded-full bg-state-warning-700 dark:bg-state-warning-400" aria-hidden="true"></span>
+                        }
+                    }
+                }
+            </button>
+        </h3>
+    </ng-template>
+
     <!-- One pinned Agent row's contents: opens a new chat with the Agent, as the
          store's Start chat does. Same row and menu styling as a conversation.
          A locked role pin can't be removed, so it gets no menu. -->
@@ -217,7 +352,7 @@
                 type="button"
                 [cdkMenuTriggerFor]="agentMenu"
                 [cdkMenuPosition]="menuPositions"
-                class="session-menu-trigger absolute right-1 top-1/2 -translate-y-1/2 flex size-7 items-center justify-center rounded-md text-gray-500 opacity-0 transition-opacity duration-150 ease-in hover:bg-gray-200 hover:text-gray-700 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 group-hover:opacity-100 dark:text-gray-400 dark:hover:bg-white/10 dark:hover:text-gray-200"
+                class="session-menu-trigger absolute right-1 top-1/2 -translate-y-1/2 flex size-7 items-center justify-center rounded-md text-gray-500 opacity-0 transition-opacity duration-150 ease-in hover:bg-gray-200 hover:text-gray-700 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:focus-visible:outline-primary-300 group-hover:opacity-100 dark:text-gray-400 dark:hover:bg-white/10 dark:hover:text-gray-200"
                 [attr.aria-label]="'Options for agent: ' + agent.name"
                 aria-haspopup="menu"
             >
@@ -240,6 +375,30 @@
                         <ng-icon name="appPinOff" class="size-4" aria-hidden="true" />
                         <span>Unpin</span>
                     </button>
+                    @if (organizeLists) {
+                        <button
+                            cdkMenuItem
+                            type="button"
+                            [cdkMenuItemDisabled]="!canMoveAgent(agent, -1)"
+                            (click)="onMoveAgentClick($event, agent, -1)"
+                            class="flex w-full items-center gap-2 px-3 py-2 text-sm/6 text-gray-700 hover:bg-gray-50 focus:bg-gray-50 disabled:opacity-50 aria-disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-700 dark:focus:bg-gray-700"
+                            role="menuitem"
+                        >
+                            <ng-icon name="heroArrowUp" class="size-4" aria-hidden="true" />
+                            <span>Move up</span>
+                        </button>
+                        <button
+                            cdkMenuItem
+                            type="button"
+                            [cdkMenuItemDisabled]="!canMoveAgent(agent, 1)"
+                            (click)="onMoveAgentClick($event, agent, 1)"
+                            class="flex w-full items-center gap-2 px-3 py-2 text-sm/6 text-gray-700 hover:bg-gray-50 focus:bg-gray-50 disabled:opacity-50 aria-disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-700 dark:focus:bg-gray-700"
+                            role="menuitem"
+                        >
+                            <ng-icon name="heroArrowDown" class="size-4" aria-hidden="true" />
+                            <span>Move down</span>
+                        </button>
+                    }
                 </div>
             </ng-template>
         }
@@ -358,7 +517,7 @@
                         [cdkMenuTriggerFor]="sessionMenu"
                         [cdkMenuPosition]="menuPositions"
                         [disabled]="deletingSessionId() === session.sessionId"
-                        class="session-menu-trigger absolute right-1 top-1/2 -translate-y-1/2 flex size-7 items-center justify-center rounded-md text-gray-500 opacity-0 transition-opacity duration-150 ease-in hover:bg-gray-200 hover:text-gray-700 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 group-hover:opacity-100 dark:text-gray-400 dark:hover:bg-white/10 dark:hover:text-gray-200"
+                        class="session-menu-trigger absolute right-1 top-1/2 -translate-y-1/2 flex size-7 items-center justify-center rounded-md text-gray-500 opacity-0 transition-opacity duration-150 ease-in hover:bg-gray-200 hover:text-gray-700 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:focus-visible:outline-primary-300 group-hover:opacity-100 dark:text-gray-400 dark:hover:bg-white/10 dark:hover:text-gray-200"
                         [attr.aria-label]="'Options for conversation: ' + getSessionTitle(session)"
                         aria-haspopup="menu"
                     >

@@ -37,8 +37,10 @@ export interface Assistant {
   /**
    * Shared Projects: `'project'` when this is a project's hidden harness, which a
    * project task binds. The chat renders it as the project, not as an Agent.
+   * `'personal'` for a user's personal assistant (personal-assistants §4.1), which
+   * only its owner reaches and only `/assistant` edits.
    */
-  kind?: 'project';
+  kind?: 'project' | 'personal';
   /** The owning project when `kind === 'project'`. */
   projectId?: string;
 }

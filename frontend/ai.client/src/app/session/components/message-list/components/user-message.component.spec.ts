@@ -372,6 +372,18 @@ describe('UserMessageComponent — action row', () => {
     vi.unstubAllGlobals();
   });
 
+  it('shows a project watcher run by its schedule prompt, without the blocks in its displayText', async () => {
+    const sent = '<watch_state>\n{"seen": []}\n</watch_state>\n\nAnything new?';
+    const fixture = await render({
+      id: 'msg-s1-0',
+      role: 'user',
+      content: [{ type: 'text', text: '<project_context>x</project_context>\n\n' + sent }],
+      metadata: { displayText: sent },
+    });
+
+    expect(fixture.componentInstance.displayText()).toBe('Anything new?');
+  });
+
   it('puts the sent time in the same row as the buttons', async () => {
     const fixture = await render({
       id: 'msg-s1-0',

@@ -7,6 +7,9 @@ import { CustomizeSkillsPage } from './customize-skills.page';
 import { SkillService, UserSkill } from '../../services/skill/skill.service';
 import { MySkill } from './models/my-skill.model';
 import { ConfigService } from '../../services/config.service';
+import { Dialog } from '@angular/cdk/dialog';
+import { of } from 'rxjs';
+import { FEATURES } from '../../services/features';
 
 /**
  * The rejection from a failed save travels catch → signal set, which lands a
@@ -123,6 +126,60 @@ describe('CustomizeSkillsPage', () => {
     fixture.componentRef.setInput('scope', 'discover');
     fixture.detectChanges();
   }
+
+  describe('deleting a skill other people use', () => {
+    /** A Dialog whose prompts answer in order, recording what each one said. */
+    function answerDialogs(...answers: boolean[]): { title: string; message: string }[] {
+      const shown: { title: string; message: string }[] = [];
+      const dialog = TestBed.inject(Dialog);
+      dialog.open = ((_: unknown, config?: { data?: { title: string; message: string } }) => {
+        shown.push({ title: config?.data?.title ?? '', message: config?.data?.message ?? '' });
+        return { closed: of(answers.shift()) };
+      }) as unknown as Dialog['open'];
+      return shown;
+    }
+
+    const REACH_409 = {
+      detail: {
+        code: 'skill_reach_unconfirmed',
+        message: 'm',
+        reach: 'This skill is used by 1 project ("Legal").',
+      },
+    };
+
+    it('asks again with the server\'s summary, then deletes with confirmReach', async () => {
+      const fixture = await create();
+      const shown = answerDialogs(true, true);
+      const done = fixture.componentInstance['confirmDelete']('sk_own', 'My Own Skill');
+
+      await settle();
+      http.expectOne('/api/skills/mine/sk_own').flush(REACH_409, { status: 409, statusText: 'Conflict' });
+      await settle();
+      const confirmed = http.expectOne(r => r.url === '/api/skills/mine/sk_own');
+      expect(confirmed.request.params.get('confirmReach')).toBe('true');
+      confirmed.flush({ message: 'ok' });
+      await settle();
+      http.expectOne('/api/skills/').flush({ skills: [], totalCount: 0 });
+      await done;
+
+      expect(shown.map(d => d.title)).toEqual(['Delete this skill?', 'Other people use this skill']);
+      expect(shown[1].message).toContain('"Legal"');
+    });
+
+    it('keeps the skill when the user backs out of the second prompt', async () => {
+      const fixture = await create();
+      answerDialogs(true, false);
+      const done = fixture.componentInstance['confirmDelete']('sk_own', 'My Own Skill');
+
+      await settle();
+      http.expectOne('/api/skills/mine/sk_own').flush(REACH_409, { status: 409, statusText: 'Conflict' });
+      await done;
+
+      // No second DELETE (afterEach's verify), and no error banner for a choice.
+      fixture.detectChanges();
+      expect(text(fixture)).not.toContain('Failed to delete');
+    });
+  });
 
   it('reads both tiers — the picker feed and the authored tier', async () => {
     const fixture = await create();
@@ -342,6 +399,49 @@ describe('CustomizeSkillsPage', () => {
       const req = http.expectOne('/api/skills/preferences');
       expect(req.request.body.preferences).toEqual({ sk_syllabus: true });
       req.flush({});
+    });
+  });
+  describe('a saved workflow’s carrying skill (workflow-designer §17, question 1)', () => {
+    const carrier = mine({
+      skillId: 'sk_wf',
+      displayName: 'Proposal review',
+      kind: 'workflow',
+      resources: [
+        { filename: 'workflow.proposal-review.md', path: 'workflow.proposal-review.md', contentHash: 'h', size: 1, contentType: 'text/markdown', s3Key: 'k', kind: 'reference' },
+      ],
+    });
+
+    /** A fresh module whose build has workflows on or off; the page reads nothing else from FEATURES. */
+    function withWorkflows(on: boolean): void {
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([]), { provide: FEATURES, useValue: { workflows: on } }],
+      });
+      TestBed.inject(ConfigService).appApiUrl.set('/api');
+      http = TestBed.inject(HttpTestingController);
+    }
+
+    it('is marked Workflow and links to its designer', async () => {
+      withWorkflows(true);
+      const fixture = await create(CATALOG, [carrier]);
+      const row = rows(fixture)[0] as HTMLElement;
+      expect(row.textContent).toContain('workflow');
+      const link = row.querySelector<HTMLAnchorElement>('a[aria-label="Open Proposal review in the workflow designer"]');
+      expect(link?.getAttribute('href')).toBe('/workflows/sk_wf/proposal-review');
+    });
+
+    it('keeps the mark but offers no link while workflows are off', async () => {
+      withWorkflows(false);
+      const fixture = await create(CATALOG, [carrier]);
+      const row = rows(fixture)[0] as HTMLElement;
+      expect(row.textContent).toContain('workflow');
+      expect(row.querySelector('a[aria-label*="workflow designer"]')).toBeNull();
+    });
+
+    it('marks no other skill', async () => {
+      withWorkflows(true);
+      const fixture = await create(CATALOG, [mine({ skillId: 'sk_plain', displayName: 'Plain' })]);
+      expect((rows(fixture)[0] as HTMLElement).querySelector('a[aria-label*="workflow designer"]')).toBeNull();
     });
   });
 });

@@ -29,6 +29,8 @@ class FakeAppApi:
         self.docs: Dict[str, Dict[str, Dict[str, Any]]] = {}
         self.calls: List[str] = []
         self.fail_file: Optional[str] = None
+        #: ``GET /assistant``'s answer: 404 is a deployment with personal assistants off.
+        self.assistant: Any = (404, {"detail": "Not Found"})
         self._n = 0
 
     def _id(self, prefix: str) -> str:
@@ -38,6 +40,8 @@ class FakeAppApi:
     async def call(self, method: str, path: str, *, json_body: Any = None, params: Any = None):
         self.calls.append(f"{method} {path}")
         parts = path.strip("/").split("/")
+        if path == "/assistant" and method == "GET":
+            return self.assistant
         if path == "/projects" and method == "GET":
             return 200, {"projects": list(self.projects.values())}
         if path == "/projects" and method == "POST":
@@ -167,3 +171,13 @@ def test_resolve_names_a_project_by_its_harness_agent():
     large = next(p for p in api.projects.values() if p["name"].endswith("kb_large"))
     assert ids["project:kb_large"] == large["harnessAgentId"]
     assert set(ids) == {f"project:{n}" for n in entities.PROJECTS} | {f"agent:{n}" for n in entities.AGENTS}
+
+
+def test_resolve_finds_the_eval_user_s_personal_assistant_copy():
+    api = FakeAppApi()
+    _seed(api)
+    api.assistant = (200, {"assistant": {"assistantId": "asst-copy", "blueprintVersion": 2}})
+    assert asyncio.run(seed.resolve(api))["agent:personal_assistant"] == "asst-copy"
+    # No copy yet: an offer only, so the fixture is missing and a run says to seed it.
+    api.assistant = (200, {"assistant": None, "offer": {"blueprintId": "bp-1"}})
+    assert "agent:personal_assistant" not in asyncio.run(seed.resolve(api))

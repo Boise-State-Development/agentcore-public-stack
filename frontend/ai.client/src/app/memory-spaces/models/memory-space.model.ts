@@ -7,6 +7,8 @@
  * update both in the same PR.
  */
 
+import { MemoryLintFinding } from '../../projects/models/project.model';
+
 /** Full role set on a space. `owner` is implicit (stored on the space). */
 export type MemoryRole = 'owner' | 'editor' | 'viewer';
 
@@ -64,6 +66,8 @@ export interface MemorySpaceDetail extends MemorySpaceSummary {
 export interface EntryContent {
   slug: string;
   content: string;
+  /** A personal assistant's space only: what the content check finds in the file as it stands. */
+  lint?: MemoryLintFinding[];
 }
 
 /** One shared grant on a space. */

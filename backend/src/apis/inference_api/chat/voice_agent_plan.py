@@ -175,6 +175,7 @@ async def resolve_voice_agent(
             resolved.kb_full_context_task,
             resolved.project_files_note_task,
             resolved.project_memory_task,
+            resolved.personal_memory_task,
         ):
             _cancel(task)
 
@@ -207,6 +208,8 @@ async def resolve_voice_agent(
         system_prompt, memory_context, extra_tools = await _project_session(
             resolved, user, assistant_id, system_prompt
         )
+    elif resolved.personal_memory_task is not None:
+        memory_context, extra_tools = await _personal_session(resolved, user, assistant_id)
 
     tools = resolved.tools_override
     plan = VoiceAgentPlan(
@@ -231,6 +234,26 @@ async def resolve_voice_agent(
         len(plan.extra_tools),
     )
     return plan
+
+
+async def _personal_session(
+    resolved: Any, user: User, assistant_id: str
+) -> "tuple[Optional[str], List[Any]]":
+    """A personal assistant voice session's memory block and memory tools.
+
+    The same pieces a text turn of the copy assembles (``routes._build_turn_tools``):
+    the load already started in ``resolve_turn_agent``, so voice adds no read.
+    """
+    from apis.inference_api.chat.personal_memory import await_personal_memory, build_personal_memory_tools
+
+    try:
+        memory = await await_personal_memory(resolved.personal_memory_task)
+    except Exception:  # noqa: BLE001 — the loader never raises; belt and braces
+        logger.warning("Voice personal memory for %s failed to load", scrub_log(assistant_id), exc_info=True)
+        return None, []
+    if memory is None:
+        return None, []
+    return memory.memory_context or None, build_personal_memory_tools(memory, user)
 
 
 async def _check_project_voice(resolved: Any, assistant_id: str, cancel_all) -> None:

@@ -1,0 +1,192 @@
+# ── Weekly E2E & Image Scan ──────────────────────────────────────────────────
+#
+# Two independent jobs, both on `develop`:
+#
+#   e2e          Playwright suite against the long-lived `development`
+#                deployment (scripts/weekly/e2e-test.sh). Nothing is deployed:
+#                dev already runs develop, with its own domain, seeded data and
+#                a Cognito client whose callbacks name that domain, so the run
+#                changes nothing there except the E2E test user and its
+#                `e2e_user` role, which it seeds idempotently.
+#   scan-images  Builds every backend image for the platform it ships on and
+#                scans it with Trivy. The run FAILS on a CRITICAL finding that
+#                has a fixed version available; CRITICAL and HIGH are both
+#                listed in the report and the job summary either way.
+#
+# Moved here from nightly.yml, where both tracks had been switched off: E2E
+# needed a full ephemeral deploy per run, and the scan never failed.
+#
+# Fork safety: the scheduled e2e job runs only where the repository variable
+# WEEKLY_E2E_ENABLED is "true", because it needs a `development` environment
+# with AWS credentials and the E2E_USER_* secrets. The scan needs nothing and
+# always runs. A manual run (workflow_dispatch) runs whichever jobs it names.
+#
+# Both jobs check out the literal `develop`, never a caller-chosen ref: this
+# workflow runs in the default branch's context, where a job can write the
+# default-branch Actions cache (CWE-349; see the note at the top of
+# nightly.yml). test_nightly_ref_allowlist.py holds that for this file too.
+# ─────────────────────────────────────────────────────────────────────────────
+
+name: "Weekly E2E & Image Scan"
+
+on:
+  schedule:
+    # Sundays at 4 AM Mountain Time (11 AM UTC), clear of the nightly's 9 AM
+    # UTC eval run against the same deployment.
+    - cron: '0 11 * * 0'
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: 'Which jobs to run'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - e2e
+          - scan-images
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+concurrency:
+  group: weekly
+  cancel-in-progress: false
+
+jobs:
+
+  # ── Playwright E2E against dev ──────────────────────────────────────────────
+
+  e2e:
+    name: E2E Tests (dev)
+    if: >-
+      (github.event_name == 'schedule' && vars.WEEKLY_E2E_ENABLED == 'true') ||
+      (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","e2e"]'), inputs.jobs))
+    runs-on: ubuntu-24.04
+    environment: development
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      CDK_AWS_REGION: ${{ vars.AWS_REGION }}
+      CDK_PROJECT_PREFIX: ${{ vars.CDK_PROJECT_PREFIX }}
+      USER_USERNAME: ${{ secrets.E2E_USER_USERNAME }}
+      USER_PASSWORD: ${{ secrets.E2E_USER_PASSWORD }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: develop
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/ai.client/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend/ai.client
+        run: npm ci --prefer-offline
+      - uses: ./.github/actions/configure-aws-credentials
+        with:
+          aws-region: ${{ vars.AWS_REGION || 'us-west-2' }}
+          role-session-name: GitHubActions-weekly-e2e
+          aws-role-arn: ${{ secrets.AWS_ROLE_ARN }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      # uv runs backend/scripts/seed_e2e_role.py, which seed-e2e-user.sh calls.
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: '0.7.12'
+          enable-cache: true
+          cache-dependency-glob: 'backend/uv.lock'
+      - name: Sync backend deps
+        working-directory: backend
+        run: uv sync --extra agentcore --frozen
+      - name: Run E2E tests
+        run: bash scripts/weekly/e2e-test.sh
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: playwright-report-weekly
+          path: frontend/ai.client/playwright-report/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # ── Docker image scan ───────────────────────────────────────────────────────
+  # One job per image, each on a runner of the architecture the image ships
+  # for (app-api runs on x86 Fargate; everything else is arm64), so the scan
+  # sees the packages that are actually deployed and no image needs QEMU.
+  # The list must name every backend/Dockerfile.*; test_docker_scanning.py
+  # fails when a new Dockerfile is not here.
+
+  scan-images:
+    name: Scan ${{ matrix.image }}
+    if: >-
+      github.event_name == 'schedule' ||
+      contains(fromJSON('["all","scan-images"]'), inputs.jobs)
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: app-api,                dockerfile: backend/Dockerfile.app-api,                runner: ubuntu-24.04 }
+          - { image: inference-api,          dockerfile: backend/Dockerfile.inference-api,          runner: ubuntu-24.04-arm }
+          - { image: rag-ingestion,          dockerfile: backend/Dockerfile.rag-ingestion,          runner: ubuntu-24.04-arm }
+          - { image: kb-sync,                dockerfile: backend/Dockerfile.kb-sync,                runner: ubuntu-24.04-arm }
+          - { image: kb-migration,           dockerfile: backend/Dockerfile.kb-migration,           runner: ubuntu-24.04-arm }
+          - { image: conversation-index,     dockerfile: backend/Dockerfile.conversation-index,     runner: ubuntu-24.04-arm }
+          - { image: memory-maintenance,     dockerfile: backend/Dockerfile.memory-maintenance,     runner: ubuntu-24.04-arm }
+          - { image: large-document-prepare, dockerfile: backend/Dockerfile.large-document-prepare, runner: ubuntu-24.04-arm }
+          - { image: push-sender,            dockerfile: backend/Dockerfile.push-sender,            runner: ubuntu-24.04-arm }
+          - { image: scheduled-runs,         dockerfile: backend/Dockerfile.scheduled-runs,         runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: develop
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
+      - name: Build image
+        run: docker buildx build --load -f "${{ matrix.dockerfile }}" -t "${{ matrix.image }}:scan" .
+
+      # The report: every CRITICAL and HIGH, fixed or not. Never fails.
+      - name: Trivy report (CRITICAL, HIGH)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: '${{ matrix.image }}:scan'
+          format: 'table'
+          exit-code: '0'
+          severity: 'CRITICAL,HIGH'
+          output: trivy-${{ matrix.image }}.txt
+
+      # The gate: a CRITICAL with a fixed version available fails the job.
+      # Unfixed CRITICALs stay in the report above; there is nothing to bump
+      # for them, and a gate nobody can turn green gets ignored.
+      - name: Trivy gate (fixable CRITICAL)
+        id: gate
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: '${{ matrix.image }}:scan'
+          format: 'table'
+          exit-code: '1'
+          severity: 'CRITICAL'
+          ignore-unfixed: true
+          skip-setup-trivy: true
+
+      - name: Upload scan report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: trivy-scan-report-${{ matrix.image }}
+          path: trivy-${{ matrix.image }}.txt
+          retention-days: 30
+          if-no-files-found: ignore
+
+      - name: Job summary
+        if: always()
+        env:
+          IMAGE: ${{ matrix.image }}
+          GATE: ${{ steps.gate.outcome }}
+        run: bash scripts/weekly/scan-summary.sh

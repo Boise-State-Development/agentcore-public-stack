@@ -67,7 +67,7 @@ from __future__ import annotations
 import logging
 import os
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import unquote_plus
 
 logger = logging.getLogger()
@@ -108,6 +108,28 @@ STATUS_PROVISIONING = "provisioning"
 #: is telling a user their upload worked when it is not yet usable.
 RETRIEVABLE_POLL_TIMEOUT_SECONDS = 30.0
 RETRIEVABLE_POLL_INTERVAL_SECONDS = 0.5
+
+#: How long the retrievability probe keeps going while EVERY probe has errored
+#: (the probe could not run, as opposed to ran and found nothing), measured from
+#: the first probe, when there is no Lambda context to bound it — today only the
+#: provisioner's in-process fallback. On 2026-12-07 Bedrock ``Retrieve`` returned
+#: ``InternalServerException`` for ~70 minutes, and treating each error as an empty
+#: result dead-lettered INDEXED documents after 30 s. 600 + 180 = 780 s, which keeps
+#: the same 120 s headroom under a 15-minute Lambda as INDEXED_POLL_TIMEOUT_SECONDS.
+#: Must be at least RETRIEVABLE_POLL_TIMEOUT_SECONDS or it has no effect.
+RETRIEVABLE_PROBE_ERROR_TIMEOUT_SECONDS = 180.0
+
+#: How much of the Lambda's remaining time an erroring probe never spends. It
+#: covers one ``Retrieve`` call already in flight at the deadline (botocore retries
+#: a 500 four times with backoff) plus the S3 HEAD, byte-cap commit and terminal
+#: write that follow a success, so the function never hits its own timeout.
+RETRIEVABLE_PROBE_ERROR_SAFETY_MARGIN_SECONDS = 120.0
+
+#: Backoff ceiling between erroring probes. The base is
+#: RETRIEVABLE_POLL_INTERVAL_SECONDS, doubling per consecutive error (0.5, 1, 2, 4,
+#: 8, 16, 20, 20, ...), so an outage gets a few probes a minute instead of two a
+#: second. 20 s is the ceiling botocore's standard retry mode uses.
+RETRIEVABLE_PROBE_ERROR_MAX_INTERVAL_SECONDS = 20.0
 
 #: How long ONE invocation waits for Bedrock to finish indexing.
 #:
@@ -547,13 +569,26 @@ def wait_until_retrievable(
     timeout_seconds: Optional[float] = None,
     interval_seconds: Optional[float] = None,
     sleep: Any = time.sleep,
+    remaining_seconds: Optional[Callable[[], float]] = None,
 ) -> Optional[str]:
     """Confirm a retrieval really returns ``document_id``, filtered to that document.
 
-    Returns the timestamp at which it was first confirmed, or ``None`` on timeout.
-    A probe that itself errors is treated as "not yet", not as a document failure:
-    the document is usually fine and merely slow, and failing it would fail uploads
-    that are about to work.
+    Returns the timestamp at which it was first confirmed, or ``None`` when probes
+    ran for the whole window and found nothing. Only a probe that returned one of
+    the document's chunks ever yields a timestamp, so nothing here can lead to
+    ``complete`` without proof of retrievability (Requirement 10.6).
+
+    A probe that could not run (``backend.search`` raised) is not a true negative.
+    While EVERY probe in the call has errored, probing continues past
+    ``timeout_seconds`` with exponential backoff, for up to
+    ``remaining_seconds()`` minus ``RETRIEVABLE_PROBE_ERROR_SAFETY_MARGIN_SECONDS``
+    (the Lambda's own clock) or ``RETRIEVABLE_PROBE_ERROR_TIMEOUT_SECONDS`` when no
+    clock is given, and never for less than ``timeout_seconds``. If that window
+    lapses too, this raises ``IngestionRoutingError`` saying the probe could not
+    run, so a Bedrock outage reads differently from an indexing gap in triage. On
+    2026-12-07 a ~70-minute ``Retrieve`` outage was treated as "empty" and
+    dead-lettered INDEXED documents after 30 s each. One clean probe, even an
+    empty one, shows the probe can run and ends the extension for this call.
 
     THE FILTER IS THE WHOLE POINT
     An earlier version searched for the document *id as the query text* and checked
@@ -594,15 +629,42 @@ def wait_until_retrievable(
     # `DOC-10` and confirm the wrong document as retrievable.
     document_filter = {"equals": {"key": "document_id", "value": document_id}}
 
-    deadline = time.monotonic() + timeout_seconds
-    while time.monotonic() < deadline:
+    if remaining_seconds is not None:
+        error_budget = remaining_seconds() - RETRIEVABLE_PROBE_ERROR_SAFETY_MARGIN_SECONDS
+        bound = "the Lambda's remaining time"
+    else:
+        error_budget = RETRIEVABLE_PROBE_ERROR_TIMEOUT_SECONDS
+        bound = "RETRIEVABLE_PROBE_ERROR_TIMEOUT_SECONDS"
+    max_error_interval = RETRIEVABLE_PROBE_ERROR_MAX_INTERVAL_SECONDS
+
+    start = time.monotonic()
+    deadline = start + timeout_seconds
+    error_deadline = start + max(timeout_seconds, error_budget)
+    attempts = errors = consecutive_errors = 0
+    last_error: Optional[Exception] = None
+
+    while time.monotonic() < (error_deadline if attempts and errors == attempts else deadline):
+        attempts += 1
         try:
             chunks = asyncio.run(
                 backend.search(kb_ref, document_id, 5, retrieval_filter=document_filter)
             )
         except Exception as exc:  # noqa: BLE001 - a probe failure is not a document failure
-            logger.warning(f"retrievability probe for {document_id} failed: {exc}")
-            chunks = []
+            errors += 1
+            consecutive_errors += 1
+            last_error = exc
+            delay = min(
+                interval_seconds * 2 ** min(consecutive_errors - 1, 30),
+                max_error_interval,
+                max(0.0, error_deadline - time.monotonic()),
+            )
+            # The class only: the message can carry request or response detail.
+            logger.warning(
+                f"retrievability probe for {document_id} could not run (attempt {attempts}, {type(exc).__name__}); retrying in {delay:.1f}s"
+            )
+            sleep(delay)
+            continue
+        consecutive_errors = 0
 
         # The filter already restricts the result set to this document, so anything
         # coming back is the answer. The per-chunk check stays as a belt-and-braces
@@ -613,6 +675,21 @@ def wait_until_retrievable(
                 return _now_iso()
 
         sleep(interval_seconds)
+
+    if attempts and errors == attempts:
+        elapsed = time.monotonic() - start
+        error_class = type(last_error).__name__
+        logger.warning(
+            f"retrievability probe for document {document_id} could not run for "
+            f"{elapsed:.0f}s ({attempts} attempts, last error {error_class}); probe "
+            f"budget {error_deadline - start:.0f}s from {bound}; leaving it short of "
+            f"complete rather than claiming success"
+        )
+        raise IngestionRoutingError(
+            f"document {document_id} is INDEXED but the retrievability probe could "
+            f"not run: all {attempts} attempts over {elapsed:.0f}s failed, the last "
+            f"with {error_class}; leaving it for redelivery"
+        )
 
     logger.warning(
         f"document {document_id} was not retrievable within {timeout_seconds}s; "
@@ -956,6 +1033,7 @@ def _reingest_changed_document(
     doc_row: Dict[str, Any],
     record: Optional[Dict[str, Any]],
     staged: str,
+    remaining_seconds: Optional[Callable[[], float]] = None,
 ) -> Dict[str, Any]:
     """Re-ingest a settled document whose source a KB sync replaced in place.
 
@@ -1062,7 +1140,7 @@ def _reingest_changed_document(
         )
 
     indexed_at = bedrock_updated_at or _now_iso()
-    retrievable_at = wait_until_retrievable(backend, assistant_id, document_id)
+    retrievable_at = wait_until_retrievable(backend, assistant_id, document_id, remaining_seconds=remaining_seconds)
     if retrievable_at is None:
         raise IngestionRoutingError(
             f"document {document_id}'s changed source is INDEXED but was not "
@@ -1261,8 +1339,16 @@ def _record_reingest_over_cap(assistant_id: str, document_id: str, staged: str) 
             raise
 
 
-def handle_object(bucket: str, key: str) -> Dict[str, Any]:
-    """Route one uploaded object. Returns a summary for logging and tests."""
+def handle_object(
+    bucket: str,
+    key: str,
+    remaining_seconds: Optional[Callable[[], float]] = None,
+) -> Dict[str, Any]:
+    """Route one uploaded object. Returns a summary for logging and tests.
+
+    ``remaining_seconds`` reports the seconds left in this invocation; it bounds how
+    long an erroring retrievability probe keeps trying (``wait_until_retrievable``).
+    """
     from apis.shared.kb_backend.records import BORN_MANAGED, ENGINE_MANAGED
 
     if not is_document_key(key):
@@ -1344,7 +1430,15 @@ def handle_object(bucket: str, key: str) -> Dict[str, Any]:
         # settled early exit below would leave the knowledge base serving the old
         # content for good.
         return _reingest_changed_document(
-            bucket, key, assistant_id, document_id, filename, doc_row, record, staged
+            bucket,
+            key,
+            assistant_id,
+            document_id,
+            filename,
+            doc_row,
+            record,
+            staged,
+            remaining_seconds=remaining_seconds,
         )
     if (
         doc_row
@@ -1496,7 +1590,7 @@ def handle_object(bucket: str, key: str) -> Dict[str, Any]:
     # returned, which measured when the request was accepted and was reported as
     # the moment indexing completed. The two can be minutes apart.
     indexed_at = bedrock_updated_at or _now_iso()
-    retrievable_at = wait_until_retrievable(backend, assistant_id, document_id)
+    retrievable_at = wait_until_retrievable(backend, assistant_id, document_id, remaining_seconds=remaining_seconds)
 
     if retrievable_at is None:
         # INDEXED but not yet queryable. This is the one short, real gap the poll
@@ -1557,8 +1651,17 @@ def handle_object(bucket: str, key: str) -> Dict[str, Any]:
     }
 
 
+def _remaining_seconds(context: Any) -> Optional[Callable[[], float]]:
+    """Seconds left in this invocation, read when called, or ``None`` without a context."""
+    getter = getattr(context, "get_remaining_time_in_millis", None)
+    if not callable(getter):
+        return None
+    return lambda: getter() / 1000.0
+
+
 def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     """Entry point. One invocation drives its documents to terminal, or fails."""
+    remaining = _remaining_seconds(context)
     records = extract_records(event)
     if not records:
         logger.info("no S3 records in event; nothing to do")
@@ -1570,6 +1673,6 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         if not bucket or not key:
             logger.warning(f"skipping record with missing bucket or key: {record}")
             continue
-        results.append(handle_object(bucket, key))
+        results.append(handle_object(bucket, key, remaining_seconds=remaining))
 
     return {"statusCode": 200, "processed": len(results), "results": results}

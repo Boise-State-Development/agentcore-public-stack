@@ -1,6 +1,7 @@
 import {
   Component,
   ChangeDetectionStrategy,
+  ElementRef,
   effect,
   inject,
   input,
@@ -12,6 +13,9 @@ import {
 import { NgTemplateOutlet } from '@angular/common';
 import { FolderAttachmentData, Message } from '../../services/models/message.model';
 import { MessageListComponent } from '../message-list/message-list.component';
+import { ThreadHeaderComponent } from '../../../threads/components/thread-header.component';
+import { TaskRunSheetComponent } from '../../../threads/components/task-run-sheet.component';
+import { ThreadView } from '../../../threads/thread.models';
 import { ChatInputComponent, ComposerProject } from '../chat-input/chat-input.component';
 import { AnimatedTextComponent } from '../../../components/animated-text';
 import { ParagraphSkeletonComponent } from '../../../components/paragraph-skeleton';
@@ -41,6 +45,10 @@ import { ExpiredSessionNoticeComponent } from '../expired-session-notice/expired
 import { HandoffReviewSheetComponent } from '../handoff/handoff-review-sheet.component';
 import { DeliveryCardsComponent } from '../handoff/delivery-cards.component';
 import { SendBackSheetComponent } from '../handoff/send-back-sheet.component';
+import { WorkflowRunSheetComponent } from '../handoff/workflow-run-sheet.component';
+import { WorkflowRunStateService } from '../../services/handoff/workflow-run-state.service';
+import { showsInThread } from '../../services/handoff/workflow-run-progress';
+import { measureThreadReserve } from './thread-footer-reserve';
 
 /**
  * Configuration options for ChatContainerComponent.
@@ -77,6 +85,8 @@ export interface ChatContainerConfig {
   imports: [
     NgTemplateOutlet,
     MessageListComponent,
+    ThreadHeaderComponent,
+    TaskRunSheetComponent,
     ChatInputComponent,
     AnimatedTextComponent,
     ParagraphSkeletonComponent,
@@ -89,6 +99,7 @@ export interface ChatContainerConfig {
     HandoffReviewSheetComponent,
     DeliveryCardsComponent,
     SendBackSheetComponent,
+    WorkflowRunSheetComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './chat-container.component.html',
@@ -111,10 +122,35 @@ export class ChatContainerComponent {
   /** The composer on screen. Every layout renders at most one. */
   private chatInput = viewChild(ChatInputComponent);
 
+  /** The thread's fixed footer in full-page mode: the composer and whatever waits above it. */
+  private readonly threadFooter = viewChild<ElementRef<HTMLElement>>('threadFooter');
+
+  /**
+   * Room the thread leaves under its last row, in px, while the footer needs more than the CSS
+   * default (result cards on the composer, or a tall draft); `null` leaves the default. Without
+   * it the footer covered the thread's tail, which is where a run's Merge now is.
+   */
+  protected readonly threadBottomReserve = signal<number | null>(null);
+
+  private readonly _reserveRoomForFooter = effect((onCleanup) => {
+    const footer = this.threadFooter()?.nativeElement;
+    if (!footer || typeof ResizeObserver === 'undefined') {
+      this.threadBottomReserve.set(null);
+      return;
+    }
+    const measure = () => this.threadBottomReserve.set(measureThreadReserve(footer));
+    // The footer's height changes whenever a card arrives or leaves and as the draft grows.
+    const observer = new ResizeObserver(measure);
+    observer.observe(footer);
+    measure();
+    onCleanup(() => observer.disconnect());
+  });
+
   private readonly chatState = inject(ChatStateService);
   private readonly modelService = inject(ModelService);
   private readonly projectsService = inject(ProjectsService);
   private readonly messageMap = inject(MessageMapService);
+  private readonly workflowRunState = inject(WorkflowRunStateService);
 
   /**
    * What the bound Agent fixes for this conversation, for the indicator.
@@ -194,6 +230,12 @@ export class ChatContainerComponent {
    * `sessionId`.
    */
   draftKey = input<string | null>(null);
+  /**
+   * Set when this conversation is a standing thread's day session (chief-of-staff-thread.md
+   * §5.5): its messages layout, its name and Notes in the top bar, and a plain composer. Null
+   * keeps every other conversation as it was.
+   */
+  threadView = input<ThreadView | null>(null);
 
   assistant = input<Assistant | null>(null);
 
@@ -241,6 +283,11 @@ export class ChatContainerComponent {
   boundAgentId = input<string | null>(null);
   /** The URL names a binding at all (`?assistantId=` or `?project=`), resolved or not. */
   hasUrlBinding = input<boolean>(false);
+  /**
+   * This conversation's stored row names an Agent, as a workflow-started one does (#2824). The
+   * page's self-heal puts such an Agent straight back on the URL, so the card offers no X.
+   */
+  storedAgentBinding = input<boolean>(false);
 
   /**
    * The Agent whose voice setting decides the voice button: the loaded record, but
@@ -300,10 +347,12 @@ export class ChatContainerComponent {
   // `mentionAgentId` and `invokedSkillIds` ride through untouched: the container is a
   // layout shell, and dropping either field here would silently turn every `@`-mention
   // back into a plain turn, or every `/` skill command into ordinary prose.
-  messageSubmitted = output<{ content: string; timestamp: Date; fileUploadIds?: string[]; mentionAgentId?: string; invokedSkillIds?: string[]; folders?: FolderAttachmentData[]; pastedChars?: number }>();
+  messageSubmitted = output<{ content: string; timestamp: Date; fileUploadIds?: string[]; mentionAgentId?: string; mentionAgentIds?: string[]; invokedSkillIds?: string[]; folders?: FolderAttachmentData[]; pastedChars?: number }>();
   continueRequested = output<void>();
   /** "Try again" after a provider outage: resend the last message. */
   outageRetryRequested = output<void>();
+  /** Review the data-handling notice the server refused the last turn for. */
+  modelNoticeReviewRequested = output<void>();
   messageCancelled = output<void>();
   fileAttached = output<File>();
   assistantClosed = output<void>();
@@ -325,16 +374,29 @@ export class ChatContainerComponent {
    * The fallback is deliberately `listed: false`: an Assistant carries no listing, so
    * neither store affordance is offered rather than guessed at.
    *
-   * Pinning is offered only from the Agent shape, and never for a project's harness: the
-   * server refuses that pin (400), and the Agent shape does not say what it is. The
-   * Assistant shape does, so it is read here.
+   * Pinning is offered only from the Agent shape, and never for a hidden Agent (a project's
+   * harness or a personal assistant, personal-assistants §4.1): the server refuses that pin
+   * (400), and the Agent shape does not say what it is. The Assistant shape does, so it is
+   * read here.
    */
   protected readonly launchCardView = computed<AgentLaunchCardView | null>(() => {
+    const view = this.cardView();
+    // A starter prompt is a message, and a locked workflow's sheet holds the chat until Start (#2863).
+    return view && this.chatLocked() ? { ...view, starters: [] } : view;
+  });
+
+  /**
+   * A saved workflow that locks the start has its sheet open here (#2863). The composer reads the
+   * same fact for itself; the container needs it for what it sends past the composer.
+   */
+  protected readonly chatLocked = computed(() => !!this.workflowRunState.chatLockFor(this.sessionId()));
+
+  private readonly cardView = computed<AgentLaunchCardView | null>(() => {
     const agent = this.agent();
     const assistant = this.assistant();
     if (agent) {
       const view = agentLaunchCardView(agent);
-      return assistant?.kind === 'project' ? { ...view, pinnable: false } : view;
+      return assistant?.kind ? { ...view, pinnable: false } : view;
     }
 
     if (!assistant) return null;
@@ -368,6 +430,21 @@ export class ChatContainerComponent {
   // Computed signals
   protected readonly hasMessages = computed(() => this.messages().length > 0);
   /**
+   * Whether to draw the thread rather than the empty state. A conversation with no turns still
+   * has a thread once a workflow run started from it has been approved (workflow-designer spec
+   * §20.3, PR-D.2's new-conversation start): the run's row, with Bring back results, Stop run and
+   * Save as workflow, and the result card it makes, are drawn only in the thread.
+   */
+  /** A run sheet is open on this conversation: the empty layout makes room for it (PR-D.5b). */
+  protected readonly runSheetOpen = computed(() => !!this.workflowRunState.reviewFor(this.sessionId()));
+
+  protected readonly showsThread = computed(
+    () =>
+      this.hasMessages() ||
+      this.threadView() !== null ||
+      this.workflowRunState.runsFor(this.sessionId()).some(showsInThread),
+  );
+  /**
    * #111: whether the active agent permits source-document download from citations.
    * Read from the Agent shape first (the Designer surface), falling back to the legacy
    * Assistant shape, defaulting true so existing agents behave exactly as before.
@@ -384,6 +461,8 @@ export class ChatContainerComponent {
     () =>
       !this.showSkeleton() &&
       !this.hasMessages() &&
+      // A standing thread's day with only posts so far is a conversation, with its top bar.
+      this.threadView() === null &&
       this.resolvedConfig().showEmptyState
   );
   /**
@@ -422,11 +501,20 @@ export class ChatContainerComponent {
       this.resolvedConfig().showTopnav &&
       !this.isEmptyState()
   );
+  /**
+   * The same rule as the session page's `canCloseAssistant` guard. #2824: no X while a workflow
+   * run sheet is open here, nor once the stored row names the Agent (after Cancel, or a run that
+   * ended without a turn). A workflow's Runs-in Agent is part of the run, and the page's self-heal
+   * puts a dismissed stored Agent straight back, so the X only reloaded the page.
+   */
   protected readonly canCloseAssistant = computed(
     () =>
       this.resolvedConfig().allowCloseAssistant &&
+      this.hasUrlBinding() &&
       !this.hasMessages() &&
-      !!this.assistant()
+      !!this.assistant() &&
+      !this.runSheetOpen() &&
+      !this.storedAgentBinding()
   );
   protected readonly isSidenavCollapsed = computed(() =>
     this.sidenavService.isCollapsed()
@@ -474,7 +562,7 @@ export class ChatContainerComponent {
   }
 
   // Event handlers
-  onMessageSubmitted(event: { content: string; timestamp: Date; fileUploadIds?: string[]; mentionAgentId?: string; invokedSkillIds?: string[]; folders?: FolderAttachmentData[]; pastedChars?: number }) {
+  onMessageSubmitted(event: { content: string; timestamp: Date; fileUploadIds?: string[]; mentionAgentId?: string; mentionAgentIds?: string[]; invokedSkillIds?: string[]; folders?: FolderAttachmentData[]; pastedChars?: number }) {
     this.messageSubmitted.emit(event);
 
     // Wait for DOM to update (user message to be added) then scroll to it
@@ -505,6 +593,7 @@ export class ChatContainerComponent {
    * (and with this conversation's id to file uploads under).
    */
   onStarterSelected(starter: string) {
+    if (this.chatLocked()) return;
     this.starterSelected.emit(starter);
     const composer = this.chatInput();
     if (composer) {

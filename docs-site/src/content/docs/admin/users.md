@@ -58,3 +58,24 @@ Every save and removal is written to the audit log with the lists' before and
 after. Only a system admin can use this section: granting to
 a person is role editing by another route, so it cannot be delegated. See
 [RBAC and Permissions](/configuration/rbac/#direct-user-grants).
+
+## Suspending API access
+
+An API key keeps working until it expires (90 days), even after its owner has
+left. **Suspend API access** on a user's detail page cuts it off at once: every
+API-key route (`/chat/api-converse` and the `/v1` coding-tool gateway) refuses
+the key with `403` and says the owner is suspended. **Unsuspend** reverses it.
+
+- The key is kept, not deleted, so unsuspending brings the same key back. Its
+  original expiry still applies.
+- Signing in again does not clear a suspension. Only an admin can.
+- Web, terminal and phone sessions are not affected. Disabling the account in
+  your identity provider is what ends those.
+- A suspended user's status shows as **suspended** in the user list and its
+  status filter, and they no longer appear in people pickers (sharing,
+  project invites).
+
+Each change is written to the audit log as `user.suspended` or
+`user.unsuspended`, with the status before and after. Anyone with the users
+admin scope can suspend and unsuspend. The API is
+`POST /admin/users/{userId}/suspend` and `POST /admin/users/{userId}/unsuspend`.

@@ -12,7 +12,7 @@ import pytest
 
 from apis.shared.harness.auth import HeadlessAuthError
 from apis.shared.harness.models import OAuthConsentRequired, RunResult
-from apis.shared.scheduled_prompts.service import create_scheduled_prompt, get_scheduled_prompt
+from apis.shared.scheduled_prompts.service import create_scheduled_prompt, get_scheduled_prompt, set_schedule_state
 from lambdas.scheduled_runs_worker import worker
 
 pytestmark = pytest.mark.asyncio
@@ -235,3 +235,95 @@ class TestMissingSchedule:
     async def test_missing_schedule_drops_run(self, sessions_metadata_table, bff_sessions_table):
         result = await worker.run_schedule({"scheduleId": "sched-missing", "userId": USER_ID})
         assert result["result"] == "dropped"
+
+
+class TestScheduleNoLongerActive:
+    """A schedule paused after the dispatcher re-armed it doesn't run (#2494)."""
+
+    @pytest.mark.parametrize("state", ["paused", "paused_error"])
+    async def test_paused_schedule_drops_run(self, sessions_metadata_table, bff_sessions_table, monkeypatch, state):
+        schedule = await _make_schedule()
+        await set_schedule_state(USER_ID, schedule.schedule_id, state, state_reason="paused_by_owner")
+
+        async def fake_run(**kwargs):
+            raise AssertionError("a paused schedule must not run")
+
+        monkeypatch.setattr(worker, "run_agent_headless", fake_run)
+
+        result = await worker.run_schedule(_payload(schedule))
+
+        assert result["result"] == "dropped"
+        updated = await get_scheduled_prompt(USER_ID, schedule.schedule_id)
+        assert updated.state == state
+        assert updated.last_run_status is None
+        assert updated.runs_today == 0
+
+
+class TestPersonalAssistantAdoption:
+    """A run of a personal assistant adopts its blueprint's latest version first
+    (personal-assistants §4.3), only while the flag is on and never for a project."""
+
+    async def _run(self, monkeypatch, *, enabled: bool, **schedule_fields):
+        schedule = await _make_schedule(**schedule_fields)
+        adopted = []
+        order = []
+
+        async def fake_adopt(assistant_id):
+            adopted.append(assistant_id)
+            order.append("adopt")
+
+        async def fake_run(**kwargs):
+            order.append("run")
+            return _result("completed")
+
+        monkeypatch.setenv("PERSONAL_ASSISTANTS_ENABLED", "true" if enabled else "")
+        monkeypatch.setenv("STANDING_THREADS_ENABLED", "true")
+        monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "true")
+        monkeypatch.setattr(worker, "adopt_before_run", fake_adopt)
+        monkeypatch.setattr(worker, "run_agent_headless", fake_run)
+        await worker.run_schedule(_payload(schedule))
+        return adopted, order
+
+    async def test_adopts_before_the_run(self, sessions_metadata_table, bff_sessions_table, monkeypatch):
+        adopted, order = await self._run(monkeypatch, enabled=True, assistant_id="AST-copy")
+        assert adopted == ["AST-copy"] and order == ["adopt", "run"]
+
+    async def test_nothing_while_off(self, sessions_metadata_table, bff_sessions_table, monkeypatch):
+        adopted, _ = await self._run(monkeypatch, enabled=False, assistant_id="AST-copy")
+        assert adopted == []
+
+    async def test_nothing_without_an_agent(self, sessions_metadata_table, bff_sessions_table, monkeypatch):
+        adopted, _ = await self._run(monkeypatch, enabled=True)
+        assert adopted == []
+
+    async def test_the_run_uses_the_schedule_synced_to_the_adopted_version(
+        self, sessions_metadata_table, bff_sessions_table, monkeypatch
+    ):
+        """PA.5 (§7): after adoption the schedule follows the copy's version, and this run
+        already sends the new prompt."""
+        from apis.shared.personal_assistants.adoption import Adoption
+
+        schedule = await _make_schedule(assistant_id="AST-copy")
+        copy_item = {"assistantId": "AST-copy", "kind": "personal", "blueprintId": "bp-x", "blueprintVersion": 2}
+        synced_with = []
+        prompts = []
+
+        async def fake_adopt(assistant_id):
+            return Adoption(adopted=True, from_version=1, to_version=2, item=copy_item)
+
+        async def fake_sync(sched, item):
+            synced_with.append(item)
+            return sched.model_copy(update={"prompt_text": "The version 2 brief"})
+
+        async def fake_run(**kwargs):
+            prompts.append(kwargs["prompt"])
+            return _result("completed")
+
+        monkeypatch.setenv("PERSONAL_ASSISTANTS_ENABLED", "true")
+        monkeypatch.setenv("STANDING_THREADS_ENABLED", "true")
+        monkeypatch.setenv("PROACTIVE_RUNS_ENABLED", "true")
+        monkeypatch.setattr(worker, "adopt_before_run", fake_adopt)
+        monkeypatch.setattr(worker, "sync_before_run", fake_sync)
+        monkeypatch.setattr(worker, "run_agent_headless", fake_run)
+        await worker.run_schedule(_payload(schedule))
+        assert synced_with == [copy_item] and prompts == ["The version 2 brief"]

@@ -8,9 +8,11 @@ import { SessionService } from '../../session/services/session/session.service';
 import {
   ManagedModel,
   effortLevelLabel,
+  keepsConversationsForReview,
 } from '../../admin/manage-models/models/managed-model.model';
 import { ModelOptionComponent } from './components/model-option.component';
 import { PromptCacheGuardService } from '../../session/services/prompt-cache/prompt-cache-guard.service';
+import { ModelDataNoticeService } from '../../session/services/model/model-data-notice.service';
 
 @Component({
   selector: 'app-model-dropdown',
@@ -37,8 +39,9 @@ import { PromptCacheGuardService } from '../../session/services/prompt-cache/pro
           [cdkMenuPosition]="menuPositions()"
           (cdkMenuOpened)="onMenuOpened()"
           (cdkMenuClosed)="onMenuClosed()"
+          [disabled]="disabled()"
           [class]="triggerSizeClass()"
-          class="group flex items-center rounded-lg text-gray-600 transition-colors hover:bg-gray-200 hover:text-gray-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-gray-300"
+          class="group flex items-center rounded-lg text-gray-600 transition-colors hover:bg-gray-200 hover:text-gray-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-gray-300 dark:disabled:hover:bg-transparent"
           aria-label="Select model"
         >
           <span>{{ modelService.selectedModel().modelName || 'Loading...' }}</span>
@@ -255,6 +258,7 @@ export class ModelDropdownComponent {
   protected modelService = inject(ModelService);
   protected sessionService = inject(SessionService);
   private cacheGuard = inject(PromptCacheGuardService);
+  private dataNotice = inject(ModelDataNoticeService);
 
   /**
    * Whether the model menu is open, driving the trigger's chevron. Fed by the
@@ -287,6 +291,9 @@ export class ModelDropdownComponent {
    * the preferred side is cramped.
    */
   readonly menuOpens = input<'up' | 'down'>('up');
+
+  /** The trigger is off: a locked workflow's sheet is waiting for Start (#2863). */
+  readonly disabled = input<boolean>(false);
 
   protected readonly triggerSizeClass = computed(() =>
     this.size() === 'compact' ? 'gap-1 px-2 py-1 text-xs/5' : 'gap-1.5 px-3 py-1.5 text-sm/5',
@@ -391,6 +398,11 @@ export class ModelDropdownComponent {
   protected async selectModel(model: ManagedModel): Promise<void> {
     const current = this.modelService.selectedModel();
     if (current.modelId === model.modelId) return;
+    // A model whose provider keeps conversations for review is chosen only
+    // after its notice; this comes first because it is about the user's data,
+    // not the cache. A standard model skips the await entirely, so its
+    // selection still applies in the same tick it always did.
+    if (keepsConversationsForReview(model) && !(await this.dataNotice.confirmBeforeChoosing(model))) return;
     if (current.modelId && this.sessionService.hasCurrentSession()) {
       const confirmed = await this.cacheGuard.confirm({ kind: 'model', from: current, to: model });
       if (!confirmed) return;

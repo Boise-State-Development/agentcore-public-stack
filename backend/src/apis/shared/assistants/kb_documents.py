@@ -24,12 +24,10 @@ event loop.
 
 from __future__ import annotations
 
-import logging
 import os
 import threading
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
-logger = logging.getLogger(__name__)
 
 #: Per-document text cache entries. A document's text is a pure function of its
 #: bytes, so the key is what changes when they do; entries never go stale, they

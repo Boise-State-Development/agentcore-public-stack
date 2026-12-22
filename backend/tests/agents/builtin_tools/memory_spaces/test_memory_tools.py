@@ -73,10 +73,24 @@ class TestProjectHarnessSpecs:
         description = " ".join(self._specs()["memory_save"]["description"].split())
         assert "The save writes that line itself, so don't also save MEMORY.md to add or change a file's line" in description
 
+    def test_save_and_propose_state_the_description_limit(self):
+        """Production: a description past the limit was memory_save's most common refusal,
+        and the spec asked for "the rule itself" without saying it is capped."""
+        from apis.shared.memory.format import MAX_DESCRIPTION_CHARS
+
+        specs = self._specs()
+        for name in ("memory_save", "memory_propose"):
+            arg = specs[name]["inputSchema"]["json"]["properties"]["description"]["description"]
+            # A target well under the limit: told only the limit, a model aimed at it and overshot.
+            assert f"about 100 characters and never over {MAX_DESCRIPTION_CHARS}" in " ".join(arg.split()), name
+        assert MAX_DESCRIPTION_CHARS >= 150
+        description = " ".join(specs["memory_save"]["description"].split())
+        assert f"in about 100 characters (one over {MAX_DESCRIPTION_CHARS} is refused" in description
+
     #: The specs sit in the cacheable ``toolConfig``. A change here is a deliberate
     #: prefix rewrite at deploy: update the pin with it and state the token delta in
-    #: the PR. Last changed when memory_save said it writes the index line itself.
-    SPEC_DIGEST = "52375e8d97dfe85810ebb6b2b3af9ba1ee2b4de8c7d4b84890ebfc05aaeece46"
+    #: the PR. Last changed when the description target became about 100 characters.
+    SPEC_DIGEST = "8628517cbbc7362627d2d94821fe3b0cf258ea63082c276003afc5128a79ed82"
 
     def test_the_specs_are_pinned(self):
         import hashlib

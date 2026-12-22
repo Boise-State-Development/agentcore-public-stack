@@ -9,6 +9,7 @@ from apis.shared.observability import (
     CACHE_TTL_SECONDS,
     DEFAULT_CACHE_TTL_SECONDS,
     OPENAI_RESPONSES_CACHE_TTL_SECONDS,
+    OPENAI_RESPONSES_IMPLICIT_CACHE_TTL_SECONDS,
     PARTIAL_MISS_WRITE_READ_RATIO,
     CacheStatus,
     cache_ttl_seconds_for,
@@ -567,15 +568,27 @@ class TestCacheTtlResolution:
     that hides waste.
     """
 
-    def test_bedrock_responses_gets_the_thirty_minute_window(self):
+    def test_bedrock_responses_explicit_mode_gets_the_thirty_minute_window(self):
         assert (
-            cache_ttl_seconds_for(provider="bedrock-responses")
+            cache_ttl_seconds_for(provider="bedrock-responses", explicit_cache=True)
             == OPENAI_RESPONSES_CACHE_TTL_SECONDS
             == 1800
         )
 
+    def test_bedrock_responses_implicit_mode_gets_the_measured_window(self):
+        """Prod 2026-11-20..28: reads fall to 56% at 10-20 min and 0% at 20-30 min."""
+        assert (
+            cache_ttl_seconds_for(provider="bedrock-responses")
+            == OPENAI_RESPONSES_IMPLICIT_CACHE_TTL_SECONDS
+            == 600
+        )
+
     def test_provider_match_is_case_insensitive(self):
-        assert cache_ttl_seconds_for(provider="Bedrock-Responses") == 1800
+        assert cache_ttl_seconds_for(provider="Bedrock-Responses", explicit_cache=True) == 1800
+        assert cache_ttl_seconds_for(provider="Bedrock-Responses") == 600
+
+    def test_explicit_cache_does_not_widen_other_providers(self):
+        assert cache_ttl_seconds_for(provider="bedrock", explicit_cache=True) == DEFAULT_CACHE_TTL_SECONDS
 
     def test_bedrock_keeps_the_five_minute_window(self):
         assert cache_ttl_seconds_for(provider="bedrock") == DEFAULT_CACHE_TTL_SECONDS == 300
@@ -593,8 +606,8 @@ class TestCacheTtlResolution:
         assert cache_ttl_seconds_for() == DEFAULT_CACHE_TTL_SECONDS
 
     def test_model_id_fallback_for_rows_written_before_provider_existed(self):
-        assert cache_ttl_seconds_for(model_id="us.openai.gpt-5.6-sol") == 1800
-        assert cache_ttl_seconds_for(model_id="global.openai.gpt-5.6-luna") == 1800
+        assert cache_ttl_seconds_for(model_id="us.openai.gpt-5.6-sol") == 600
+        assert cache_ttl_seconds_for(model_id="global.openai.gpt-5.6-luna", explicit_cache=True) == 1800
         assert (
             cache_ttl_seconds_for(model_id="us.anthropic.claude-haiku-4-5")
             == DEFAULT_CACHE_TTL_SECONDS

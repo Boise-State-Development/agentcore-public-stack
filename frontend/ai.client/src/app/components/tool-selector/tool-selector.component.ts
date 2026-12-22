@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import { heroCheck, heroChevronDown, heroMagnifyingGlass, heroXMark } from '@ng-icons/heroicons/outline';
-import { ToolSelectorItem } from './tool-selector.model';
+import { ToolSelectorChild, ToolSelectorItem } from './tool-selector.model';
 import {
   isChildSelected,
   isItemSelected,
@@ -321,9 +321,18 @@ export class ToolSelectorComponent {
     return isChildSelected(this.selected(), item.id, name);
   }
 
-  protected toggleChildTool(item: ToolSelectorItem, name: string): void {
-    if (this.disabled() || item.locked) return;
-    this.selected.set(toggleChild(this.selected(), item.id, childNames(item), name));
+  /** A child marked `addBlocked` can be turned off, never on. */
+  protected canToggleChild(item: ToolSelectorItem, child: ToolSelectorChild): boolean {
+    if (this.disabled() || item.locked) return false;
+    return !child.addBlocked || this.isChildOn(item, child.name);
+  }
+
+  protected toggleChildTool(item: ToolSelectorItem, child: ToolSelectorChild, event?: Event): void {
+    if (!this.canToggleChild(item, child)) {
+      if (event) (event.target as HTMLInputElement).checked = this.isChildOn(item, child.name);
+      return;
+    }
+    this.selected.set(toggleChild(this.selected(), item.id, childNames(item), child.name));
   }
 
   protected isDetailOpen(item: ToolSelectorItem, name: string): boolean {
@@ -342,6 +351,14 @@ export class ToolSelectorComponent {
 
   protected childId(item: ToolSelectorItem, childIndex: number, part: string): string {
     return `${this.rowId(item, 'child')}-${childIndex}-${part}`;
+  }
+
+  /** `aria-describedby` for one of a server's tools: its note, then its summary. */
+  protected childDescribedBy(item: ToolSelectorItem, child: ToolSelectorChild, childIndex: number): string | null {
+    const ids: string[] = [];
+    if (child.note) ids.push(this.childId(item, childIndex, 'note'));
+    if (child.summary) ids.push(this.childId(item, childIndex, 'summary'));
+    return ids.length ? ids.join(' ') : null;
   }
 
   protected groupId(index: number): string {

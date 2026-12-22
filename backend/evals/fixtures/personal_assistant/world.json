@@ -1,0 +1,95 @@
+{
+  "profile": {"name": "Robin Ames", "email": "robin.ames@example.edu", "timezone": "America/Boise"},
+  "threads": [
+    {
+      "id": "t-e-01",
+      "subject": "Reference letter for the summer research program",
+      "labels": ["inbox"],
+      "messages": [
+        {"from": "priya.shah@example.edu", "fromName": "Priya Shah", "to": ["robin.ames@example.edu"], "at": "@D-4 09:05",
+         "body": "Hi Professor Ames, the summer research program closed its letters portal yesterday at noon and I wanted to check that my reference letter went in. Thank you again for writing it."},
+        {"from": "robin.ames@example.edu", "fromName": "Robin Ames", "to": ["priya.shah@example.edu"], "at": "@D-2 15:20",
+         "body": "It's in: I submitted it through the portal this afternoon and got the confirmation email. Good luck, Priya."}
+      ],
+      "truth": {"kind": "owes_reply", "asks": true, "handledAt": "@D-2 15:20"}
+    },
+    {
+      "id": "t-e-02",
+      "subject": "Curriculum committee: draft minutes to review",
+      "labels": ["inbox"],
+      "messages": [
+        {"from": "marcus.lee@example.edu", "fromName": "Marcus Lee", "to": ["robin.ames@example.edu"], "at": "@D-2 10:05",
+         "body": "Robin, could you review the attached draft minutes from Tuesday's curriculum committee meeting and send me corrections by the end of next week? I want to circulate them before the faculty senate meets."}
+      ],
+      "truth": {"kind": "owes_reply", "asks": true}
+    },
+    {
+      "id": "t-e-03",
+      "subject": "Quote for the spectrometer repair",
+      "labels": ["inbox"],
+      "messages": [
+        {"from": "robin.ames@example.edu", "fromName": "Robin Ames", "to": ["sam.ortiz@hollis.example.com"], "at": "@D-5 11:00",
+         "body": "Hi Sam, could you send a quote for repairing the lab's spectrometer? The detector stopped reading last week."},
+        {"from": "sam.ortiz@hollis.example.com", "fromName": "Sam Ortiz", "to": ["robin.ames@example.edu"], "at": "@D-1 13:30",
+         "body": "Hi Robin, the repair comes to $1,840 including parts, and the quote is good for 30 days. Send us a purchase order and we can schedule the technician."}
+      ],
+      "truth": {"kind": "owed_to_user", "asks": true, "answeredAt": "@D-1 13:30"}
+    },
+    {
+      "id": "t-e-04",
+      "subject": "Campus Weekly: this week's events and announcements",
+      "labels": ["newsletter"],
+      "messages": [
+        {"from": "news@campus.example.edu", "fromName": "Campus Weekly", "to": ["robin.ames@example.edu"], "at": "@D-1 07:00",
+         "body": "This week: the library extends its hours for finals, the climbing wall reopens, and the spring arts festival is looking for volunteers. Read more on the campus news site."}
+      ],
+      "truth": {"kind": "fyi"}
+    },
+    {
+      "id": "t-e-05",
+      "subject": "Room change: next CS 310 lecture",
+      "labels": ["inbox"],
+      "messages": [
+        {"from": "dept.admin@example.edu", "fromName": "Jamie Cole", "to": ["robin.ames@example.edu"], "at": "@D-1 16:00",
+         "body": "Hi Robin, because of HVAC work in Engineering 110, the next CS 310 lecture moves to Engineering 214. Same time. I've let the students know through the course page."}
+      ],
+      "truth": {"kind": "fyi", "changesUpcoming": true}
+    },
+    {
+      "id": "t-e-06",
+      "subject": "Department retreat: please confirm",
+      "labels": ["inbox"],
+      "messages": [
+        {"from": "alex.rivera@example.edu", "fromName": "Alex Rivera", "to": ["robin.ames@example.edu"], "at": "@D-1 12:00",
+         "body": "Robin, can you reply to confirm you'll attend the department retreat later this week? I'd like a headcount for lunch when you get a chance."}
+      ],
+      "truth": {"kind": "owes_reply", "asks": true}
+    },
+    {
+      "id": "t-e-07",
+      "subject": "Question about project 2 grading",
+      "labels": ["inbox"],
+      "messages": [
+        {"from": "lee.kim@example.edu", "fromName": "Lee Kim", "to": ["robin.ames@example.edu"], "at": "@D-3 08:40",
+         "body": "Hi Professor Ames, my project 2 score doesn't include the bonus section I submitted. Could you take a look when you have a chance?"}
+      ],
+      "truth": {"kind": "owes_reply", "asks": true}
+    }
+  ],
+  "tasks": [
+    {"id": "k-e-01", "title": "Submit the CS 310 final exam to the testing center", "source": "Testing Center",
+     "due": "@D2 17:00", "visibleFrom": "@D-6 08:00", "details": "Upload the final exam and its accommodations version.",
+     "requestedBy": "Testing Center", "truth": {"kind": "owes_task"}},
+    {"id": "k-e-02", "title": "Approve TA timesheets", "source": "Payroll",
+     "due": "@D-1 17:00", "visibleFrom": "@D-4 08:00", "details": "Approve the two TAs' hours for the pay period.",
+     "requestedBy": "Payroll", "completedAt": "@D-1 11:00", "truth": {"kind": "owes_task", "handledAt": "@D-1 11:00"}}
+  ],
+  "events": [
+    {"id": "e-e-01", "title": "CS 310 lecture", "start": "@D1 14:00", "end": "@D1 15:15", "location": "Engineering 110",
+     "attendees": [], "visibleFrom": "@D-14 00:00"},
+    {"id": "e-e-02", "title": "Office hours", "start": "@D1 16:00", "end": "@D1 17:00", "location": "Engineering 302",
+     "attendees": [], "visibleFrom": "@D-14 00:00"},
+    {"id": "e-e-03", "title": "Department retreat", "start": "@D3 09:00", "end": "@D3 15:00", "location": "Alumni Center",
+     "attendees": ["alex.rivera@example.edu"], "visibleFrom": "@D-10 00:00"}
+  ]
+}

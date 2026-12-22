@@ -8,7 +8,7 @@ This is the default agent type for standard chat interactions.
 import logging
 import os
 import threading
-from typing import Any, AsyncGenerator, Callable, Dict, List, Optional
+from typing import Any, AsyncGenerator, Callable, Dict, List, Optional, Tuple
 
 from agents.main_agent.base_agent import BaseAgent
 from agents.main_agent.core import AgentFactory
@@ -17,6 +17,7 @@ from agents.main_agent.skills.strands_mapping import build_skills_runtime
 from agents.main_agent.tools.tool_name_conflicts import skipped_tools_note
 
 from apis.shared.observability.build_stages import mark_stage
+from apis.shared.skills.bundle import slugify_skill_name
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +72,19 @@ class ChatAgent(BaseAgent):
         """
         self._accessible_skill_ids = accessible_skill_ids
         super().__init__(**kwargs)
+
+    @property
+    def disclosed_skill_names(self) -> Tuple[str, ...]:
+        """The names this agent's ``skills`` tool is built to activate, sorted.
+
+        Derived from the agent's configuration (the skill ids it was built
+        with, which are part of the agent-cache key), never from a session, so
+        it is the same for every session this agent serves. A compaction cut
+        reads it to name only skills the turn can still activate. Ids whose
+        catalog row is no longer active are included: the plugin drops those
+        at build, and listing one costs a "not found" at worst.
+        """
+        return tuple(sorted({slugify_skill_name(i) for i in self._accessible_skill_ids or [] if i}))
 
     def _create_agent(self) -> None:
         """Create Strands Agent with filtered tools, hooks, and skills plugin."""
@@ -140,6 +154,19 @@ class ChatAgent(BaseAgent):
             )
             if offloader is not None:
                 plugins.append(offloader)
+
+            # The action audit (docs/specs/proactive-trust.md §7.2): an
+            # ExecuteToolStage middleware on every agent, inert unless the
+            # invocation's state carries an unattended run, which it reads per
+            # call and never keeps. Added before MCP elicitation so it wraps it:
+            # a form's pause-and-replay of one call meets one row. A deployment
+            # constant, so no agent-cache key element.
+            from apis.shared.feature_flags import headless_action_audit_enabled
+
+            if headless_action_audit_enabled():
+                from agents.main_agent.core.action_audit import HeadlessActionAudit
+
+                plugins.append(HeadlessActionAudit(facts=self.tool_facts))
 
             # MCP form elicitation (docs/specs/mcp-elicitation.md): the
             # ExecuteToolStage middleware that pauses on an opted-in server's
@@ -308,6 +335,7 @@ class ChatAgent(BaseAgent):
         turn_attachment_plan: Optional[Dict[str, Any]] = None,
         turn_pasted_chars: Optional[int] = None,
         cancel_signal: Optional[threading.Event] = None,
+        turn_tool_summaries: bool = True,
     ) -> AsyncGenerator[str, None]:
         """
         Stream agent responses.
@@ -411,5 +439,6 @@ class ChatAgent(BaseAgent):
             turn_clock=turn_clock,
             invocation_state=invocation_state,
             cancel_signal=cancel_signal,
+            turn_tool_summaries=turn_tool_summaries,
         ):
             yield event

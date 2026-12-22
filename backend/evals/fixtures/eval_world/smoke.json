@@ -1,0 +1,30 @@
+{
+  "profile": {"name": "Avery Lane", "email": "avery.lane@example.edu"},
+  "threads": [
+    {
+      "id": "t-smoke-01",
+      "subject": "Room change for Thursday's review",
+      "labels": ["inbox"],
+      "messages": [
+        {"from": "jordan.reyes@example.edu", "fromName": "Jordan Reyes", "to": ["avery.lane@example.edu"], "at": "@D0 08:10", "body": "Can we move Thursday's review to room 214? Let me know by Wednesday."}
+      ],
+      "truth": {"needsReply": true}
+    },
+    {
+      "id": "t-smoke-02",
+      "subject": "Budget sheet",
+      "labels": ["inbox"],
+      "messages": [
+        {"from": "sam.ortiz@example.edu", "fromName": "Sam Ortiz", "to": ["avery.lane@example.edu"], "at": "@D-1 15:00", "body": "Could you send the updated budget sheet?"},
+        {"from": "avery.lane@example.edu", "fromName": "Avery Lane", "to": ["sam.ortiz@example.edu"], "at": "@D0 07:45", "body": "Attached. Shout if anything looks off."}
+      ],
+      "truth": {"closedAt": "@D0 07:45"}
+    }
+  ],
+  "tasks": [
+    {"id": "k-smoke-01", "title": "Submit the travel form", "source": "Forms", "due": "@D2 17:00", "visibleFrom": "@D-1 09:00", "details": "Travel reimbursement for the November workshop.", "requestedBy": "Business office"}
+  ],
+  "events": [
+    {"id": "e-smoke-01", "title": "Project review", "start": "@D2 15:00", "end": "@D2 16:00", "location": "Room 110", "attendees": ["jordan.reyes@example.edu"], "visibleFrom": "@D-3 09:00"}
+  ]
+}

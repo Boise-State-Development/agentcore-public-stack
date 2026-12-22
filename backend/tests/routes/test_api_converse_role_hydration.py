@@ -18,10 +18,13 @@ os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from apis.shared.users import UserProfile
+from apis.shared.users.models import UserStatus
 
 
 def _make_validated_key():
@@ -32,7 +35,7 @@ def _make_validated_key():
     return key
 
 
-def _make_profile(roles):
+def _make_profile(roles, status=UserStatus.ACTIVE):
     return UserProfile(
         userId="user-001",
         email="ravitejaseera@example.edu",
@@ -41,6 +44,7 @@ def _make_profile(roles):
         emailDomain="example.edu",
         createdAt="2026-01-01T00:00:00Z",
         lastLoginAt="2026-01-01T00:00:00Z",
+        status=status,
     )
 
 
@@ -74,14 +78,14 @@ def _post(app_role_svc, repo):
     }
 
     with patch(
-        "apis.app_api.chat.converse_routes._validate_api_key",
+        "apis.app_api.chat.api_key_guard._validate_api_key",
         new_callable=AsyncMock,
         return_value=_make_validated_key(),
     ), patch(
-        "apis.app_api.chat.converse_routes.get_user_repository",
+        "apis.app_api.chat.api_key_guard.get_user_repository",
         return_value=repo,
     ), patch(
-        "apis.app_api.chat.converse_routes.get_app_role_service",
+        "apis.app_api.chat.api_key_guard.get_app_role_service",
         return_value=app_role_svc,
     ), patch(
         "apis.app_api.chat.converse_routes._get_bedrock_client",
@@ -175,3 +179,34 @@ class TestFailsClosed:
 
         assert resp.status_code == 401
         svc.can_access_model.assert_not_called()
+
+
+class TestSuspendedOwnerIsRefused:
+    """GitHub issue #797: an admin-suspended owner's key stops working on every key route."""
+
+    @pytest.mark.parametrize("status", [UserStatus.SUSPENDED, UserStatus.INACTIVE])
+    def test_a_non_active_owner_gets_403_before_rbac(self, status):
+        svc = _make_app_role_service(can_access=True)
+        repo = _make_repo(_make_profile(["Staff"], status=status))
+
+        resp = _post(svc, repo)
+
+        assert resp.status_code == 403
+        assert "suspended" in resp.json()["detail"]
+        svc.can_access_model.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_the_shared_owner_lookup_refuses_too(self):
+        """``authenticate_api_key`` / ``lookup_api_key_owner`` back every /v1 route."""
+        from apis.app_api.chat import api_key_guard
+        from apis.app_api.chat.api_key_guard import ApiKeyCallRefused
+
+        repo = _make_repo(_make_profile(["Staff"], status=UserStatus.SUSPENDED))
+        with patch.object(
+            api_key_guard, "_validate_api_key", new_callable=AsyncMock, return_value=_make_validated_key()
+        ), patch.object(api_key_guard, "get_user_repository", return_value=repo):
+            with pytest.raises(ApiKeyCallRefused) as refused:
+                await api_key_guard.lookup_api_key_owner("raw-key")
+
+        assert refused.value.status_code == 403
+        assert refused.value.kind == "account_suspended"

@@ -6,10 +6,11 @@ This module contains all session-related data models including:
 - Session preferences and configuration
 """
 
+from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from apis.shared.scheduled_prompts.models import is_headless_session
 from apis.shared.sessions.session_lease import STEER_QUEUE_MAX_CHARS
@@ -246,6 +247,46 @@ class PausedTurnSnapshot(BaseModel):
                     "keeps media blocks in history away from it. None on snapshots "
                     "written before the field existed (treated as False).",
     )
+    run_mode: Optional[Literal["watch", "task"]] = Field(
+        default=None,
+        alias="runMode",
+        description="'watch' when a quiet watcher's headless run paused (answer-from-inbox §3.7): "
+                    "the resume rebuilds `report`, so its toolConfig is the paused turn's and the "
+                    "resumed run can still save its cursors. 'task' when a thread's task card run "
+                    "paused (chief-of-staff-thread.md §9.4), so the resume keeps its write gate. "
+                    "None for every other turn.",
+    )
+    run_id: Optional[str] = Field(
+        default=None,
+        alias="runId",
+        description="The unattended run that paused (docs/specs/proactive-trust.md §7.2), so a "
+                    "resume, whoever answers it, writes the paused run's action rows. None for an "
+                    "interactive turn.",
+    )
+    run_trigger: Optional[str] = Field(
+        default=None,
+        alias="runTrigger",
+        description="How that run started: 'schedule', 'run_now' or 'inbox_respond'. None for an "
+                    "interactive turn.",
+    )
+    run_schedule_id: Optional[str] = Field(
+        default=None,
+        alias="runScheduleId",
+        description="The schedule that run belongs to, for its action rows' listing partition.",
+    )
+    act_without_asking: Optional[List[str]] = Field(
+        default=None,
+        alias="actWithoutAsking",
+        description="A watch run's `actWithoutAsking` (§7.5), so the resumed run's write gate is "
+                    "the paused one's.",
+    )
+    project_id: Optional[str] = Field(
+        default=None,
+        alias="projectId",
+        description="The Shared Project whose harness the paused turn ran, so the resume builds "
+                    "`project_files` rather than `knowledge_files`. The memory binding names it "
+                    "only while memory spaces are on. None for every other turn.",
+    )
     captured_at: str = Field(..., alias="capturedAt", description="ISO 8601 timestamp when the turn paused")
     expires_at: str = Field(..., alias="expiresAt", description="ISO 8601 timestamp after which the snapshot is no longer valid for resume")
 
@@ -451,6 +492,11 @@ class SessionMetadata(BaseModel):
         default=None,
         alias="contextWindow",
         description="Model max input tokens at the time of the most recent turn",
+    )
+    long_context_threshold: Optional[int] = Field(
+        default=None,
+        alias="longContextThreshold",
+        description="Prompt tokens past which the most recent turn's model bills on its long-context row",
     )
 
     # Cumulative count of turns rolled into a compaction summary across this
@@ -697,7 +743,9 @@ class BrowserLiveViewResponse(BaseModel):
     )
 
 
-AwaitingInputKind = Literal["oauth", "tool_approval", "user_question", "browser_login"]
+AwaitingInputKind = Literal[
+    "oauth", "tool_approval", "user_question", "browser_login", "mcp_elicitation"
+]
 
 # When a turn paused on more than one prompt, the session list names one. A
 # fixed order keeps a row from flipping between kinds across refetches: the
@@ -707,6 +755,7 @@ _AWAITING_INPUT_ORDER: tuple[AwaitingInputKind, ...] = (
     "browser_login",
     "tool_approval",
     "user_question",
+    "mcp_elicitation",
     "oauth",
 )
 
@@ -738,6 +787,31 @@ def derive_awaiting_input(
     if expires_at <= (now or datetime.now(timezone.utc)):
         return None
     return next((kind for kind in _AWAITING_INPUT_ORDER if kind in kinds), None)
+
+
+class SessionSpawnedFromLink(BaseModel):
+    """Where a handoff's target conversation came from, as the session list carries it.
+
+    Read from ``spawnedFrom`` on the row the list already loaded (handoffs spec §4.2), so it costs
+    no read. ``runId`` is set on a workflow run's step (workflow-runs spec §19 PR-W.4c), which the
+    sidebar nests under its source. ``settled`` is set once the handoff is done (a ``done`` row is
+    frozen) and ``runSteps`` is the run's kept step count, so the sidebar can count a run whose
+    steps all started and all settled without reading the run.
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+    session_id: str = Field(..., alias="sessionId", description="The source conversation")
+    handoff_id: Optional[str] = Field(None, alias="handoffId", description="The source's HANDOFF# row")
+    run_id: Optional[str] = Field(None, alias="runId", description="Set on a workflow run's step")
+    run_steps: Optional[int] = Field(
+        None,
+        alias="runSteps",
+        description="On a run's step: how many steps the run kept at approve, started or not",
+    )
+    settled: Optional[bool] = Field(
+        None,
+        description="True once this conversation's handoff is done; absent until then",
+    )
 
 
 class SessionMetadataResponse(BaseModel):
@@ -779,6 +853,11 @@ class SessionMetadataResponse(BaseModel):
         None,
         alias="contextWindow",
         description="Model max input tokens at the time of the most recent turn",
+    )
+    long_context_threshold: Optional[int] = Field(
+        default=None,
+        alias="longContextThreshold",
+        description="Prompt tokens past which the most recent turn's model bills on its long-context row",
     )
     total_summarized_turns: Optional[int] = Field(
         default=None,
@@ -824,6 +903,43 @@ class SessionMetadataResponse(BaseModel):
         alias="awaitingInput",
         description="Which prompt this conversation's paused turn is waiting on (OAuth consent, tool approval, a clarifying question, a browser sign-in), only while the pause can still be answered; drives the amber 'needs your input' dot in the session list. Derived from pendingInterrupts + pausedTurn, which are never returned here",
     )
+    spawned_from: Optional[SessionSpawnedFromLink] = Field(
+        default=None,
+        alias="spawnedFrom",
+        description="Set on a handoff's target conversation: {sessionId, handoffId, runId?, runSteps?, settled?}, from the row already loaded. A workflow run's step carries runId, and the sidebar nests it under its source (workflow-runs spec §20.4); settled is true once the handoff is done, so the sidebar reads no finished run",
+    )
+
+    thread_scope: Optional[str] = Field(
+        default=None,
+        alias="threadScope",
+        description="Set on a standing thread's day session: the thread's scope (an assistant id, or 'default'). A client shows the conversation in its messages layout (chief-of-staff-thread.md §5.5)",
+    )
+    previous_session_id: Optional[str] = Field(
+        default=None,
+        alias="previousSessionId",
+        description="Set on a standing thread's day session that rotation created: the day before's session, which scrolling back loads (§5.5)",
+    )
+
+    @field_validator("thread_scope", "previous_session_id", mode="before")
+    @classmethod
+    def _optional_text(cls, value: Any) -> Any:
+        """Lenient: anything but a non-empty string reads as absent, never a failed row."""
+        return value if isinstance(value, str) and value else None
+
+    @field_validator("spawned_from", mode="before")
+    @classmethod
+    def _readable_spawned_from(cls, value: Any) -> Any:
+        """A malformed link on one row drops the link, never the whole list."""
+        if not isinstance(value, dict) or not isinstance(value.get("sessionId"), str):
+            return None
+        link = {key: value[key] for key in ("sessionId", "handoffId", "runId") if isinstance(value.get(key), str)}
+        steps = value.get("runSteps")
+        # A stored number comes back as Decimal, or float once the row's numbers are converted.
+        if isinstance(steps, (int, float, Decimal)) and not isinstance(steps, bool) and steps > 0 and steps == int(steps):
+            link["runSteps"] = int(steps)
+        if value.get("settled") is True:
+            link["settled"] = True
+        return link
 
     @model_validator(mode="before")
     @classmethod
@@ -961,6 +1077,17 @@ class PricingSnapshot(BaseModel):
     )
     currency: str = Field(default="USD", description="Currency code")
     snapshot_at: str = Field(..., alias="snapshotAt", description="ISO timestamp when pricing was captured")
+    # The model's long-context row, captured with the rates so a historical
+    # row reprices exactly as it was billed (`CostCalculator.rates_for_call`).
+    long_context_threshold_tokens: Optional[int] = Field(
+        None, alias="longContextThresholdTokens", description="Prompt tokens above which the long-context rates apply"
+    )
+    long_context_input_multiplier: Optional[float] = Field(
+        None, alias="longContextInputMultiplier", description="Long-context multiplier on input and both cache rates"
+    )
+    long_context_output_multiplier: Optional[float] = Field(
+        None, alias="longContextOutputMultiplier", description="Long-context multiplier on the output rate"
+    )
 
 
 class ModelInfo(BaseModel):
@@ -999,6 +1126,9 @@ class Citation(BaseModel):
     document_id: str = Field(..., alias="documentId", description="Document identifier in the knowledge base")
     file_name: str = Field(..., alias="fileName", description="Original filename of the source document")
     text: str = Field(..., description="Relevant text excerpt from the document")
+    source_url: Optional[str] = Field(
+        None, alias="sourceUrl", description="Web page a crawled document was fetched from"
+    )
 
 
 #: Reason codes a down-thumb may carry — the six buckets of
@@ -1166,6 +1296,16 @@ class MessagesListResponse(BaseModel):
     deliveries: List[Dict[str, Any]] = Field(
         default_factory=list,
         description="Pending deliveries into this conversation (handoffs spec §4.8), oldest first: {deliveryId, fromSessionId, fromTitle, handoffId, origin, text, artifacts: [{artifactId, version, title, contentType}], createdAt}. The SPA shows each as a card on the composer, labelled \"From {fromTitle}\", and the next send carries it as `deliveries: [{deliveryId, text?}]`. An attached card is not listed: its block is in the user message it was sent with. Empty while HANDOFFS_ENABLED is off. Returned only on the first page.",
+    )
+    workflow_runs: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        alias="workflowRuns",
+        description="Workflow runs started from this conversation (workflow-runs spec §9), oldest first, each shaped like `GET /sessions/{id}/workflow-runs/{runId}` ({runId, status, request, steps: [{stepId, handoffId, agentId, agentName, request, removed, handoff}], fileIds, limits, sourceMessageIndex, approvedAt, ...}). `status` is the run's own (`open`, `approved`, `dismissed`, `stopped`, or `abandoned` for an open run a day old); each step's `handoff` is its row's view, without `relayedPrompts` (a sent step is in `handoffs` too, with them). UI only. Empty while WORKFLOW_RUNS_ENABLED is off. Returned only on the first page.",
+    )
+    thread_posts: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        alias="threadPosts",
+        description="Posts a watch run made into this conversation when it is a standing thread's day session (chief-of-staff-thread.md §4.5), oldest first: {postId, postedAt, scheduleId, runId, runSessionId, label, kind, text, parts?, items, deliveredAt?}. `kind` is `finding`, `brief`, `waiting`, `task_started` or `task_result` (the last two name their task card in `taskIds` and carry its title as `label`); `parts` splits a brief into bubbles; `runSessionId` is the run's own conversation (\"How I found this\"). Clients place each by `postedAt` as a message from the agent. A delivered post is also in the next user message as a `<check_ins>` block, which clients strip from the bubble. Empty while STANDING_THREADS_ENABLED is off. Returned only on the first page.",
     )
     from_archive: bool = Field(
         False,

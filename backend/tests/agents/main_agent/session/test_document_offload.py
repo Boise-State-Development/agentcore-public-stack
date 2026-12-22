@@ -191,6 +191,10 @@ def _iso(seconds_ago: int) -> str:
     return (datetime.now(timezone.utc) - timedelta(seconds=seconds_ago)).isoformat()
 
 
+#: A 1M-window model's policy as ``update_after_turn`` writes it every turn.
+POLICY = {"ceiling": 100_000, "floor": 25_000, "hardCeiling": 150_000, "contextWindow": 1_000_000, "source": "model_relative"}
+
+
 def _manager(make_session_manager, *, updated_seconds_ago=None, last_input=0, last_key=None, current_key=None, policy=None, enabled=True):
     mgr = make_session_manager(compaction_config=CompactionConfig(enabled=enabled, cache_ttl_seconds=300))
     mgr.compaction_state = CompactionState(
@@ -219,14 +223,14 @@ class TestApplyDocumentOffload:
         monkeypatch.setattr(f"{REHYDRATION}.load_session_documents", lambda *_: [_meta()])
 
     def test_waits_while_the_cache_is_live(self, make_session_manager):
-        mgr = _manager(make_session_manager, updated_seconds_ago=30, last_input=1000, policy={"ceiling": 100_000})
+        mgr = _manager(make_session_manager, updated_seconds_ago=30, last_input=1000, policy=POLICY)
         agent = _agent(_cold_conversation())
         assert mgr.apply_document_offload(agent, prompt="x") is None
         assert "document" in agent.messages[0]["content"][1]
         assert mgr.drain_compaction_events() == []
 
     def test_cache_expired_offloads_and_records_the_gap(self, make_session_manager):
-        mgr = _manager(make_session_manager, updated_seconds_ago=900, last_input=1000, policy={"ceiling": 100_000})
+        mgr = _manager(make_session_manager, updated_seconds_ago=900, last_input=1000, policy=POLICY)
         messages = _cold_conversation()
         agent = _agent(messages)
         assert mgr.apply_document_offload(agent, prompt="x") == "cache_expired"
@@ -237,10 +241,47 @@ class TestApplyDocumentOffload:
         assert events[0]["documents"] == 1 and events[0]["documentTokens"] == BIG // 4
         assert events[0]["cacheGapSeconds"] >= 899 and events[0]["digestTokens"] > 0
 
-    def test_prefix_change_and_over_ceiling_are_the_other_reasons(self, make_session_manager):
-        mgr = _manager(make_session_manager, updated_seconds_ago=10, last_input=1000, last_key="m|a", current_key="m|b", policy={"ceiling": 100_000})
+    def test_prefix_change_and_hard_ceiling_are_the_other_reasons(self, make_session_manager):
+        mgr = _manager(make_session_manager, updated_seconds_ago=10, last_input=1000, last_key="m|a", current_key="m|b", policy=POLICY)
         assert mgr.apply_document_offload(_agent(_cold_conversation()), prompt="x") == "prefix_changed"
-        mgr = _manager(make_session_manager, updated_seconds_ago=10, last_input=150_000, last_key="m|a", current_key="m|a", policy={"ceiling": 100_000})
+        mgr = _manager(make_session_manager, updated_seconds_ago=10, last_input=150_000, last_key="m|a", current_key="m|a", policy=POLICY)
+        assert mgr.apply_document_offload(_agent(_cold_conversation()), prompt="x") == "hard_ceiling"
+
+    @pytest.mark.parametrize("last_input", [100_001, 120_000, 149_999])
+    def test_between_the_ceilings_a_live_cache_waits_like_the_parked_cut(self, make_session_manager, last_input):
+        # Prod 2026-11: a re-attached document held a Sonnet 5.5 conversation
+        # at 100-144k; offloading there re-wrote the prefix on three warm turns
+        # while the parked cut waited for the hard ceiling.
+        mgr = _manager(make_session_manager, updated_seconds_ago=30, last_input=last_input, last_key="m|a", current_key="m|a", policy=POLICY)
+        agent = _agent(_cold_conversation())
+        assert mgr.apply_document_offload(agent, prompt="x") is None
+        assert "document" in agent.messages[0]["content"][1]
+        assert mgr.drain_compaction_events() == []
+
+    def test_offload_and_parked_cut_share_the_hard_ceiling(self, make_session_manager):
+        # Offload spec decision 21: one predicate for every prefix mutation.
+        for last_input in (149_999, 150_000):
+            mgr = _manager(make_session_manager, updated_seconds_ago=30, last_input=last_input, last_key="m|a", current_key="m|a", policy=POLICY)
+            mgr.compaction_state.pending_checkpoint = 2
+            mgr.compaction_state.pending_hard_ceiling = POLICY["hardCeiling"]
+            mgr._apply_pending_in_place = lambda messages, state: True
+            agent = _agent(_cold_conversation())
+            cut = mgr.apply_pending_compaction(agent, prefix_key="m|a")
+            offload = mgr.apply_document_offload(agent, prompt="x")
+            assert (cut, offload) == ((None, None) if last_input < 150_000 else ("hard_ceiling", "hard_ceiling"))
+
+    @pytest.mark.parametrize("policy", [
+        {**POLICY, "floor": None, "hardCeiling": None},     # legacy policy: no hysteresis
+        {"ceiling": 100_000},                                # a snapshot with no floor
+    ])
+    def test_without_hysteresis_the_plain_ceiling_still_offloads(self, make_session_manager, policy):
+        mgr = _manager(make_session_manager, updated_seconds_ago=10, last_input=100_001, last_key="m|a", current_key="m|a", policy=policy)
+        assert mgr.apply_document_offload(_agent(_cold_conversation()), prompt="x") == "over_ceiling"
+
+    def test_with_the_deferred_apply_off_the_plain_ceiling_still_offloads(self, make_session_manager):
+        # Nothing is parked, so a cut lands at the ceiling and so does the offload.
+        mgr = _manager(make_session_manager, updated_seconds_ago=10, last_input=100_001, last_key="m|a", current_key="m|a", policy=POLICY)
+        mgr.compaction_config.deferred_apply_enabled = False
         assert mgr.apply_document_offload(_agent(_cold_conversation()), prompt="x") == "over_ceiling"
 
     def test_pinned_documents_never_move_even_when_free(self, make_session_manager):

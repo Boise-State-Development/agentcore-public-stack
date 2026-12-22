@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Mapping, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 from apis.app_api.documents.models import (
     DocumentResponse,
@@ -325,7 +325,22 @@ class UpdateModelRequest(BaseModel):
 class UpdateBindingsRequest(BaseModel):
     """The complete list for the route's kind; bindings of other kinds are kept."""
 
+    model_config = ConfigDict(populate_by_name=True)
+
     bindings: List[BindingRef] = Field(..., max_length=MAX_BINDINGS_PER_KIND)
+    # Skills only (skill-code-sandbox §8.5): the script sets the saver allowed,
+    # ``{skillId: scriptsHash}``. Ignored on the tools route.
+    scripts_reviewed: Optional[Dict[str, str]] = Field(None, alias="scriptsReviewed")
+    # The review sheet's "Add without scripts": skills bound with no review.
+    scripts_declined: Optional[List[str]] = Field(None, alias="scriptsDeclined", max_length=MAX_BINDINGS_PER_KIND)
+
+
+class PinSkillRequest(BaseModel):
+    """Optional body for a skill's Update: the script set the saver allowed (§8.5)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    scripts_reviewed: Optional[Dict[str, str]] = Field(None, alias="scriptsReviewed")
 
 
 class _SettingsResponse(BaseModel):
@@ -368,6 +383,12 @@ class SkillBindingRef(BindingRef):
         None, alias="displayName", description="The skill's name; only when ``available``"
     )
     description: Optional[str] = Field(None, description="The skill's description; only when ``available``")
+    import_source: Optional[Dict[str, str]] = Field(
+        None,
+        alias="importSource",
+        description="Where an imported skill came from (type, owner, repo, ref, commitSha); "
+        "only when ``available``",
+    )
 
 
 class SkillBindingsResponse(_SettingsResponse):
@@ -383,6 +404,17 @@ class ProjectSkillFile(BaseModel):
     kind: str = Field(..., description="reference | script | asset")
     size: int
     content_type: str = Field(..., alias="contentType")
+    path: str = Field(
+        "", description="Path below the kind directory; sent only for a nested file"
+    )
+
+    @model_serializer(mode="wrap")
+    def _omit_top_level_path(self, handler: Any) -> Any:
+        """A top-level file serializes exactly as it did before nested paths."""
+        data = handler(self)
+        if isinstance(data, dict) and data.get("path") in ("", self.filename):
+            data.pop("path", None)
+        return data
 
 
 class ProjectSkillContentResponse(BaseModel):

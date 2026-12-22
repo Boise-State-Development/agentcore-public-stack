@@ -50,6 +50,8 @@ import type {
   ToolApprovalRequiredEvent,
   UserQuestionRequiredEvent,
   BrowserLoginRequiredEvent,
+  McpElicitationRequiredEvent,
+  McpElicitationField,
   UserQuestion,
   QuestionOption,
   CompactionEvent,
@@ -58,6 +60,7 @@ import type {
   ToolInputPartialEvent,
   SessionTitleEvent,
   SteeringAppliedEvent,
+  HandoffSuggestedEvent,
   ModelRetryEvent,
   AgentNoticeEvent,
 } from './stream-parser-types';
@@ -111,6 +114,9 @@ export interface StreamParserCallbacks {
   // The agent paused so the user can sign in to a site it cannot reach
   onBrowserLoginRequired?: (data: BrowserLoginRequiredEvent) => void;
 
+  // An external MCP server paused a tool call to ask the user for input
+  onMcpElicitationRequired?: (data: McpElicitationRequiredEvent) => void;
+
   // What the agent is doing right now (model/tool boundaries from the
   // runtime's AgentStatusHook). Drives the live status line and supplies the
   // event-loop-measured duration for each finished tool row.
@@ -152,6 +158,10 @@ export interface StreamParserCallbacks {
   // tool boundary and is now in history (see SteeringAppliedEvent). The SPA
   // drops the matching composer-queue entry and renders it in the thread.
   onSteeringApplied?: (data: SteeringAppliedEvent) => void;
+
+  // The model offered a handoff chip with `suggest_handoff` (see
+  // HandoffSuggestedEvent). The turn continues; the chip waits for Start.
+  onHandoffSuggested?: (data: HandoffSuggestedEvent) => void;
 
   // A failed model call is being retried rather than surfaced as an error.
   // Advisory only — the turn continues; this exists so the resulting silence
@@ -556,6 +566,81 @@ export function validateUserQuestionRequiredEvent(
   );
 }
 
+const MCP_ELICITATION_KINDS: ReadonlySet<string> = new Set([
+  'text',
+  'number',
+  'integer',
+  'boolean',
+  'choice',
+]);
+
+/**
+ * Validate the fields of an MCP server's form.
+ *
+ * The backend has already normalised the server's schema and refused anything
+ * outside the subset it can render, so this guards the transport, not the
+ * server: a field with no name cannot be answered, and a choice with no
+ * options is a dead end. Either drops the whole form, since a half-rendered
+ * one would send the server an answer to a question it did not ask.
+ */
+export function validateMcpElicitationFields(value: unknown): value is McpElicitationField[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    return false;
+  }
+  return value.every((raw: unknown) => {
+    if (!raw || typeof raw !== 'object') return false;
+    const field = raw as Partial<McpElicitationField>;
+    if (
+      typeof field.name !== 'string' ||
+      field.name.length === 0 ||
+      typeof field.kind !== 'string' ||
+      !MCP_ELICITATION_KINDS.has(field.kind) ||
+      typeof field.title !== 'string' ||
+      typeof field.required !== 'boolean'
+    ) {
+      return false;
+    }
+    if (field.kind !== 'choice') return true;
+    return (
+      Array.isArray(field.options) &&
+      field.options.length > 0 &&
+      field.options.every(
+        (option: unknown) =>
+          !!option &&
+          typeof option === 'object' &&
+          typeof (option as { value?: unknown }).value === 'string' &&
+          typeof (option as { label?: unknown }).label === 'string',
+      )
+    );
+  });
+}
+
+/**
+ * Validate McpElicitationRequiredEvent structure.
+ *
+ * Used for the live event AND the reload path: the backend's breadcrumb holds
+ * this same payload JSON-encoded (`PendingInterrupt.elicitation`), so one
+ * predicate decides what is renderable on both and they cannot drift.
+ */
+export function validateMcpElicitationRequiredEvent(
+  data: unknown,
+): data is McpElicitationRequiredEvent {
+  if (!data || typeof data !== 'object') {
+    return false;
+  }
+  const event = data as Partial<McpElicitationRequiredEvent>;
+  return (
+    event.type === 'mcp_elicitation_required' &&
+    typeof event.interruptId === 'string' &&
+    event.interruptId.length > 0 &&
+    typeof event.toolUseId === 'string' &&
+    typeof event.toolName === 'string' &&
+    typeof event.serverName === 'string' &&
+    typeof event.message === 'string' &&
+    validateMcpElicitationFields(event.fields)
+  );
+}
+
 /**
  * Validate BrowserLoginRequiredEvent structure.
  *
@@ -751,6 +836,34 @@ export function validateSteeringAppliedEvent(
     typeof event.entryId === 'string' &&
     event.entryId.length > 0 &&
     typeof event.text === 'string'
+  );
+}
+
+/**
+ * Validate HandoffSuggestedEvent structure. The ids and the title are what
+ * place and label the chip, so an event missing one is dropped; `tldr` may be
+ * empty and `agentName` is optional.
+ */
+export function validateHandoffSuggestedEvent(
+  data: unknown,
+): data is HandoffSuggestedEvent {
+  if (!data || typeof data !== 'object') {
+    return false;
+  }
+
+  const event = data as Partial<HandoffSuggestedEvent>;
+
+  return (
+    event.type === 'handoff_suggested' &&
+    typeof event.sessionId === 'string' &&
+    event.sessionId.length > 0 &&
+    typeof event.handoffId === 'string' &&
+    event.handoffId.length > 0 &&
+    typeof event.toolUseId === 'string' &&
+    typeof event.title === 'string' &&
+    event.title.length > 0 &&
+    typeof event.tldr === 'string' &&
+    (event.agentName === undefined || typeof event.agentName === 'string')
   );
 }
 
@@ -1047,7 +1160,8 @@ export function validateCitation(data: unknown): data is Citation {
     typeof citation.assistantId === 'string' &&
     typeof citation.documentId === 'string' &&
     typeof citation.fileName === 'string' &&
-    typeof citation.text === 'string'
+    typeof citation.text === 'string' &&
+    (citation.sourceUrl === undefined || typeof citation.sourceUrl === 'string')
   );
 }
 
@@ -1224,6 +1338,14 @@ export function processStreamEvent(
         }
         break;
 
+      case 'mcp_elicitation_required':
+        if (validateMcpElicitationRequiredEvent(data)) {
+          callbacks.onMcpElicitationRequired?.(data);
+        } else {
+          callbacks.onParseError?.('mcp_elicitation_required: invalid data structure');
+        }
+        break;
+
       case 'compaction':
         if (validateCompactionEvent(data)) {
           callbacks.onCompaction?.(data);
@@ -1271,6 +1393,14 @@ export function processStreamEvent(
           callbacks.onSteeringApplied?.(data);
         } else {
           callbacks.onParseError?.('steering_applied: invalid data structure');
+        }
+        break;
+
+      case 'handoff_suggested':
+        if (validateHandoffSuggestedEvent(data)) {
+          callbacks.onHandoffSuggested?.(data);
+        } else {
+          callbacks.onParseError?.('handoff_suggested: invalid data structure');
         }
         break;
 

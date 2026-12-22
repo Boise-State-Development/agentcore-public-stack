@@ -76,6 +76,12 @@ Putting the two together: at k=10, Web Search costs less than Brave-as-registere
 
 **The lever is `maxResults`.** The payload is about 535 tokens per result and scales linearly. The connector's schema defaults to 10 results, and its description is fixed by the connector, so we cannot change what the model is told about it. A `BeforeToolCall` hook that fills in `maxResults=5` when the model omits it would halve the payload. It adds nothing to the prompt and is deterministic, so it is cache-safe. Section 2's k=5 run shows the result: 2,648 tokens and a 361 ms p50. That is worth doing before Web Search becomes the documented default. Because it changes a tool argument, it should be its own change with its own readout.
 
+### 4.1 As built: `WEB_SEARCH_DEFAULT_MAX_RESULTS_ENABLED`
+
+- **The flag.** `WEB_SEARCH_DEFAULT_MAX_RESULTS_ENABLED` / `CDK_WEB_SEARCH_DEFAULT_MAX_RESULTS_ENABLED`, AgentCore Runtime only, written only while on. No SPA flag. Off by default and in every environment. A feature switch once finished: it is a product choice between context spent and breadth of answer.
+- **The hook.** `WebSearchDefaultsHook` (`agents/main_agent/session/hooks/web_search_defaults.py`), registered only while the flag is on. At `BeforeToolCallEvent`, a call to any `<target>___WebSearch` tool whose input has no `maxResults` (or a null one) asks for 5. A `maxResults` the model chose passes through unchanged. No I/O, and nothing reaches the system prompt or `toolConfig`.
+- **Replace `event.tool_use`, never write into it.** That dict is the same object as the `toolUse` block in the assistant message already in history and already persisted. Writing into it would make the live conversation disagree with the stored one, and the prompt cache would be re-written after the next restore. Strands runs the tool with `event.tool_use` as the hook leaves it, so assigning a copy changes only what the Gateway receives. The model's own request stays byte-identical in history and in the `tool_use` SSE event it streamed. The same rule holds for any `BeforeToolCallEvent` hook that changes a tool's input.
+
 ## 5. Reproducing
 
 From `backend/`, with AWS credentials for the deployment:

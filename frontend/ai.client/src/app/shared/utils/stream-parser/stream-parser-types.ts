@@ -1,3 +1,4 @@
+import type { McpElicitationOutcome } from '../../../services/mcp-elicitation/elicitation-outcome';
 /**
  * Stream Parser Types
  *
@@ -213,6 +214,67 @@ export interface UserQuestionRequiredEvent {
   questions: UserQuestion[];
 }
 
+/** One choice in a `choice` field of an MCP elicitation form. */
+export interface McpElicitationOption {
+  /** What goes back to the server. */
+  value: string;
+  /** What the user reads. Falls back to `value` on the backend. */
+  label: string;
+}
+
+/** The control kinds the backend's normaliser emits (`apis/shared/mcp_elicitation/forms.py`). */
+export type McpElicitationFieldKind = 'text' | 'number' | 'integer' | 'boolean' | 'choice';
+
+/**
+ * One field of a server's form, already normalised by the backend into the
+ * restricted subset the MCP spec allows: a flat set of primitives and enums.
+ * Bounds that do not apply to a kind are absent or null.
+ */
+export interface McpElicitationField {
+  /** The property name the answer is keyed by. */
+  name: string;
+  kind: McpElicitationFieldKind;
+  title: string;
+  description?: string | null;
+  required: boolean;
+  /** The server's default, if any; typed by `kind`. */
+  default?: unknown;
+  /** (text) `email`, `uri`, `date` or `date-time`. */
+  format?: string | null;
+  minLength?: number | null;
+  maxLength?: number | null;
+  /** (number / integer) */
+  minimum?: number | null;
+  maximum?: number | null;
+  /** (choice) */
+  options?: McpElicitationOption[];
+  multiSelect?: boolean;
+  minItems?: number | null;
+  maxItems?: number | null;
+}
+
+/**
+ * An external MCP server paused a tool call to ask the user for structured
+ * input (`docs/specs/mcp-elicitation.md` §4).
+ *
+ * Sibling of {@link UserQuestionRequiredEvent}, with one difference the UI
+ * must carry: the message and the form come from a **third-party server**, not
+ * from our model. `serverName` is the catalog row's display name, not what the
+ * server calls itself, so a server cannot claim to be someone else.
+ *
+ * The answer never enters the conversation: it goes to the server on the
+ * replayed call, and the model sees only the server's own result.
+ */
+export interface McpElicitationRequiredEvent {
+  type: 'mcp_elicitation_required';
+  interruptId: string;
+  toolUseId: string;
+  toolName: string;
+  serverName: string;
+  message: string;
+  fields: McpElicitationField[];
+}
+
 /**
  * The agent paused so the *user* can sign in to a site it cannot reach.
  *
@@ -370,6 +432,24 @@ export interface SteeringAppliedEvent {
   sessionId: string;
   entryId: string;
   text: string;
+}
+
+/**
+ * Suggested handoff — the model offered the user a separate conversation with
+ * `suggest_handoff` (docs/specs/agent-handoffs-and-consults.md §4.4). The turn
+ * did not stop: this is a chip, rendered under the message holding
+ * `toolUseId`. `agentName` is the model's text, unresolved; the SPA matches it
+ * against the Agents the user can mention. The prompt is never on the event:
+ * Start fetches it.
+ */
+export interface HandoffSuggestedEvent {
+  type: 'handoff_suggested';
+  sessionId: string;
+  handoffId: string;
+  toolUseId: string;
+  title: string;
+  tldr: string;
+  agentName?: string;
 }
 
 /**
@@ -724,6 +804,10 @@ export interface ToolResultEventData {
     status?: 'success' | 'error';
     /** The tool's MCP `structuredContent`, when it returned one. */
     structuredContent?: unknown;
+    /** The tool's MCP `_meta`, when it returned one (Strands' `metadata`). */
+    metadata?: Record<string, unknown>;
+    /** What the user did with an MCP server's form on this call (never the answer). */
+    elicitation?: unknown;
   };
 }
 
@@ -755,6 +839,7 @@ export type StreamEventType =
   | 'ui_tool_input_partial'
   | 'session_title'
   | 'steering_applied'
+  | 'handoff_suggested'
   | 'model_retry'
   | 'agent_notice'
   | 'agent_status'
@@ -836,6 +921,8 @@ export interface ContentBlockBuilder {
     content: ToolResultContent[];
     status: 'success' | 'error';
     structuredContent?: unknown;
+    metadata?: Record<string, unknown>;
+    elicitation?: McpElicitationOutcome;
   };
   status?: 'pending' | 'complete' | 'error';
   isComplete: boolean;

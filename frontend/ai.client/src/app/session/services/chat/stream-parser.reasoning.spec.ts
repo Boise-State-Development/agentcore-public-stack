@@ -129,3 +129,59 @@ describe('StreamParserService — reasoning duration', () => {
     expect(reasoningBlock()).toBeUndefined();
   });
 });
+
+/**
+ * A provider that opens the reasoning block with an untyped
+ * `content_block_start` (Kimi K3.1 over Bedrock Responses does; Claude over
+ * Converse does not). The backend never sends that block's stop, and the
+ * reasoning deltas carry no index, so the parser must treat the empty untyped
+ * block as the reasoning block rather than open a second one at the next
+ * index, where the real text block then collides with it.
+ */
+describe('StreamParserService — reasoning opened by an untyped content_block_start', () => {
+  let service: StreamParserService;
+
+  beforeEach(() => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [StreamParserService, ChatStateService, ErrorService, QuotaWarningService],
+    });
+    service = TestBed.inject(StreamParserService);
+    service.reset('s1');
+  });
+
+  afterEach(() => {
+    TestBed.resetTestingModule();
+  });
+
+  const send = (event: string, data: unknown) =>
+    service.parseEventSourceMessage('s1', event, data);
+
+  const blocks = (): ContentBlock[] =>
+    service
+      .allMessagesFor('s1')()
+      .filter((m) => m.role === 'assistant')
+      .flatMap((m) => m.content);
+
+  it('renders the text and tool call that follow the reasoning live', () => {
+    send('message_start', { role: 'assistant' });
+    send('content_block_start', { contentBlockIndex: 0 });
+    send('reasoning', {});
+    send('reasoning', { reasoningText: 'I should run the code' });
+    send('content_block_start', { contentBlockIndex: 1 });
+    send('content_block_delta', { contentBlockIndex: 1, type: 'text', text: "I'll compute it." });
+    send('content_block_stop', { contentBlockIndex: 1 });
+    send('content_block_start', {
+      contentBlockIndex: 2,
+      type: 'tool_use',
+      toolUse: { toolUseId: 'call_1', name: 'run_code', type: 'tool_use' },
+    });
+    send('content_block_delta', { contentBlockIndex: 2, type: 'tool_use', input: '{"code": "print(1)"}' });
+    send('content_block_stop', { contentBlockIndex: 2 });
+    send('message_stop', { stopReason: 'tool_use' });
+
+    const types = blocks().map((b) => b.type);
+    expect(types).toEqual(['reasoningContent', 'text', 'toolUse']);
+    expect(blocks().filter((b) => b.type === 'text')).toHaveLength(1);
+  });
+});

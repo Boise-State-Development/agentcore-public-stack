@@ -64,10 +64,10 @@ def _role_service(can_access=True):
 def _mantle_patches(routing, fake_model, record_cost):
     """Common patch stack for the mantle path."""
     return [
-        patch("apis.app_api.chat.converse_routes._validate_api_key", AsyncMock(return_value=MOCK_KEY)),
-        patch("apis.app_api.chat.converse_routes.shared_quota.is_quota_enforcement_enabled", return_value=False),
-        patch("apis.app_api.chat.converse_routes.get_app_role_service", return_value=_role_service()),
-        patch("apis.app_api.chat.converse_routes._resolve_model_routing", AsyncMock(return_value=routing)),
+        patch("apis.app_api.chat.api_key_guard._validate_api_key", AsyncMock(return_value=MOCK_KEY)),
+        patch("apis.app_api.chat.api_key_guard.shared_quota.is_quota_enforcement_enabled", return_value=False),
+        patch("apis.app_api.chat.api_key_guard.get_app_role_service", return_value=_role_service()),
+        patch("apis.app_api.chat.api_key_guard._resolve_model_routing", AsyncMock(return_value=routing)),
         patch("apis.app_api.chat.converse_routes.build_mantle_model", return_value=fake_model),
         patch("apis.app_api.chat.converse_routes._record_cost", record_cost),
     ]
@@ -103,10 +103,10 @@ class TestMantleNonStreaming:
         fake_model = _FakeMantleModel(MANTLE_EVENTS)
         build = MagicMock(return_value=fake_model)
         patches = [
-            patch("apis.app_api.chat.converse_routes._validate_api_key", AsyncMock(return_value=MOCK_KEY)),
-            patch("apis.app_api.chat.converse_routes.shared_quota.is_quota_enforcement_enabled", return_value=False),
-            patch("apis.app_api.chat.converse_routes.get_app_role_service", return_value=_role_service()),
-            patch("apis.app_api.chat.converse_routes._resolve_model_routing",
+            patch("apis.app_api.chat.api_key_guard._validate_api_key", AsyncMock(return_value=MOCK_KEY)),
+            patch("apis.app_api.chat.api_key_guard.shared_quota.is_quota_enforcement_enabled", return_value=False),
+            patch("apis.app_api.chat.api_key_guard.get_app_role_service", return_value=_role_service()),
+            patch("apis.app_api.chat.api_key_guard._resolve_model_routing",
                   AsyncMock(return_value=("mantle", "responses", "us-east-1"))),
             patch("apis.app_api.chat.converse_routes.build_mantle_model", build),
             patch("apis.app_api.chat.converse_routes._record_cost", AsyncMock()),
@@ -164,7 +164,7 @@ class TestMantleStreaming:
 class TestResolveModelRouting:
     @pytest.mark.asyncio
     async def test_returns_mantle_fields_for_mantle_model(self):
-        from apis.app_api.chat.converse_routes import _resolve_model_routing
+        from apis.app_api.chat.api_key_guard import _resolve_model_routing
 
         m = MagicMock()
         m.model_id = "openai.gpt-5.4"
@@ -178,7 +178,7 @@ class TestResolveModelRouting:
 
     @pytest.mark.asyncio
     async def test_defaults_to_bedrock_when_not_found(self):
-        from apis.app_api.chat.converse_routes import _resolve_model_routing
+        from apis.app_api.chat.api_key_guard import _resolve_model_routing
 
         with patch("apis.shared.models.managed_models.list_managed_models",
                    AsyncMock(return_value=[])):
@@ -186,7 +186,7 @@ class TestResolveModelRouting:
 
     @pytest.mark.asyncio
     async def test_defaults_to_bedrock_on_lookup_error(self):
-        from apis.app_api.chat.converse_routes import _resolve_model_routing
+        from apis.app_api.chat.api_key_guard import _resolve_model_routing
 
         with patch("apis.shared.models.managed_models.list_managed_models",
                    AsyncMock(side_effect=RuntimeError("boom"))):
@@ -203,10 +203,10 @@ class TestBedrockRuntimeResponsesRouting:
 
     def _patches(self, routing, build_runtime, build_mantle, record_cost):
         return [
-            patch("apis.app_api.chat.converse_routes._validate_api_key", AsyncMock(return_value=MOCK_KEY)),
-            patch("apis.app_api.chat.converse_routes.shared_quota.is_quota_enforcement_enabled", return_value=False),
-            patch("apis.app_api.chat.converse_routes.get_app_role_service", return_value=_role_service()),
-            patch("apis.app_api.chat.converse_routes._resolve_model_routing", AsyncMock(return_value=routing)),
+            patch("apis.app_api.chat.api_key_guard._validate_api_key", AsyncMock(return_value=MOCK_KEY)),
+            patch("apis.app_api.chat.api_key_guard.shared_quota.is_quota_enforcement_enabled", return_value=False),
+            patch("apis.app_api.chat.api_key_guard.get_app_role_service", return_value=_role_service()),
+            patch("apis.app_api.chat.api_key_guard._resolve_model_routing", AsyncMock(return_value=routing)),
             patch("apis.app_api.chat.converse_routes.build_bedrock_responses_model", build_runtime),
             patch("apis.app_api.chat.converse_routes.build_mantle_model", build_mantle),
             patch("apis.app_api.chat.converse_routes._record_cost", record_cost),

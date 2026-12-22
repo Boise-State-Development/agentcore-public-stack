@@ -658,7 +658,8 @@ class ProjectService:
         """Remove someone else. To remove yourself, :meth:`leave`."""
         target = normalize_email(email)
         if target == normalize_email(user.email or ""):
-            return self.leave(project_id, user)
+            self.leave(project_id, user)
+            return
         project, _ = self._require_member_manager(project_id, user)
         if target == project.owner_email:
             raise ProjectError("The owner can't be removed. Transfer ownership first.")

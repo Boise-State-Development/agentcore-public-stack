@@ -3,7 +3,7 @@
 # Pin base image to digest for reproducible builds. Pulled from ECR Public's
 # mirror of the Docker Official Image (same digest): Docker Hub's anonymous
 # pull limit 429s GitHub-hosted runners and blocked the deploy.
-FROM --platform=linux/arm64 public.ecr.aws/docker/library/python:3.13-slim@sha256:739e7213785e88c0f702dcdc12c0973afcbd606dbf021a589cab77d6b00b579d AS builder
+FROM --platform=linux/arm64 public.ecr.aws/docker/library/python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534 AS builder
 
 # Install uv (pinned to specific version for reproducibility)
 COPY --from=ghcr.io/astral-sh/uv:0.7.12 /uv /uvx /bin/
@@ -38,13 +38,20 @@ COPY backend/uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --extra agentcore --extra bidi --no-install-project --no-dev --no-editable
 
-# Copy source code and install the project itself
-COPY backend/src ./src
+# Copy source code and install the project itself. Only the three packages the
+# Runtime runs: app_api and lambdas are never imported here (enforced by
+# backend/tests/architecture/test_import_boundaries.py, which also holds these
+# COPY lines and build-one.sh's inference-api SOURCE_DIRS to one list). Copying
+# them made every app-api-only merge a new image, and every new image is a new
+# AgentCore Runtime version against a 1,000-version quota.
+COPY backend/src/agents ./src/agents
+COPY backend/src/apis/shared ./src/apis/shared
+COPY backend/src/apis/inference_api ./src/apis/inference_api
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --extra agentcore --extra bidi --no-dev --no-editable
 
 # Production stage
-FROM --platform=linux/arm64 public.ecr.aws/docker/library/python:3.13-slim@sha256:739e7213785e88c0f702dcdc12c0973afcbd606dbf021a589cab77d6b00b579d
+FROM --platform=linux/arm64 public.ecr.aws/docker/library/python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
 
 WORKDIR /app
 
@@ -56,8 +63,10 @@ RUN apt-get update && apt-get install -y \
 # Copy the virtual environment from builder
 COPY --from=builder /app/.venv /app/.venv
 
-# Copy application code
-COPY backend/src /app/src
+# Copy application code: the same three packages as the builder stage.
+COPY backend/src/agents /app/src/agents
+COPY backend/src/apis/shared /app/src/apis/shared
+COPY backend/src/apis/inference_api /app/src/apis/inference_api
 
 # Precompile our own source the same way the venv was (see UV_COMPILE_BYTECODE
 # above). `-q` keeps the layer log quiet; a syntax error still fails the build,
@@ -102,6 +111,16 @@ ENV APP_BUILD=${APP_BUILD}
 # them, and refuses if it is missing: an older image would start without its
 # table and bucket names. Bump the value only with a matching change there.
 LABEL org.agentcore-public-stack.runtime-env-contract="derived-names-v1"
+
+# Runtime V2 build warmup hook (docs/specs/agentcore-runtime-v2.md §5b). This
+# image serves POST /warmup (apis/inference_api/warmup_hook.py). With the hook
+# configured, AgentCore calls it while it prepares each Runtime version, and
+# an image that answers 404 fails that update. scripts/platform/deploy.sh
+# reads this label off the LIVE image before a CDK deploy that configures the
+# hook, and the image roll reads it off the NEW image when the Runtime
+# already has one; both refuse an image without it. Remove the label only
+# together with the route.
+LABEL org.agentcore-public-stack.runtime-warmup-hook="warmup-v1"
 
 # Set environment variables
 ENV PYTHONUNBUFFERED=1

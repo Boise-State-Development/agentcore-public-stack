@@ -59,7 +59,8 @@ The platform uses a **single-stack architecture**:
 | `frontend-deploy.yml` | Frontend code changes / manual | Builds Angular SPA, syncs to S3, invalidates CloudFront |
 | `bootstrap-data-seeding.yml` | Manual | Seeds DynamoDB with default config (first deploy only) |
 | `teardown.yml` | Manual | Destroys all CDK stacks (for cleanup) |
-| `nightly-deploy-pipeline.yml` | Nightly / manual | Full end-to-end: platform → backend → frontend |
+| `nightly.yml` | Nightly / manual | Backend and frontend tests with coverage; the eval harness against a deployed dev environment |
+| `weekly.yml` | Weekly / manual | Playwright E2E against a deployed dev environment; Trivy scan of every backend image |
 
 ---
 

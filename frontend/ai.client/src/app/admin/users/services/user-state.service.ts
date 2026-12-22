@@ -163,6 +163,24 @@ export class UserStateService {
   }
 
   /**
+   * Suspend or unsuspend the selected user, and show the new status.
+   * Throws on failure so the caller can say what went wrong.
+   */
+  async setSelectedUserSuspended(suspended: boolean): Promise<void> {
+    const detail = this.selectedUser();
+    if (!detail) return;
+    const userId = detail.profile.userId;
+    const change = await firstValueFrom(
+      suspended ? this.http.suspendUser(userId) : this.http.unsuspendUser(userId),
+    );
+    const current = this.selectedUser();
+    if (current?.profile.userId === userId) {
+      this.selectedUser.set({ ...current, profile: { ...current.profile, status: change.status } });
+    }
+    this.users.update((rows) => rows.map((u) => (u.userId === userId ? { ...u, status: change.status } : u)));
+  }
+
+  /**
    * Clear selected user.
    */
   clearSelection(): void {

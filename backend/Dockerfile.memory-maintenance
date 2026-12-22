@@ -8,7 +8,7 @@
 # Base image digest-pinned, same pin as the other Lambda images (see
 # backend/Dockerfile.kb-sync and the supply-chain dockerfile-pinning test).
 
-FROM public.ecr.aws/lambda/python:3.12@sha256:745b0eb8a9787e9c4bfd4fc4cae942399a2225831c96394ae70c0c2a7c7c6168
+FROM public.ecr.aws/lambda/python:3.12@sha256:ac81fb445707cc12a7779355c6665683dbe1b52df528b67d87965cce11726fc1
 
 # Dependencies (exact pins)
 COPY backend/src/lambdas/memory_maintenance_worker/requirements.txt /tmp/requirements.txt

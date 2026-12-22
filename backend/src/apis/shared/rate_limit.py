@@ -34,6 +34,7 @@ class RateLimiter:
         key_id: str,
         window_seconds: int = 60,
         max_requests: int = 60,
+        bucket: Optional[str] = None,
     ) -> bool:
         """Check whether a request is allowed under the rate limit.
 
@@ -44,6 +45,10 @@ class RateLimiter:
         app-api is one uvicorn process, so a call made here directly would
         hold the event loop for the round trip on every API-key request.
 
+        ``bucket`` gives a route family its own counter
+        (``RATE#<bucket>#<key>``), so traffic on one surface never spends
+        another's allowance. ``None`` is api-converse's original ``RATE#<key>``.
+
         Returns ``True`` if the request is allowed, ``False`` if rate-limited.
         """
         now = int(time.time())
@@ -52,7 +57,7 @@ class RateLimiter:
         try:
             resp = await asyncio.to_thread(
                 self.table.update_item,
-                Key={"PK": f"RATE#{key_id}", "SK": f"WIN#{window_key}"},
+                Key={"PK": _counter_pk(key_id, bucket), "SK": f"WIN#{window_key}"},
                 UpdateExpression=(
                     "SET #cnt = if_not_exists(#cnt, :zero) + :one, #ttl = :ttl"
                 ),
@@ -69,6 +74,20 @@ class RateLimiter:
         except ClientError as exc:
             logger.warning(f"Rate limit check failed for key {key_id}: {exc}")
             return True  # fail-open
+
+
+def _counter_pk(key_id: str, bucket: Optional[str]) -> str:
+    return f"RATE#{bucket}#{key_id}" if bucket else f"RATE#{key_id}"
+
+
+def seconds_left_in_window(window_seconds: int = 60, now: Optional[float] = None) -> int:
+    """Seconds until the current fixed window ends: 1..``window_seconds``.
+
+    What a refused caller should wait before the next window opens, as an
+    integer ``Retry-After`` (Claude Code stops retrying above 60).
+    """
+    current = int(time.time() if now is None else now)
+    return window_seconds - (current % window_seconds)
 
 
 # ---------------------------------------------------------------------------

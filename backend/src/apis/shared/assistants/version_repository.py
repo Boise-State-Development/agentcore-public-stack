@@ -42,6 +42,9 @@ import logging
 import os
 from typing import Any, Dict, List, Optional, Tuple
 
+from apis.shared.blocking_io import run_blocking
+from apis.shared.timestamps import utc_now_iso
+
 from .models import AgentVersion
 from .serialization import from_ddb, to_ddb_safe
 from .versions import VERSION_SK_PREFIX, version_sk
@@ -57,6 +60,11 @@ MAX_ALLOCATION_ATTEMPTS = 5
 # The sparse store-index attributes. They live on the *published version* row rather than
 # on the Agent row — see ``set_version_index``. Nothing else writes them.
 _GSI5_ATTRS = ("GSI5_PK", "GSI5_SK")
+
+# When a version first became the published one. Written by ``set_version_index`` beside
+# the store keys, ``if_not_exists`` so a re-promotion keeps the first stamp, and never
+# removed: an unpublish clears the keys only. ``version_pins`` reads it.
+_PUBLISHED_AT = "publishedAt"
 
 
 class AgentVersionExistsError(ValueError):
@@ -76,14 +84,30 @@ class AgentVersionExistsError(ValueError):
         )
 
 
-def _table():
-    """Bind the assistants table, or raise if the environment is not configured."""
-    import boto3
-
+def _table_name() -> str:
     table_name = os.environ.get("DYNAMODB_ASSISTANTS_TABLE_NAME")
     if not table_name:
         raise RuntimeError("DYNAMODB_ASSISTANTS_TABLE_NAME environment variable is required")
-    return boto3.resource("dynamodb").Table(table_name)
+    return table_name
+
+
+def _table():
+    """Bind the assistants table on the process-cached resource, or raise if not configured.
+
+    The cached resource keeps its connection pool, so a read reuses a warm connection. A fresh
+    ``boto3.resource`` per call opened a new TLS connection every time, which measured ~150 ms
+    against ~36 ms per ``GetItem`` from a laptop, and was most of what a pinned turn and every
+    non-owner turn on a published Agent paid to resolve its version (workflow-designer §23.4).
+    """
+    from apis.shared.aws_clients import get_dynamodb_table
+
+    return get_dynamodb_table(_table_name())
+
+
+def _resource():
+    from apis.shared.aws_clients import get_resource
+
+    return get_resource("dynamodb")
 
 
 def _pk(agent_id: str) -> str:
@@ -98,6 +122,11 @@ def _to_item(agent_id: str, version: AgentVersion) -> Dict[str, Any]:
     if version.version is None:
         raise ValueError("A version must be numbered before it can be written.")
     item = to_ddb_safe(version.model_dump(by_alias=True))
+    # ``publishedAt`` is the one attribute whose *absence* means something: it is stamped
+    # with ``if_not_exists`` (``set_version_index``), which treats a stored NULL as already
+    # set. Writing the snapshot's ``None`` would make the version unstampable forever.
+    if item.get(_PUBLISHED_AT) is None:
+        item.pop(_PUBLISHED_AT, None)
     item["PK"] = _pk(agent_id)
     item["SK"] = version_sk(version.version)
     return item
@@ -125,7 +154,7 @@ async def put_version(agent_id: str, version: AgentVersion) -> AgentVersion:
 
     item = _to_item(agent_id, version)
     try:
-        _table().put_item(Item=item, ConditionExpression="attribute_not_exists(PK)")
+        await run_blocking(_table().put_item, Item=item, ConditionExpression="attribute_not_exists(PK)")
     except ClientError as e:
         if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
             raise AgentVersionExistsError(agent_id, version.version) from e
@@ -189,14 +218,22 @@ async def set_version_index(
     instructions.
 
     ``keys`` is ``gsi5_keys(...)`` output: a mapping to write, or ``None`` to REMOVE both.
+    Writing keys also stamps ``publishedAt`` if the row has none, in the same update, so
+    every path that publishes a version (approval, rollback, a D13 edit) records it. Clearing
+    the keys leaves the stamp: a takedown changes what is published now, not what was.
     Raises ``ValueError`` if the version does not exist, so a promotion can never point at
     a row that is not there.
     """
     from botocore.exceptions import ClientError
 
     if keys:
-        expression = "SET " + ", ".join(f"{attr} = :{attr.lower()}" for attr in keys)
+        assignments = [f"{attr} = :{attr.lower()}" for attr in keys]
         values = {f":{attr.lower()}": value for attr, value in keys.items()}
+        # Promotion also records that this version was published, once (workflow-designer
+        # §23.2): the pin rule lets a superseded version run only if it carries this.
+        assignments.append(f"{_PUBLISHED_AT} = if_not_exists({_PUBLISHED_AT}, :published_at)")
+        values[":published_at"] = utc_now_iso()
+        expression = "SET " + ", ".join(assignments)
     else:
         expression = "REMOVE " + ", ".join(_GSI5_ATTRS)
         values = None
@@ -211,7 +248,7 @@ async def set_version_index(
         params["ExpressionAttributeValues"] = values
 
     try:
-        _table().update_item(**params)
+        await run_blocking(_table().update_item, **params)
     except ClientError as e:
         if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
             raise ValueError(f"Version {number} of agent {agent_id} does not exist.") from e
@@ -226,7 +263,7 @@ async def set_version_index(
 
 async def get_version(agent_id: str, number: int) -> Optional[AgentVersion]:
     """One snapshot by number, or ``None`` if it does not exist."""
-    response = _table().get_item(Key={"PK": _pk(agent_id), "SK": version_sk(number)})
+    response = await run_blocking(_table().get_item, Key={"PK": _pk(agent_id), "SK": version_sk(number)})
     item = response.get("Item")
     return _from_item(item) if item else None
 
@@ -243,9 +280,9 @@ async def get_latest_version(agent_id: str) -> Optional[AgentVersion]:
     """
     from boto3.dynamodb.conditions import Key
 
-    response = _table().query(
-        KeyConditionExpression=Key("PK").eq(_pk(agent_id))
-        & Key("SK").begins_with(VERSION_SK_PREFIX),
+    response = await run_blocking(
+        _table().query,
+        KeyConditionExpression=Key("PK").eq(_pk(agent_id)) & Key("SK").begins_with(VERSION_SK_PREFIX),
         ScanIndexForward=False,
         Limit=1,
     )
@@ -266,9 +303,12 @@ async def delete_versions_for_agent(agent_id: str) -> int:
     §8 flags "versions referenced by an audit record should survive" as a question for a
     retention policy that does not exist yet, and there is no such reference today.
     """
+    return await run_blocking(_delete_versions_sync, _table(), agent_id)
+
+
+def _delete_versions_sync(table: Any, agent_id: str) -> int:
     from boto3.dynamodb.conditions import Key
 
-    table = _table()
     condition = Key("PK").eq(_pk(agent_id)) & Key("SK").begins_with(VERSION_SK_PREFIX)
 
     response = table.query(KeyConditionExpression=condition, ProjectionExpression="PK, SK")
@@ -306,13 +346,10 @@ async def batch_get_versions(refs: List[Tuple[str, int]]) -> Dict[str, AgentVers
     if not refs:
         return {}
 
-    import boto3
+    return await run_blocking(_batch_get_versions_sync, _resource(), _table_name(), refs)
 
-    table_name = os.environ.get("DYNAMODB_ASSISTANTS_TABLE_NAME")
-    if not table_name:
-        raise RuntimeError("DYNAMODB_ASSISTANTS_TABLE_NAME environment variable is required")
 
-    resource = boto3.resource("dynamodb")
+def _batch_get_versions_sync(resource: Any, table_name: str, refs: List[Tuple[str, int]]) -> Dict[str, AgentVersion]:
     found: Dict[str, AgentVersion] = {}
 
     # De-duplicated because BatchGetItem rejects duplicate keys outright.
@@ -334,6 +371,36 @@ async def batch_get_versions(refs: List[Tuple[str, int]]) -> Dict[str, AgentVers
     return found
 
 
+async def get_versions(refs: List[Tuple[str, int]]) -> Dict[Tuple[str, int], AgentVersion]:
+    """Specific versions by ``(agent_id, number)``, keyed the same way, in one ``BatchGetItem``.
+
+    For readers that need several numbers of one Agent at once, which ``batch_get_versions``
+    (keyed by agent id) can't return. A missing version is absent from the result. The read
+    runs through ``run_blocking``, so app-api's event loop never waits on it.
+    """
+    unique = list(dict.fromkeys(refs))
+    if not unique:
+        return {}
+    return await run_blocking(_get_versions_sync, _resource(), _table_name(), unique)
+
+
+def _get_versions_sync(
+    resource: Any, table_name: str, refs: List[Tuple[str, int]]
+) -> Dict[Tuple[str, int], AgentVersion]:
+    found: Dict[Tuple[str, int], AgentVersion] = {}
+    for start in range(0, len(refs), 100):  # BatchGetItem caps at 100 keys
+        keys = [{"PK": _pk(agent_id), "SK": version_sk(number)} for agent_id, number in refs[start : start + 100]]
+        request = {table_name: {"Keys": keys}}
+        while request:
+            response = resource.batch_get_item(RequestItems=request)
+            for item in response.get("Responses", {}).get(table_name, []):
+                version = _from_item(item)
+                if version.agent_id and version.version is not None:
+                    found[(version.agent_id, version.version)] = version
+            request = response.get("UnprocessedKeys") or None
+    return found
+
+
 async def list_versions(agent_id: str, *, limit: Optional[int] = None) -> List[AgentVersion]:
     """Every snapshot for an Agent, newest first.
 
@@ -351,7 +418,10 @@ async def list_versions(agent_id: str, *, limit: Optional[int] = None) -> List[A
     if limit is not None:
         params["Limit"] = limit
 
-    table = _table()
+    return await run_blocking(_list_versions_sync, _table(), params, limit)
+
+
+def _list_versions_sync(table: Any, params: Dict[str, Any], limit: Optional[int]) -> List[AgentVersion]:
     items: List[Dict[str, Any]] = []
     response = table.query(**params)
     items.extend(response.get("Items", []))

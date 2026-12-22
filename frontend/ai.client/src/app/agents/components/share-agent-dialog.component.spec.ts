@@ -360,6 +360,27 @@ describe('ShareAgentDialogComponent', () => {
   });
 
   /**
+   * A PUBLIC agent with no listing opens for anyone signed in. Telling its owner that only
+   * the people it is shared with can find it contradicts "Everyone at Boise State" one
+   * section up, and sent an owner looking for a sharing problem that does not exist.
+   */
+  describe('unlisted help', () => {
+    it('says a public agent opens from its link, just not from the store', () => {
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({ providers: baseProviders({ visibility: 'PUBLIC' }) });
+      const c = TestBed.inject(ShareAgentDialogComponent) as any;
+
+      expect(c.unlistedHelp()).toBe(
+        'Anyone signed in can open it with the link, but it is not in the store.',
+      );
+    });
+
+    it('keeps the shared-only line for an agent that is not public', () => {
+      expect((component as any).unlistedHelp()).toBe('Only people you share it with can find it.');
+    });
+  });
+
+  /**
    * Skills v2 §6/D7 at the share boundary. Invoke-through hands the owner's own bound skills
    * to everyone the agent reaches, and a person who can run a skill can get the model to
    * show its instructions — so the share dialog names them, as the submit dialog does.
@@ -432,6 +453,20 @@ describe('ShareAgentDialogComponent', () => {
       const rendered = text(fixture);
       expect(rendered).toContain('Policy Citation Format');
       expect(rendered).toContain('Everyone at Boise State who opens it');
+    });
+
+    it('says where an imported skill came from, beside it, as text', async () => {
+      const { fixture } = await open({
+        visibility: 'PUBLIC',
+        getShareSkillExposure: async () => [
+          { ref: 'redline', label: 'Contract Redline', importSource: { type: 'github', owner: 'acme', repo: 'skills', commitSha: '0a1b2c3d4e' } },
+          { ref: 'rubric', label: 'Grading Rubric', importSource: null },
+        ],
+      });
+      const lines = [
+        ...(fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="exposed-skill-provenance"]'),
+      ].map((n) => n.textContent?.trim());
+      expect(lines).toEqual(['(Imported from acme/skills @ 0a1b2c3)']);
     });
 
     it('says nothing when the owner bound no skills of their own', async () => {

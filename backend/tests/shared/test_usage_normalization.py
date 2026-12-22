@@ -48,6 +48,23 @@ OPENAI_CHAT_WIRE_USAGE = {
 }
 
 
+# Gemini 2.5 implicit caching: a 5k prompt, 4k of it served from cache. Gemini
+# reports no cache-write bucket.
+GEMINI_WIRE_USAGE = {
+    "prompt_token_count": 5_000,
+    "cached_content_token_count": 4_000,
+    "candidates_token_count": 10,
+    "total_token_count": 5_010,
+}
+
+
+def _gemini_usage_chunk(model):
+    from google.genai import types
+
+    usage_obj = types.GenerateContentResponseUsageMetadata(**GEMINI_WIRE_USAGE)
+    return model._format_chunk({"chunk_type": "metadata", "data": usage_obj})["metadata"]["usage"]
+
+
 def _assert_disjoint(usage: dict) -> None:
     """Assert the three input buckets partition the call's total input."""
     total_input = (
@@ -236,6 +253,26 @@ class TestStrandsSdkContract:
         assert normalized["cacheWriteInputTokens"] == 3_000
         _assert_disjoint(normalized)
 
+    def test_gemini_sdk_reports_inclusive_input_beside_cache_reads(self):
+        """Gemini's ``prompt_token_count`` includes the cached tokens (issue #642).
+
+        Strands passes it straight through as ``inputTokens`` and also reports
+        ``cacheReadInputTokens``, so the buckets overlap until normalized. If a
+        Strands bump starts subtracting upstream, this fails and the wrapper
+        in ``AgentFactory._create_gemini_model`` must come off with it, or the
+        cache reads get subtracted twice.
+        """
+        from strands.models.gemini import GeminiModel
+
+        assert hasattr(GeminiModel, "_format_chunk")
+        usage = _gemini_usage_chunk(GeminiModel(client_args={"api_key": "test-key"}, model_id="gemini-2.5-flash"))
+
+        assert usage["inputTokens"] == 5_000
+        assert usage["cacheReadInputTokens"] == 4_000
+        assert "cacheWriteInputTokens" not in usage
+        with pytest.raises(AssertionError):
+            _assert_disjoint(usage)
+
     def test_bedrock_usage_is_still_disjoint_upstream(self):
         """Tripwire for strands-agents/harness-sdk#4618.
 
@@ -252,6 +289,69 @@ class TestStrandsSdkContract:
         usage = {"inputTokens": 100, "outputTokens": 1, "totalTokens": 30_501, "cacheReadInputTokens": 30_000,
                  "cacheWriteInputTokens": 400}
         assert metrics._total_prompt_tokens(usage) == 30_500
+
+    def test_bedrock_model_passes_converse_usage_through_disjoint(self):
+        """Tripwire for strands-agents/harness-sdk#4618, on the usage itself.
+
+        The helper check above can pass while the convention flips: upstream
+        has been asked to keep ``_total_prompt_tokens`` as a warning rather
+        than delete it. This drives the real ``BedrockModel`` and ``Agent``
+        over a stubbed Converse stream and asserts the usage that reaches us
+        (the ``metadata`` event our stream processor prices, and the agent's
+        accumulated metrics) still has ``inputTokens`` *excluding* the cache
+        buckets. If it fails, Strands now folds cache tokens into
+        ``inputTokens`` for Bedrock: ``normalize_usage`` must subtract them
+        for Bedrock too before this bump can merge, or every cached token is
+        priced twice.
+        """
+        from unittest.mock import MagicMock
+
+        from strands import Agent
+        from strands.models import BedrockModel
+
+        wire_usage = {
+            "inputTokens": 100,
+            "outputTokens": 1,
+            "totalTokens": 30_501,
+            "cacheReadInputTokens": 30_000,
+            "cacheWriteInputTokens": 400,
+        }
+        client = MagicMock()
+        client.converse_stream.return_value = {
+            "stream": iter(
+                [
+                    {"messageStart": {"role": "assistant"}},
+                    {"contentBlockStart": {"contentBlockIndex": 0, "start": {}}},
+                    {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Hi"}}},
+                    {"contentBlockStop": {"contentBlockIndex": 0}},
+                    {"messageStop": {"stopReason": "end_turn"}},
+                    {"metadata": {"usage": dict(wire_usage), "metrics": {"latencyMs": 1}}},
+                ]
+            )
+        }
+        model = BedrockModel(model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0", region_name="us-west-2")
+        model.client = client
+        agent = Agent(model=model, callback_handler=None)
+
+        seen: list[dict] = []
+
+        async def run() -> None:
+            async for event in agent.stream_async("hello"):
+                raw = event.get("event") if isinstance(event, dict) else None
+                if isinstance(raw, dict) and "metadata" in raw:
+                    seen.append(dict(raw["metadata"]["usage"]))
+
+        import asyncio
+
+        asyncio.run(run())
+
+        assert client.converse_stream.called, "the stub client was not reached"
+        assert seen, "no metadata usage event surfaced from Agent.stream_async"
+        for usage in [seen[-1], dict(agent.event_loop_metrics.accumulated_usage)]:
+            assert usage["inputTokens"] == 100
+            assert usage["cacheReadInputTokens"] == 30_000
+            assert usage["cacheWriteInputTokens"] == 400
+            _assert_disjoint(usage)
 
     def test_usage_normalized_raises_when_the_seam_disappears(self):
         class _Seamless:
@@ -297,6 +397,17 @@ class TestUsageNormalizedModelClass:
         assert usage["inputTokens"] == 904
         assert usage["cacheReadInputTokens"] == 4_096
         # No write bucket exists on Chat Completions — don't invent one.
+        assert "cacheWriteInputTokens" not in usage
+        _assert_disjoint(usage)
+
+    def test_gemini_model_emits_disjoint_usage(self):
+        from strands.models.gemini import GeminiModel
+
+        model = usage_normalized(GeminiModel)(client_args={"api_key": "test-key"}, model_id="gemini-2.5-flash")
+        usage = _gemini_usage_chunk(model)
+
+        assert usage["inputTokens"] == 1_000
+        assert usage["cacheReadInputTokens"] == 4_000
         assert "cacheWriteInputTokens" not in usage
         _assert_disjoint(usage)
 
@@ -361,3 +472,22 @@ class TestBuildMantleModelInstallsNormalization:
 
         assert isinstance(model, OpenAIModel)
         assert type(model) is usage_normalized(OpenAIModel)
+
+
+class TestAgentFactoryGeminiInstallsNormalization:
+    """The factory is the only place a GeminiModel is built."""
+
+    def test_gemini_model_is_normalized(self, monkeypatch):
+        from strands.models.gemini import GeminiModel
+
+        from agents.main_agent.core.agent_factory import AgentFactory
+        from agents.main_agent.core.model_config import ModelConfig, ModelProvider
+
+        monkeypatch.setenv("GOOGLE_GEMINI_API_KEY", "test-key")
+        model = AgentFactory._create_gemini_model(
+            ModelConfig(model_id="gemini-2.5-flash", provider=ModelProvider.GEMINI)
+        )
+
+        assert isinstance(model, GeminiModel)
+        assert type(model) is usage_normalized(GeminiModel)
+        assert _gemini_usage_chunk(model)["inputTokens"] == 1_000

@@ -4,6 +4,7 @@ import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as kms from 'aws-cdk-lib/aws-kms';
@@ -29,6 +30,7 @@ import { AuthProvidersConstruct } from './constructs/identity/auth-providers-con
 import { AuthSecretConstruct } from './constructs/identity/auth-secret-construct';
 import { BffCookieKeyConstruct } from './constructs/identity/bff-cookie-key-construct';
 import { CognitoConstruct } from './constructs/identity/cognito-construct';
+import { EvalWorldConstruct } from './constructs/evals/eval-world-construct';
 import { OAuthTablesConstruct } from './constructs/identity/oauth-tables-construct';
 import { PlatformIdentityConstruct } from './constructs/identity/platform-identity-construct';
 import { TokenEnrichmentConstruct } from './constructs/identity/token-enrichment-construct';
@@ -68,6 +70,7 @@ import { SkillResourcesConstruct } from './constructs/skills/skill-resources-con
 import { MemorySpacesConstruct } from './constructs/memory/memory-spaces-construct';
 import { MemoryMaintenanceConstruct } from './constructs/memory/memory-maintenance-construct';
 import { LargeDocumentPrepareConstruct } from './constructs/large-document/large-document-prepare-construct';
+import { PushSenderConstruct } from './constructs/push/push-sender-construct';
 
 // AgentCore (Memory, Code Interpreter, Browser, Gateway).
 // Pure infrastructure — no code, no out-of-band updates needed.
@@ -270,6 +273,9 @@ export class PlatformStack extends cdk.Stack {
   public readonly agentCoreCodeInterpreter: bedrock.CfnCodeInterpreterCustom;
   public readonly agentCoreCodeInterpreterArn: string;
   public readonly agentCoreCodeInterpreterId: string;
+  public readonly agentCoreSkillScriptInterpreterIdParameterArn: string;
+  /** The office mount's SSM parameter; only while `codeSandboxOffice` is on. */
+  public readonly agentCoreOfficeMountParameterArn?: string;
   public readonly agentCoreBrowser: bedrock.CfnBrowserCustom;
   public readonly agentCoreBrowserArn: string;
   public readonly browserPolicyBucketName: string;
@@ -452,6 +458,15 @@ export class PlatformStack extends cdk.Stack {
         'PlatformCostSync',
         { config, systemCostRollupTable: this.systemCostRollupTable },
       );
+    }
+
+    // Eval world (personal-assistants.md §14): test infrastructure, zero resources while off.
+    if (config.evalWorld.enabled) {
+      new EvalWorldConstruct(this, 'EvalWorld', {
+        config,
+        userPool: this.userPool,
+        bffAppClient: this.bffAppClient,
+      });
     }
 
     const adminTables = new AdminTablesConstruct(this, 'AdminTables', {
@@ -718,6 +733,22 @@ export class PlatformStack extends cdk.Stack {
     }).projectsTable;
 
     // ============================================================
+    // Push notifications (docs/specs/push-notifications.md §3.4). Not
+    // synthesized unless the deployment opts in: no stream on the projects
+    // table, no sender Lambda, no signing-key secret.
+    // ============================================================
+    if (config.pushNotifications.enabled) {
+      new PushSenderConstruct(this, 'PushSender', {
+        config,
+        projectsTable: this.projectsTable,
+        bffSessionsTable: this.bffSessionsTable,
+        usersTable: this.usersTable,
+        userSettingsTable: this.userSettingsTable,
+        alarmTopic: this.alarmTopic,
+      });
+    }
+
+    // ============================================================
     // Memory maintenance (Shared Projects 2.6) — the worker app-api
     // async-invokes when an editor starts a run on a project's shared
     // memory. Threaded to app-api via PlatformComputeRefs
@@ -806,6 +837,10 @@ export class PlatformStack extends cdk.Stack {
     this.agentCoreCodeInterpreter = agentCoreCodeInterpreterConstruct.codeInterpreter;
     this.agentCoreCodeInterpreterArn = agentCoreCodeInterpreterConstruct.codeInterpreterArn;
     this.agentCoreCodeInterpreterId = agentCoreCodeInterpreterConstruct.codeInterpreterId;
+    this.agentCoreSkillScriptInterpreterIdParameterArn =
+      agentCoreCodeInterpreterConstruct.skillScriptInterpreterIdParameter.parameterArn;
+    this.agentCoreOfficeMountParameterArn =
+      agentCoreCodeInterpreterConstruct.officeMount?.mountParameter.parameterArn;
 
     const agentCoreBrowserConstruct = new AgentCoreBrowserConstruct(
       this,
@@ -1036,6 +1071,8 @@ export class PlatformStack extends cdk.Stack {
       memoryId: this.agentCoreMemoryId,
       codeInterpreterArn: this.agentCoreCodeInterpreterArn,
       codeInterpreterId: this.agentCoreCodeInterpreterId,
+      skillScriptInterpreterIdParameterArn: this.agentCoreSkillScriptInterpreterIdParameterArn,
+      officeMountParameterArn: this.agentCoreOfficeMountParameterArn,
       browserArn: this.agentCoreBrowserArn,
       browserId: this.agentCoreBrowserId,
       browserPolicyBucketName: this.browserPolicyBucketName,
@@ -1059,6 +1096,7 @@ export class PlatformStack extends cdk.Stack {
     // answers "how long did the user wait". The fourth dashboard is $3/month
     // beyond CloudWatch's free three, taken deliberately; see the construct.
     new TurnLatencyObservabilityConstruct(this, 'TurnLatencyObservability', {
+      alarmTopic: this.alarmTopic,
       config: this._config,
       runtimeLogGroupName: inferenceApi.runtimeLogGroupName,
     });
@@ -1152,7 +1190,29 @@ export class PlatformStack extends cdk.Stack {
       workloadIdentityName: this.platformWorkloadIdentity.name,
       inferenceApiRuntimeEndpointUrl: inferenceApi.runtimeEndpointUrl,
       cognitoRegion: this._config.awsRegion,
+      assistantsTable: this.ragAssistantsTable,
+      agentTemplatesTable: this.agentTemplatesTable,
     });
+
+    // Answering a scheduled run's pause from the inbox (docs/specs/answer-from-inbox.md §3.5):
+    // app-api's POST /notifications/{id}/respond async-invokes the worker with the resume. One
+    // policy statement and one variable, written only while proactive runs are on.
+    // The statement goes in app-api's worker-invoke managed policy, not on the task role, whose
+    // overflow policies CDK repacks (app-api-iam-grants.ts).
+    if (this._config.proactiveRuns.enabled) {
+      appApi.workerInvokePolicy.addStatements(
+        new iam.PolicyStatement({
+          sid: 'ScheduledRunsWorkerInvoke',
+          effect: iam.Effect.ALLOW,
+          actions: ['lambda:InvokeFunction'],
+          resources: [scheduledRuns.workerLambda.functionArn],
+        }),
+      );
+      appApi.taskDefinition.defaultContainer?.addEnvironment(
+        'SCHEDULED_RUNS_WORKER_FUNCTION_NAME',
+        scheduledRuns.workerLambda.functionName,
+      );
+    }
 
     new LambdaAlarmsConstruct(this, 'LambdaAlarms', {
       config: this._config,

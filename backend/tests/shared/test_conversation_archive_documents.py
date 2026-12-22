@@ -97,7 +97,8 @@ def test_injected_long_term_memory_is_not_the_users_words():
     injected = {
         "role": "user",
         "content": [
-            {"text": '<user_context>{"preference": "Prefers concise output"}\n'
+            {"text": "<user_context>Notes saved from this user's earlier conversations:\n"
+                     '{"preference": "Prefers concise output"}\n'
                      "Favorite color is chartreuse.</user_context>"},
             {"text": "Reply with exactly the single word PONG."},
         ],

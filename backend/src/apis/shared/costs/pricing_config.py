@@ -10,7 +10,7 @@ Architecture:
 """
 
 import logging
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 from datetime import datetime, timezone
 
 from apis.shared.models.managed_models import list_managed_models
@@ -69,8 +69,15 @@ async def get_model_pricing(model_id: str) -> Optional[Dict[str, float]]:
     model = await get_model_by_model_id(model_id)
     if not model:
         return None
+    return pricing_for_model(model)
 
-    # Build pricing dict from model
+
+def pricing_for_model(model: Any) -> Dict[str, float]:
+    """The pricing dict for one catalog row (``get_model_pricing``'s shape), with no catalog read.
+
+    For a caller that already holds the row, such as a task-model call's
+    ``TaskModelChoice.record``.
+    """
     pricing = {
         "inputPricePerMtok": model.input_price_per_million_tokens,
         "outputPricePerMtok": model.output_price_per_million_tokens,
@@ -90,6 +97,20 @@ async def get_model_pricing(model_id: str) -> Optional[Dict[str, float]]:
         pricing["speechInputPricePerMtok"] = float(speech_in)
     if _is_rate(speech_out):
         pricing["speechOutputPricePerMtok"] = float(speech_out)
+
+    # A second rate card above a prompt-size threshold (Haiku 5.5, the OpenAI
+    # family). Carried only when the row names a threshold, so a model with one
+    # card keeps exactly the dict it had; `CostCalculator.rates_for_call` reads it.
+    threshold = getattr(model, "long_context_threshold_tokens", None)
+    if _is_rate(threshold) and threshold > 0:
+        pricing["longContextThresholdTokens"] = int(threshold)
+        for attr, key in (
+            ("long_context_input_multiplier", "longContextInputMultiplier"),
+            ("long_context_output_multiplier", "longContextOutputMultiplier"),
+        ):
+            value = getattr(model, attr, None)
+            if _is_rate(value):
+                pricing[key] = float(value)
 
     return pricing
 

@@ -8,4 +8,10 @@ enum AppInfo {
     static var marketingVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
     }
+
+    /// The name under the icon: `nativeAppName` in the web's brand.config.ts,
+    /// through Config/Branding.xcconfig.
+    static var displayName: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "AgentCore"
+    }
 }

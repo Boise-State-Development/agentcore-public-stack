@@ -6,15 +6,20 @@ from typing import Optional, List
 import logging
 
 from apis.shared.auth import User, require_admin_scope
+from apis.app_api.auth.bff.devices_routes import DeviceRevokedResponse, revoke_all_devices
+from apis.shared.audit.models import TARGET_USER, AuditAction
+from apis.shared.audit.service import get_audit_service
 from apis.shared.costs.aggregator import CostAggregator
 from agents.main_agent.quota.repository import QuotaRepository
 from agents.main_agent.quota.resolver import QuotaResolver
+from apis.shared.users.models import UserStatus
 from apis.shared.users.repository import UserRepository
 
 from .service import UserAdminService
 from .models import (
     UserListResponse,
     UserDetailResponse,
+    UserStatusResponse,
 )
 
 logger = logging.getLogger(__name__)
@@ -188,3 +193,94 @@ async def get_user_detail(
             detail=f"User {user_id} not found"
         )
     return detail
+
+
+@router.delete("/{user_id}/devices", response_model=DeviceRevokedResponse, response_model_by_alias=True)
+async def revoke_user_devices(
+    user_id: str,
+    admin_user: User = Depends(require_users_admin),
+) -> DeviceRevokedResponse:
+    """Sign out every native app and terminal the user has (native-app-auth.md D9).
+
+    Their web sessions are untouched, as is their headless grant: a device whose
+    token the grant holds is signed out with the token left for scheduled runs,
+    and the answer says so. Audited as ``user.devices_revoked``.
+    """
+    result = await revoke_all_devices(user_id)
+    logger.info(
+        "Admin signed out a user's apps and terminals",
+        extra={"event": "user_devices_revoked", "revoked": result.revoked},
+    )
+    get_audit_service().record(
+        action=AuditAction.USER_DEVICES_REVOKED,
+        actor=admin_user,
+        target_id=user_id,
+        target_type=TARGET_USER,
+        after={"revoked": result.revoked, "scheduledRunsContinue": result.scheduled_runs_continue},
+    )
+    return result
+
+
+async def _set_user_status(
+    user_id: str,
+    new_status: UserStatus,
+    action: str,
+    admin_user: User,
+    repo: UserRepository,
+) -> UserStatusResponse:
+    """Write ``new_status`` and audit it. A call that changes nothing writes no record."""
+    if not repo.enabled:
+        raise HTTPException(
+            status_code=status_codes.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="User admin service is disabled - no table configured",
+        )
+    existing = await repo.get_user(user_id)
+    if existing is None:
+        raise HTTPException(status_code=status_codes.HTTP_404_NOT_FOUND, detail=f"User {user_id} not found")
+    if existing.status == new_status:
+        return UserStatusResponse(user_id=user_id, status=new_status.value, changed=False)
+
+    updated = await repo.set_status(user_id, new_status)
+    if updated is None:
+        raise HTTPException(status_code=status_codes.HTTP_404_NOT_FOUND, detail=f"User {user_id} not found")
+
+    logger.info(
+        "Admin changed a user's status",
+        extra={"event": "user_status_changed", "status": new_status.value},
+    )
+    get_audit_service().record(
+        action=action,
+        actor=admin_user,
+        target_id=user_id,
+        target_type=TARGET_USER,
+        changes=["status"],
+        before={"status": existing.status.value},
+        after={"status": new_status.value},
+    )
+    return UserStatusResponse(user_id=user_id, status=new_status.value, changed=True)
+
+
+@router.post("/{user_id}/suspend", response_model=UserStatusResponse, response_model_by_alias=True)
+async def suspend_user(
+    user_id: str,
+    admin_user: User = Depends(require_users_admin),
+    repo: UserRepository = Depends(get_user_repository),
+) -> UserStatusResponse:
+    """Suspend a user: every API-key route refuses their key with 403 (GitHub issue #797).
+
+    The key row is kept, so ``/unsuspend`` brings the same key back. Web, terminal
+    and phone sessions are untouched; disabling the account in the identity
+    provider ends those. Signing in again does not clear the suspension.
+    Audited as ``user.suspended``.
+    """
+    return await _set_user_status(user_id, UserStatus.SUSPENDED, AuditAction.USER_SUSPENDED, admin_user, repo)
+
+
+@router.post("/{user_id}/unsuspend", response_model=UserStatusResponse, response_model_by_alias=True)
+async def unsuspend_user(
+    user_id: str,
+    admin_user: User = Depends(require_users_admin),
+    repo: UserRepository = Depends(get_user_repository),
+) -> UserStatusResponse:
+    """Make a suspended (or inactive) user active again, so their API key works. Audited as ``user.unsuspended``."""
+    return await _set_user_status(user_id, UserStatus.ACTIVE, AuditAction.USER_UNSUSPENDED, admin_user, repo)

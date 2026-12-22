@@ -150,6 +150,22 @@ def facts_tokens(
     return int(whole)
 
 
+def facts_token_parts(facts: DocumentTokenFacts) -> Tuple[int, int]:
+    """``(text, page images)``: the two parts :func:`facts_tokens` adds up for a model.
+
+    For a caller that prices one document on several models without knowing them here (the run
+    sheet's estimate, ``GET /files``). ``text`` is ``tokens.text`` (characters / 4), which each
+    model bills at its own tokenizer factor. ``page images`` is what a PDF sent natively costs on
+    top, the same on every model: ``PDF_PAGE_IMAGE_TOKENS`` a page, or the row's ``tokens.native``
+    when the page count is unknown. 0 for every other format. So for any model::
+
+        text_cost(text, tokenizer_factor(model)) + images == facts_tokens(facts, model_id=model)
+    """
+    if facts.file_format != "pdf":
+        return facts.text_tokens, 0
+    return facts.text_tokens, native_pdf_cost(0, facts.pages, facts.native_tokens, 1.0)
+
+
 def document_tokens(
     fmt: Any,
     raw: Any,
@@ -234,6 +250,7 @@ __all__ = [
     "DocumentTokenFacts",
     "clear_session_documents",
     "document_tokens",
+    "facts_token_parts",
     "facts_tokens",
     "remember_session_documents",
     "session_document_facts",

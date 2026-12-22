@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { TestBed, ComponentFixture } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
@@ -8,6 +8,8 @@ import { CustomizeSkillDetailPage } from './customize-skill-detail.page';
 import { SkillService, SkillsResponse } from '../../services/skill/skill.service';
 import { SkillDetail } from '../../services/skill-detail/skill-detail.service';
 import { ConfigService } from '../../services/config.service';
+import { FEATURES } from '../../services/features';
+import { environment } from '../../../environments/environment';
 
 /** A failed save lands a microtask after `whenStable()`; one macrotask makes it observable. */
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -107,6 +109,25 @@ describe('CustomizeSkillDetailPage', () => {
     expect(text(fixture)).toContain('web_research');
   });
 
+  it('says where an imported skill came from, as text', async () => {
+    const fixture = await create(
+      'contract_redline',
+      detail({
+        skillId: 'contract_redline',
+        displayName: 'Contract Redline',
+        importSource: { type: 'github', owner: 'acme', repo: '<b>skills</b>', commitSha: '0123456789abcdef' },
+      }),
+    );
+    const line = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="skill-provenance"]')!;
+    expect(line.textContent?.trim()).toBe('Imported from acme/<b>skills</b> @ 0123456');
+    expect(line.querySelector('b')).toBeNull();
+  });
+
+  it('shows no provenance line for a hand-written skill', async () => {
+    const fixture = await create('web_research', detail({ skillId: 'web_research', displayName: 'Web Research' }));
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="skill-provenance"]')).toBeNull();
+  });
+
   it('renders the SKILL.md body expanded, with no click needed', async () => {
     const fixture = await create(
       'web_research',
@@ -199,6 +220,74 @@ describe('CustomizeSkillDetailPage', () => {
     ).toBeNull();
   });
 
+  const downloadButton = (fixture: ComponentFixture<CustomizeSkillDetailPage>) =>
+    Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('button'),
+    ).find(b => b.textContent?.includes('Download skill'));
+
+  it('offers Download skill for a skill the user wrote', async () => {
+    const mine = await create(
+      'my_skill',
+      detail({ skillId: 'my_skill', displayName: 'My Skill', isOwned: true }),
+    );
+    expect(downloadButton(mine)).toBeTruthy();
+  });
+
+  it('offers no download for a skill the user can only use', async () => {
+    const fixture = await create(
+      'web_research',
+      detail({ skillId: 'web_research', displayName: 'Web Research', isOwned: false }),
+    );
+    expect(downloadButton(fixture)).toBeUndefined();
+  });
+
+  it('downloads through the owner export route and saves the zip', async () => {
+    const original = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    URL.createObjectURL = vi.fn(() => 'blob:skill');
+    URL.revokeObjectURL = vi.fn();
+    const clicked: string[] = [];
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        clicked.push(this.download);
+      });
+    try {
+      const mine = await create(
+        'my_skill',
+        detail({ skillId: 'my_skill', displayName: 'My Skill', isOwned: true }),
+      );
+      downloadButton(mine)!.click();
+      const req = http.expectOne('/api/skills/mine/my_skill/export');
+      expect(req.request.method).toBe('GET');
+      expect(req.request.responseType).toBe('blob');
+      expect(req.request.withCredentials).toBe(true);
+      req.flush(new Blob(['zip'], { type: 'application/zip' }));
+      await mine.whenStable();
+      await settle();
+      expect(clicked).toEqual(['my-skill.zip']);
+    } finally {
+      click.mockRestore();
+      URL.createObjectURL = original.create;
+      URL.revokeObjectURL = original.revoke;
+    }
+  });
+
+  it('names the unreadable file when the export is refused', async () => {
+    const mine = await create(
+      'my_skill',
+      detail({ skillId: 'my_skill', displayName: 'My Skill', isOwned: true }),
+    );
+    downloadButton(mine)!.click();
+    http.expectOne('/api/skills/mine/my_skill/export').flush(
+      new Blob([JSON.stringify({ detail: "The skill's file 'engine.py' could not be read" })]),
+      { status: 409, statusText: 'Conflict' },
+    );
+    await mine.whenStable();
+    await settle();
+    mine.detectChanges();
+    expect(text(mine)).toContain("'engine.py' could not be read");
+  });
+
   it('distinguishes a missing skill from a failed read', async () => {
     const missing = await create('gone', null, 404);
     expect(text(missing)).toContain('Skill not found');
@@ -273,5 +362,83 @@ describe('CustomizeSkillDetailPage', () => {
       (fixture.nativeElement.querySelector('button[role="switch"]') as HTMLButtonElement)
         .disabled,
     ).toBe(false);
+  });
+});
+
+describe('CustomizeSkillDetailPage — version history', () => {
+  let http: HttpTestingController;
+
+  function configure(skillVersionHistory: boolean): void {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+        provideMarkdown(),
+        { provide: FEATURES, useValue: { ...environment.features, skillVersionHistory } },
+      ],
+    });
+    TestBed.inject(ConfigService).appApiUrl.set('/api');
+    http = TestBed.inject(HttpTestingController);
+  }
+
+  afterEach(() => {
+    http.match(() => true);
+    TestBed.resetTestingModule();
+  });
+
+  async function create(record: SkillDetail): Promise<HTMLElement> {
+    const fixture = TestBed.createComponent(CustomizeSkillDetailPage);
+    fixture.componentRef.setInput('skillId', record.skillId);
+    fixture.detectChanges();
+    http.match(req => req.url === '/api/skills/').forEach(req => req.flush(PICKER));
+    http.match(`/api/skills/${record.skillId}`).forEach(req => req.flush(record));
+    for (let i = 0; i < 3; i++) {
+      await fixture.whenStable();
+      fixture.detectChanges();
+      await settle();
+      http
+        .match(`/api/skills/mine/${record.skillId}`)
+        .forEach(req =>
+          req.flush({ ...record, updatedAt: '2026-11-23T10:00:00+00:00', importSource: null }),
+        );
+      http
+        .match(req => req.url === `/api/skills/mine/${record.skillId}/versions`)
+        .forEach(req =>
+          req.flush({
+            versions: [
+              {
+                version: 1,
+                trigger: 'create',
+                displayName: record.displayName,
+                fileCount: 0,
+                isCurrent: true,
+                createdByYou: true,
+              },
+            ],
+          }),
+        );
+    }
+    fixture.detectChanges();
+    return fixture.nativeElement as HTMLElement;
+  }
+
+  it('shows History on a skill you own while the flag is on', async () => {
+    configure(true);
+    const el = await create(detail({ skillId: 'mine', displayName: 'Mine', isOwned: true }));
+    expect(el.querySelector('#skill-history-heading')?.textContent).toContain('History');
+    expect(el.textContent).toContain('Version 1');
+  });
+
+  it('shows no History on a catalog skill, or while the flag is off', async () => {
+    configure(true);
+    const catalog = await create(detail({ skillId: 'web_research', displayName: 'Web Research' }));
+    expect(catalog.querySelector('#skill-history-heading')).toBeNull();
+    expect(http.match(req => req.url.includes('/skills/mine/'))).toEqual([]);
+
+    configure(false);
+    const off = await create(detail({ skillId: 'mine', displayName: 'Mine', isOwned: true }));
+    expect(off.querySelector('#skill-history-heading')).toBeNull();
   });
 });

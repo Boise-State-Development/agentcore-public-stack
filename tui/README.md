@@ -76,7 +76,8 @@ uv tool install https://github.com/<org>/<repo>/releases/download/v<version>/aps
 aps-tui login --sso --base-url https://<your-deployment>/api
 ```
 
-To upgrade, run the same line for the new release with `--force`. To try it
+To upgrade, type `/update` in chat (see below), or run the install line for the
+new release with `--force`. To try it
 without installing anything permanently, replace `uv tool install` with
 `uvx --from <wheel-url> aps-tui`.
 
@@ -85,6 +86,21 @@ Prefer `pipx`? `pipx install <wheel-url>` works the same way.
 A wheel is plain data, not an executable, so no operating system prompts about
 unsigned software; the only installer that has to be trusted is uv's own,
 which Astral signs.
+
+### Staying up to date
+
+Once a day, at startup, `aps-tui` asks GitHub whether the repository you
+installed it from has a newer release, and says so in the transcript. Type
+`/update` to check right away; if there is a newer release it installs it with
+`uv tool install --force <new wheel URL>` and restarts in the same terminal.
+`aps-tui status` shows the same answer.
+
+The repository is read from the URL uv recorded when you installed, so a fork's
+users update from the fork. A copy installed some other way (pipx, a source
+checkout, a local wheel) is never changed: `/update` prints the command to run
+instead, and only knows where to look if `update_repo` is set in the config
+file. On Windows, start `aps-tui` again after it updates. Turn the startup check
+off with `update_check = false`, or `AGENTCORE_UPDATE_CHECK=0`.
 
 ### From a fork without releases
 
@@ -168,9 +184,12 @@ using it — the server slides its expiry on each request, exactly as it does fo
 a browser tab. When it does lapse, sign in again; there is no refresh token to
 rotate.
 
-`logout` clears the local copy. It cannot revoke server-side — the session value
-is opaque to the CLI — so sign out in the web app if you need it dead
-immediately.
+`logout` ends the session on the server first: it presents the stored session
+to `POST /auth/logout`, which deletes it and revokes its Cognito refresh token.
+Then it clears the local copy. If the server can't be reached, the local copy
+is cleared anyway and the server-side session lapses on its idle timeout or
+absolute lifetime. Signing out in the web app does not end the CLI's session,
+and `aps-tui logout` does not sign the browser out: each has its own session.
 
 ### API key
 
@@ -193,7 +212,7 @@ Check your setup at any time:
 
 ```bash
 aps-tui status     # resolved config, credential state, health probe
-aps-tui logout     # clear stored credentials for this deployment
+aps-tui logout     # end the session on the server, then clear stored credentials
 ```
 
 The base URL is the app-api root. On a CloudFront deployment that usually ends
@@ -255,6 +274,7 @@ lists them; keep typing to filter, `Up`/`Down` to move, `Tab` to complete,
 | `/clear` | Clear the screen; the conversation continues |
 | `/theme [name]` | Switch the colour theme, or list them |
 | `/status` | Server, sign-in, model, tools, session id, log file |
+| `/update` | Check for a newer release; install it and restart if there is one |
 | `/screenshot` | Save an SVG snapshot of the screen |
 | `/help` | List the commands |
 | `/quit` | Leave |
@@ -293,6 +313,40 @@ quitting can't detach you from the container instead. Or set it once in
 ```json
 { "detachKeys": "ctrl-@" }
 ```
+
+### Pipe mode
+
+`-p` (or `--print`) runs one turn without opening the app. The answer goes to
+stdout as it streams; tool progress, notes and errors go to stderr, so a
+redirect captures only the answer.
+
+```bash
+aps-tui -p "hi, what can you do?"
+cat error.log | aps-tui -p "why is this failing?"   # the prompt, then the piped text
+git diff | aps-tui -p "write a commit message" > msg.txt
+aps-tui --model <model-id> -p "..."                 # other flags go before -p, or after the prompt
+```
+
+Each run starts a new conversation, which then appears in `/conversations`
+and the web app. It uses the same credential as the app: signed in, it talks to
+the agent with your server tools; with only an API key, it gets the plain
+model with no tools.
+
+Pipe mode never waits for a person. It offers the agent no local tools
+(`--local-tools` is refused), and when the turn pauses for something only you can
+give (approving a server tool, connecting an account, answering a question), it
+exits with code 3 and prints the conversation id. Open that conversation from
+`/conversations` in the app to answer and finish it. If the credential file is
+locked, the passphrase is asked for on the terminal even while stdin is a pipe;
+with no terminal at all, use `AGENTCORE_API_KEY`.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Answered (a note on stderr says if it hit the token limit) |
+| `1` | The turn failed: a server or network error, or a quota block |
+| `2` | Nothing was sent: no prompt, a flag that does not apply, or not configured |
+| `3` | Paused, waiting for you in the app |
+| `130` / `141` | Stopped by Ctrl+C, or stdout closed early (`\| head`). Either way the turn is stopped on the server too |
 
 ## Configuration
 
@@ -337,6 +391,11 @@ banner = true
 # Where credentials live: "auto" (the OS keyring if there is one, otherwise an
 # encrypted file), "keyring" or "file".
 credential_store = "auto"
+
+# Look for a newer release at startup (at most once a day). `update_repo`
+# names where to look when this copy was not installed from a release URL.
+update_check = true
+# update_repo = "your-org/agentcore-public-stack"
 ```
 
 `system_prompt` applies in API-key mode only (`/chat/api-converse`). A signed-in
@@ -667,14 +726,16 @@ uv run textual run --dev aps_tui.app:ChatApp    # in another
 tui/
 ├── pyproject.toml               # deps, pins, console script
 └── src/aps_tui/
-    ├── cli.py                   # argparse entrypoint: chat, login, logout, status
+    ├── cli.py                   # argparse entrypoint: chat, -p, login, logout, status
     ├── config.py                # config file + env + credential-store resolution
     ├── credentials.py           # which credential is held, and what it can reach
+    ├── update.py                # newer-release check and the /update install command
     ├── keyring_store.py         # credential access (OS keyring or encrypted file) + app identity
     ├── credential_file.py       # the passphrase-encrypted store for hosts with no keyring
     ├── state.py                 # local bookkeeping the client writes (banner version)
     ├── conversation.py          # domain: Message + ConversationStore
     ├── turn.py                  # one in-flight turn, behind a TurnSink protocol
+    ├── pipe.py                  # pipe mode: one turn to stdout through a TurnSink, no app
     ├── usage.py                 # token counts, shared by wire/domain/view
     ├── errors.py                # typed errors, each with an actionable hint
     ├── app.py                   # quit binding, screen stack, startup

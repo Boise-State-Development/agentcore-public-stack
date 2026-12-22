@@ -20,6 +20,7 @@ from apis.app_api.agent_designer.routes import router as agents_router
 from apis.shared.assistants.models import (
     AgentListing,
     AgentListingResponse,
+    AgentVersion,
     Assistant,
     PinnedAgentRef,
     UserPinState,
@@ -160,6 +161,90 @@ def test_a_pinned_agent_survives_its_takedown(client):
     row = response.json()["pins"][0]
     assert row["agentId"] == "ast-001"
     assert row["category"] == ""
+
+
+def _published_with_draft_edits() -> Assistant:
+    """A live listing serving v1 whose author has since renamed it, unsubmitted."""
+    return _make_assistant(
+        name="Policy Lookup (V2)",
+        tagline="Draft tagline",
+        emoji="🆕",
+        listing=AgentListing(
+            state="published",
+            category="Administration",
+            publisher_id="pub-registrar",
+            published_version=1,
+        ).model_dump(by_alias=True),
+    )
+
+
+_V1 = AgentVersion(
+    version=1,
+    agentId="ast-001",
+    name="Policy Lookup",
+    tagline="Find and cite university policy",
+    emoji="📋",
+    description="Find and cite university policy",
+    instructions="APPROVED PROMPT",
+)
+
+
+def _pin_list(client, permission, versions):
+    state = UserPinState(pinned=[PinnedAgentRef(agent_id="ast-001", order=0)])
+    batch = AsyncMock(return_value=versions)
+    with (
+        patch(f"{PIN_SERVICE}.get_pin_state", AsyncMock(return_value=state)),
+        patch(f"{PIN_SERVICE}.list_publishers", AsyncMock(return_value=[])),
+        patch(
+            f"{PIN_SERVICE}.get_assistant_with_access_check",
+            AsyncMock(return_value=(_published_with_draft_edits(), permission)),
+        ),
+        patch(f"{PIN_SERVICE}.batch_get_versions", batch),
+    ):
+        response = client.get("/agents/pins")
+    return response.json()["pins"], batch
+
+
+def test_a_pinned_published_agent_shows_its_approved_version_not_the_draft(client):
+    """The shelf must name what opening the pin runs: the store tile and the Agent page
+    both show the published snapshot, so the pin row and the sidebar must too."""
+    pins, batch = _pin_list(client, "viewer", {"ast-001": _V1})
+
+    assert pins[0]["name"] == "Policy Lookup"
+    assert pins[0]["tagline"] == "Find and cite university policy"
+    assert pins[0]["emoji"] == "📋"
+    batch.assert_awaited_once_with([("ast-001", 1)])
+
+
+@pytest.mark.parametrize("permission", ["owner", "editor"])
+def test_the_owner_and_editors_see_their_draft_on_the_shelf(client, permission):
+    pins, batch = _pin_list(client, permission, {"ast-001": _V1})
+
+    assert pins[0]["name"] == "Policy Lookup (V2)"
+    batch.assert_not_awaited()
+
+
+def test_a_pin_whose_published_snapshot_is_missing_is_dropped_not_shown_as_draft(client):
+    pins, _batch = _pin_list(client, "viewer", {})
+
+    assert pins == []
+
+
+def test_pinning_a_published_agent_returns_its_approved_version(client):
+    add = AsyncMock(return_value=UserPinState(pinned=[PinnedAgentRef(agent_id="ast-001", order=0)]))
+    with (
+        patch(
+            f"{PIN_SERVICE}.get_assistant_with_access_check",
+            AsyncMock(return_value=(_published_with_draft_edits(), "viewer")),
+        ),
+        patch(f"{PIN_SERVICE}.list_publishers", AsyncMock(return_value=[])),
+        patch(f"{PIN_SERVICE}.add_pin", add),
+        patch(f"{PIN_SERVICE}.batch_get_versions", AsyncMock(return_value={"ast-001": _V1})),
+    ):
+        response = client.post("/agents/ast-001/pin")
+
+    assert response.status_code == 201
+    assert response.json()["name"] == "Policy Lookup"
 
 
 # ── POST / DELETE /agents/{id}/pin ───────────────────────────────────────────────────

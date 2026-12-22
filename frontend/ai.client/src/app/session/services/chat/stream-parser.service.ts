@@ -4,6 +4,7 @@ import { Message, ContentBlock, Citation } from '../models/message.model';
 import { MetadataEvent } from '../models/content-types';
 import { ChatStateService } from './chat-state.service';
 import { providerOutageFrom } from './provider-outage';
+import { modelNoticeFrom } from './model-notice-refusal';
 import { v4 as uuidv4 } from 'uuid';
 import {
   ErrorService,
@@ -22,6 +23,8 @@ import { OAuthConsentService } from '../../../services/oauth-consent/oauth-conse
 import { ToolApprovalService } from '../../../services/tool-approval/tool-approval.service';
 import { UserQuestionService } from '../../../services/user-question/user-question.service';
 import { BrowserLoginService } from '../../../services/browser-login/browser-login.service';
+import { McpElicitationService } from '../../../services/mcp-elicitation/mcp-elicitation.service';
+import { readElicitationOutcome } from '../../../services/mcp-elicitation/elicitation-outcome';
 import { CompactionSummaryService } from './compaction-summary.service';
 import { SteeringService } from './steering.service';
 import { buildSteeringMessage } from './steering';
@@ -31,13 +34,16 @@ import { isPreviewableFilename } from '../file-preview/file-preview.model';
 import { McpAppStateService } from '../mcp-apps/mcp-app-state.service';
 import { ToolInsightService } from './tool-insight.service';
 import { SessionService } from '../session/session.service';
+import { isToolResultMessage, toolResultMetadata } from '../session/tool-results';
 import { AgentNoticeService } from '../agent-notice/agent-notice.service';
+import { HandoffStateService } from '../handoff/handoff-state.service';
 import { QuotaStatusService } from '../../../services/quota/quota-status.service';
 import type {
   OAuthRequiredEvent,
   ToolApprovalRequiredEvent,
   UserQuestionRequiredEvent,
   BrowserLoginRequiredEvent,
+  McpElicitationRequiredEvent,
   CompactionEvent,
   ArtifactEvent,
   UiResourceEvent,
@@ -56,6 +62,7 @@ import {
   type ContentBlockBuilder,
   type MessageBuilder,
   type SteeringAppliedEvent,
+  type HandoffSuggestedEvent,
   type ContentBlockDeltaEvent,
   type ContentBlockStartEvent,
   type ToolResultEventData,
@@ -178,6 +185,21 @@ interface ParserSessionState {
   lineParser: ReturnType<typeof createStreamLineParser>;
 }
 
+/**
+ * A block opened by a content_block_start that named no type and has received
+ * nothing since: not yet known to be text, a tool call or reasoning.
+ */
+function isEmptyUntypedBlock(block: ContentBlockBuilder): boolean {
+  return (
+    block.type === 'text' &&
+    !block.isComplete &&
+    block.toolUseId === undefined &&
+    block.textChunks.length === 0 &&
+    block.inputChunks.length === 0 &&
+    block.reasoningChunks.length === 0
+  );
+}
+
 @Injectable({
   providedIn: 'root',
 })
@@ -189,6 +211,7 @@ export class StreamParserService {
   private toolApprovalService = inject(ToolApprovalService);
   private userQuestionService = inject(UserQuestionService);
   private browserLoginService = inject(BrowserLoginService);
+  private mcpElicitationService = inject(McpElicitationService);
   private compactionSummary = inject(CompactionSummaryService);
   private steering = inject(SteeringService);
   private artifactState = inject(ArtifactStateService);
@@ -197,6 +220,7 @@ export class StreamParserService {
   private sessionService = inject(SessionService);
   private toolInsight = inject(ToolInsightService);
   private agentNotice = inject(AgentNoticeService);
+  private handoffState = inject(HandoffStateService);
   private injector = inject(Injector);
 
   // =========================================================================
@@ -486,6 +510,13 @@ export class StreamParserService {
         if (!current) {
           return steering.length > 0 ? [...completed, ...steering] : completed;
         }
+        // A turn stopped between its tool results and the next model call
+        // ends here, so the stored results message is listed from the moment
+        // it exists, not only once a next message finalizes this one.
+        const builder = currentMessageBuilder();
+        const results =
+          builder && steering.length === 0 ? this.storedToolResultMessage(state, builder, completed.length + 1) : null;
+        if (results) return [...completed, current, results];
         return [...completed, current, ...steering];
       }),
       streamingMessageId: computed<string | null>(() => {
@@ -692,6 +723,31 @@ export class StreamParserService {
         this.appendSteeringMessage(state, data);
       },
 
+      onHandoffSuggested: (data: HandoffSuggestedEvent) => {
+        // A chip for the conversation that made it, keyed by its own session
+        // id like the rest of handoff state, so a background stream's chip
+        // waits in its own thread. It renders under the message holding
+        // `toolUseId`; Start fetches the prompt (handoffs spec §4.4).
+        const now = new Date().toISOString();
+        this.handoffState.upsertRow({
+          handoffId: data.handoffId,
+          sessionId: data.sessionId,
+          kind: 'suggested',
+          status: 'open',
+          agentId: '',
+          agentName: '',
+          request: '',
+          sourceMessageIndex: -1,
+          excerptTokens: 0,
+          createdAt: now,
+          updatedAt: now,
+          title: data.title,
+          tldr: data.tldr,
+          agentHint: data.agentName,
+          toolUseId: data.toolUseId,
+        });
+      },
+
       onCompaction: (data: CompactionEvent) => {
         // CompactionSummaryService is viewed-session-scoped (reset on route
         // change, reseeded from session metadata) — a background stream's
@@ -806,6 +862,21 @@ export class StreamParserService {
         this.chatStateService.markSessionAwaitingInput(state.sessionId, 'browser_login');
       },
 
+      onMcpElicitationRequired: (data: McpElicitationRequiredEvent) => {
+        const lastAssistantId = this.findLastAssistantId(state);
+        this.mcpElicitationService.requestInput({
+          interruptId: data.interruptId,
+          toolUseId: data.toolUseId,
+          toolName: data.toolName,
+          serverName: data.serverName,
+          message: data.message,
+          fields: data.fields,
+          messageId: lastAssistantId,
+          sessionId: state.sessionId,
+        });
+        this.chatStateService.markSessionAwaitingInput(state.sessionId, 'mcp_elicitation');
+      },
+
       onError: (data) => this.handleError(state, data),
       onStreamError: (data) => {
         const streamError = data as ConversationalStreamError;
@@ -822,6 +893,10 @@ export class StreamParserService {
         const outage = providerOutageFrom(streamError);
         if (outage) {
           this.chatStateService.setLastTurnProviderOutage(state.sessionId, outage);
+        }
+        const notice = modelNoticeFrom(streamError);
+        if (notice) {
+          this.chatStateService.setLastTurnModelNotice(state.sessionId, notice);
         }
         if (streamError.metadata?.['error_kind'] === 'resume_unavailable') {
           const reason = streamError.metadata?.['reason'];
@@ -899,6 +974,7 @@ export class StreamParserService {
     this.chatStateService.setLastTurnContinuable(state.sessionId, false);
     this.chatStateService.setLastTurnInterrupted(state.sessionId, false);
     this.chatStateService.setLastTurnProviderOutage(state.sessionId, null);
+    this.chatStateService.setLastTurnModelNotice(state.sessionId, null);
 
     // Compute predictable message ID
     const completedCount = state.completedMessages().length;
@@ -1048,6 +1124,8 @@ export class StreamParserService {
     const content = data.tool_result.content || [];
     const status = data.tool_result.status || 'success';
     const structuredContent = data.tool_result.structuredContent;
+    const metadata = toolResultMetadata(data.tool_result.metadata);
+    const elicitation = readElicitationOutcome(data.tool_result.elicitation);
 
     const currentBuilder = state.currentMessageBuilder();
     if (!currentBuilder) {
@@ -1092,6 +1170,11 @@ export class StreamParserService {
           // Kept so an MCP App's "waiting for you" result is not read as a
           // failure (`isAwaitingUserSubmission`).
           ...(structuredContent !== undefined ? { structuredContent } : {}),
+          // An MCP App may render from `_meta` (Atlassian's widget context).
+          ...(metadata ? { metadata } : {}),
+          // What the user did with an MCP server's form, so a decline is not
+          // read as a failure (`isDeclinedElicitation`).
+          ...(elicitation ? { elicitation } : {}),
         },
         status: status === 'error' ? 'error' : 'complete',
       };
@@ -1224,6 +1307,7 @@ export class StreamParserService {
         totalContext,
         data.contextWindow,
         data.contextBreakdown ?? null,
+        data.longContextThreshold ?? 0,
       );
     }
   }
@@ -1296,7 +1380,14 @@ export class StreamParserService {
 
       if (!reasoningBlock) {
         const maxIndex = Math.max(-1, ...Array.from(builder.contentBlocks.keys()));
-        reasoningIndex = maxIndex + 1;
+        const newest = builder.contentBlocks.get(maxIndex);
+
+        // A provider that opens its reasoning with an untyped
+        // content_block_start (Kimi over Bedrock Responses) has already made
+        // that index an empty placeholder. It is this reasoning block: adopt
+        // it, or the next real block lands on the index we would take here and
+        // its content_block_start fails as a duplicate.
+        reasoningIndex = newest && isEmptyUntypedBlock(newest) ? maxIndex : maxIndex + 1;
 
         reasoningBlock = {
           index: reasoningIndex,
@@ -1322,15 +1413,19 @@ export class StreamParserService {
   }
 
   private handleCitation(state: ParserSessionState, data: Citation): void {
-    state.pendingCitations.update((citations) => [
-      ...citations,
-      {
-        assistantId: data.assistantId,
-        documentId: data.documentId,
-        fileName: data.fileName,
-        text: data.text,
-      },
-    ]);
+    // Copied field by field so nothing unexpected on the frame reaches the
+    // card. Every Citation field belongs here: a crawled web page's sourceUrl
+    // was once dropped at this line while the server sent it.
+    const citation: Citation = {
+      assistantId: data.assistantId,
+      documentId: data.documentId,
+      fileName: data.fileName,
+      text: data.text,
+    };
+    if (data.sourceUrl) {
+      citation.sourceUrl = data.sourceUrl;
+    }
+    state.pendingCitations.update((citations) => [...citations, citation]);
   }
 
   // =========================================================================
@@ -1350,17 +1445,21 @@ export class StreamParserService {
 
   private updateLastCompletedMessageWithMetadata(state: ParserSessionState): void {
     const completed = state.completedMessages();
-    if (completed.length === 0) return;
+    // The answer the usage describes, never the tool results stored after it
+    // (a turn that ends on a tool round ends on that message).
+    let at = completed.length - 1;
+    while (at >= 0 && isToolResultMessage(completed[at])) at--;
+    if (at < 0) return;
 
-    const lastMessage = completed[completed.length - 1];
+    const lastMessage = completed[at];
     const newMetadata = this.getMetadataForMessage(state);
     if (!newMetadata) return;
 
     if (!lastMessage.metadata) {
       state.completedMessages.update((messages) => {
         const updated = [...messages];
-        updated[updated.length - 1] = {
-          ...updated[updated.length - 1],
+        updated[at] = {
+          ...updated[at],
           metadata: newMetadata,
         };
         return updated;
@@ -1406,8 +1505,8 @@ export class StreamParserService {
         const existingTokenUsageObj = existingMetadata['tokenUsage'] as Record<string, unknown> | undefined;
         const newTokenUsageObj = newMetadata['tokenUsage'] as Record<string, unknown> | undefined;
 
-        updated[updated.length - 1] = {
-          ...updated[updated.length - 1],
+        updated[at] = {
+          ...updated[at],
           metadata: {
             ...existingMetadata,
             ...newMetadata,
@@ -1612,6 +1711,32 @@ export class StreamParserService {
     state.steeringMessages.update((messages) => [...messages, message]);
   }
 
+  /**
+   * The user message the server stored after `builder` with its tool results,
+   * shaped as `GET /messages` returns it, at the index it holds there; `null`
+   * when no result came back. A `tool_result` event is only sent once that
+   * message is stored, so a result here means the message exists.
+   */
+  private storedToolResultMessage(state: ParserSessionState, builder: MessageBuilder, offset: number): Message | null {
+    if (builder.role !== 'assistant') return null;
+    const content: ContentBlock[] = [];
+    for (const [, block] of [...builder.contentBlocks.entries()].sort(([a], [b]) => a - b)) {
+      if ((block.type === 'tool_use' || block.type === 'toolUse') && block.toolUseId && block.result) {
+        content.push({
+          type: 'toolResult',
+          toolResult: { toolUseId: block.toolUseId, content: block.result.content, status: block.result.status },
+        });
+      }
+    }
+    if (content.length === 0) return null;
+    return {
+      id: `msg-${state.sessionId}-${state.startingMessageCount + offset}`,
+      role: 'user',
+      content,
+      createdAt: builder.createdAt,
+    };
+  }
+
   private finalizeCurrentMessage(state: ParserSessionState): void {
     const builder = state.currentMessageBuilder();
     if (!builder) {
@@ -1635,6 +1760,16 @@ export class StreamParserService {
     const steering = state.steeringMessages();
     if (message.content.length > 0 || steering.length > 0) {
       const appended = message.content.length > 0 ? [message, ...steering] : steering;
+      // The server stores a tool round's results as a user message of their
+      // own, right after the assistant message that called the tools, and
+      // numbers every later message past it. Leave it out here and each tool
+      // round puts the live ids one behind the stored ones until a reload, so
+      // feedback, rewind, fork and Send to name the wrong message. A steer
+      // already stands in for it: it rides inside that same stored message.
+      if (message.content.length > 0 && steering.length === 0) {
+        const results = this.storedToolResultMessage(state, builder, state.completedMessages().length + 1);
+        if (results) appended.push(results);
+      }
       state.completedMessages.update((messages) => [...messages, ...appended]);
     }
     if (steering.length > 0) {

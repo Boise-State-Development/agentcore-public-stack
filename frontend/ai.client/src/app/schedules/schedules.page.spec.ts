@@ -12,6 +12,7 @@ import { ScheduledPrompt } from './models/schedule.model';
 import { GrantStatus } from './models/grant.model';
 import { ProjectsService } from '../projects/services/projects.service';
 import { FEATURES } from '../services/features';
+import { SessionService } from '../auth/session.service';
 
 function stubSchedule(overrides: Partial<ScheduledPrompt> = {}): ScheduledPrompt {
   return {
@@ -101,6 +102,7 @@ describe('SchedulesPage', () => {
         { provide: ToastService, useValue: mockToast },
         { provide: ProjectsService, useValue: projectsStub() },
         { provide: FEATURES, useValue: { projects: true } },
+        { provide: SessionService, useValue: { logout: vi.fn().mockResolvedValue(undefined) } },
       ],
     });
     TestBed.overrideComponent(SchedulesPage, { set: { template: '<div></div>' } });
@@ -120,6 +122,48 @@ describe('SchedulesPage', () => {
     createComponent();
     expect(mockScheduleService.loadSchedules).toHaveBeenCalled();
     expect(mockGrantService.loadStatus).toHaveBeenCalled();
+  });
+
+  describe('a grant about to lapse (proactive-trust §5.1)', () => {
+    const inDays = (days: number) => Math.floor(Date.now() / 1000) + days * 24 * 60 * 60;
+
+    it('warns when an enabled grant lapses within three days', () => {
+      mockGrantService.status$.set({ enabled: true, expiresAt: inDays(2) });
+      expect(createComponent().grantExpiresAt()).not.toBeNull();
+    });
+
+    it('says nothing when the grant has weeks left', () => {
+      mockGrantService.status$.set({ enabled: true, expiresAt: inDays(20) });
+      expect(createComponent().grantExpiresAt()).toBeNull();
+    });
+
+    it('renews, and settles when the new expiry clears the window', async () => {
+      mockGrantService.status$.set({ enabled: true, expiresAt: inDays(2) });
+      mockGrantService.enable.mockResolvedValue({ enabled: true, expiresAt: inDays(30) });
+      const component = createComponent();
+
+      await component.onRenewScheduledRuns();
+
+      expect(component.renewNeedsSignIn()).toBe(false);
+      expect(mockToast.success).toHaveBeenCalled();
+    });
+
+    it('asks for a new sign-in when renewing from this session moves nothing', async () => {
+      mockGrantService.status$.set({ enabled: true, expiresAt: inDays(2) });
+      mockGrantService.enable.mockResolvedValue({ enabled: true, expiresAt: inDays(2) });
+      const component = createComponent();
+
+      await component.onRenewScheduledRuns();
+
+      expect(component.renewNeedsSignIn()).toBe(true);
+      expect(mockToast.success).not.toHaveBeenCalled();
+    });
+
+    it('signs out so the next sign-in re-pins the grant', async () => {
+      const component = createComponent();
+      await component.onSignInToRenew();
+      expect(TestBed.inject(SessionService).logout).toHaveBeenCalled();
+    });
   });
 
   it('needsEnablement is true when the grant is disabled', () => {
@@ -171,6 +215,39 @@ describe('SchedulesPage', () => {
         stubSchedule({ state: 'paused_error', stateReason: 'reauth_required' }),
       ),
     ).toBe(false);
+  });
+
+  it('says why the platform stopped a schedule, in the bell’s words', () => {
+    const component = createComponent();
+    expect(component.stopSentence(stubSchedule({ state: 'paused_error', stateReason: 'repeated_failures' }))).toBe(
+      'Stopped after failing several times in a row.',
+    );
+    expect(
+      component.stopSentence(stubSchedule({ state: 'paused_error', stateReason: 'max_runs_per_day_exceeded' })),
+    ).toBe('Stopped after reaching its daily run limit.');
+    expect(component.stopSentence(stubSchedule({ state: 'paused_error', stateReason: 'budget' }))).toBe(
+      'Stopped after reaching its daily budget three days in a row.',
+    );
+    // Sign-in and reconnect have their own line and action, so no second sentence.
+    expect(component.stopSentence(stubSchedule({ state: 'paused_error', stateReason: 'reauth_required' }))).toBeNull();
+    expect(component.stopSentence(stubSchedule({ state: 'paused_error', stateReason: 'oauth_required' }))).toBeNull();
+    expect(component.stopSentence(stubSchedule({ state: 'paused_error', stateReason: 'something_new' }))).toBeNull();
+    expect(component.stopSentence(stubSchedule({ state: 'paused', stateReason: null }))).toBeNull();
+  });
+
+  it('offers Resume for a schedule stopped by failures or its daily limit, not for sign-in or reconnect', () => {
+    const component = createComponent();
+    expect(component.canResume(stubSchedule({ state: 'paused' }))).toBe(true);
+    expect(component.canResume(stubSchedule({ state: 'paused_error', stateReason: 'repeated_failures' }))).toBe(true);
+    expect(component.canResume(stubSchedule({ state: 'paused_error', stateReason: 'max_runs_per_day_exceeded' }))).toBe(
+      true,
+    );
+    expect(component.canResume(stubSchedule({ state: 'paused_error', stateReason: 'reauth_required' }))).toBe(false);
+    expect(component.canResume(stubSchedule({ state: 'paused_error', stateReason: 'oauth_required' }))).toBe(false);
+    expect(component.canResume(stubSchedule({ state: 'active' }))).toBe(false);
+    expect(component.canResume(stubSchedule({ state: 'paused_error', stateReason: 'repeated_failures', projectId: 'prj_1' }))).toBe(
+      false,
+    );
   });
 
   it('onReauthenticate re-enables the grant then resumes the schedule', async () => {
@@ -274,6 +351,7 @@ describe('SchedulesPage with a project schedule', () => {
         { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
         { provide: ProjectsService, useValue: projectsStub([{ projectId: 'prj_1', name: 'Enrollment Sync' }]) },
         { provide: FEATURES, useValue: { projects: true } },
+        { provide: SessionService, useValue: { logout: vi.fn().mockResolvedValue(undefined) } },
       ],
     });
   });
@@ -307,5 +385,66 @@ describe('SchedulesPage with a project schedule', () => {
     TestBed.overrideProvider(ProjectsService, { useValue: projectsStub() });
     const { item } = render();
     expect(item('Weekly digest').querySelector('[data-testid="project-badge"]')?.textContent?.trim()).toBe('In a project');
+  });
+});
+
+describe('SchedulesPage and quiet watchers', () => {
+  function render(proactiveRuns: boolean) {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        {
+          provide: ScheduleService,
+          useValue: {
+            schedules$: signal<ScheduledPrompt[]>([
+              stubSchedule({ scheduleId: 'w1', label: 'Inbox watch', mode: 'watch' }),
+              stubSchedule({ scheduleId: 's1', label: 'Morning Briefing', mode: 'standard' }),
+              stubSchedule({ scheduleId: 'p1', label: 'Weekly digest', projectId: 'prj_1', deliverTo: 'project' }),
+            ]),
+            loading$: signal(false),
+            accessible$: signal<boolean | null>(true),
+            loadSchedules: vi.fn().mockResolvedValue(undefined),
+          },
+        },
+        {
+          provide: GrantService,
+          useValue: { status$: signal<GrantStatus>({ enabled: true }), loading$: signal(false), loadStatus: vi.fn().mockResolvedValue(undefined) },
+        },
+        { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
+        { provide: ProjectsService, useValue: projectsStub([{ projectId: 'prj_1', name: 'Enrollment Sync' }]) },
+        { provide: FEATURES, useValue: { projects: true, proactiveRuns } },
+        { provide: SessionService, useValue: { logout: vi.fn().mockResolvedValue(undefined) } },
+      ],
+    });
+    const fixture = TestBed.createComponent(SchedulesPage);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const item = (label: string) => Array.from(el.querySelectorAll('li')).find(li => li.textContent?.includes(label))!;
+    return { el, item };
+  }
+
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('links each personal schedule’s label to its page, keeping Edit and Delete, and badges a watcher', () => {
+    const { item } = render(true);
+    const watch = item('Inbox watch');
+    expect(watch.querySelector('[data-testid="schedule-detail-link"]')?.getAttribute('href')).toBe('/schedules/w1');
+    expect(watch.querySelector('[data-testid="watching-badge"]')?.textContent?.trim()).toBe('Watching');
+    const actions = Array.from(watch.querySelectorAll('button')).map(b => b.textContent?.trim());
+    expect(actions).toEqual(expect.arrayContaining(['Pause', 'Edit', 'Delete']));
+
+    const standard = item('Morning Briefing');
+    expect(standard.querySelector('[data-testid="schedule-detail-link"]')?.getAttribute('href')).toBe('/schedules/s1');
+    expect(standard.querySelector('[data-testid="watching-badge"]')).toBeNull();
+
+    // A project schedule's runs are on its project.
+    expect(item('Weekly digest').querySelector('[data-testid="schedule-detail-link"]')).toBeNull();
+  });
+
+  it('keeps today’s list with the flag off: no detail link, no badge', () => {
+    const { el } = render(false);
+    expect(el.querySelector('[data-testid="schedule-detail-link"]')).toBeNull();
+    expect(el.querySelector('[data-testid="watching-badge"]')).toBeNull();
   });
 });

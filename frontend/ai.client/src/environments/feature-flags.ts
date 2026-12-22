@@ -41,6 +41,14 @@ export interface FeatureFlags {
    */
   sessionPrewarm: boolean;
   /**
+   * Prepare, the second stage of session prewarm: the prewarm request made at
+   * the composer's first input also carries the selection the next send would
+   * use, so the backend can build that turn's agent while the user types. The
+   * backend ignores the extra fields unless its own flag is on.
+   * Backend: SESSION_PREWARM_PREPARE_ENABLED (app-api; in development).
+   */
+  sessionPrewarmPrepare: boolean;
+  /**
    * Client-measured time to first token: the SPA reports each turn's
    * send-to-first-token. No UI. Backend: CLIENT_TURN_TIMING_ENABLED (app-api;
    * `POST /telemetry/turn-timing` 404s while off).
@@ -82,8 +90,10 @@ export interface FeatureFlags {
    * in the document AND that the value appears in it; a located passage that
    * does not support its value renders as the warning it is. Backend:
    * SOURCE_PROVENANCE_ENABLED (the Runtime builds `verify_sources` and emits
-   * `source_provenance`; app-api replays it). In development, so `false`
-   * everywhere until a deployment turns both sides on.
+   * `source_provenance`; app-api replays it). Default on with a kill switch
+   * (promoted after running in production from 1.36.0), so `true` in every
+   * environment file; a deployment that sets the backend `=false` sets this
+   * `false` too.
    */
   sourceProvenance: boolean;
 
@@ -108,8 +118,8 @@ export interface FeatureFlags {
    * DOCUMENT_EXTRACT_ENABLED (the Runtime mounts `document_extract`, extracts,
    * verifies and emits `document_extraction`; app-api replays the `EXTR#`
    * rows). The SPA renders those rows as a table under the answer, with each
-   * value's provenance state. In development: on only in the deployed dev
-   * build, whose backend is on; off locally and in prod.
+   * value's provenance state. Default on with a kill switch (promoted after
+   * running in production from 1.36.0), so `true` in every environment file.
    */
   documentExtract: boolean;
 
@@ -120,10 +130,35 @@ export interface FeatureFlags {
    * which 404s while off). The UI's share is the editor routes
    * (`/customize/skills/:skillId/field-sets/new` and `/:name`, behind
    * `canMatch`), the Field sets section on a skill's edit form, and an Edit
-   * link on a field-set file in its supporting files. In development: on only
-   * in the deployed dev build, whose backend is on; off locally and in prod.
+   * link on a field-set file in its supporting files. Default on with a kill
+   * switch (promoted after running in production from 1.36.0), so `true` in
+   * every environment file.
    */
   fieldSetAuthoring: boolean;
+
+  /**
+   * Skill bundle import (docs/specs/skill-bundle-import.md): import a whole
+   * skill bundle into My Skills from a `.zip` or a public GitHub path, preview
+   * what it adds, changes and removes, and refresh it later from the same
+   * source. Backend: SKILL_BUNDLE_IMPORT_ENABLED (app-api serves
+   * `/skills/mine/import*`, which 404s while off). The UI's share is the
+   * "Import a bundle" panel on the skill form and "Refresh from source" on an
+   * imported skill's edit page. In development: on only in the deployed dev
+   * build; off locally and in prod.
+   */
+  skillBundleImport: boolean;
+
+  /**
+   * Skill version history (docs/specs/skill-version-history.md): a skill's
+   * History section lists every version, shows what restoring one would
+   * change, downloads it, and restores it as a new version. Backend:
+   * SKILL_VERSION_HISTORY_ENABLED (app-api serves `/skills/mine/{id}/versions*`
+   * and `/admin/skills/{id}/versions*`, which 404 while off). The UI's share is
+   * the History section on an owned skill's Customize page and on the admin
+   * skill edit form. Off by default (`false` locally); on in the deployed dev
+   * and prod builds, whose GitHub environments set the backend flag.
+   */
+  skillVersionHistory: boolean;
 
   /**
    * Handoffs (docs/specs/agent-handoffs-and-consults.md, Phase 0): a mid-thread
@@ -146,6 +181,54 @@ export interface FeatureFlags {
    * the backend on.
    */
   handoffBrief: boolean;
+
+  /**
+   * Workflow runs, step 1 (docs/specs/workflow-runs.md): several Agents
+   * mentioned in one message are handed work from one review sheet, approved
+   * once, and their results come back as one card. Only meaningful with
+   * `handoffs`. Backend: WORKFLOW_RUNS_ENABLED (app-api serves
+   * `/sessions/{id}/workflow-runs`). In development, so `false` unless the
+   * environment has turned the backend on.
+   */
+  workflowRuns: boolean;
+
+  /**
+   * Saved workflows (docs/specs/workflow-designer.md): a run's shape kept to
+   * start again, designed on the Workflows page. Only meaningful with
+   * `workflowRuns`. Backend: WORKFLOWS_ENABLED (app-api serves `/workflows`).
+   * In development, so `false` unless the environment has turned the backend on.
+   */
+  workflows: boolean;
+
+  /**
+   * Prompt steps (docs/specs/workflow-designer.md §21): a workflow step that is
+   * one model call over the run's files, with no Agent and no conversation.
+   * The designer offers it, and a run sends its prompt steps on their own
+   * invocation. Only meaningful with `workflows`. Backend: PROMPT_STEPS_ENABLED
+   * (app-api and the AgentCore Runtime). In development, so `false` unless the
+   * environment has turned the backend on.
+   */
+  promptSteps: boolean;
+
+  /**
+   * Checklist steps (docs/specs/workflow-designer.md §22): a workflow step that
+   * runs named field sets over the run's files, one model call per set, on
+   * prompt steps' invocation. The designer offers it, the sheet and the run
+   * row show its sets and its table. Only meaningful with `promptSteps`.
+   * Backend: CHECKLIST_STEPS_ENABLED (app-api and the AgentCore Runtime). In
+   * development, so `false` unless the environment has turned the backend on.
+   */
+  checklistSteps: boolean;
+
+  /**
+   * Agent version pinning (docs/specs/workflow-designer.md §23, PR-D.8c): a saved workflow's
+   * Agent step runs the version its file records, for everyone, its owner included. The sheet and
+   * the designer say "Uses version N", offer Use version P when a newer one is published, and
+   * show a refused pin as a blocker; a step's first turn sends `handoff_context.agentVersion`.
+   * Backend: AGENT_VERSION_PINNING_ENABLED (app-api and the AgentCore Runtime). In development,
+   * so `false` unless the environment has turned the backend on.
+   */
+  agentVersionPinning: boolean;
 
   /**
    * Conversation rewind (docs/specs/conversation-rewind-and-fork.md §4): a
@@ -197,6 +280,22 @@ export interface FeatureFlags {
    * 404s while off). In development, so `false` locally and in prod.
    */
   awsLimits: boolean;
+  /**
+   * Personal assistants (docs/specs/personal-assistants.md): in PA.1 the
+   * admin's Personal Assistants page, where blueprints are written, versioned
+   * and assigned to roles. Backend: PERSONAL_ASSISTANTS_ENABLED (app-api;
+   * `/admin/personal-assistants` 404s while off), true only while standing
+   * threads are on. In development, so `false` until an environment turns it on.
+   */
+  personalAssistants: boolean;
+  /**
+   * Organizing the Agents and Projects pages: Hide, a Hidden filter and a
+   * custom order (docs/specs/agent-project-organization.md). Backend:
+   * ORGANIZE_LISTS_ENABLED (app-api; `/users/me/arrangements/*` 404s while
+   * off). Off by default (`false` locally); on in the deployed dev and prod
+   * builds, whose GitHub environments set the backend flag.
+   */
+  organizeLists: boolean;
 
   /**
    * Knowledge-base mode line: one read-only line on the Agent Designer's
@@ -228,4 +327,62 @@ export interface FeatureFlags {
    * next), so `false` locally and in prod, `true` on dev.
    */
   attachmentCards: boolean;
+
+  /**
+   * MCP form elicitation (docs/specs/mcp-elicitation.md): the form an external
+   * MCP server asks the user to fill in partway through a tool call
+   * (`mcp_elicitation_required`), and the admin tool form's per-server
+   * "Allow this server to ask for input" toggle (`elicitationEnabled`).
+   * Backend: MCP_ELICITATION_ENABLED (AgentCore Runtime and app-api), which is
+   * the real gate: while it is off no server is told the client can elicit, so
+   * the event never arrives. In development: `true` only in
+   * `environment.development.ts`, `false` locally and in prod.
+   */
+  mcpElicitation: boolean;
+
+  /**
+   * Quiet watchers (docs/specs/quiet-watcher.md): a schedule's "What should it
+   * do?" choice (run and deliver every time, or watch and only tell me when
+   * something is new) and its own model, a schedule detail page with its run
+   * history and what a watcher is tracking (with Start over), and the bell's
+   * `agent_item` findings. Backend: PROACTIVE_RUNS_ENABLED (app-api and the
+   * scheduled-runs Lambdas; `/schedules/{id}/runs` and `/state` 404 while off,
+   * and `mode` / `modelId` are refused). In development: `true` only in
+   * `environment.development.ts`, where the `development` GitHub environment
+   * sets CDK_PROACTIVE_RUNS_ENABLED=true; `false` locally and in prod.
+   */
+  proactiveRuns: boolean;
+
+  /**
+   * Standing threads (docs/specs/chief-of-staff-thread.md): a watch schedule's
+   * "Post to my thread" choice, and the user's ongoing threads in the sidebar.
+   * Backend: STANDING_THREADS_ENABLED (app-api and the scheduled-runs worker;
+   * `/threads` 404s and `postToThread` is refused while off), true only while
+   * PROACTIVE_RUNS_ENABLED is. In development: `true` only in
+   * environment.development.ts, where the `development` GitHub environment sets
+   * CDK_STANDING_THREADS_ENABLED=true.
+   */
+  standingThreads: boolean;
+
+  /**
+   * Push notifications (docs/specs/push-notifications.md, P.3): the push half
+   * of Settings → Notifications — quiet hours, "urgent items break through",
+   * and push on or off for each urgency. The bell half of that page shows
+   * while `proactiveRuns` is on. Backend: PUSH_NOTIFICATIONS_ENABLED (app-api
+   * and the push sender; the preferences routes are on while it or
+   * PROACTIVE_RUNS_ENABLED is). In development: `true` only in
+   * `environment.development.ts`, where the `development` GitHub environment
+   * sets CDK_PUSH_NOTIFICATIONS_ENABLED=true; `false` locally and in prod.
+   */
+  pushNotifications: boolean;
+
+  /**
+   * Coding-tool gateway (docs/specs/api-key-coding-tool-gateway.md §5.10): the
+   * "Use with coding tools" tab on Settings → API Keys, with setup for Claude
+   * Code, the Anthropic and OpenAI SDKs, Cline and Continue. Copy only; it calls
+   * nothing. Backend: API_KEY_GATEWAY_ENABLED (app-api; every `/v1` route 404s
+   * while off), set from CDK_API_KEY_GATEWAY_ENABLED. In development, so `false`
+   * everywhere until a deployment turns the backend on.
+   */
+  apiKeyGateway: boolean;
 }

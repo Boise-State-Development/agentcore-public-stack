@@ -11,6 +11,7 @@ P3b (KB search ahead of the build) shipped (#1411) and read on dev. The agent-bi
 "does this thread have messages?" check now costs one filtered `ListEvents` instead of a
 full history read — see §5 P4. The managed KB search reads its record once (#1416, read on
 dev): a managed follow-up's `rag_wait` is now the managed `Retrieve` itself — see §5 P3c.
+**Progress (2026-11-26):** prewarm prepare built behind `SESSION_PREWARM_PREPARE_ENABLED` (off by default), not yet read on dev — see §5 P7.
 **Supersedes nothing; it joins three specs that each cover one slice of this path:**
 - `docs/specs/turn-latency-preamble.md` — the preamble (455ms → 22–37ms warm) and the
   decomposition of `agent_build`. Its PR-5 (split `agent_build.tools`) shipped as P1a below (#1396) and was read on dev 2026-10-01.
@@ -615,8 +616,8 @@ the network half is unmeasured. Expected on dev: ≈0 on a follow-up (the `Query
 `tools` stage), and on a first turn at most the downloads less that same window. Read
 `agent_build.kb_full_context` on dev before turning it on anywhere else.
 
-*P3b″. Project file readiness (`PROJECT_FILE_READINESS_ENABLED`, default off).* A Shared
-Project harness turn (not a resume or continuation) also starts `load_file_status_note` at the
+*P3b″. Project file readiness (`PROJECT_FILE_READINESS_ENABLED`, default off; written to the Runtime only while on; on in dev and, from 1.39.0, prod).* A Shared
+Project harness turn (not a resume or continuation) also starts `load_file_status_note` (`apis/shared/assistants/kb_readiness.py`) at the
 project gate, beside the member note: one `Query` for the harness's `DOC#` rows, run in a
 thread. It is awaited only at message assembly in the stream, after the agent build, so its
 round trip overlaps the KB search and the build and adds nothing before the first token unless
@@ -870,6 +871,70 @@ In the order the V2 spec gives, with two additions from this map:
 - Nothing in P2–P5 touches the prompt, `toolConfig` or restored history. If a change here
   ever needs to, it is a different spec.
 
+### P7 — Prepare the turn at intent (2026-11-26)
+
+**Status: built, behind `SESSION_PREWARM_PREPARE_ENABLED` / `features.sessionPrewarmPrepare` (in development, default off, app-api and SPA only; the Runtime has no flag, the request field is its trigger). On in the `development` GitHub environment and `environment.development.ts` since 2026-11-26, with `CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT=50`; off in prod. Not yet read on dev. Everything below about its effect is a Hypothesis.**
+
+**Why now.** Before this change a prewarm returned right after auth and warmed only the microVM (**Read**, §5a). A prod read on 2026-11-26 shows what that leaves. Two samples, with their caveats: the percentiles are CloudWatch `AgentCoreStack/TurnLatency` over 14 days to 2026-11-26 (about 24k turns); the per-scenario splits are 731 turns on 2026-11-25..26, a holiday week.
+
+| **Measured** (14 d) | p50 | p90 |
+|---|---|---|
+| Browser first answer text | 6.2 s | 15.8 s |
+| Server first output | 4.8 s | 10.3 s |
+| `ModelMs` | 3.7 s | 7.6 s |
+| `PreludeTotalMs` | 0.63 s | 2.6 s |
+
+| **Measured** (731 turns) | Share of turns | Prelude p50 / p90 | Rebuilt agent |
+|---|---|---|---|
+| Follow-up within 5 min | 60% | 0.38 s / 0.92 s | 2% |
+| Idle 5 to 15 min | 13% | 0.61 s / 1.4 s | 3% |
+| Idle 15 to 60 min | 8% | 2.0 s / 5.9 s | 89% |
+| Idle over 60 min | 3% | 4.5 s / 5.9 s | 100% |
+| First turn, or first seen in the window (nearly all prewarmed) | 16% | 1.9 s / 5.7 s | 99% |
+
+The Runtime's idle timeout is 900 s, which is the step between the second and third rows. 77% of the 5 to 60 minute returns were also prompt-cache TTL misses, which a prepare does not address (see *Not in this change*).
+
+Cold build stages, p50 / p90 ms: `tools.gateway` 400 / 660, `tools.extra` 300 / 1,400, `tools.mcp` 0 / 2,100, `prompt` 65 / 1,000, `finalize` 75 to 270 / 760 to 1,900. Cold builds hit 27% of turns. The prelude is a small part of a 6 s wait, but it is the part a prewarm can remove, and a first turn that was prewarmed still pays 1.9 s of it.
+
+**What it does.** On the composer's first input the SPA sends `POST /chat/prewarm` with `prepare: true` and the selection the send would use, built by `TurnSelectionService`, the same builder the send calls. A new conversation keeps its page-load warm and adds the prepare at first input; an existing one sends the prepare instead of the plain warm. The SPA sends a plain warm instead when it cannot tell what the send would use (an unresolved Agent binding, a pending incognito toggle, tool or skill lists not loaded within the bound, an `@`-mention in the composer). app-api honours `prepare` only while the flag and session prewarm are both on, forwards only `_PREPARE_SELECTION_FIELDS` as `warm: true, prepare: true` with the user's token and `OAuth2CallbackUrl`, and admits it on its own ledger stage: a page-load warm never suppresses a prepare, a prepare counts as a warm, one prepare per conversation per rewarm window, and the per-user rate limit is shared. The Runtime (`_prepare_invocation`) runs the turn's own phases through `_run_invocation(prepare=True)` and builds through `_build_main_agent` into the agent cache.
+
+**What it never does:** take the lease, write session rows, charge quota, search a knowledge base, call a model, write Agent use (`record_use` off), or validate and persist an Agent binding. **Read:** on a cache miss the build is a turn's build, so it still creates what that build creates: for a new session, the AgentCore Memory session and agent events (§2D `session_mgr`, `finalize`), and the MCP pre-flight as the user.
+
+**Guards.** Every outcome is a 200 JSON body `{warmed, prepared, reason, cacheHit, ms}`.
+- `preview`: a preview session persists nothing.
+- `paused`: a paused turn's agent is the one its resume needs.
+- `turn_active`: the lease is held, so a turn owns the conversation's agent.
+- `quota`: over quota, nothing built.
+- `refused`: a shared phase refused (model access, retired model, Agent not usable); the stream is discarded unrun.
+- `uncacheable`: injected tools the cache key cannot describe, so nothing would be left of the build.
+- `in_flight`: a prepare for this conversation is already building.
+- `error`: anything else, logged.
+
+**A send during a prepare.** `prepare.py` keeps an in-flight record keyed on `(user, session)`, never the session alone. `_build_main_agent` calls `wait_for_in_flight` before `get_agent`, so the send waits for that build, bounded at 30 s, instead of starting a second. It is a dictionary lookup: no I/O, so I11's inventory is unchanged (**Read**; the inventory test covers it).
+
+**Why the key matches.** A prepare calls the turn's phases and `_build_main_agent`, never a copy, the same rule as the handoff brief. A prepare still misses when the selection changed after the first input, when an attachment's kind flips a tool gate, or when an `@`-mention routes the turn to another Agent. A miss costs what today costs plus one wasted build in a process that is already running.
+
+**What to read on dev before turning it on in prod.**
+1. The `turn_prepare` line and `PrepareMs` / `PrepareBuilt`: reasons, `cacheHit`, build ms.
+2. `preparedAgeMs` on `turn_prelude`; `agent_build` on prepared against unprepared first turns, and on returns after 15 idle minutes.
+3. `ClientPrepareTreatedFirstTokenMs` against `ClientPrepareHoldoutFirstTokenMs` (the browser's two arms; with the holdout at 0 every prepare is treated), and the probe's `TtftProbePreparedFirstTokenMs` against `TtftProbeWarmedFirstTokenMs` (§6E), which is the paired read that needs no user traffic.
+4. app-api's `prewarm forwarded ... prepare=true prepared=... reason=...`.
+5. R3: equal `toolConfigHash` and `systemPromptHash` between a prepared turn and its follow-up.
+6. The share of prepares never followed by a send.
+
+**Running the A/B.** With the flag on, set `CDK_SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT=50` and wait until each arm has at least `--min-n` (default 50) eligible turns. The arm is a hash of the conversation id, recorded as `prepareArm` on the server lines and the browser report, **on the first turn after the prepare or the holdout only** (`claim_for_turn` in the Runtime, `noteTurn` in the SPA; `preparedAgeMs` likewise). A prepare can only help that turn, so a follow-up carries no arm until the conversation is prepared or held out again, which happens on the first keystroke after the re-warm window. Then run `backend/scripts/prepare_ab_readout.py --prefix <prefix> --since 7d --holdout-percent 50` and read the caveats first: mixed builds, arm balance, an arm under its floor, mix shift. Logic: `apis/shared/costs/prepare_ab.py`.
+
+- **The arms are intent to treat.** A treated conversation counts whether or not its prepare built anything, so a refused or cached prepare dilutes the effect and is not excluded.
+- **What it cannot see.** A conversation whose microVM was gone before the send loses its arm on the server lines, equally in both arms; the browser report keeps it. Turns outside the experiment (`prepareArm` null, which is most turns: every follow-up no prepare preceded) and resumes are not compared. Records written before the arm was limited to the first turn (dev, 2026-11-26) carry it on every turn of the conversation; start `--since` after that deploy.
+- **The verdict is a fixed rule**, printed with the readout: both server `totalMs` and client first token faster with intervals excluding 0 and no caveat fired is "effect confirmed". Anything under its floor prints `—`, never zero.
+
+**Accept if (Hypothesis, the bar).** Prepared turns' `agent_build` p50 is at the cached-agent level (tens of ms) and their prelude p50 is near the warm follow-up's; `PreludeTotalMs` for unprepared turns does not move; no 409 is attributable to a prepare; R3 holds.
+
+**Not in this change.**
+- Warming the Bedrock prompt cache on idle returns: the 5 to 60 minute band is 77% TTL misses, but a zero-output Converse call is documented only for the first-party API and needs a dev test first.
+- Re-preparing when the selection changes after the first input: it needs a rule for superseding an agent already built, and the first cut is measured without it.
+- Preparing on page load for a new conversation: intent is weaker than a keystroke, and a prepare builds the agent, which a bare warm does not.
+
 ---
 
 ## 6. Regression plan — for hand-off
@@ -905,11 +970,26 @@ test whose assertion never ran.
 | I8 | **`turn_prelude` shape.** One line per agent turn with `stages`, `groups` (`preamble`, `agent_build`), `totalMs`, `isResume`, `deferredBuild`, `hasAssistant`; EMF metric names derived from stage names; disabled by `TURN_LATENCY_METRICS_ENABLED=false`. | `test_turn_timing.py` |
 | I9 | **No network in tests.** | the socket guard in `tests/conftest.py` (fails at teardown) |
 | I10 | **Warm-up never opens a connection** (until P2 deliberately adds the one strategy-id read). | `test_warmup.py` (`boto3.client` patched, assert no call methods invoked) |
+| I11 | **No new round trip before the first token goes unseen.** Every AWS API call and HTTP request a turn makes before the model's first byte matches a committed inventory, per scenario and lane; and no `Before*` hook does awaited I/O before a later model call of a tool round. Counted, never timed. See §6F. | `tests/apis/inference_api/test_turn_path_io_inventory.py` against `turn_io/inventory.json`; regenerate with `UPDATE_TURN_IO_INVENTORY=1` |
+
+Every row above pins behaviour; only I11 pins cost, and it is the one a change on this path
+is most likely to move without noticing.
+
+**Two detectors, one before merge and one after.** I11 is the pre-merge one: it fails CI
+when a change adds a round trip before the first token, and it cannot see time. The
+post-merge one reads time from the stage metrics (§6E, *Detecting a regression after
+merge*): the release readout's per-build prelude table, which lists a stage whose p50
+moved by more than max(30 ms, 5%), and the `turn-prelude-p50` alarm for a step nobody
+ran a readout for. Between them, an added call fails a PR and slower work on the path
+reaches a reader within a build.
+
+A prewarm prepare (§5 P7) is covered by `tests/apis/inference_api/test_invocations_prepare.py` and must keep I4 (it takes no lease) and I11 (it adds no turn-path round trip).
 
 ### 6B. Per-change checklist
 
-For each plan item, the cheaper model should: (1) run the named tests before touching
-anything and record the count; (2) make the change; (3) run the same tests plus the new
+For each plan item, the cheaper model should: (0) run I11's inventory test, whose diff
+says which round trips the change adds or removes before anyone reads a timing; (1) run the
+named tests before touching anything and record the count; (2) make the change; (3) run the same tests plus the new
 ones; (4) run the full suite once; (5) run the dev recipe and paste the numbers into the
 PR with the *before* numbers from the same recipe on the same day.
 
@@ -976,6 +1056,7 @@ Three instruments, each blind where another sees. Read the user-facing one first
 | Instrument | Clock | Sees | Where |
 |---|---|---|---|
 | `Client*FirstTokenMs` (`features.clientTurnTiming` + `CLIENT_TURN_TIMING_ENABLED`) | The browser: send to first `content_block_delta` | Everything the user waits for: the SPA, the app-api hop, Runtime routing, the session start (a V2 restore) and the model | Top row of the turn-latency dashboard, and its 30-day daily trend |
+| `ClientFirstVisibleMs` (same switches, same report) | The browser: send to the first output the user can read, which is the first `reasoning` frame that carries text, or the first `content_block_delta` when none came before it | The same path, stopped where the user starts reading. On a turn that thinks first it is earlier than `ClientFirstTokenMs` by the thinking the user watched | Second row of the dashboard, beside `ClientFirstTokenMs`, live and as a 30-day daily trend |
 | `FirstTokenMs`, `PreludeTotalMs` and the stage metrics | Inference-api handler entry | The server's share, stage by stage | The rest of the dashboard |
 | The scheduled probe (`TtftProbe*Ms`) | A Fargate task in the VPC, through the Runtime's public data plane | A stable baseline: one fixed turn an hour, independent of traffic mix and volume | Dashboard row 0b and the 30-day trend; the `ttft-probe-not-reporting` alarm |
 
@@ -985,15 +1066,69 @@ How the client metric is recorded (`apis/app_api/telemetry/routes.py`, `TurnTimi
 - Properties for Logs Insights on the app-api log group: `modelId` (the selected model, even when the request omits it as the default), `warmAgeMs` (time since this tab prewarmed the conversation, or null), `hasAgent`, `hasFiles`, `visible`, `spaVersion` (the bundle that measured it). Every EMF record, on every namespace, also carries the emitting service's `appVersion` and `build` (`docs/specs/release-ledger.md` D1), so a percentile can be read per version without a dimension. No message content, user id or session id.
 - A turn is "first" when this tab knows the conversation as new and it has no messages, so an existing conversation sent to before its history loads stays a follow-up.
 
+**The two browser clocks.** `ClientFirstTokenMs` stops on the first `content_block_delta` and
+its meaning has not changed. The server's own `FirstTokenMs` stops on the first `reasoning`
+event, so on a model that thinks before it answers the two disagree by the length of the
+thinking: over 14 days of prod to 2026-11-26 the browser read p50 6.2 s against the server's
+4.8 s, and on Opus 5.5 18.4 s against 7.1 s. The SPA shows that thinking as it streams (the
+reasoning block opens itself while the model thinks, `ReasoningContentComponent`), so those
+seconds are spent reading, and `ClientFirstVisibleMs` is the clock that says so.
+
+- `firstVisibleMs` rides the same single report as `firstTokenMs`. The SPA notes when the first `reasoning` frame with non-blank `reasoningText` arrives (the event also carries empty and signature-only frames, which are nothing to read) and sends both numbers when the first delta lands. A turn with no thinking before its first delta sends the two equal, so the metric's percentiles are over all turns, not only the ones that think.
+- app-api records it as `ClientFirstVisibleMs`, one metric name, and clamps it to `firstTokenMs`: the first token is itself readable, so a later value is a client bug. A report without the field (a tab still on a bundle from before it) records no `ClientFirstVisibleMs`, so during a deploy its sample count runs under `ClientFirstTokenMs`'s.
+- Read the pair, not the new number alone: `ClientFirstTokenMs − ClientFirstVisibleMs` on one record is how long that user read thinking before the answer began. In Logs Insights on the app-api log group, `filter source = "spa" | stats pct(ClientFirstTokenMs - ClientFirstVisibleMs, 50) by modelId` splits it by model.
+- It measures arrival, not attention: a thought short enough to fit the one line beside the "Thinking" headline is shown there, and a longer one in the box that opens under it. Either way the text is on screen when the frame arrives.
+- Measured on dev on 2026-11-26, one turn each, in the browser, counted from the stream's response headers: Haiku 5.5 first thinking text at 3.0 s and first delta at 4.5 s; Sonnet 5.5 8.8 s and 24.2 s (183 text frames spread across the 15 s between); Opus 5.5 6.5 s and 25.7 s (209 frames). All three stream summarized thinking incrementally, not as one block when thinking ends.
+
 How the probe runs (`apis/app_api/telemetry/ttft_probe.py`, `TtftProbeConstruct`):
 - Hourly (`cron(17 * * * ? *)`), as a one-off Fargate task on app-api's own task definition family, with app-api's environment and role and the session retention pruner's schedule role (no new IAM resources; the stack is near CloudFormation's 500-resource limit).
 - As one dedicated user, `CDK_TTFT_PROBE_USER_ID` (a Cognito sub). That user needs an **active headless grant**: sign in and enable headless runs, which lasts up to 30 days from that sign-in, so someone signs in with the probe account at least monthly. Its turns count against that user's quota (three short turns an hour). Unset, the schedule is DISABLED and no alarm exists.
 - `CDK_TTFT_PROBE_MODEL_ID` pins the model. Pin one: unset means the user's default, which moves the baseline whenever the default changes.
-- Each run: a cold first turn on a new conversation, a follow-up on it, then a second new conversation prewarmed and sent 5 s later. It records `TtftProbeColdFirstTokenMs`, `TtftProbeFollowUpFirstTokenMs`, `TtftProbeWarmedFirstTokenMs`, `TtftProbeWarmCallMs`, and `TtftProbeRuns` (or `TtftProbeFailures`), then soft-deletes both conversations.
+- Each run: a cold first turn on a new conversation, a follow-up on it, then a second new conversation prewarmed and sent 5 s later. It records `TtftProbeColdFirstTokenMs`, `TtftProbeFollowUpFirstTokenMs`, `TtftProbeWarmedFirstTokenMs`, `TtftProbeWarmCallMs`, and `TtftProbeRuns` (or `TtftProbeFailures`), then soft-deletes both conversations. While `SESSION_PREWARM_PREPARE_ENABLED` (and `SESSION_PREWARM_ENABLED`) is on in app-api's environment, a fourth leg runs last: a third new conversation prepared (`warm` + `prepare` with exactly the selection its turn carries, built by one helper) and sent 5 s later, recording `TtftProbePreparedFirstTokenMs` and `TtftProbePrepareCallMs`; whether the prepare took (`prepared`, `prepareReason`, `cacheHit`) is a log property, and a prepare that did not take never fails the run. The prepared leg against the warmed leg is the paired, traffic-independent read of what a prepare buys on a first turn.
 - One alarm, `ttft-probe-not-reporting`: no complete run for 3 hours, missing data breaching. A lapsed grant, an exhausted quota, a broken image and a stopped schedule all look the same from here; the task's `ttft probe` log line in the app-api log group says which.
 - First manual run on dev (2026-10-10): cold 9,004 ms, prewarmed 2,321 ms, follow-up 1,533 ms, warm call 2,024 ms. One sample is not a baseline; set latency alarms on the probe's daily median after one to two weeks of it.
 
-Reading drift: compare the daily medians on the dashboard's trend widget, first turns and follow-ups separately, and when one moves, slice it by `modelId` in Logs Insights before calling it a regression; a change of default model moves every percentile. Alarms wait for a baseline (see the probe).
+#### Detecting a regression after merge
+
+§6F catches an added round trip before merge; nothing there sees time. Two readers of
+`PreludeTotalMs` and its top-level stages do, after the fact. Neither adds anything to the
+turn path: both read the EMF records `turn_timing.py` already writes.
+
+| Detector | Reads | Fires on | Where |
+|---|---|---|---|
+| **Release readout, *Prelude* table** | Logs Insights over the Runtime log group, filtered to each side's `appVersion` (and `build`, for a build readout): every EMF record carries both stamps, so a deploy day splits cleanly | A stage whose p50 moved by more than **max(30 ms, 5% of the baseline p50)** with **≥ 200 turns a side**, listed under *Prelude moved*; `prelude_mix_shift` when the share of Agent turns or resumes moved | `apis/shared/costs/ledger_prelude.py`, `ledger_readout.compare_prelude`; `release_readout.py`, the Releases tab, the `/release-readout` skill |
+| **`turn-prelude-p50` alarm** | `PreludeTotalMs` p50 over 6-hour periods, `IF(SampleCount >= 200, p50, 0)` | Over **1,500 ms** in 2 of the last 4 periods (one day) | `TurnLatencyObservabilityConstruct`; `CDK_OBSERVABILITY_TURN_PRELUDE_P50_MS` (`0` = no alarm) and `…_MIN_TURNS` |
+
+**The noise band they were tuned against** (dev, 2026-11-11 → 11-22, and prod for the
+alarm):
+
+- On dev days with ≥ 200 turns, `PreludeTotalMs`'s daily p50 sat in **966–1,027 ms**
+  (`PreambleMs` 343–368, `HeadOfTurnMs` 50–56), about ±3%, and a ~20 ms drop in
+  `PreModelMs` and `AgentBuildMs` on 11-19 was plainly visible. A day with 11 turns read
+  **7.4 s**: a quiet period's p50 is its cold starts, which is why both detectors carry a
+  turn floor. The readout's 5% bar on a ~1 s prelude is 50 ms, outside that band; the
+  30 ms floor keeps a 40 ms stage from "moving" on a few milliseconds.
+- Per version on dev, 1.38.0 → 1.39.0 read 983 → 942 ms (n 873 / 556): −41 ms, inside
+  the bar, not listed.
+- 6-hour periods with ≥ 200 turns over 14 days: dev **955–1,088 ms**, prod
+  **510–1,366 ms**. Prod swings with traffic mix: per version, 1.37.0 → 1.38.0 read
+  564 → 769 ms p50, with `RagMs` 215 → 50 ms because Agent turns fell from most turns
+  to about a quarter, while `PreambleMs` (101 → 281) and `PreModelMs` (90 → 240) rose on
+  every turn. The alarm's 1,500 ms clears prod's worst healthy period by about 10%, so
+  it is a gross-regression detector (about half a second on dev); the readout is the
+  fine one.
+
+**Why a fixed threshold, not anomaly detection.** A harness regression is a level shift
+that persists. An anomaly model treats a persistent level as the new normal within days
+and stops alarming, and a band trained on prod's mix swings and on low-volume cold-start
+periods would be wider than the step it is meant to catch. A fixed threshold reads the same
+in a PR as on the console, and the readout covers the small steps per build.
+
+**What they cannot see.** Everything before handler entry (§2A: the SPA, app-api,
+Runtime routing, session start), which only the client metric and the probe measure; and
+the model's own first byte, which `PreludeTotalMs` excludes by design.
+
+Reading drift: compare the daily medians on the dashboard's trend widget, first turns and follow-ups separately, and when one moves, slice it by `modelId` in Logs Insights before calling it a regression; a change of default model moves every percentile. The probe's latency alarms still wait for its baseline (see the probe); the prelude has one (above).
 
 #### Recorded comparisons
 
@@ -1022,6 +1157,84 @@ passed this comparison unnoticed. The budget in §1 is not satisfied by this
 number; it is merely not contradicted by it. Anything claiming a TTFT effect at
 finer resolution needs the probe's daily medians (above) or a purpose-built A/B,
 not a six-turn smoke run.
+
+### 6F. The call inventory (I11)
+
+Every other signal on this path is post-merge: the eval harness's `firstTokenMs` moves
+20–115% a night per family on its own, the smoke pass prints a client median, the TTFT
+probe is not enabled everywhere, and the stage metrics are read per build by the release
+readout and alarmed only on a gross step (§6E, *Detecting a regression after merge*). So a
+harness regression is found after it ships to dev, if someone looks. The inventory turns the
+TTFT rule in CLAUDE.md into a CI failure without a clock: it counts round trips.
+
+**What runs.** `tests/apis/inference_api/turn_io/driver.py` drives four turns through the
+real `invocations` handler in a fresh process (a first turn on a new microVM meets every
+per-process cache empty; inside a pytest worker its inventory would depend on which tests
+ran first): every route phase in §2B, the real agent build (§2D, Strands included), and the
+head of the stream (§2C) up to the model call. The deployment is seeded through real code
+(`turn_io/world.py`): the bootstrap seeder's catalog (24 default tools, all granted, the
+default models, the quota tier, the bundled skills), a user with full-length personal
+instructions, an Agent with a knowledge base and tool bindings, a Shared Project, and a PDF.
+
+| Scenario | The turn |
+|---|---|
+| `first_turn` | New conversation, cold process: every default tool, a skill, a PDF |
+| `warm_follow_up` | Same conversation and configuration: an agent-cache hit. Its model calls a tool first |
+| `tool_round` | The window between `warm_follow_up`'s first and second model calls |
+| `agent_mention` | Same conversation, `@`-mentioning the knowledge-base Agent |
+| `project_turn` | New conversation on the project's harness |
+
+**How it records.** `turn_io/recorder.py` registers a botocore `before-call` handler on
+every client at its first call (clients on any `boto3.Session`, so the Memory SDK's and
+Strands' fresh sessions included) and answers from an in-memory fake, so nothing reaches a
+socket and `after-call` still deserializes; `httpx` transports are patched to record and
+refuse. Each call carries its innermost `src/` frame as its origin and, when it ran inside
+a Strands hook callback, the event and callback.
+
+**Lanes.** Every task spawned during the turn, and every piece of work handed to a thread
+pool, is a link in a *lineage* held in a context variable. A call is **awaited** when it ran
+on the model call's own lineage before the next link was spawned, or in pool work its
+submitter blocked on with nothing in between (`asyncio.to_thread`, an awaited
+`run_in_executor`, `submit(...).result()`). Anything else is **concurrent**: a task or
+thread beside the path, which costs first-token time only if it outlasts what it overlaps.
+Both are decided from program order, not timing, so five parallel runs produce the same
+file. Four small tests in the same module pin the split on toy code.
+
+**What fails.** Any difference from `turn_io/inventory.json`, with a message naming the
+scenario, lane, call and origin, and pointing here; and any awaited call inside a `Before*`
+hook before a later model call of a tool round (those hooks repeat on every round). Adding
+one `get_item` to `_prepare_session_state` fails all four turn scenarios as
+`awaited +1: dynamodb.GetItem sessions-metadata <- …routes.py:_prepare_session_state`. A
+deliberate change regenerates the file, and the diff is what review reads:
+
+```bash
+cd backend && UPDATE_TURN_IO_INVENTORY=1 uv run python -m pytest tests/apis/inference_api/test_turn_path_io_inventory.py
+```
+
+**What it cannot see.** Time: it counts round trips, so a call that got slower, or a
+concurrent one that started outlasting its overlap, is invisible (that is §6E's job). Code
+the fixture does not reach: MCP servers (no network, so none are configured; the §2D
+pre-flight is not covered), resume, continuation, handoffs, workflow runs, folders,
+spreadsheets and decks. Branches the fake answers differently from AWS: it applies key
+conditions and `SET`/`ADD`/`REMOVE` updates but ignores filter and most condition
+expressions, so a path that depends on one is recorded as this fixture takes it. A fake
+failure is reported as a problem, never swallowed, because the code under test often
+catches the exception and quietly takes another branch.
+
+**First readout** (develop @ `72115810`, 2026-11-22), awaited / concurrent calls before the
+first byte: `first_turn` 31 / 12, `warm_follow_up` 9 / 3, `agent_mention` 14 / 8,
+`project_turn` 23 / 14, `tool_round` 3 / 3, and no `Before*` hook I/O on the second model
+call. What the file shows, read off it rather than measured:
+
+- A cold first turn reads the tool catalog row by row: 24 awaited `GetItem`s from
+  `ToolCatalogRepository.get_tool` (the registry stage, §2D) beside 24 concurrent ones from
+  `get_tool_updated_at` (the freshness hash). A warm follow-up reads none.
+- A warm follow-up still makes three `SessionLookupIndex` queries before the model:
+  `load_session_meta` (B1), `_get_session_metadata_cloud` and the session manager's
+  `_get_session_via_gsi` (compaction state, re-read per turn by I5).
+- An Agent turn writes before the model on every turn: `bump_last_used_at` and, on a
+  project harness, `_store_session_metadata_cloud` and `_backfill_session_aggregates`
+  (B8's bookkeeping; §5 P4).
 
 ## 7. Clarity refactors
 

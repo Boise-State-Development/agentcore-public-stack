@@ -136,6 +136,8 @@ TABLE_SOURCES: Tuple[TableSource, ...] = (
     TableSource("memory-spaces", suffix="memory-spaces", optional=True),
     TableSource("projects", suffix="projects", optional=True),
     TableSource("bff-sessions", suffix="bff-sessions"),
+    # Test infrastructure (CDK_EVAL_WORLD_ENABLED): one synthetic world per Cognito sub.
+    TableSource("eval-world", suffix="eval-world", optional=True),
 )
 
 # CDK table suffixes that hold no user-id reference at all, with the reason.
@@ -189,6 +191,7 @@ QUERY_CHECKS: Tuple[QueryCheck, ...] = (
     QueryCheck("fine-tuning-jobs", "fine-tuning-jobs", "PK", "USER#{id}"),
     QueryCheck("oauth-disconnects", "oauth-user-tokens", "PK", "USER#{id}"),
     QueryCheck("scheduled-run-grants", "bff-sessions", "grant_user_id", "{id}", index="HeadlessGrantUserIndex"),
+    QueryCheck("eval-worlds", "eval-world", "PK", "WORLD#{id}"),
 )
 
 
@@ -968,8 +971,8 @@ def render_markdown(report: Dict[str, Any], groups: Sequence[DuplicateGroup], or
 
     pairs = [g for g in groups if g.kind == "legacy_pair"]
     out += ["", f"## Legacy pairs ({len(pairs)})", "",
-            "| email | live id · created · last login | stale id · last login | last activity on stale id "
-            "| references on stale id | verdict | action |",
+            ("| email | live id · created · last login | stale id · last login | last activity on stale id "
+             "| references on stale id | verdict | action |"),
             "|---|---|---|---|---|---|---|"]
     for g in pairs:
         live, stale = g.rows

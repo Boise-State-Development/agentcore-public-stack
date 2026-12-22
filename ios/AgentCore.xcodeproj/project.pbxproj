@@ -8,7 +8,33 @@
 
 /* Begin PBXBuildFile section */
 		AC0000000000000000000018 /* AgentCoreKit in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000017 /* AgentCoreKit */; };
+		AC0000000000000000000024 /* AgentCoreKit in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000023 /* AgentCoreKit */; };
+		AC0000000000000000000025 /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000019 /* NotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		AC0000000000000000000027 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AC0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AC000000000000000000001C;
+			remoteInfo = NotificationService;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		AC0000000000000000000026 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				AC0000000000000000000025 /* NotificationService.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		AC0000000000000000000005 /* AgentCore.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AgentCore.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -17,6 +43,11 @@
 		AC000000000000000000000A /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		AC000000000000000000000B /* Version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
 		AC000000000000000000000C /* Local.xcconfig.example */ = {isa = PBXFileReference; lastKnownFileType = text; path = Local.xcconfig.example; sourceTree = "<group>"; };
+		AC0000000000000000000019 /* NotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		AC000000000000000000001A /* NotificationService.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = NotificationService.xcconfig; sourceTree = "<group>"; };
+		AC0000000000000000000029 /* AgentCore-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "AgentCore-Info.plist"; sourceTree = "<group>"; };
+		AC000000000000000000002A /* NotificationService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "NotificationService-Info.plist"; sourceTree = "<group>"; };
+		AC000000000000000000002B /* NotificationService.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NotificationService.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -27,6 +58,15 @@
 			explicitFolders = (
 			);
 			path = AgentCore;
+			sourceTree = "<group>";
+		};
+		AC000000000000000000001B /* NotificationService */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = NotificationService;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -40,6 +80,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AC000000000000000000001E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AC0000000000000000000024 /* AgentCoreKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -47,6 +95,7 @@
 			isa = PBXGroup;
 			children = (
 				AC0000000000000000000006 /* AgentCore */,
+				AC000000000000000000001B /* NotificationService */,
 				AC0000000000000000000007 /* Config */,
 				AC0000000000000000000003 /* Products */,
 			);
@@ -56,6 +105,7 @@
 			isa = PBXGroup;
 			children = (
 				AC0000000000000000000005 /* AgentCore.app */,
+				AC0000000000000000000019 /* NotificationService.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -68,6 +118,10 @@
 				AC000000000000000000000A /* Release.xcconfig */,
 				AC000000000000000000000B /* Version.xcconfig */,
 				AC000000000000000000000C /* Local.xcconfig.example */,
+				AC0000000000000000000029 /* AgentCore-Info.plist */,
+				AC000000000000000000001A /* NotificationService.xcconfig */,
+				AC000000000000000000002A /* NotificationService-Info.plist */,
+				AC000000000000000000002B /* NotificationService.entitlements */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -82,10 +136,12 @@
 				AC0000000000000000000013 /* Sources */,
 				AC0000000000000000000014 /* Frameworks */,
 				AC0000000000000000000015 /* Resources */,
+				AC0000000000000000000026 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				AC0000000000000000000028 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				AC0000000000000000000006 /* AgentCore */,
@@ -98,6 +154,29 @@
 			productReference = AC0000000000000000000005 /* AgentCore.app */;
 			productType = "com.apple.product-type.application";
 		};
+		AC000000000000000000001C /* NotificationService */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AC0000000000000000000020 /* Build configuration list for PBXNativeTarget "NotificationService" */;
+			buildPhases = (
+				AC000000000000000000001D /* Sources */,
+				AC000000000000000000001E /* Frameworks */,
+				AC000000000000000000001F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				AC000000000000000000001B /* NotificationService */,
+			);
+			name = NotificationService;
+			packageProductDependencies = (
+				AC0000000000000000000023 /* AgentCoreKit */,
+			);
+			productName = NotificationService;
+			productReference = AC0000000000000000000019 /* NotificationService.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -109,6 +188,9 @@
 				LastUpgradeCheck = 2600;
 				TargetAttributes = {
 					AC0000000000000000000004 = {
+						CreatedOnToolsVersion = 26.0;
+					};
+					AC000000000000000000001C = {
 						CreatedOnToolsVersion = 26.0;
 					};
 				};
@@ -131,12 +213,20 @@
 			projectRoot = "";
 			targets = (
 				AC0000000000000000000004 /* AgentCore */,
+				AC000000000000000000001C /* NotificationService */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		AC0000000000000000000015 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AC000000000000000000001F /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -153,7 +243,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AC000000000000000000001D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		AC0000000000000000000028 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AC000000000000000000001C /* NotificationService */;
+			targetProxy = AC0000000000000000000027 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		AC000000000000000000000E /* Debug */ = {
@@ -182,6 +287,20 @@
 			};
 			name = Release;
 		};
+		AC0000000000000000000021 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AC000000000000000000001A /* NotificationService.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		AC0000000000000000000022 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AC000000000000000000001A /* NotificationService.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -203,6 +322,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		AC0000000000000000000020 /* Build configuration list for PBXNativeTarget "NotificationService" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AC0000000000000000000021 /* Debug */,
+				AC0000000000000000000022 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -214,6 +342,10 @@
 
 /* Begin XCSwiftPackageProductDependency section */
 		AC0000000000000000000017 /* AgentCoreKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AgentCoreKit;
+		};
+		AC0000000000000000000023 /* AgentCoreKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = AgentCoreKit;
 		};

@@ -129,3 +129,32 @@ def test_checkout_refs_come_only_from_the_resolver(nightly_yaml: dict) -> None:
         "a nightly checkout takes its ref from untrusted input rather than "
         f"the resolve-tracks allowlist: {offenders}"
     )
+
+
+WEEKLY = REPO_ROOT / ".github" / "workflows" / "weekly.yml"
+
+
+def test_weekly_checks_out_only_the_literal_develop() -> None:
+    """weekly.yml has no resolver, so every checkout names `develop` outright.
+
+    It runs on ``schedule``/``workflow_dispatch`` like the nightly, so the same
+    cache-poisoning boundary applies. With no track parser to hold the line,
+    the only safe ``ref:`` is a literal allowlisted branch; anything else
+    (an input, an expression, a missing ref that defaults to the trigger's)
+    fails here.
+    """
+    assert WEEKLY.is_file(), f"missing workflow: {WEEKLY}"
+    weekly = yaml.safe_load(WEEKLY.read_text())
+
+    checkouts: list[tuple[str, object]] = []
+    for job_name, job in (weekly.get("jobs") or {}).items():
+        for step in job.get("steps") or []:
+            if "actions/checkout" in str(step.get("uses", "")):
+                checkouts.append((job_name, (step.get("with") or {}).get("ref")))
+
+    assert checkouts, "weekly.yml has no checkout steps — has it moved?"
+    offenders = [f"{job}: ref={ref!r}" for job, ref in checkouts if ref != "develop"]
+    assert not offenders, (
+        "weekly.yml checks out something other than the literal 'develop': "
+        f"{offenders}. See the security note at the top of nightly.yml."
+    )

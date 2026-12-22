@@ -39,8 +39,18 @@ as an anyio ``CancelledError`` escaping an MCP client, is swallowed by
 ``asyncio.gather(..., return_exceptions=True)``. The call then has no tool result,
 and the next model call fails on a ``toolUse`` with no matching ``toolResult``.
 The middleware turns such an error into an ordinary error result instead. It
-re-raises a real cancellation of the task (``Task.cancelling()``), which is how
-the executor stops its tasks when the stream is abandoned on a Stop.
+re-raises a real cancellation of the task (``Task.cancelling()``), and any error
+raised after the call already produced its result.
+
+Abandoning the stream does not cancel the batch, under either executor: Strands
+runs it out (the sum of the calls sequentially, about the longest one here).
+Interrupting an in-flight call is the per-turn ``cancel_signal``'s job, not this
+plugin's (``test_abandoning_the_stream_behaves_as_it_does_today``).
+
+Status: ``CONCURRENT_TOOL_EXECUTION_ENABLED``, AgentCore Runtime only, off by
+default, on in dev since 2026-11-14 and in prod from 1.39.0. A rollout switch
+once promoted; its retirement condition is in the reader's docstring
+(``concurrent_tool_execution_enabled``) and the docs-site flag row.
 """
 
 from __future__ import annotations
@@ -55,29 +65,19 @@ from strands.middleware import ExecuteToolContext, ExecuteToolStage
 from strands.plugins import Plugin
 from strands.types.events import ToolResultEvent
 
-logger = logging.getLogger(__name__)
-
-#: Built-in tools that only read, by the name the model calls. A tool belongs
-#: here only if two calls to it, or one call beside any other tool, can never
-#: touch the same mutable resource.
-PARALLEL_SAFE_TOOLS: frozenset[str] = frozenset(
-    {
-        "calculator",
-        "document_read",
-        "fetch_url_content",
-        "get_my_quota",
-        "get_my_settings",
-        "knowledge_files",
-        "list_spreadsheets",
-        "project_files",
-        "verify_sources",
-        "whoami",
-    }
+from apis.shared.tools.read_only import (  # noqa: F401 (PARALLEL_SAFE_TOOLS re-exported)
+    PARALLEL_SAFE_TOOLS,
+    WEB_SEARCH_SUFFIX,
+    catalog_read_only_names,
+    is_read_only,
 )
 
-#: Gateway tools are named ``<target>___<tool>``; Web Search is read-only
-#: whatever the admin named the target.
-_WEB_SEARCH_SUFFIX = "___WebSearch"
+
+logger = logging.getLogger(__name__)
+
+# The judgement itself lives in ``apis.shared.tools.read_only`` so a blueprint's
+# loop-source check (app-api) asks the same function; re-exported for callers here.
+_WEB_SEARCH_SUFFIX = WEB_SEARCH_SUFFIX
 
 
 def _mcp_annotations(tool: Any) -> Any:
@@ -91,16 +91,14 @@ def runs_in_parallel(tool: Any, tool_name: str) -> bool:
 
     Fails closed: anything not known to be read-only is serialized.
     """
-    if tool_name in PARALLEL_SAFE_TOOLS:
-        return True
-    if tool_name.endswith(_WEB_SEARCH_SUFFIX):
-        return True
     annotations = _mcp_annotations(tool)
-    if annotations is None:
-        return False
-    read_only = getattr(annotations, "readOnlyHint", None) is True
-    destructive = getattr(annotations, "destructiveHint", None) is True
-    return read_only and not destructive
+    client = getattr(tool, "mcp_client", None)
+    return is_read_only(
+        tool_name,
+        read_only_hint=getattr(annotations, "readOnlyHint", None) if annotations is not None else None,
+        destructive_hint=getattr(annotations, "destructiveHint", None) if annotations is not None else None,
+        catalog_read_only=tool_name in catalog_read_only_names(client),
+    )
 
 
 def _is_task_cancellation() -> bool:

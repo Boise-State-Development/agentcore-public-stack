@@ -127,9 +127,10 @@ def _cancellation_codes(error: ClientError) -> List[Optional[str]]:
 class ProjectRepository:
     """Thin CRUD over the projects table."""
 
-    def __init__(self, table_name: Optional[str] = None):
+    def __init__(self, table_name: Optional[str] = None, dynamodb: Any = None):
+        """``dynamodb`` is a resource to share; without one the repository builds its own."""
         self.table_name = table_name or os.environ.get("DYNAMODB_PROJECTS_TABLE_NAME", "projects")
-        self._dynamodb = boto3.resource("dynamodb")
+        self._dynamodb = dynamodb if dynamodb is not None else boto3.resource("dynamodb")
         self._table = self._dynamodb.Table(self.table_name)
         # The resource's own client: it serializes plain Python values exactly as the
         # resource does, so transaction items are written like ``put_item`` items.

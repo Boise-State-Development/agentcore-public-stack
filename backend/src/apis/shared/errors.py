@@ -34,6 +34,14 @@ class ErrorCode(str, Enum):
     MODEL_ERROR = "model_error"
     STREAM_ERROR = "stream_error"
     MAX_TOKENS = "max_tokens"
+    # The turn kept calling tools without converging and the tool-loop guard
+    # ended it (agents/main_agent/session/hooks/tool_loop_guard.py). The
+    # history is intact, so a follow-up continues from where it stopped.
+    TOOL_LOOP_LIMIT = "tool_loop_limit"
+    # The turn's model keeps conversations for provider review and the user has
+    # not confirmed its current notice (apis/shared/model_notices/gate.py).
+    # Nothing reached the model; metadata carries the notice for the SPA's dialog.
+    MODEL_NOTICE_REQUIRED = "model_notice_required"
 
 
 class ErrorDetail(BaseModel):
@@ -245,9 +253,11 @@ def provider_unavailable_message(
 # the response never opens. Once the stream is open, botocore's `EventStream`
 # iterates the raw urllib3 stream unwrapped, so the error is urllib3's
 # ("AWSHTTPSConnectionPool(host=...): Read timed out."). The mid-stream form is
-# the one prod hits: Opus 5.5 thinks with `display: "omitted"` by default, which
-# sends no bytes while it reasons, and a long think on a large document ran
-# past the old 120s timeout about 5 times a day in prod in 2026-10.
+# the one prod hit: until PR 1890 asked for `display: "summarized"`, Opus 5.5
+# thought with its default `display: "omitted"`, which sends no bytes while it
+# reasons, and a long think on a large document ran past the old 120s timeout
+# about 5 times a day in prod in 2026-10. A model whose thinking isn't
+# streamed still can.
 # It reached users as the raw "Agent force-stopped: ...: Read timed out."
 _BEFORE_STREAM_READ_TIMEOUT_MARKER = "read timeout on endpoint url"
 _MID_STREAM_READ_TIMEOUT_MARKER = "read timed out"
@@ -303,7 +313,15 @@ def model_read_timeout_message(raw: str) -> str:
 # "This model doesn't support the image content block" for images — the second
 # has "the" between "support" and "image", so a bare "doesn't support image"
 # substring never matched it.
-_UNSUPPORTED_DOCUMENT_MARKERS = ("doesn't support document", "does not support document")
+# A model that reads images but refuses PDFs words it differently, measured
+# 2026-12-01 against the GPT-6.2 family on bedrock-runtime: "The model
+# 'openai.gpt-6.2-sol' does not support PDF input."
+_UNSUPPORTED_DOCUMENT_MARKERS = (
+    "doesn't support document",
+    "does not support document",
+    "does not support pdf",
+    "doesn't support pdf",
+)
 _UNSUPPORTED_IMAGE_MARKERS = (
     "doesn't support image",
     "does not support image",
@@ -347,6 +365,34 @@ def unsupported_attachment_message(error_lower: str, raw: Optional[str] = None) 
         return None
     quote = f"> {raw}\n\n" if raw else ""
     return f"{headline}\n\n{quote}{advice}"
+
+
+# Bedrock's wording when a request carries more images or documents than the
+# model takes in one call. strands-agents 1.70.0 (harness-sdk #6959) lists these
+# in ``BEDROCK_CONTEXT_WINDOW_OVERFLOW_MESSAGES``, so they arrive as a
+# ``ContextWindowOverflowException``; ``MediaLimitAwareConversationManager``
+# re-raises them instead of trimming history.
+_MEDIA_LIMIT_MARKERS = (
+    "too much media",
+    "too many images and documents",
+    "image inputs but this model supports at most",
+)
+
+
+def is_media_limit_error(error_lower: str) -> bool:
+    """Whether the (lowercased) error is a per-request media-count limit."""
+    return any(marker in error_lower for marker in _MEDIA_LIMIT_MARKERS)
+
+
+def media_limit_message(raw: str) -> str:
+    """User-facing copy for a request over the model's image or document count."""
+    return (
+        "⚠️ This conversation has more images and files than the model can "
+        "take in one request.\n\n"
+        f"> {raw}\n\n"
+        "Try attaching fewer files at once, or start a new conversation for "
+        "the rest."
+    )
 
 
 def build_conversational_error_event(
@@ -496,6 +542,12 @@ Please try again."""
     unsupported = unsupported_attachment_message(error_lower, raw=error_str)
     if unsupported:
         message = unsupported
+        recoverable = False
+
+    # Not recoverable: history counts toward the limit too, so a resend fails
+    # the same way until the attachments change.
+    if is_media_limit_error(error_lower):
+        message = media_limit_message(error_str)
         recoverable = False
 
     # Only while the outage copy survived the more specific checks above: a

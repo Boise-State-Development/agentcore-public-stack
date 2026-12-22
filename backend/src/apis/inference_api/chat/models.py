@@ -4,7 +4,7 @@ Contains Pydantic models for chat API requests and responses.
 """
 
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from apis.shared.client_tools import ClientToolSpec, validate_client_tools
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -13,7 +13,10 @@ from apis.shared.assistants.models import MAX_AGENT_INSTRUCTIONS_CHARS
 from apis.shared.browser_takeover import coerce_frame_height
 from apis.shared.handoff.brief import HandoffBriefRequest
 from apis.shared.handoff.delivery_turn import DELIVERY_FIELD_MAX_ITEMS, DeliveryAttachRequest
+from apis.shared.handoff.prompt_steps import WorkflowPromptRequest
 from apis.shared.handoff.turn import HandoffContextRequest
+from apis.shared.scheduled_prompts.watch_triage import WatchTriageRequest
+from apis.shared.threads.sweep import ThreadSweepRequest
 from apis.shared.sessions.session_lease import STEER_QUEUE_MAX_CHARS
 
 # Hard upper bound on a request's ``system_prompt``. The Agent Designer preview sends an
@@ -123,9 +126,22 @@ class InvocationRequest(BaseModel):
     # no ownership read, no session or metadata rows, no lease, no quota, no
     # model call. Every other field is ignored on a warm request.
     warm: Optional[bool] = None
+    # With `warm`: also build the agent the next send would use, from the
+    # selection fields on this request (`chat/prepare.py`, PREPARE_FIELDS; every
+    # other field is dropped). Still no lease, no session rows, no quota charge
+    # and no model call. app-api sets it only while
+    # SESSION_PREWARM_PREPARE_ENABLED is on. Ignored without `warm`.
+    prepare: Optional[bool] = None
+    # With a plain `warm`: app-api held this conversation's prepare out of the
+    # A/B (`SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT`), so the Runtime records the
+    # arm for the turn's `prepareArm` property and builds nothing. Only
+    # "holdout" is ever sent; a treated conversation is the one with `prepare`.
+    prepare_arm: Optional[str] = None
     model_id: Optional[str] = None
     temperature: Optional[float] = None
     system_prompt: Optional[str] = None
+    # None -> the managed model's supportsCaching. Changes requests on the
+    # Bedrock Converse path only; see ModelConfig.caching_enabled.
     caching_enabled: Optional[bool] = None
     enabled_tools: Optional[List[str]] = None  # User-specific tool preferences
     files: Optional[List[FileContent]] = None  # Direct file content (base64-encoded)
@@ -190,6 +206,36 @@ class InvocationRequest(BaseModel):
     # only on the turn that creates the session; afterwards the stored flag
     # decides (``session_is_incognito``), so a later request can't change it.
     incognito: Optional[bool] = None
+    # Quiet watcher (docs/specs/quiet-watcher.md §3.3): the scheduled-runs worker
+    # sends "watch" for a watch schedule's headless run, which then also gets
+    # the `report` tool (only on a headless session, and only while the
+    # Runtime's PROACTIVE_RUNS_ENABLED is on). Absent on every interactive
+    # request, so a web or terminal turn is byte-for-byte unchanged.
+    # "task" is a standing thread's task card run (docs/specs/chief-of-staff-thread.md §9.4): the
+    # worker's headless first turn of a handoff the user approved. It gets the write gate with
+    # nothing exempt, is never cached, and gets no `report`.
+    run_mode: Optional[Literal["watch", "task"]] = None
+    # A quiet watcher whose next run lands inside the hour asks for a 1h TTL on
+    # its tools + system cachePoints, so that run reads the prefix the last one
+    # wrote instead of re-writing it (docs/specs/quiet-watcher.md §6.2). Sent
+    # only by the scheduled-runs worker, honoured only on a watch run
+    # (`_is_watch_run`), so no interactive turn's bytes can change.
+    static_prefix_ttl: Optional[Literal["1h"]] = None
+    # The action audit (docs/specs/proactive-trust.md §7.2): the unattended run this
+    # request belongs to, sent only by the harness (`run_agent_headless`) for a scheduled
+    # run, a Run now or an inbox resume. With both, the Runtime's `HeadlessActionAudit`
+    # records each call that is not known to be read-only before it runs. A pause records
+    # them on its `PausedTurnSnapshot`, so a resume answered in the conversation still
+    # lands on the run's rows. Absent from the SPA, the TUI and the iOS app, so a request
+    # without them behaves exactly as before.
+    run_id: Optional[str] = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    run_trigger: Optional[Literal["schedule", "run_now", "inbox_respond", "task"]] = None
+    # The schedule a scheduled run belongs to, for the action rows' listing partition
+    # (`RUNACTS#{userId}#{scheduleId}`). Sent with `run_trigger: "schedule"` only.
+    run_schedule_id: Optional[str] = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    # A watch schedule's `actWithoutAsking` (§7.5): `{catalogId}/{toolName}` entries the
+    # watch-run write gate lets run without asking. Read only on a watch run.
+    act_without_asking: Optional[List[str]] = Field(default=None, max_length=20)
     # Marketplace D11: this turn was handed to the Agent by an `@`-mention in
     # the composer, rather than the whole conversation being bound to it.
     #
@@ -245,6 +291,24 @@ class InvocationRequest(BaseModel):
     # resolves and builds the agent exactly as for that turn, then streams the brief from a
     # side call over a copy of the history instead of running a turn. Nothing is persisted.
     handoff_brief: Optional[HandoffBriefRequest] = None
+    # A workflow run's prompt steps to run (docs/specs/workflow-designer.md §21.3), `{runId, stepIds}`
+    # with at most 8 ids, sent on the run's SOURCE session. Never a turn: no agent build, no history,
+    # no tools, no lease; each step's claim on its HANDOFF# row is the guard. The stream carries one
+    # `workflow_prompt_step` frame per step, then `done`. Absent, the request is unchanged.
+    workflow_prompt: Optional[WorkflowPromptRequest] = None
+    # A quiet watcher's triage (docs/specs/quiet-watcher-triage.md §4.1): the stored probe's calls
+    # and baseline, sent by the scheduled-runs worker on the run's own headless session with the
+    # full run's tool selection fields beside it. Never a turn: the route resolves those tools
+    # through the turn's phases, replays the calls and streams one `watch_triage_result` frame,
+    # then `done`. Honoured only on a headless session while WATCH_TRIAGE_ENABLED is on.
+    watch_triage: Optional[WatchTriageRequest] = None
+    # A standing thread's nightly notes sweep (docs/specs/chief-of-staff-thread.md §7.2): the closed
+    # day's text, landing signals and notes, sent by the scheduled-runs worker on the posting run's
+    # own headless session while it rotates the thread. Never a turn: one model call on the
+    # `thread_sweep` Task-models slot, metered on the thread's closed session, then one
+    # `thread_sweep_result` frame and `done`. Honoured only on a headless session for a closed
+    # session whose row carries `threadScope`.
+    thread_sweep: Optional[ThreadSweepRequest] = None
     # Deliveries (agent-handoffs-and-consults.md §4.8): the cards waiting on this conversation's
     # composer that this send carries, `[{deliveryId, text?}]`, `text` present only when the card
     # was edited. Each is attached exactly once (a conditional write, issued beside the agent build)

@@ -36,19 +36,23 @@ import os
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Optional, Dict, Any, List, Set, Tuple, TYPE_CHECKING
+from typing import Optional, Collection, Dict, Any, List, Set, Tuple, TYPE_CHECKING
 
 from agents.main_agent.config.constants import Defaults, EnvVars
+from apis.shared.costs.side_call_metering import COMPACTION_SUMMARY, schedule_side_call_cost
+from apis.shared.models.task_models import TaskModelSlot, resolve_task_model
 from apis.shared.observability.build_stages import mark_stage
 from apis.shared.sessions.fork import ForkOrigin, ancestor_session_ids
 from apis.shared.sessions.rewind import RewindState
+from apis.shared.threads.turn import split_thread_blocks
 
 from bedrock_agentcore.memory.integrations.strands.session_manager import AgentCoreMemorySessionManager
 from bedrock_agentcore.memory.integrations.strands.config import AgentCoreMemoryConfig
 
 from .compaction_models import CompactionState, CompactionConfig, CompactionResult
-from .compaction_policy import CompactionPolicy, choose_checkpoint
+from .compaction_policy import CompactionPolicy, choose_checkpoint, estimate_message_tokens
 from .compaction_summary import bound_summary
+from .skill_activations import cut_skills_reminder, with_skills_reminder
 
 if TYPE_CHECKING:
     from concurrent.futures import ThreadPoolExecutor
@@ -96,6 +100,15 @@ class LiveConversation:
 # Sentinel for "no session row read is stashed", distinct from a stashed
 # ``None`` (the read ran and found no row).
 _NO_STASHED_ROW = object()
+
+
+#: First line of the injected long-term memory block: says where the records came
+#: from. Without it a record like "User has an attached deck named smoke.pptx;
+#: the deck says 14 sites" reads as a description of the file attached to THIS
+#: message, and Claude Sonnet 5.6 answered from it without opening the file
+#: (5 of 16 opened it; 40 of 40 with this line, at unchanged memory recall).
+#: Constant, and on the user message only, so it never touches the cached prefix.
+MEMORY_CONTEXT_LABEL = "Notes saved from this user's earlier conversations:"
 
 
 _LTM_PREFETCH_POOL: Optional["ThreadPoolExecutor"] = None
@@ -259,6 +272,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         summarization_strategy_id: Optional[str] = None,
         memory_retrieval: bool = True,
         memory_extraction: bool = True,
+        model_id: Optional[str] = None,
+        model_provider: Optional[str] = None,
         **kwargs: Any,
     ):
         """
@@ -277,6 +292,12 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
                 becomes facts about the user (Agent conversations, "read only"
                 and "off"). Compaction then has no extracted summary for the
                 session and uses ``_generate_fallback_summary``.
+            model_id / model_provider: The model the agent is built with (its
+                ``ModelConfig``'s id and ``ModelProvider`` value), so the
+                restore's truncation-anchor advance judges cache expiry against
+                that model's window (``_set_turn_cache_ttl``). The agent cache
+                keys on the model, so one manager only ever serves one. ``None``
+                keeps the configured TTL.
         """
         super().__init__(
             agentcore_memory_config=agentcore_memory_config,
@@ -325,6 +346,15 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         # ``_turn_start_stamp`` is the one every head-of-turn decision reads.
         self._restore_turn_stamp: Optional[str] = None
         self._turn_start_stamp: Optional[str] = None
+        # The turn's model's prompt-cache window, when it differs from the
+        # configured (Bedrock) one: set here from the model the agent is built
+        # with, for the restore's anchor advance (``initialize`` runs before
+        # any head of turn), then again at the head of every turn from the
+        # model the coordinator names (``_set_turn_cache_ttl``), and read by
+        # all three decisions through ``_cache_ttl_seconds``. ``None`` means
+        # the configured TTL.
+        self._turn_cache_ttl_seconds: Optional[int] = None
+        self._set_turn_cache_ttl(model_id, model_provider)
         # Absolute history length at the head of this turn when the head
         # changed the prefix without saving compaction state (a model or agent
         # switch, a document offload); ``update_after_turn`` persists it as
@@ -333,6 +363,14 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
 
         # Session control
         self.cancelled = False
+        # Messages Strands appended to ``agent.messages`` this turn that
+        # ``append_message`` refused because the turn was already cancelled:
+        # Strands' own "Cancelled by user" stand-in for a cut model call, or
+        # the tool results of a cancelled batch. They are in the live list and
+        # not in Memory, so the stop arm takes them back out before it decides
+        # what to persist (``take_unpersisted_while_cancelled``). Per turn:
+        # consumed at teardown and cleared with the flag at the next turn's head.
+        self._unpersisted_while_cancelled: List[Dict] = []
 
         # This turn's single-flight lease, which doubles as the mid-turn
         # steering inbox (docs/specs/mid-turn-steering.md). Per-turn state, so
@@ -386,10 +424,20 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
     # SDK Overrides — minimal surface area
     # =========================================================================
 
+    def take_unpersisted_while_cancelled(self) -> List[Dict]:
+        """Hand over, and forget, the messages refused since the cancel.
+
+        The very objects Strands appended to ``agent.messages``, so a caller
+        can find them there by identity. Each call starts a fresh list.
+        """
+        refused, self._unpersisted_while_cancelled = self._unpersisted_while_cancelled, []
+        return refused
+
     def append_message(self, message: Dict, agent: "Agent", **kwargs: Any) -> None:
         """Append message with empty-content filtering and cancellation check."""
         if self.cancelled:
             logger.warning("Session cancelled, ignoring message")
+            self._unpersisted_while_cancelled.append(message)
             return
 
         # Filter out empty content blocks before saving
@@ -643,7 +691,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             items = self._fetch_customer_context(query)
         if items:
             tag = getattr(self.config, "context_tag", "user_context")
-            messages[-1]["content"].insert(0, {"text": f"<{tag}>{chr(10).join(items)}</{tag}>"})
+            text = "\n".join([MEMORY_CONTEXT_LABEL, *items])
+            messages[-1]["content"].insert(0, {"text": f"<{tag}>{text}</{tag}>"})
             logger.info("Retrieved %s customer context items", len(items))
         return None
 
@@ -1107,16 +1156,21 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
 
         The anchor normally moves only when the checkpoint advances (that
         slice already forces one full prefix re-write, so folding truncation
-        into it costs nothing extra). But when more than
-        ``cache_ttl_seconds`` have passed since the previous turn, the
-        Bedrock prompt-cache entry has expired anyway — the next call
+        into it costs nothing extra). But when more than the model's cache TTL
+        (``_cache_ttl_seconds``) has passed since the previous turn, the
+        provider's prompt-cache entry has expired anyway — the next call
         re-writes the prefix regardless — so the anchor can slide up to the
         protected-turns boundary for free. Persisted immediately so every
         subsequent restore derives the identical truncated history.
+
+        The window is the one the manager was built for (``model_id`` /
+        ``model_provider`` at construction): Bedrock's configured 5 minutes,
+        or an OpenAI Responses entry's 10 (30 with explicit cache controls),
+        the same predicate the head of turn's parked cut and offload read.
         """
         state = self.compaction_state
         config = self.compaction_config
-        if not self._cache_window_expired(state.updated_at, config.cache_ttl_seconds):
+        if not self._cache_window_expired(state.updated_at, self._cache_ttl_seconds()):
             return
 
         cutoffs = self._valid_cutoff_indices
@@ -1159,6 +1213,58 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             {"anchorFrom": previous_anchor, "anchorTo": sliding_anchor},
             {"TruncationAnchorCacheGapSeconds": "Seconds"},
         )
+
+    def _set_turn_cache_ttl(self, model_id: Optional[str], model_provider: Optional[str]) -> None:
+        """Record the model's prompt-cache window for the restore and this turn's head-of-turn decisions.
+
+        The configured ``cache_ttl_seconds`` is Bedrock's ~5-minute sliding
+        window. The OpenAI Responses API on bedrock-runtime keeps an entry
+        about 10 minutes in its default implicit mode and 30 minutes when the
+        request asks for it (``apis.shared.observability.prompt_cache``), so
+        judging it against 5 minutes calls a live cache cold and re-writes it.
+        The provider is the signal: ``cache_ttl_seconds_for``'s model-id
+        fallback names one historical model only. Explicit mode is the
+        transport's own rule, asked only for ``bedrock-responses``, as the
+        cost row's classifier does (``sessions.metadata._sent_explicit_cache``).
+
+        A model with no window of its own keeps the configured TTL, so its
+        environment override still applies. An env read and a name match, no
+        I/O. Set once at construction, for the restore's anchor advance, and
+        again every turn, ``None`` included, so a window never outlives the
+        turn that named it.
+        """
+        self._turn_cache_ttl_seconds = None
+        if not model_id and not model_provider:
+            return
+        try:
+            from apis.shared.observability.prompt_cache import (
+                DEFAULT_CACHE_TTL_SECONDS,
+                cache_ttl_seconds_for,
+                explicit_prompt_cache_enabled,
+            )
+
+            explicit = (model_provider or "").lower() == "bedrock-responses" and explicit_prompt_cache_enabled(model_id)
+            ttl = cache_ttl_seconds_for(model_provider, model_id, explicit_cache=explicit)
+        except Exception:  # noqa: BLE001 - an unknown window keeps the configured one
+            logger.debug("Could not resolve the turn's prompt-cache TTL", exc_info=True)
+            return
+        if ttl != DEFAULT_CACHE_TTL_SECONDS:
+            self._turn_cache_ttl_seconds = ttl
+
+    def _cache_ttl_seconds(self) -> int:
+        """The prompt-cache TTL the cache-expiry decisions measure the gap against.
+
+        The model's own window when it has one (``_set_turn_cache_ttl``), else
+        the configured TTL. The restore's ``_maybe_advance_truncation_anchor``,
+        ``apply_pending_compaction`` and ``_document_offload_reason`` all read
+        it, so an anchor advance, a parked cut and an offload never disagree
+        about whether the cache is live.
+        """
+        turn_ttl = getattr(self, "_turn_cache_ttl_seconds", None)
+        if turn_ttl is not None:
+            return turn_ttl
+        config = self.compaction_config
+        return config.cache_ttl_seconds if config else Defaults.COMPACTION_CACHE_TTL_SECONDS
 
     @staticmethod
     def _cache_window_expired(updated_at: Optional[str], ttl_seconds: int) -> bool:
@@ -1547,7 +1653,15 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
                 if role == "user":
                     for block in content:
                         if isinstance(block, dict) and "text" in block:
-                            text = block["text"]
+                            # A standing thread's posts ride in the user message as
+                            # <check_ins>; they are the agent's own words, so they are
+                            # kept as such, and the user's line is what follows the
+                            # thread blocks (chief-of-staff-thread.md §4.4).
+                            posts, text = split_thread_blocks(block["text"])
+                            for post in posts:
+                                post_line = post.split("\n")[0][:150]
+                                if post_line:
+                                    key_points.append(f"- Assistant (check-in): {post_line}")
                             first_line = text.split("\n")[0][:150]
                             if first_line and not first_line.startswith("<"):
                                 key_points.append(f"- User: {first_line}")
@@ -1589,6 +1703,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         context_window: Optional[int] = None,
         history_tokens: Optional[int] = None,
         model_id: Optional[str] = None,
+        available_skill_names: Optional[Collection[str]] = None,
+        prefix_tokens: Optional[int] = None,
     ) -> Optional[CompactionResult]:
         """
         Update compaction state after a turn completes.
@@ -1619,6 +1735,17 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             model_id: the turn's model. Prices the per-message estimates at
                 its tokenizer factor (``tokenizer_costs``), so a held PDF's
                 page images weigh against text as that model bills them.
+            available_skill_names: the names the turn's ``skills`` tool can
+                activate. A cut that retires a skill activation names it in
+                the summary only while it is still in this set; ``None``
+                (unknown) names every activation found.
+            prefix_tokens: a chars/4 estimate of the turn's system prompt +
+                tool schemas, the part of the prompt no cut can remove, for a
+                turn with no measured ``history_tokens`` (with one, the prefix
+                is ``input_tokens - history_tokens``). Raises the thresholds
+                when it leaves a cut no room to pay off
+                (``CompactionPolicy.over_fixed_prefix``). ``None`` with no
+                ``history_tokens`` keeps the window-only policy.
         """
         # In-process "when did the last turn end" for the document-offload
         # cache-gap decision when compaction (whose state stamps updated_at
@@ -1644,15 +1771,33 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             self._prefix_rewritten_at = None
 
         policy = CompactionPolicy.resolve(self.compaction_config, context_window)
+        documents = self.document_index(model_id)
+        fixed_prefix = self._fixed_prefix_tokens(
+            input_tokens, history_tokens, prefix_tokens, current_messages, documents,
+        )
+        policy = policy.over_fixed_prefix(fixed_prefix)
+        if policy.prefix_tokens is not None:
+            logger.info(
+                "compaction_prefix_bound: prefix≈%d leaves no room under ceiling=%s; "
+                "ceiling=%d hard=%s (input=%d)",
+                policy.prefix_tokens, policy.base_ceiling, policy.ceiling, policy.hard_ceiling, input_tokens,
+            )
+            if history_tokens is None:
+                # No measured split: calibrate the cut against the history
+                # the prefix leaves, not the whole input, or every message
+                # looks as large as the tool schemas.
+                history_tokens = max(0, input_tokens - policy.prefix_tokens)
         # The thresholds this turn ran under, every turn, so the next turn's
-        # ``over_ceiling`` offload judges the model's own ceiling. Until a cut
+        # ceiling offload judges the model's own (hard) ceiling. Until a cut
         # wrote ``policy`` the offload fell back to the window-less fixed
-        # threshold (100k): too high on Haiku 5.5's 50k ceiling, too low under
-        # a 200k cap. Merged, so a cut's own keys (``forced``,
+        # threshold: too high on Haiku 5.5's ceilings, too low under a 200k
+        # cap. Merged, so a cut's own keys (``forced``,
         # ``retainedTokensEstimate``, ``tailBounded``, ``keptTurns``) survive
         # the turns that do not cut.
         state.policy = {**(state.policy or {}), **policy.to_dict()}
-        documents = self.document_index(model_id)
+        if policy.prefix_tokens is None:
+            for key in ("prefixTokens", "baseCeiling", "baseHardCeiling"):
+                state.policy.pop(key, None)
 
         if input_tokens <= policy.ceiling:
             if policy.hysteresis_enabled and not state.armed:
@@ -1833,17 +1978,43 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             fallback = self._generate_fallback_summary(messages[:relative_cut])
             records = [fallback] if fallback else []
             summary_source = "fallback"
+        # The admin's Task models choice, with the deploy-time id as its default.
+        # update_after_turn runs after the turn's last call, so this cached read
+        # is never before a first token.
+        summary_model = await resolve_task_model(
+            TaskModelSlot.COMPACTION_SUMMARY,
+            default_model_id=self.compaction_config.summary_model_id,
+        )
         bounded = await bound_summary(
             records,
             self.compaction_config.summary_token_budget,
             model_enabled=self.compaction_config.summary_model_enabled,
-            model_id=self.compaction_config.summary_model_id,
+            model_id=summary_model.model_id,
             region=self.region_name,
             extract_enabled=self.compaction_config.summary_extract_enabled,
+            effort=summary_model.effort,
+            send_temperature=summary_model.supports_temperature,
+            # Each model call writes its cost row in the background (titles and tool
+            # summaries do the same); nothing here waits on it.
+            on_call=lambda response: schedule_side_call_cost(
+                call_kind=COMPACTION_SUMMARY,
+                session_id=self.config.session_id,
+                user_id=self.user_id,
+                choice=summary_model,
+                response=response,
+            ),
         )
-        summary = bounded.text
+        # A skill activated in the retired messages leaves with them. One line
+        # names it so the model activates it again before relying on it. It is
+        # appended after bounding (compression must not paraphrase it away),
+        # derived only from the messages being cut, and persisted as part of
+        # the summary, so a restore prepends the same bytes every time.
+        summary = with_skills_reminder(
+            bounded.text,
+            cut_skills_reminder(messages[:relative_cut], available_skill_names),
+        )
 
-        deferred = bool(self.compaction_config.deferred_apply_enabled and policy.hysteresis_enabled)
+        deferred =bool(self.compaction_config.deferred_apply_enabled and policy.hysteresis_enabled)
         if deferred:
             # Park the cut. The bytes the model sees do not change until
             # ``apply_pending_compaction`` decides the re-write is free or
@@ -1927,6 +2098,37 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
     # Paid-when-free application (spec §3.5)
     # =========================================================================
 
+    def _fixed_prefix_tokens(
+        self,
+        input_tokens: int,
+        history_tokens: Optional[int],
+        prefix_tokens: Optional[int],
+        current_messages: Optional[List[Dict]],
+        documents: "DocumentIndex",
+    ) -> Optional[int]:
+        """The part of this turn's prompt a cut cannot remove, or ``None``.
+
+        With a measured history (the context breakdown's ``messages``
+        partition) it is the rest of the input, exactly. Without one it is
+        the caller's prefix figure, capped by the input less a chars/4
+        estimate of the live history: each side can only read high when the
+        other reads low (a PDF the estimator under-counts inflates the
+        second, dense JSON deflates the first), and over-counting the prefix
+        is the direction that would wrongly hold a cut back. ``None`` when
+        the rollout switch is off or nothing was supplied.
+        """
+        if not getattr(self.compaction_config, "prefix_aware_enabled", False):
+            return None
+        if history_tokens is not None:
+            return max(0, int(input_tokens) - int(history_tokens))
+        if prefix_tokens is None:
+            return None
+        bound = int(prefix_tokens)
+        if current_messages:
+            estimate = sum(estimate_message_tokens(m, documents) for m in current_messages)
+            bound = min(bound, int(input_tokens) - estimate)
+        return max(0, bound)
+
     def _mark_prefix_rewritten(self, live_len: int) -> None:
         """Note that this turn's head changed the prefix ahead of the live list's
         first ``live_len`` messages, for ``CompactionState.reasoning_live_from``.
@@ -1937,7 +2139,14 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         mark = getattr(self, "_live_offset", 0) + int(live_len)
         self._prefix_rewritten_at = max(getattr(self, "_prefix_rewritten_at", None) or 0, mark)
 
-    def apply_pending_compaction(self, agent: "Agent", *, prefix_key: Optional[str] = None) -> Optional[str]:
+    def apply_pending_compaction(
+        self,
+        agent: "Agent",
+        *,
+        prefix_key: Optional[str] = None,
+        model_id: Optional[str] = None,
+        model_provider: Optional[str] = None,
+    ) -> Optional[str]:
         """Head-of-turn: apply a parked cut to the live list if the re-write is free.
 
         Called by the stream coordinator before the first model call of every
@@ -1946,9 +2155,10 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         **in place** (slice assignment, never rebinding — the #741 alias) when
         one of these holds, in this order:
 
-        - ``cache_expired`` — more than ``cache_ttl_seconds`` since the last
-          turn: the Bedrock entry is gone and the next call re-writes the
-          prefix anyway, so the cut rides for free;
+        - ``cache_expired`` — more than the turn's model's cache TTL since the
+          last turn (``_cache_ttl_seconds``): the provider's entry is gone and
+          the next call re-writes the prefix anyway, so the cut rides for
+          free;
         - ``prefix_changed`` — ``prefix_key`` (model|agent) differs from the
           last turn's: the cached prefix is already invalid;
         - ``hard_ceiling`` — the last turn's input reached the hard ceiling
@@ -1960,7 +2170,13 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         The gap is measured from the previous turn's stamp as it stood before
         this turn's head saved anything (``_turn_start_stamp``), and that
         stamp is left for ``apply_document_offload``, which runs next.
+
+        ``model_id`` / ``model_provider`` name the turn's model, already on its
+        config, so the window is that model's (``_set_turn_cache_ttl``): set
+        before anything returns, compaction off included, because the offload
+        reads the same TTL.
         """
+        self._set_turn_cache_ttl(model_id, model_provider)
         # Consumed every turn, so a stamp from a turn that never reached here
         # cannot make a later, genuinely warm turn look cold.
         restore_stamp = getattr(self, "_restore_turn_stamp", None)
@@ -1986,10 +2202,9 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             if state.pending_checkpoint is None:
                 return None
 
-            config = self.compaction_config
             gap_seconds = self._seconds_since(turn_stamp)
             reason: Optional[str] = None
-            if self._cache_window_expired(turn_stamp, config.cache_ttl_seconds):
+            if self._cache_window_expired(turn_stamp, self._cache_ttl_seconds()):
                 reason = "cache_expired"
             elif prefix_key and previous_key and prefix_key != previous_key:
                 reason = "prefix_changed"
@@ -2208,13 +2423,20 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         ``document_offload.py``; this method owns the cache-gap decision, the
         same one the parked cut uses:
 
-        - ``cache_expired`` — more than ``cache_ttl_seconds`` since the last
-          turn (the Bedrock entry is gone; the next call re-writes anyway);
+        - ``cache_expired`` — more than the turn's model's cache TTL since the
+          last turn (``_cache_ttl_seconds``; the provider's entry is gone, and
+          the next call re-writes anyway);
         - ``prefix_changed`` — this turn's model|agent key differs from the
           last turn's (the cached prefix is already invalid);
-        - ``over_ceiling`` — the last turn's input exceeded the compaction
-          ceiling (waiting is no longer affordable; the eviction is what
-          brings the prefix down).
+        - ``hard_ceiling`` — the last turn's input reached the hard ceiling,
+          the threshold a parked cut waits for (waiting is no longer
+          affordable, and the cut lands on the same re-write). Between the
+          ceiling and the hard ceiling the documents stay: an offload there
+          would re-write the prefix on its own, and the parked cut would
+          re-write it again when it lands;
+        - ``over_ceiling`` — only with hysteresis or the deferred apply off,
+          where a cut lands as soon as the input passes the ceiling: the
+          last turn's input exceeded it.
 
         Otherwise nothing moves (``document_offload_waiting``). The replacement
         is the restore path's own transformation, so the live block equals
@@ -2256,7 +2478,7 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             if reason is None:
                 if candidates:
                     logger.info(
-                        "document_offload_waiting: candidates=%d gap=%ss (cache live, prefix unchanged, under ceiling)",
+                        "document_offload_waiting: candidates=%d gap=%ss (cache live, prefix unchanged, under the offload ceiling)",
                         len(candidates), gap_seconds,
                     )
                 return None
@@ -2362,7 +2584,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         """
         config = self.compaction_config
         state = self.compaction_state if (config and config.enabled) else None
-        ttl = config.cache_ttl_seconds if config else Defaults.COMPACTION_CACHE_TTL_SECONDS
+        # The parked cut's TTL, so the two mutations stay on one predicate.
+        ttl = self._cache_ttl_seconds()
         # This turn's start stamp first: ``apply_pending_compaction`` runs
         # just before this and, when it applies a cut, re-stamps
         # ``updated_at`` — reading that would call a cold cache warm.
@@ -2378,15 +2601,45 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             current_key = getattr(self, "_current_prefix_key", None)
             if current_key and state.last_prefix_key and current_key != state.last_prefix_key:
                 return "prefix_changed", gap
-            ceiling = (state.policy or {}).get("ceiling") if isinstance(state.policy, dict) else None
-            if ceiling is None:
-                try:
-                    ceiling = CompactionPolicy.resolve(config, None).ceiling
-                except Exception:  # noqa: BLE001
-                    ceiling = None
-            if ceiling and state.last_input_tokens and state.last_input_tokens > int(ceiling):
-                return "over_ceiling", gap
+            reason, threshold = self._offload_ceiling(state, config)
+            last_input = state.last_input_tokens
+            if threshold and last_input and (
+                last_input >= threshold if reason == "hard_ceiling" else last_input > threshold
+            ):
+                return reason, gap
         return None, gap
+
+    @staticmethod
+    def _offload_ceiling(state: CompactionState, config: Any) -> Tuple[str, Optional[int]]:
+        """``(reason, tokens)``: the input at which a live-cache offload stops waiting.
+
+        The parked cut's threshold, so the two prefix mutations land on one
+        re-write (offload spec decision 21). With hysteresis on, a cut over
+        the ceiling is parked and applied at the head of a turn only once the
+        last input reached the hard ceiling (``apply_pending_compaction``), so
+        an offload between the two ceilings would re-write the prefix on its
+        own and the cut would re-write it again later: ``hard_ceiling``, at
+        ``>=`` like the cut. With hysteresis off (the legacy policy), or the
+        deferred apply switched off, nothing is parked: a cut lands as soon
+        as the input passes the ceiling, and so does the offload:
+        ``over_ceiling``, at ``>``.
+
+        Reads the turn's own ``policy`` snapshot, written every turn, and
+        falls back to the window-less policy before the first one (a
+        conservative threshold, so the offload never fires early).
+        """
+        policy = state.policy if isinstance(state.policy, dict) else {}
+        if "ceiling" in policy:
+            ceiling, floor, hard = policy.get("ceiling"), policy.get("floor"), policy.get("hardCeiling")
+        else:
+            try:
+                resolved = CompactionPolicy.resolve(config, None)
+            except Exception:  # noqa: BLE001
+                return "over_ceiling", None
+            ceiling, floor, hard = resolved.ceiling, resolved.floor, resolved.hard_ceiling
+        if floor is not None and hard and getattr(config, "deferred_apply_enabled", True):
+            return "hard_ceiling", int(hard)
+        return "over_ceiling", int(ceiling) if ceiling else None
 
     def _apply_pending_in_place(self, messages: List[Dict], state: CompactionState) -> bool:
         """Slice the live list at the pending checkpoint, in place.

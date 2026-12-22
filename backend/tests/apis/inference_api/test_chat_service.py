@@ -1131,3 +1131,41 @@ class TestClientSurfaceCacheKey:
         assert "client_surface" not in mock_create_agent.call_args.kwargs
         await service.get_agent(session_id="s2", user_id="u", client_surface="terminal")
         assert mock_create_agent.call_args.kwargs["client_surface"] == "terminal"
+
+
+# ---------------------------------------------------------------------------
+# Quiet watcher §6.2: a watch run's 1h static-prefix TTL
+# ---------------------------------------------------------------------------
+
+_KEY_BASE = dict(
+    session_id="s",
+    user_id="u",
+    enabled_tools=["t"],
+    model_id="m",
+    inference_params={},
+    system_prompt=None,
+    caching_enabled=True,
+    provider="bedrock",
+    freshness_hash="f",
+    agent_type="chat",
+)
+
+
+def test_static_prefix_ttl_keys_a_separate_agent_without_moving_any_other_key():
+    plain = service._create_cache_key(**_KEY_BASE)
+    assert service._create_cache_key(**_KEY_BASE, static_prefix_ttl=None) == plain
+    assert service._create_cache_key(**_KEY_BASE, static_prefix_ttl="") == plain
+    long = service._create_cache_key(**_KEY_BASE, static_prefix_ttl="1h")
+    assert long != plain
+    # Folded into the caching element: the tuple shape tests index is unchanged.
+    assert len(long) == len(plain)
+    assert plain[6] is True and long[6] == "True+ttl:1h"
+
+
+@pytest.mark.asyncio
+async def test_get_agent_passes_static_prefix_ttl_only_when_set(mock_create_agent, mock_freshness_hash):
+    await service.get_agent(session_id="s1", user_id="u1")
+    assert "static_prefix_ttl" not in mock_create_agent.call_args.kwargs
+
+    await service.get_agent(session_id="s2", user_id="u1", static_prefix_ttl="1h")
+    assert mock_create_agent.call_args.kwargs["static_prefix_ttl"] == "1h"

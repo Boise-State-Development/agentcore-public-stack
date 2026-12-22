@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The app's entitlements. No ids here: they come from the signing team in the
+  untracked Local.xcconfig. APS_ENVIRONMENT is set per configuration
+  (Debug.xcconfig: development, Release.xcconfig: production), matching the
+  APNs host the app reports when it registers (docs/specs/push-notifications.md §5.1).
+  keychain-access-groups is the group the app shares with its notification
+  service extension (§5.5): the team prefix from signing, then
+  AGENTCORE_KEYCHAIN_GROUP from Base.xcconfig.
+-->
+<plist version="1.0">
+<dict>
+	<key>aps-environment</key>
+	<string>$(APS_ENVIRONMENT)</string>
+	<key>com.apple.developer.usernotifications.time-sensitive</key>
+	<true/>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(AGENTCORE_KEYCHAIN_GROUP)</string>
+	</array>
+</dict>
+</plist>

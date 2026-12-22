@@ -491,7 +491,8 @@ class Page:
         return bool(self.next_token)
 
 
-#: Extension → MIME type, mirroring the server's ALLOWED_EXTENSIONS. The server
+#: Extension → MIME type, mirroring what a chat upload admits: the server's
+#: ALLOWED_EXTENSIONS plus CONVERTED_IMAGE_EXTENSIONS (AVIF). The server
 #: is the authority; this lets the client say "not supported" before uploading
 #: and pick the right content type when it is.
 UPLOAD_MIME_TYPES: dict[str, str] = {
@@ -510,6 +511,7 @@ UPLOAD_MIME_TYPES: dict[str, str] = {
     ".jpeg": "image/jpeg",
     ".gif": "image/gif",
     ".webp": "image/webp",
+    ".avif": "image/avif",
 }
 
 

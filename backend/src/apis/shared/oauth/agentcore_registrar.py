@@ -174,6 +174,7 @@ class AgentCoreRegistrar:
         discovery_url: Optional[str] = None,
         authorization_server_metadata: Optional[Dict[str, Any]] = None,
         tenant_id: Optional[str] = None,
+        client_authentication_method: Optional[str] = None,
     ) -> CredentialProviderInfo:
         """Register a new OAuth2 credential provider in AgentCore Identity.
 
@@ -192,6 +193,7 @@ class AgentCoreRegistrar:
             discovery_url=discovery_url,
             authorization_server_metadata=authorization_server_metadata,
             tenant_id=tenant_id,
+            client_authentication_method=client_authentication_method,
         )
 
         try:
@@ -223,6 +225,7 @@ class AgentCoreRegistrar:
         discovery_url: Optional[str] = None,
         authorization_server_metadata: Optional[Dict[str, Any]] = None,
         tenant_id: Optional[str] = None,
+        client_authentication_method: Optional[str] = None,
         fallback_arn: Optional[str] = None,
     ) -> CredentialProviderInfo:
         """Replace the AgentCore provider's full config.
@@ -252,6 +255,7 @@ class AgentCoreRegistrar:
             discovery_url=discovery_url,
             authorization_server_metadata=authorization_server_metadata,
             tenant_id=tenant_id,
+            client_authentication_method=client_authentication_method,
         )
 
         try:
@@ -316,6 +320,7 @@ class AgentCoreRegistrar:
         discovery_url: Optional[str],
         authorization_server_metadata: Optional[Dict[str, Any]],
         tenant_id: Optional[str] = None,
+        client_authentication_method: Optional[str] = None,
     ) -> tuple[str, Dict[str, Any]]:
         """Return `(vendor, oauth2ProviderConfigInput)` for AgentCore."""
         try:
@@ -361,6 +366,20 @@ class AgentCoreRegistrar:
                     f"provider_type={provider_type} ignores it"
                 )
             vendor_config["tenantId"] = tenant_id
+
+        if client_authentication_method:
+            if config_key != "customOauth2ProviderConfig":
+                raise ValueError(
+                    f"client_authentication_method is only valid for CustomOauth2; "
+                    f"provider_type={provider_type} ignores it"
+                )
+            if (authorization_server_metadata or {}).get("tokenEndpointAuthMethods"):
+                # AgentCore refuses a request that carries both.
+                raise InvalidCustomProviderConfigError(
+                    "Set client_authentication_method or "
+                    "authorization_server_metadata.tokenEndpointAuthMethods, not both"
+                )
+            vendor_config["clientAuthenticationMethod"] = client_authentication_method
 
         return vendor, {config_key: vendor_config}
 

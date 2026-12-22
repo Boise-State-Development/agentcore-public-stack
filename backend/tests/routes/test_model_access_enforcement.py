@@ -409,11 +409,11 @@ class TestApiConverseAccessDenied:
         mock_limiter = _make_rate_limiter(allowed=True)
 
         with patch(
-            "apis.app_api.chat.converse_routes._validate_api_key",
+            "apis.app_api.chat.api_key_guard._validate_api_key",
             new_callable=AsyncMock,
             return_value=mock_key,
         ), patch(
-            "apis.app_api.chat.converse_routes.get_app_role_service",
+            "apis.app_api.chat.api_key_guard.get_app_role_service",
             return_value=mock_svc,
         ), patch(
             "apis.shared.rate_limit.get_rate_limiter",
@@ -451,11 +451,11 @@ class TestApiConverseAccessDenied:
         mock_limiter = _make_rate_limiter(allowed=True)
 
         with patch(
-            "apis.app_api.chat.converse_routes._validate_api_key",
+            "apis.app_api.chat.api_key_guard._validate_api_key",
             new_callable=AsyncMock,
             return_value=mock_key,
         ), patch(
-            "apis.app_api.chat.converse_routes.get_app_role_service",
+            "apis.app_api.chat.api_key_guard.get_app_role_service",
             return_value=mock_svc,
         ), patch(
             "apis.shared.rate_limit.get_rate_limiter",
@@ -499,11 +499,11 @@ class TestApiConverseAccessAllowed:
         mock_bedrock = _make_bedrock_client()
 
         with patch(
-            "apis.app_api.chat.converse_routes._validate_api_key",
+            "apis.app_api.chat.api_key_guard._validate_api_key",
             new_callable=AsyncMock,
             return_value=mock_key,
         ), patch(
-            "apis.app_api.chat.converse_routes.get_app_role_service",
+            "apis.app_api.chat.api_key_guard.get_app_role_service",
             return_value=mock_svc,
         ), patch(
             "apis.shared.rate_limit.get_rate_limiter",
@@ -549,11 +549,11 @@ class TestApiConverseWildcardAccess:
         mock_bedrock = _make_bedrock_client()
 
         with patch(
-            "apis.app_api.chat.converse_routes._validate_api_key",
+            "apis.app_api.chat.api_key_guard._validate_api_key",
             new_callable=AsyncMock,
             return_value=mock_key,
         ), patch(
-            "apis.app_api.chat.converse_routes.get_app_role_service",
+            "apis.app_api.chat.api_key_guard.get_app_role_service",
             return_value=mock_svc,
         ), patch(
             "apis.shared.rate_limit.get_rate_limiter",
@@ -599,11 +599,11 @@ class TestApiConverseRateLimitPrecedence:
         mock_limiter = _make_rate_limiter(allowed=False)
 
         with patch(
-            "apis.app_api.chat.converse_routes._validate_api_key",
+            "apis.app_api.chat.api_key_guard._validate_api_key",
             new_callable=AsyncMock,
             return_value=mock_key,
         ), patch(
-            "apis.app_api.chat.converse_routes.get_app_role_service",
+            "apis.app_api.chat.api_key_guard.get_app_role_service",
             return_value=mock_svc,
         ), patch(
             "apis.shared.rate_limit.get_rate_limiter",
@@ -650,11 +650,11 @@ class TestApiConverseQuotaPrecedence:
         mock_quota_checker.check_quota = AsyncMock(return_value=mock_quota_result)
 
         with patch(
-            "apis.app_api.chat.converse_routes._validate_api_key",
+            "apis.app_api.chat.api_key_guard._validate_api_key",
             new_callable=AsyncMock,
             return_value=mock_key,
         ), patch(
-            "apis.app_api.chat.converse_routes.get_app_role_service",
+            "apis.app_api.chat.api_key_guard.get_app_role_service",
             return_value=mock_svc,
         ), patch(
             "apis.shared.rate_limit.get_rate_limiter",

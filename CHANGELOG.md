@@ -4,34 +4,620 @@ All notable changes to this project are documented in this file. Format follows 
 
 For narrative release notes written for operators and product owners, see [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
-## [Unreleased]
+## [1.46.0] - 2026-12-22
+
+Claude Opus 5.6 and Sonnet 5.6 are curated, and long conversations and structured extraction work on both. Custom connectors can send the client secret in the request body, which Smartsheet needs. Long-term memory is labelled as coming from earlier conversations, so Sonnet 5.6 opens an attached file instead of answering from a saved fact. app-api no longer builds a boto3 session each time a conversation is opened. Strands Agents moves to 1.70.0. The container images are patched: the document ingestion image goes from 6 critical and 283 high-severity findings to none, and text from PDF tables now reaches the knowledge base. No feature flags added, re-defaulted or retired. No backfills, new tables, GSIs or CDK resources; no required manual step.
+
+### 🚀 Added
+- **Claude Opus 5.6 and Sonnet 5.6** in the curated Bedrock catalog, at the 5.5 rates and not featured. Opus 5.6 is an AWS covered model: it is added disabled, always marked "Kept for review", and runs only in an account whose Bedrock data-retention mode is `aws_review` (#2908, #2909)
+- **Custom connectors can choose how the client secret is sent:** a **Client authentication method** on the connector form (`client_authentication_method` on `/admin/oauth-providers`), passed to AgentCore Identity as `clientAuthenticationMethod`. Vendors whose token endpoint accepts only `client_secret_post`, such as Smartsheet, refused AgentCore's default Basic header. Unset, a connector sends what it did before (#2906, #2907)
+
+### 🐛 Fixed
+- **Long conversations no longer fail on Claude Opus 5.6 and Sonnet 5.6.** Both refuse a request whose history changed ahead of an earlier thinking block, which is what compaction does. They now get the `drop_block` setting the 5.5 models already send. Structured extraction also works on both (#2908, #2909)
+- **Claude Sonnet 5.6 opens an attached file instead of answering from long-term memory.** Retrieved memory now starts with a line saying it was saved from earlier conversations. Before, a saved fact about an earlier copy of a file read as a description of the one just attached (#2910, #2911)
+- **A request over the model's image or document count is not met by trimming the conversation.** Strands 1.70.0 reports Bedrock's "too many images and documents" errors as context overflow, which would drop the oldest turns and retry. They end the turn with a message saying to attach fewer files (#2902, #2903)
+- **A request the model declines still reloads with our notice.** Strands 1.70.0 replaces a refused answer with its own "stopped by a safety filter" placeholder before it is saved; the placeholder is swapped for the notice the live stream shows. A refused partial answer is no longer kept in the conversation (#2902, #2903)
+
+- **Tables in PDFs reach the knowledge base.** Document ingestion dropped their contents, and most cells of Markdown tables. Applies to files ingested from now on; existing documents keep their old chunks until uploaded again. A leading `---` block (title, owner, dates) in Markdown and text files is kept as a paragraph (#2920, #2921)
+
+### 🔒 Security
+- **Critical findings cleared in three images:** `rag-ingestion` (Pillow, certifi), `app-api` and `inference-api` (Python base image: Python 3.13.18, OpenSSL 3.5.10, perl-base) (#2914, #2915)
+- **High-severity findings in `rag-ingestion`: 283 → 0**, through patched OS and Python packages and the docling and transformers upgrades. All eight Lambda images move to the current `lambda/python:3.12` base; the other seven go from 224 in that base to 30 (#2918, #2919, #2920, #2921)
+
+### ⚡ Performance
+- **Opening, rewinding, forking or sharing a conversation no longer builds a new boto3 session and four clients.** The four app-api Memory session managers use the process-wide session, as the turn path does. In an offline benchmark, one construction fell from 84 ms of CPU and ~43,000 garbage objects to 16 µs and 12. Fork and share copies keep their write pacing and extraction skip to themselves (#2893, #2894)
+
+### 📦 Dependencies
+- Backend: `strands-agents` and `strands-agents[bidi]` 1.69.0 → 1.70.0 (also in the scheduled-runs Lambda requirements). No existing golden Bedrock request changed. Our GPT-6.2/6.3 system-prompt mover stays the only one, so GPT conversations keep their cached prefix (#2902, #2903)
+
+- `rag-ingestion`: `docling` 2.81.0 → 2.159.1, `docling-core` 2.70.2 → 2.110.0, `transformers` 4.57.6 → 5.27.1, `pillow` 12.1.1 → 13.0.0, `certifi` 2026.2.25 → 2026.10.19, `urllib3` 2.6.3 → 2.8.1, `lxml` 6.0.2 → 6.2.1; `opencv-python` replaced by `opencv-python-headless`. `requirements.lock` has the full list (#2915, #2919, #2921)
+- `rag-ingestion` no longer ships 18 GPU packages it can't use; the image goes from 8.41 GB to 3.29 GB unpacked (#2916, #2917)
+- Base images: `python:3.13-slim` `739e7213` → `608ead88`; `lambda/python:3.12` `745b0eb8` → `ac81fb44` (#2915, #2919)
+
+### 🔧 CI/CD
+- Frontend unit tests refuse a real `fetch`, not only a real `XMLHttpRequest`. `HttpClient` uses `fetch` since Angular 22, so a spec without the testing backend could open a socket and fail the run from a late console message (#2913)
+- The iOS test job boots its simulator before the build, with a time limit and one retry, so a simulator that never comes up no longer fails the job after a 15-minute wait (#2913)
+
+### 📚 Docs
+- Admin docs: how to pick a connector's client authentication method (`admin/connectors.md`) (#2907)
+- Scoping note for tagging Bedrock calls with `requestMetadata`; the decision is to wait (`docs/kaizen/scoping/bedrock-request-metadata.md`) (#2904, #2905)
+
+## [1.45.0] - 2026-12-19
+
+Admins can suspend a user's API access, which refuses that user's API keys at once on `/chat/api-converse` and the `/v1` coding-tool gateway. Kimi K3 and K3.1 work again for users with the Gmail connector, in chat and through the gateway. Gemini cached tokens are no longer counted twice, and admins can enter cache prices for direct OpenAI and Gemini models. Grok 4.6, Grok 4.3 and Gemma 4 31B are curated on Mantle. The Connectors page speaks of connectors only. The API Keys page is redesigned, and on any settings page the settings menu takes the sidebar's place, as the admin console's does. The coding-tool gateway's tab is on in our prod SPA; the flag is still off by default. No new tables, GSIs, backfills, CDK resources or flags.
+
+### 🚀 Added
+- **Admins can suspend a user's API access:** `POST /admin/users/{id}/suspend` and `/unsuspend` (`admin.users` scope), with **Suspend API access** / **Unsuspend** on the admin user detail page. A suspended owner's API key is refused with 403 `account_suspended` on `/chat/api-converse` and every `/v1` route; the key is kept, so unsuspending brings it back. Audited as `user.suspended` / `user.unsuspended` (#797, #2885)
+- **Grok 4.6 and Grok 4.3** in the curated catalog on Mantle (`xai.grok-4.6`, `xai.grok-4.3`), caching on with their own cache-read rates and a cache-write rate of 0 (#642, #2873)
+- **Gemma 4 31B** in the curated catalog on Mantle (`google.gemma-4-31b`), caching off: no cache-read SKU and a live probe read 0 cached tokens (#642, #2873)
+
+### ✨ Improved
+- **Customize › Connectors speaks of connectors only:** no tool names, tool counts or link to Tools. A connected connector with none of its tools on reads "Connected, turned off" with a **Turn on** button, as in the iOS app (#2883, #2884)
+- **The API Keys settings page is redesigned:** a key card with status, the 90-day lifetime and last use, then three tabs (Get started, Coding tools, API examples). Get started ticks its last step off when the key's first request arrives; rotate and delete confirm in the shared dialog (#2899, #2900)
+- **The settings menu replaces the sidebar's chat list on any `/settings` page** (`data.chrome: 'settings'`), and the page uses the whole content area. Below `lg` the settings page has its own bar that opens the sidebar (#2899, #2900)
+- **Admins can enter cache prices for direct OpenAI and Gemini models;** the model form hid the caching block for both, so their cached tokens priced at $0. The form's caching hint now depends on the provider (#642, #2873)
+- A spec fails when a curated model caches without both cache rates, carries rates with caching off, or has caching off on a provider that always caches (#642, #2873)
+
+### ⚠️ Changed
+- **`features.apiKeyGateway` is on in the production SPA build** (our prod). `API_KEY_GATEWAY_ENABLED` is still off by default; the `/v1` routes need `CDK_API_KEY_GATEWAY_ENABLED=true` on the environment (#2695, #2882)
+
+### 🐛 Fixed
+- **Kimi K3 and K3.1 turns no longer fail for users whose tools carry a nested string `format` Kimi refuses** (the Gmail connector's `format: "byte"` on five tools ended every turn with "The task request was rejected by the target"). Refused formats are dropped for the `moonshotai.kimi-k3` family only, copy-on-write and byte-stable (#2874, #2875)
+- **The coding-tool gateway strips the same formats** for Kimi K3 and K3.1 on `/v1/chat/completions` and `/v1/responses`; GPT and Kimi K2.5 tools go upstream unchanged (#2874, #2876)
+- **Gemini cached tokens are no longer counted twice.** `prompt_token_count` includes them and Strands also reports them as cache reads; `GeminiModel` now gets the same usage normalization as the OpenAI models (#642, #2873)
+- **Sign-in keeps a user's stored status;** every sign-in used to write `ACTIVE` (#797, #2885)
+
+### 🔧 CI/CD
+- Tests pin that an MCP App only receives the tool arguments the model wrote, even when a `BeforeToolCallEvent` hook replaces the tool's input, and that a `ui://` resource never reaches the model (#2886, #2887)
+- A contract test runs the real Gemini SDK usage types, so a Strands change that starts subtracting cached tokens upstream fails loudly (#2873)
+
+### 📚 Docs
+- Bedrock smart routing design spec (`docs/specs/bedrock-smart-routing.md`) (#2896)
+- Model caching checklist for adding a model or provider (`.kiro/steering/model-caching.md`); `ModelConfig.caching_enabled` documents what it does on each provider (#642, #2873)
+- Admin docs: suspending API access (`admin/users.md`, the audit table, `features/api-keys.md`) (#2885)
+- 2026-12-11 spec-sync rows applied; weekly kaizen research and review and the efficiency review for 2026-12-18, with the Strands 1.70.0 readout (#2889, #2890, #2891, #2892)
+
+## [1.44.0] - 2026-12-14
+
+New knowledge bases are born managed by default (`CDK_MANAGED_KB_NEW_DEFAULT` now defaults on; `=false` opts out), which also lets Project Files work on deployments that never set it. Claude Fable 5.2 is curated, added disabled, and models whose provider keeps conversations for review now carry a notice that admins acknowledge and users confirm before a turn runs. Chat accepts AVIF images, converted at upload. `run_code` can hand back a `.zip`. `toolConfig` is sent in tool-name order. Saved workflows (in development) lock the chat box until a locked workflow starts, always share their Agents, and name their links from a real title. No new tables, GSIs, backfills, CDK resources or flags.
+
+### 🚀 Added
+- **Claude Fable 5.2** in the curated catalog (`global.anthropic.claude-fable-5-2`), added **disabled**: AWS serves it only to accounts in `aws_review` data-retention mode (#2083, #2848)
+- **Provider-review data handling on model rows** (`dataHandling: standard | provider_review`, editable `dataHandlingNotice`). Covered models are always `provider_review`; enabling one needs `acknowledgeDataHandling: true` (409 without) and is audited as `managed_model.provider_review_enabled`; such a model can't be the catalog default or a retirement successor (#2083)
+- **Users confirm a provider-review model's notice** in the picker or Settings → Chat Preferences, stored on its own `MODEL_NOTICES` item via `GET`/`POST /users/me/settings/model-notices`; every turn path (chat, Agents, project harness, scheduled runs, API keys) refuses an unconfirmed one with `stream_error` `model_notice_required` or a 409 (#2083)
+- **AVIF images as chat attachments** (SPA and terminal client). app-api stores a PNG/JPEG/WebP copy at upload and the model only ever sees the copy; an AVIF that can't be converted is refused (#2869, #2870)
+- **`run_code` saves a `.zip` written under `outputs/`** with a download card, e.g. a skill bundle ready to import. Download only; `.zip` is still not an upload type (#2871, #2872)
+
+### ✨ Improved
+- **`toolConfig` goes to the model in tool-name order** (Strands `sort_tools=True`), so a server or builder reorder can no longer re-write the cached prefix (#2846, #2847)
+- **GPT-6.3 Astra caches its system prompt** over Bedrock Responses, moved into a leading `developer` message as GPT-6.2's already is (#2849, #2850)
+- **Saved workflows, in development:** the chat box stays off until a workflow that locks its start is started or cancelled; the setting is renamed "Lock the start" (#2863, #2868)
+- **Saved workflows, in development:** Share always shares the workflow's shareable Agents at Can use, and says so before anyone is added (#2862, #2865)
+- The memory maintenance planner refuses a maintenance model that rejects forced `tool_choice` with a 503 naming `MEMORY_MAINTENANCE_MODEL_ID` (#2083)
+- Compaction quality harness can screen Claude 5.x summarizers (`extract_haiku55_low`, `extract_haiku55_medium`) (#2857, #2858)
+
+### ⚠️ Changed
+- **`CDK_MANAGED_KB_NEW_DEFAULT` defaults to on:** new knowledge bases are created on Bedrock Managed KB, not legacy S3 Vectors. Existing KBs are untouched; migration and reconciler flags stay opt-in. Rollout switch, retires with the legacy pipeline (#2801, #2802)
+
+### 🐛 Fixed
+- **Project Files work on a deployment that never set `CDK_MANAGED_KB_NEW_DEFAULT`**; every file was refused, because a project accepts only a managed KB (#2802)
+- **Answers render live after reasoning opened by an untyped `content_block_start`** (Kimi K3.1 and other `bedrock-responses` / `mantle` models showed only "Thinking" until a reload) (#2855, #2856)
+- **Saved workflows, in development:** a new workflow's link is made from a real title, not "Untitled workflow" (#2861, #2864)
+- **Coding-tool gateway** matches model ids across `us.` and `global.` inference profiles, so `global.openai.gpt-6.2-sol` is refused on `/v1/chat/completions`; setup snippets use Anthropic names for Claude (#2859)
+- The Agent Share dialog no longer tells the owner of a Public, unlisted Agent that only people they share it with can find it (#2866, #2867)
+- A failed upload's image or PDF preparation always marks the upload rejected, not pending (#2870)
+- A failed voice cost calculation logs a warning instead of being dropped (#2798)
+- Eval efficiency (`modelCalls`, `inputTokens`, `outputTokens`) counts only a turn's own model calls; `costUsd` keeps side calls (#2840, #2841)
+
+### 🔒 Security
+- CodeQL backlog: `tests.yml` drops its unused `ref` input (cache-poisoning / untrusted-checkout), seven log records scrub user-supplied values, plus 58 mechanical quality notes (#2798)
+- Dependabot: `cross-spawn` 7.1.2, `glob` 14.0.6, `minimatch` 11.0.13, `css-what` 8.1.0 (dev-only paths) (#2860)
+
+### 📦 Dependencies
+- Infrastructure: `aws-cdk-lib` 2.278.0 → 2.279.0, `jest` 30.3.0 → 30.5.2 (#2860)
+- Frontend: `css-what` 8.0.0 → 8.1.0 (dev-only) (#2860)
+
+### 🔧 CI/CD
+- A supply-chain test fails if `tests.yml` regains a `ref` input or a caller passes one (#2798)
+- Tripwire test: Bedrock `inputTokens` must stay exclusive of cache buckets (strands-agents/harness-sdk#4618) (#2853, #2854)
+
+### 📚 Docs
+- Model data-handling notices spec (`docs/specs/model-data-handling-notices.md`) (#2083)
+- Strands 1.69 follow-through: native-citations scoping note, #5699 is TypeScript-only, per-unlock decisions; Gate 1 dev probe passed (#2748, #2839, #2851, #2852)
+
+## [1.43.0] - 2026-12-12
+
+Quota requests and extensions turn on in our prod: users can ask for more quota, and admins grant, fund and report on extensions (`features.quotaRequests` in the production SPA build; `CDK_QUOTA_REQUESTS_ENABLED=true` is already set on the `production` environment). The skill import accepts a GitHub link to a `.zip` or `.skill` file. Compaction stops cutting every turn when the system prompt and tools alone fill most of the window (`AGENTCORE_MEMORY_COMPACTION_PREFIX_AWARE_ENABLED`, a new default-on Runtime rollout switch). `strands-agents` moves from 1.65.0 to 1.69.0. Saved workflows gain a locked request and a Workflows page laid out like Agents, in development. No new tables, GSIs, backfills, CDK resources or default changes.
+
+### 🚀 Added
+- **Quota requests and extensions on in our prod** (`features.quotaRequests: true` in `environment.production.ts`); still off by default for other deployments (#2833)
+- **Saved workflows, in development:** "Starters can change the request" setting, written as `request_locked: true`, enforced on run create and approve (#2822, #2823)
+- **Personal assistants, in development:** a brief reminds about an open loop that is overdue or due within two days (#2817)
+- `POST /warmup/disk-noop` on inference-api, a measurement arm for the Runtime V2 warmup hook; CDK never configures it (#2837)
+
+### ✨ Improved
+- **Skill import from GitHub accepts a link to a `.zip` or `.skill` file**, read from the repository archive it already fetches, held to the upload cap, and refreshable from the stored source (#2834, #2835)
+- **Saved workflows, in development:** the Workflows page uses the Agents page layout (grid/list, All / Mine / Shared with me) (#2821)
+- `CLAUDE.MD` lists one line per feature flag; design prose moved to the specs and the docs-site rows (#2753, #2754)
+
+### 🐛 Fixed
+- **Compaction no longer cuts every turn under a large fixed prefix.** The ceiling rises to at least `prefix + 2 × floor`, so a cut that cannot bring the prompt under it is declined (#2829, #2830, `AGENTCORE_MEMORY_COMPACTION_PREFIX_AWARE_ENABLED`, default on, Runtime only)
+- The Agent card's close button is hidden while a workflow run sheet is open in that conversation (#2824, #2831)
+- `eval_harness.py baseline --family X --match Y` keeps the family's other cases (#2819, #2820)
+- The smoke script's cost checks count only a turn's own `C#` rows, not side calls (#2825, #2826)
+
+### 📦 Dependencies
+- Backend: `strands-agents` and `strands-agents[bidi]` 1.65.0 → 1.69.0, with `text_only_input` accepting every media type so the catalog row decides (Ergo `.docx`), and our own GPT-6.2 system-prompt mover kept (#2748, #2749)
+
+### 📚 Docs
+- Runtime V2 warmup hook dev runs: the throwaway build is what warms sessions; the hook is on in dev (#2836, #2838)
+- Weekly kaizen research, review prep and efficiency review for 2026-12-11 (#2812, #2813, #2818)
+
+## [1.42.0] - 2026-12-11
+
+A turn whose model keeps calling tools now stops at 200 tool rounds or 10 identical rounds. A Bedrock stream that fails before any text reaches the user is retried. Connecting a connector turns on its tools (`CONNECTOR_TOOL_AUTOENABLE_ENABLED`, a new default-on rollout switch). Role and grant changes reach every app-api server within about 5 seconds. Fewer avoidable prompt-cache re-writes: a document offload waits for the hard ceiling, OpenAI models use their own cache TTL, and GPT-6.2 reads PDFs as text and caches its system prompt. Standing threads, personal assistants, push notifications, the coding-tool gateway and more saved-workflow features land in development, all off by default. No new tables, GSIs, backfills or always-on resources, and no change to the AgentCore Runtime's environment.
 
 ### 🚀 Added
 
-- **The Skill Creator can add a structured extraction to a skill it writes.** A new reference file, `structured-extraction.md`, tells the model when a field set is worth offering, how to write one (format, the 14-field ceiling, `find` phrases), and what the skill's instructions must say so `document_extract` runs it. `my_skill_write_file`'s result for a `field-set.<name>.md` file now lists the fields it stored, says when structured extraction is off in the deployment, and flags a field set saved under the wrong kind. `my_skill_read` marks field-set files, and deleting one says to update the instructions. The seven `my_skill_*` specs are unchanged (pinned by digest), so the cached prefix is not rewritten. A deployment that already seeded `skill_creator` gets the guidance only after an admin adds the file and the two `SKILL.md` edits (`docs/specs/skill-creator.md`, Field sets).
+- **Tool-loop guard.** `ToolLoopGuardHook` ends a turn at 200 tool rounds or 10 rounds in a row that repeat the previous one exactly, with a recoverable `stream_error` `tool_loop_limit` and `toolLoopStop` on the last `C#` row (#2664)
+- **Connecting a connector turns on its tools** when none are on. `complete-consent` returns `enabled_tool_ids`, and Customize › Connectors lists each connector's tools with a **Turn on** button (#2684, `CONNECTOR_TOOL_AUTOENABLE_ENABLED`, default on)
+- **Run window for interval schedules:** `activeHours: {start, end}` in the schedule's time zone, on web and iOS (#2718)
+- **Ergo 1.0** (`us.amazon.ergo-1.0`) in the curated model catalog (#2675)
+- **Dropping files on a knowledge base uploads them** (#2747)
+- **`aps-tui` detects newer releases and adds `/update`** (#2633)
+- **Standing threads, in development** (`STANDING_THREADS_ENABLED` / `CDK_STANDING_THREADS_ENABLED` / `features.standingThreads`, default off, needs proactive runs):
+  - data, posting and daily rotation (#2613, #2615)
+  - thread turns (#2617)
+  - watch runs read the thread, and the nightly notes sweep (#2619, #2624, #2735)
+  - web and iOS clients (#2625, #2622)
+  - task cards (#2631, #2637, #2635, #2654, #2660, #2662, #2732)
+  - open loops (#2693, #2702, #2706, #2709, #2710, #2712, #2714, #2705)
+  - `backend/scripts/thread_readout.py` (#2629)
+- **Personal assistants, in development** (`PERSONAL_ASSISTANTS_ENABLED` / `CDK_PERSONAL_ASSISTANTS_ENABLED` / `features.personalAssistants`, default off, needs standing threads):
+  - admin blueprints and their pickers (#2720, #2722, #2774, #2776)
+  - starting blueprints, seeded by `backend/scripts/seed_personal_assistant_blueprints.py` (#2772)
+  - the per-user copy (#2739)
+  - memory, sources, schedules and loop sources (#2746, #2743, #2744, #2756, #2765, #2766)
+  - web and iOS clients and onboarding (#2758, #2762, #2778)
+- **Personal assistant evals:**
+  - the eval world MCP server and simulator (`CDK_EVAL_WORLD_ENABLED`, test infrastructure, default off) (#2768, #2784)
+  - simulated users (#2780, #2782)
+  - the `personal_assistant` eval family and its Haiku 5.5 baseline (#2797, #2810)
+  - `backend/scripts/pa_readout.py` (#2805)
+- **Push notifications, in development** (`PUSH_NOTIFICATIONS_ENABLED` / `CDK_PUSH_NOTIFICATIONS_ENABLED` / `features.pushNotifications`, default off):
+  - device registry and APNs sender (#2538, #2568)
+  - iOS registration, lock-screen actions, an off switch and a service extension (#2543, #2550, #2552, #2565, #2605)
+  - a daily push limit (#2598)
+- **Notification preferences:** quiet hours and channels per urgency. On while proactive runs or push is on (#2555)
+- **Coding-tool gateway, in development** (`API_KEY_GATEWAY_ENABLED` / `CDK_API_KEY_GATEWAY_ENABLED` / `features.apiKeyGateway`, default off):
+  - `/v1/messages`, `/v1/messages/count_tokens` and `/v1/models` (#2590, #2592, #2593, #2600, #2602, #2638)
+  - `/v1/chat/completions` (#2597, #2669, #2672)
+  - `/v1/responses` (#2678)
+  - the "Use with coding tools" tab (#2594, #2595, #2603, #2681)
+  - docs (#2694)
+- **Saved workflows, in development:**
+  - Can use and Can edit sharing (#2648, #2656), and sharing carries the workflow's Agents (#2666)
+  - Start from the Workflows page (#2799)
+  - an optional `description:` (#2787, #2803)
+  - a share link that opens the run sheet (#2789, #2811)
+- **Proactive agents, in development:**
+  - budgets, standing instructions, feedback and the action list in the web app (#2560, #2574)
+  - a morning brief lists unopened findings (#2601)
+  - a short-interval watcher caches its static prefix for 1h (#2609)
+- **iOS companion app** (outside the deploy pipeline):
+  - chat with streaming and markdown (#2572, #2577)
+  - schedules and watchers (#2676)
+  - connectors from the Today tab (#2683, #2685, #2699)
+  - branding from `brand.config.ts` (#2680)
+  - a collapsing, icon-only tab bar (#2642, #2716, #2730)
+  - run results (#2612, #2679)
+- Specs:
+  - chief-of-staff thread (#2607)
+  - personal assistants (#2688)
+  - hold for brief and daily limit (#2581)
+  - workflow script step (#2649)
+  - the quiet-watcher triage T.2 readout (#2727)
+
+### ✨ Improved
+
+- A Bedrock stream that fails with a transient fault before any text or reasoning reaches the client is retried, and error codes match without case (#2668)
+- GPT-6.2 models read PDFs as text and cache their system prompt as a developer message (#2627)
+- Document offload waits for the hard ceiling while the prompt cache is live (offload reason `hard_ceiling`) (#2558)
+- Head-of-turn compaction, offload and the restore-time anchor slide use the turn model's own cache TTL: 600 s or 1,800 s for OpenAI Responses (#2561, #2566)
+- Memory loads on the turn path reuse the process's cached DynamoDB connection (#2752)
+- The release readout subtracts compaction and document re-writes from unexplained waste. The `C#` row gains `compactionRewrite` / `documentRewrite` (#2545)
+- Watch runs are told when they started and what now / today / fyi mean (#2588, #2589)
+- The conversation cost meter counts workflow step costs live (`workflow_prompt_step.cost`) (#2788, #2806)
+- The run sheet: in an Agent's new conversation, keeping its Agent, file first, a one-file workflow's file ticked, and an estimate priced as steps are billed (#2647, #2651, #2658, #2671, #2800)
 
 ### ⚠️ Changed
 
-- **Conversation rewind is now on by default; `SESSION_REWIND_ENABLED=false` / `CDK_SESSION_REWIND_ENABLED=false` opts out** (SPA: `features.sessionRewind`). It ran in production from 1.32.0 with the switch never flipped. It is a feature switch, so the opt-out stays. The AgentCore Runtime copy is now written only while off, so the default spends none of the V2 environment budget. A rewind now ends with a notice that anything already saved to the user's memories from those messages stays there, with a link to Memories, because long-term memory extracts a turn about a minute after it and a rewind cannot undo that (`docs/specs/conversation-rewind-and-fork.md` §7.3).
-- **Conversation fork is now on by default; `SESSION_FORK_ENABLED=false` / `CDK_SESSION_FORK_ENABLED=false` opts out** (SPA: `features.sessionFork`). It ran in production from 1.32.0 with the switch never flipped. It is a feature switch, and its Runtime copy is now written only while off.
-
-### 🧪 Tests
-
-- **Eval harness: a scoped distractor no longer fails a right answer, and a provider outage gets one retry.** A new `expect.first_number` check (failure code `first_number`) scores the answer's leading number; `document_qa.large_handbook_borrow_limit` uses it instead of forbidding `40`, which failed Haiku 5.5 and Opus 5.5 for answering 17 and then naming the visiting-scholars limit. `document_qa.budget_indirect_rate` and `document_qa.large_manual_per_diem` use it too, for the same reason. `eval_harness.py run` retries a sample once, in a fresh session after `--provider-retry-delay` seconds (default 30), when its turn ended in a `provider_unavailable` `stream_error`, and records the replaced attempt under `retried`; a second failure is scored as one. `publish` still refuses a run holding such a sample, names it, and points to the new `run --rerun-outages`, which runs those samples again. `RunResult` gains `error_code`, the `stream_error`'s code (eval-harness spec D34, D35)
+- `/chat/api-converse` and the gateway share one API-key guard, which refuses a user with no quota tier (#2591)
+- Share export and fork pace their Memory writes at 4 a second, and a share export with a failed write now fails with 500 instead of creating a partial conversation (#2690)
 
 ### 🐛 Fixed
 
-- **The knowledge base no longer shows a Managed/Classic badge.** The chip beside Uploaded Documents named which retrieval engine served the knowledge base. Managed is now the default for every new knowledge base, so the label told authors nothing they act on, and it said "Classic" while the engine status was still loading, so a managed knowledge base flashed "Classic" on every page load. The engine still picks the document status wording, and the upgrade card for knowledge bases still on the classic engine is unchanged.
-- **A turn's attachments are no longer held to 7 MB under the token profile.** The planner's `token` profile, on in prod since 1.36.0, still applied the legacy 7 MB combined budget, which existed to keep the persisted user message under AgentCore Memory's 10 MB event quota. Handles keep documents and stored images out of that message now (§6.2). So the budget is now the request's 16 MB raw, less the native bytes a warm agent's history will send again, which the route counts with a `len` walk over the live agent's messages on turns that attach something. That count also stops two large warm turns from passing Bedrock's 32 MB payload ("Input is too long"). On 2026-10-30, five image-heavy PDFs (16.5 MB) left a 4.04 MB one on demand, and the model never read it. Every PDF under the 4 MiB per-file limit now goes native. The 7 MB still holds images posted as base64 `files` with no upload row, whose bytes stay in Memory. `GET /files/limits` serves `inlineBudgetBytes: 16777216` under the token profile, so the composer's notice follows. `attachmentPlan` on the `C#` row gains `heldNativeBytes` when non-zero. If naming a message's uploads fails, its documents are still persisted as handles, never as bytes. The `legacy` profile is unchanged (`docs/specs/unified-attachment-delivery.md` §4.4.1)
-- **A web crawl keeps one document per page, however many URLs reach it.** Most sites redirect between `example.com` and `www.example.com`, and from `/x` to `/x/`, while linking to both forms. The crawler deduplicated on the URL a link named, so on dev a crawl of `boisestate.edu/research` stored the research home page and a highlights page twice each, spending 2 of its 25 pages on copies. A page is now recorded under the URL it lands on after redirects (the start URL keeps its own record). A second URL that lands on a page already fetched is skipped, and its page-budget slot is given back. Links are resolved against the URL the page landed on. A redirect that leaves the crawl's section, or lands on a non-public address, is no longer ingested; a start URL that does the latter fails. On a KB sync, a page stored twice by an earlier crawl is seen only under its landing URL, so the miss counter retires the other copy after two runs.
-- **A web crawl no longer requests a non-public address.** It refused only to *store* one, after the request had gone out. httpx followed every redirect hop unchecked, so a public page that 301ed to `169.254.169.254` (EC2 metadata), `169.254.170.2` (ECS task credentials) or an RFC 1918 host was fetched. A discovered link was checked for IP literals only, so a public-looking hostname that resolved to a private address was fetched too, and nothing re-checked the start URL when it was fetched (DNS rebinding). The crawler now follows redirects itself, at most 5 hops, and refuses each hop that names a non-public address before requesting it; robots.txt goes through the same path. Its HTTP client's connection layer (`web_sources/public_transport.py`) resolves each hostname once, off the event loop, refuses it if any address is non-public, and connects to an address it checked, so a rebinding resolver has nothing to swap; TLS still verifies against the hostname. Carrier-grade NAT (`100.64.0.0/10`), IPv4-mapped and NAT64 forms of a blocked address are now refused as well. A link refused this way never becomes a document and gives its page-budget slot back; a start URL refused this way fails.
-- **A web crawl stays in the section of the site it starts from.** A crawl started at `boisestate.edu/research/` followed any link on the domain, so the site navigation pulled in the home page and other sections, and they filled the page budget before the research pages did. The crawler now follows only links at or under the start URL's path (`/research` and `/research/` both mean `/research/`; a page like `/research/index.html` means its folder; a home page means its whole host). `www.` and the bare host count as one site, because most sites redirect between them and then link absolutely. Subdomains are no longer followed from a home-page start, so `example.com/` no longer wanders into `docs.example.com`. The same rule (`url_utils.in_crawl_scope`) now decides which pages belong to a crawl when its web source is deleted, when the orphaned-crawl cleanup runs and when a KB sync re-crawls it. Before, those three matched on `source_file_id.startswith(root_url)`, so a page reached through a `www.` link or outside the start path was left behind when its source was deleted, and was given a second document on every sync. The Add web content dialog now names the section a crawl will stay in. Pages that existing crawls already fetched outside their section stay where they are; delete them from the knowledge base by hand.
-- **An image from a compacted turn can be seen again.** Once compaction summarized the turn that attached an image, the image was no longer in the request, while a PDF attached alongside it stayed readable through `document_read`. On dev, a model asked about one of eight PNGs said it "isn't attached to this conversation". `document_read` now lists the conversation's images and, given an image's upload id, returns its stored compact copy (1,568 px, at most 340 KB). The read counts against the tool round's byte budget, and a text-only model is told it can't view images. The tool's description now names images, which adds 32 tokens to its spec and rewrites the cached prefix once per deployment. A conversation with only images still has no `document_read` (`docs/specs/unified-attachment-delivery.md` §6.2). (#2066)
-- **A conversation of images alone keeps them reachable after compaction.** `document_read`, which lists a session's images and returns one by upload id, was injected only for sessions holding a readable document, so a conversation of images had no way back to an image once compaction summarized its turn. Its gate now answers what the session holds (`documents`, `images` or nothing) from the same single upload-row query, so it reads nothing more before the first token. An image-only session gets `document_read` alone (`verify_sources` still needs a document); the agent cache key is unchanged for every other session. A handoff or delivery that carries an image counts on the turn it arrives. The `toolConfig` of an image-only session gains `document_read` from the turn its first image arrives: 696 tokens on Haiku 4.5's CountTokens (869 with the attachments KB), about 1,130 on Haiku 5.5 as measured on dev, read from cache on later turns. New eval cases `attachment_tools.image_after_compaction` and `attachment_tools.image_only_after_compaction` attach sixteen large images, cross Haiku 5.5's 70k hard compaction ceiling (~82–84k), and ask about one image after the cut
+- A stopped turn stores its partial answer again (broken since 1.39.0) (#2579)
+- Role and grant changes reach every app-api server within about 5 seconds, through an `RBAC_CHANGES` counter and a per-process watcher, instead of up to ~15 minutes (#2640)
+- Pinned Agents show the published version to non-editors, not the draft (#2808)
+- The KB reconciler anchors a cap-refused version on the ledger, not S3, and clamps at zero (#2725, #2740)
+- The KB ingestion consumer keeps retrying its retrievability probe through a Bedrock `Retrieve` outage (#2728)
+- Inbox payload counts return as numbers (#2557)
+- Schedule page rows wrap on a phone (#2576)
+- Quiet watcher runs stay out of the sidebar (#2737)
+- Connector consent from a phone finishes through an https forward (#2691)
+- iOS: a notification tap no longer crashes the app (#2550), Other sign-in options can choose another account (#2548), and the assistant's Ready screen shows (#2778)
+
+### 🔒 Security
+
+- Dependabot alerts (#2750):
+  - the `dompurify` override is now ≥3.5.0
+  - `lxml-html-clean` 0.4.7
+  - `aws-cdk-lib` 2.278.0, for its bundled `minimatch`
+  - `glob` 14.0.6 and `minimatch` 11.0.11 overrides
+  - docs-site `i18next` 26.7.2
+  - an `image-size` 2.0.3 override in the code sandbox's Office packages
+- The push sender never logs an APNs device token (#2568)
+
+### 🏗️ Infrastructure
+
+- No new tables, GSIs or always-on resources, and no change to the AgentCore Runtime's environment
+- **Only while their flags are on:**
+  - push notifications add the projects table's stream, the push-sender Lambda and the `{prefix}-apns-signing-key` secret (#2538)
+  - the eval world adds a table, a Lambda, a function URL and its simulator (#2768, #2784)
+  - personal assistants add a worker grant on the assistants and agent-templates tables (#2739)
+- **New environment variables:**
+  - app-api: `STANDING_THREADS_ENABLED`, `API_KEY_GATEWAY_ENABLED`, `PERSONAL_ASSISTANTS_ENABLED`, `PUSH_NOTIFICATIONS_ENABLED`, `APNS_*` and `CONNECTOR_TOOL_AUTOENABLE_ENABLED`
+  - the scheduled-runs worker: `STANDING_THREADS_ENABLED`, `HANDOFFS_ENABLED` and `PERSONAL_ASSISTANTS_ENABLED`
+- The `agentcore-memory-throttles` alarm description says to check the operation first (#2690)
+
+### 🔧 CI/CD
+
+- The nightly keeps tests and the eval track. A new `weekly.yml` runs E2E against dev and scans the backend images. `nightly-deploy-pipeline.yml` is removed (#2643)
+- Kiro worker pipeline files (`.kiro/agents/pipeline-*.json`, `AGENTS.md`, `schemas/finding.schema.json`, `scripts/gate.py`), merged into `main` directly and carried into this release (#2723, #2724)
+- Weekly kaizen and efficiency reviews (#2498, #2517, #2696, #2697, #2701)
+
+### 📦 Dependencies
+
+- Backend: `h2` 4.4.1 added (APNs), `anthropic` 2.15.0 added (tests only), `lxml-html-clean` 0.4.5 → 0.4.7
+- Frontend: `dompurify` override ≥3.4.16 → ≥3.5.0
+- Infrastructure: `aws-cdk-lib` 2.274.0 → 2.278.0, `aws-cdk` 2.1146.1 → 2.1149.0, `glob` 14.0.4 → 14.0.6
+
+## [1.41.0] - 2026-11-28
+
+Structured extraction, field-set authoring and source provenance are now on by default (`=false` opts out), after two weeks in production. Organize lists and skill version history turn on in our prod and stay off by default. Also in this release: a PDF preview side panel, whole generated images with a lightbox, live thinking, a list of signed-in apps and terminals, and fixes that keep scheduled runs alive across sign-out. Proactive agents, prewarm prepare, the Runtime V2 warmup hook and native-app sign-in land in development, all off by default. `HEADLESS_ACTION_AUDIT_ENABLED` is a new default-on rollout switch. Manual steps: set two production variables, check the extraction model's catalog row, and run `backfill_schedule_budgets.py` only where proactive runs is on.
+
+### 🚀 Added
+
+- **PDF preview in the side panel** (pdf.js), with page links and quote highlights from citations and extraction values (#2402)
+- **Generated images show whole in the conversation**, with a full-screen lightbox (#2400)
+- **Signed-in apps and terminals** in Settings → Profile. A user can sign one out, and admins can with `DELETE /admin/users/{id}/devices`, audited as `user.devices_revoked` (#2529)
+- **Sidebar conversation groups fold**, remembered per browser (#2406)
+- **A personal schedule the platform stops tells its owner** with a `schedule_paused` notice (#2431)
+- **Proactive agents, in development** (`PROACTIVE_RUNS_ENABLED` / `CDK_PROACTIVE_RUNS_ENABLED` / `features.proactiveRuns`, default off):
+  - Quiet-watcher schedules that run headless and stay silent until something is new (#2433, #2442, #2446, #2449, #2451)
+  - Answering a paused run from the inbox (#2460, #2469, #2471, #2475)
+  - A daily budget per schedule, `maxCostPerDay` (#2523, `CDK_SCHEDULE_DEFAULT_MAX_COST_PER_DAY`, default `0.50`)
+  - A grant-expiry warning (#2532)
+- **Watch triage T.1/T.2, in development** (`WATCH_TRIAGE_ENABLED` / `CDK_WATCH_TRIAGE_ENABLED`, default off, needs proactive runs). It records a full watch run's probe and triages later runs in shadow with no model call. Adds `backend/scripts/watch_triage_readout.py` (#2463, #2483, #2510)
+- **Unattended-run action audit** (`HEADLESS_ACTION_AUDIT_ENABLED`, Runtime only, **default on**, rollout switch, #1422). A scheduled run, Run now or inbox resume writes a `RUNACT#` row before any call not known to be read-only, and refuses the call if the write fails. `tool_result` gains an optional `audited` field (#2527)
+- **Session prewarm prepare, in development** (`SESSION_PREWARM_PREPARE_ENABLED` / `CDK_SESSION_PREWARM_PREPARE_ENABLED` / `features.sessionPrewarmPrepare`, app-api only, default off). It builds the next send's agent while the user types. The A/B holdout is set by `SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT`, read by `backend/scripts/prepare_ab_readout.py` (#2480, #2485)
+- **Runtime V2 build warmup hook, in development** (`CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED`, CDK only, default off). AgentCore calls `POST /warmup` while building each Runtime version (#2481)
+- **Native-app sign-in.** `GET /auth/login?client=native` and `POST /auth/native/exchange` with PKCE, for 30-day sessions that never slide on idle. Off until `CDK_NATIVE_AUTH_REDIRECT_URIS` is set (#2421, #2410)
+- **iOS companion app** (outside the deploy pipeline): sign-in, read-only conversations, and the inbox (#2415, #2522, #2525, #2529)
+- **SPA halves of two existing in-development flags:** `features.agentVersionPinning`, which shows "Uses version N" on a workflow's Agent steps (#2327, #2328), and `features.mcpElicitation`, which renders a server's form in chat and adds a per-server toggle on the admin tool form (#2437, #2440). Both are off by default
+- `backend/scripts/backfill_schedule_budgets.py` fills in `maxCostPerDay` on existing schedules where proactive runs is on (#2523)
+- Specs and readouts: proactive gaps (#2429), quiet-watcher triage (#2453), answer from inbox (#2455, #2488), proactive trust (#2492, #2509, #2513), push notifications (#2536), skill retirement runbook (#2390), and the NSF CAREER saved-workflow example (#2477)
+
+### ✨ Improved
+
+- **Live thinking.** The reasoning block streams open while the model thinks, and a new `ClientFirstVisibleMs` metric sits beside `ClientFirstTokenMs` (#2497)
+- Mobile and collapsed-sidebar header: one controls capsule and a full-width conversation header (#2398). Bigger sidebar nav icons (#2404). A greeting entry animation (#2396)
+- PDF card thumbnails are sharp on Retina screens (#2467)
+- Skill version reads reuse a warm connection (about 137 ms down to about 33 ms per read) (#2408)
+- Workflow prompt and checklist steps read a real-size PDF, and later steps see the page each checklist value came from (#2462, #2465)
+- A declined MCP form reads as declined everywhere, and the model is told what the user did (#2448)
+
+### ⚠️ Changed
+
+- **Now on by default; `=false` opts out:** `DOCUMENT_EXTRACT_ENABLED` / `features.documentExtract`, `FIELD_SET_AUTHORING_ENABLED` / `features.fieldSetAuthoring` and `SOURCE_PROVENANCE_ENABLED` / `features.sourceProvenance`. The Runtime gets these variables only while off. While extraction is on, it gets `DOCUMENT_EXTRACT_MODEL_ID` (#2540)
+- `memory_save` asks for a description of about 100 characters and states the limit. This is one `toolConfig` rewrite at deploy (#2512, #2514)
+
+### 🐛 Fixed
+
+- **Signing out no longer stops every scheduled run.** Logout skips `RevokeToken` when the user's headless grant holds that token, the grant re-pins at web sign-in, and "Turn back on" recovers a refused grant (#2519, #2530, #2534)
+- Interval schedules run their full cadence instead of pausing after 24 runs a day (#2495)
+- The Schedules page says why a schedule stopped, and `paused_error` can be resumed (#2438)
+- A resumed turn keeps every tool it was paused with: no "Unknown tool", no `toolConfig` rewrite (#2478)
+- Two answers to one pause resume it once (#2489). A watch run answered in its conversation saves its report (#2493)
+- The inbox pause check reads its caller's clock (#2503, #2506)
+- The token retry works for header-presented sessions (#2410)
+
+### 🔒 Security
+
+- Terminal sign-in shows a code confirmation page before the login starts (RFC 8628 §3.3.1) (#2412)
+- Logout ends the session on every app-api task within about 5 seconds through a `REVOKED` feed, instead of waiting for the 60-second cache TTL (#2425)
+- `POST /auth/logout` revokes the Cognito refresh token for every client and ends header-presented sessions. The exception is a token held by a headless grant (#2421, #2519)
+- `aps-tui logout` ends the session on the server (#2423, #2417)
+
+### 🏗️ Infrastructure
+
+- `ScheduledRunsWorkerInvoke` statement on app-api's existing invoke policy, synthesized only while proactive runs is on (#2469)
+- Runtime `HooksConfiguration` override, only while the warmup hook is on and the Runtime is V2 (#2481)
+- Turn-latency dashboard: a first-visible-output row and prepare-probe lines (#2497, #2480)
+- No new tables, GSIs, Lambdas or alarms
+
+### 🔧 CI/CD
+
+- `deploy.sh` runs `check-runtime-warmup-hook-image.sh`. The image roll carries `hooksConfiguration` forward and exits 9 if it changed. `backend.yml` forwards `CDK_AGENTCORE_RUNTIME_PLATFORM_VERSION` and the hook switch (#2481)
+
+### 📦 Dependencies
+
+- Frontend: `pdfjs-dist` 6.5.438 added (#2402)
+
+## [1.40.0] - 2026-11-23
+
+Skill scripts are trusted when a skill is adopted, not once per conversation. Binding someone else's scripts to an Agent or project asks the binder to review them once. Members see who reviewed them, and the tool rail names each script run. Admins get a switch that turns a skill's scripts off. With that in place, our prod turns on `run_code` and skill bundle import. Two new in-development features: skill version history with restore and an offer to update pinned uses, and organizing the Agents and Projects pages. Admins choose the model and effort for titles, tool summaries, compaction and extraction. Those side calls are now metered against the user's quota, and the harness's time before the first token has an alarm.
+
+### 🚀 Added
+
+- **Skill scripts are reviewed once, at adoption.** Saving an Agent or project that adds or moves a binding to a skill with scripts the binder didn't write by hand answers 409 `skill_scripts_unreviewed`. The new review sheet answers it, either with **Allow** (`scriptsReviewed: {skillId: hash}`) or with **Add without scripts** (`scriptsDeclined`). Every pinned scripted binding records a `SCRIPTS_REVIEW#AST#…` row, and the binder's own hand-written skill records an `authored` review with no sheet. Bindings that a save leaves alone are never asked about (#2371, #2385)
+- **Members can see whose scripts run.** A badge on Agent details (the store listing too) and on project pages: "Runs scripts in a sandbox with no internet access · Reviewed by {reviewer}, {date}". The tool rail names a run, for example "Ran fill.py from pdf", with the trust line, author and version in the opened row. A new `GET /skills/scripts/trust` route serves the rail, and new `GET /agents/{id}/skill-scripts` and `GET /projects/{id}/skill-scripts` routes serve the badge. The import step says how many scripts a bundle includes, or how many a refresh changed (#2386, #2387)
+- **Admin switch for a skill's scripts.** New delegable scope `admin.skill_scripts` and page `/admin/skills/scripts`. The page shows any skill's scripts, reviews and provenance. `PUT /admin/skill-scripts/{skillId}/switch` turns scripts off for every version or only the chosen hashes, audited as `skill.scripts_switched`. Authors get their own **Scripts can run** switch (#2384, #2386)
+- **One trust verdict for skill scripts** (`apis/shared/skills/script_trust.py`). `run_code` enforces it on every call, reading the review and switch rows with one `BatchGetItem`. The Word tools run it in shadow: they write `verdict` and `wouldRefuse` to `skill.script_run` and never stop a script (#2354)
+- `backend/scripts/script_trust_backfill.py` pins each existing Agent and project binding of a scripted user skill and writes its `backfill` review (#2379)
+- **Skill version history, in development** (`SKILL_VERSION_HISTORY_ENABLED` / `CDK_SKILL_VERSION_HISTORY_ENABLED` / `features.skillVersionHistory`, app-api and the Runtime). Every content write to a skill is kept as a version, deduplicated by content. Owners and admins list, diff, download and restore versions in a **History** section, where a restore is a new version. **Where it's used** offers to update the Agents and projects still pinned to an older version (#2361, #2366, #2368, #2370, #2375, #2376)
+- **Organize the Agents and Projects pages, in development** (`ORGANIZE_LISTS_ENABLED` / `CDK_ORGANIZE_LISTS_ENABLED` / `features.organizeLists`, app-api only). Members can hide items, sort by Recently added, Name or Custom, and **Arrange** both pages and Pinned by drag, arrow keys or Move up / Move down. **New** badges mark an item that arrived since the last arrange. Pinned agents reorder in place in the sidebar. The arrangement is stored as `ARRANGEMENT#agents` / `ARRANGEMENT#projects` items under `/users/me/arrangements/{surface}`. The pin order is written by `PUT /agents/pins/order` (#2363, #2369, #2372, #2373, #2377)
+- **Admins import skill bundles into the skill catalog** from a public GitHub path or a `.zip`, preview the changes, and later check GitHub for changes. The routes are `/admin/skills/import/preview`, `/admin/skills/import` and `/admin/skills/{id}/import`, behind `admin.skills` and `SKILL_BUNDLE_IMPORT_ENABLED`. A new import is a draft with no role grants (#2344)
+- **Task models.** Manage Models has a second tab where admins pick the catalog model, and effort where the model has it, for conversation titles, tool summaries, compaction and structured extraction. The setting is one `SYSTEM#TASK_MODELS` item in the managed-models table, read through the 60 s config cache (#2362, #2374)
+- **A `turn-prelude-p50` alarm on harness time before the first token** (`PreludeTotalMs`, 6-hour p50). It fires above 1,500 ms on periods of 200 or more turns; tune it with `CDK_OBSERVABILITY_TURN_PRELUDE_P50_MS` / `CDK_OBSERVABILITY_TURN_PRELUDE_MIN_TURNS`. The release readout and the Releases tab show the prelude's stages by version (#2348)
+- Specs: skill script trust at adoption (#2346), skill version history (#2353), and Agents and Projects page organization (#2358)
+
+### ✨ Improved
+
+- **Title, tool-summary and compaction side calls are metered.** Each model call writes a `C#` row (`callKind` `session_title`, `tool_summary`, `compaction_summary`), priced from the catalog row of the model that ran and counted against the user's quota and the conversation's cost. Rows are written off the event loop and never before the first token (#2381)
+- **The release ledger's turn KPIs count chat calls only.** Workflow, brief, voice, api-converse and extraction calls get their own **Calls by kind** line in the readout and on the Releases tab (#2335)
+- Agent Designer's skill **Update** control no longer needs `SKILL_VERSION_HISTORY_ENABLED` (#2385)
+- The Workflows page keeps its list for the tab and shows skeleton rows on first load (#2360, #2365)
+- Scrolled sidebar rows fade cleanly under **New Session**, and the selected conversation no longer has an orange left bar (#2392)
+
+### 🐛 Fixed
+
+- **Long "Run now" and scheduled runs no longer fail with "stream exceeded 300s budget"** while the agent is quiet. The harness waits 660 s of silence, the same as a chat turn, and a run is capped at 14 minutes so it ends before the worker Lambda's 15-minute timeout (#2350)
+- **Titles work on any assigned task model.** Claude models had answered the opening message instead of titling it, and Haiku 5.5 spent its token ceiling reasoning. The Task models tab also shows catalog changes at once (#2374)
+- Each `C#` row carries its own call's first-byte time, never the turn's last call's (#2337)
+- Skill import no longer warns about a byte-order mark at the start of a file (#2356)
+- A skill script that starts and exits non-zero reads "Ran {file} from {skill}, which failed", not "Didn't run". The review sheet's View links are readable in dark mode (#2389)
+- The eval case `skill_reactivated_after_compaction` requires a reload only after a compaction cut retired the skill (#2342)
+
+### 🏗️ Infrastructure
+
+- One new CloudWatch alarm, `turn-prelude-p50` (#2348)
+- New variables forwarded in `platform.yml`: `CDK_ORGANIZE_LISTS_ENABLED`, `CDK_SKILL_VERSION_HISTORY_ENABLED`, `CDK_OBSERVABILITY_TURN_PRELUDE_P50_MS`, `CDK_OBSERVABILITY_TURN_PRELUDE_MIN_TURNS`
+- Our prod turns on two existing in-development flags, skill bundle import and the code sandbox (`run_code`), and `environment.production.ts` sets `features.skillBundleImport`. Both stay off by default. The code sandbox adds its Route 53 Resolver DNS Firewall (4 resources) in our prod (#1798)
+
+### 🔧 CI/CD
+
+- **CI fails when the turn path adds a round trip before the first token.** `tests/apis/inference_api/test_turn_path_io_inventory.py` runs four turns through the real handler against a production-sized world and holds them to a committed inventory (turn-path spec §6F, invariant I11) (#2339)
+
+### 📚 Docs
+
+- Skill version history spec updated with what shipped (#2380)
+
+## [1.39.0] - 2026-11-22
+
+Workflow runs and the workflow designer, all in development and off by default. A message can hand work to several Agents from one approval sheet, and their results come back as one card. A run's shape can be saved, designed on a canvas with stages, tested, and started again, with prompt steps, checklist steps and pinned Agent versions. Skills can run their own scripts with `run_code`, which is also in development: Python or Node, in a new isolated Code Interpreter that has no network path out, with an optional read-only LibreOffice mount. Every existing Code Interpreter tool now runs in that interpreter. Long-context pricing is metered. `knowledge_files` works for users of a PUBLIC Agent. Generated files get a new output card.
+
+### 🚀 Added
+
+- **Workflow runs, in development** (`WORKFLOW_RUNS_ENABLED` / `CDK_WORKFLOW_RUNS_ENABLED` / `features.workflowRuns`, app-api only, needs handoffs). Mentioning up to 8 Agents opens one review sheet with one card, one brief, the files and an input-cost estimate. Start approves the run once, and up to 4 steps then run at a time as background handoffs. The source thread shows one row for the run, with **Stop run** and **Bring back results**, and the results come back as one card with a part per step. A run's step conversations nest under the source conversation in the sidebar (#2189, #2195, #2193, #2194, #2199, #2208)
+- **Saved workflows and the designer, in development** (`WORKFLOWS_ENABLED` / `CDK_WORKFLOWS_ENABLED` / `features.workflows`, app-api only). A workflow is stored as `references/workflow.<name>.md` in a skill and is listed, created, read, written and deleted under `/workflows`. The **Workflows** page and the designer show a canvas that lays itself out, plus a Step tab and a Preview tab, which is the real approval sheet. **Save as workflow** is on a finished run's row. A workflow can be started from the composer's `+` menu or in a new conversation. The designer also has stages (a step's **Reads**), a Result that merges and starts by itself, a test run you watch on the canvas, and runs drawn as graphs (#2221, #2223, #2225, #2228, #2233, #2236, #2249, #2251)
+- **Prompt steps, in development** (`PROMPT_STEPS_ENABLED` / `CDK_PROMPT_STEPS_ENABLED` / `features.promptSteps`, app-api and the Runtime). A workflow step can be one model call over the run's files, with no Agent and no conversation. It runs on a new `workflow_prompt` invocation, so a run's steps share one cached copy of the documents (#2272, #2273, #2279, #2284)
+- **Checklist steps, in development** (`CHECKLIST_STEPS_ENABLED` / `CDK_CHECKLIST_STEPS_ENABLED` / `features.checklistSteps`, app-api and the Runtime). A workflow step can run the workflow skill's own field sets over the run's files, one cached call per set, with typed values, quotes and `source_provenance` states. List fields are supported, and a run with a checklist step can be saved as a workflow, which copies its field sets (#2293, #2295, #2310, #2308, #2322)
+- **Agent version pinning for workflow steps, in development, backend half** (`AGENT_VERSION_PINNING_ENABLED` / `CDK_AGENT_VERSION_PINNING_ENABLED`, app-api, and the Runtime only while the whole chain is on). An Agent step that records `@ <n>` is judged by one rule. The sheet shows each pinned step's state and offers "Use version P", and run create records the version. The Runtime and SPA halves follow (#2324)
+- **Suggested handoffs, in development** (`HANDOFF_SUGGESTIONS_ENABLED` / `CDK_HANDOFF_SUGGESTIONS_ENABLED`, Runtime only, needs handoffs; `suggest_handoff` catalog row seeded `enabledByDefault: false`). The model can offer a chip that opens a separate conversation, without stopping its turn. **Start** opens the handoff review sheet. New SSE event `handoff_suggested` (#2177, #2180)
+- **`run_code`, in development** (`CODE_SANDBOX_ENABLED` / `CDK_CODE_SANDBOX_ENABLED`, Runtime only; `run_code` catalog row seeded `enabledByDefault: false`). It runs a bound skill's `scripts/*.py`, `.js`, `.cjs` or `.mjs`, or Python or JavaScript the model writes, in the isolated interpreter, on the conversation's files. Each run is its own process, with output files returned as download cards. Scripts run only from the user's own skills or admin-catalog skills (#2254, #2263, #2312)
+- **LibreOffice for `run_code`, in development** (`CODE_SANDBOX_OFFICE_ENABLED` / `CDK_CODE_SANDBOX_OFFICE_ENABLED`, Runtime only, needs the code sandbox). A read-only EFS mount at `/mnt/office` sits behind a Route 53 Resolver DNS Firewall that answers only the file system's name. `seed_code_sandbox_office.py` installs a pinned, checksummed build. The mount also carries docx-js and the pptx skill's Node packages, icon recipe included (#2285, #2304, #2323)
+- **Long-context pricing is metered.** A catalog row can declare `longContextThresholdTokens` and multipliers, and `CostCalculator.rates_for_call` applies them. The curated Claude Haiku 5.5 row bills 5× above 100K tokens, and the curated OpenAI rows bill 2×/1.5× above 272K. `C#` rows carry `longContext: true`, and the context meter names the threshold (#2235)
+- `CDK_AGENTCORE_RUNTIME_GENERATION`, an optional GitHub environment variable. Changing it recreates the AgentCore Runtime under a new name, starting again at zero versions, for a Runtime at its 1,000-version quota (#2240)
+- Specs: workflow runs (#2187), the workflow designer (#2201, #2219, #2267, #2287, #2321), the skill code sandbox (#2253), the agent plan tool (#2271), and the agentskills.io conformance spec (#2185)
+
+### ✨ Improved
+
+- **Generated files get an output card.** The tool call that made a file folds into the tool rail, and the file shows under the rail as one card with a preview of its opening lines or first rows. The same short output card is used for artifacts and browsed pages (#2207). Preview is compact and sits after Download (#2259)
+- **Memory tools read plainly in the tool rail**: "Saved a memory", "Updated the memory index" and so on, plus a "saved a memory" readout in the rail header (#2183)
+- **Web crawls ingest linked PDFs.** A crawl no longer fails them as an unsupported content type, and it skips other file types quietly (#2119)
+- **Skill import keeps whole Office skills.** `.xsd` and `.xml` files are stored and served as inert `text/plain`. A skill may hold 64 files (was 50), and a file may sit 5 folders deep (was 4). Filenames may start with `_`, so `__init__.py` keeps its name (#2282, #2303, #2275)
+- Each workflow run step's conversation title names its Agent ("Budget reader · Proposal review"), and the top nav shows the name only once (#2214, #2216)
+- AgentCore Runtime updates that change nothing no longer cut a new Runtime version: `platform.yml` stops re-sending the live image (#2240)
+
+### 🐛 Fixed
+
+- **`knowledge_files` no longer refuses the users of a PUBLIC Agent** ("You don't have access to this assistant's Knowledge"). It now resolves access through the same check that admitted the turn (#2300)
+- **Source verification no longer flags a correct number that the document spells out** ("Two domestic conferences" for `2`), under a new `number_word` method (#2298)
+- **Structured extraction keeps its schema enforced on models that refuse forced tool choice** (Sonnet 5.5, Opus 5.5), instead of failing with `SchemaTooComplexError` (#2291)
+- **A web-crawl knowledge base's first scheduled re-crawl re-indexes only changed pages**, not the whole site. The first crawl now stores `contentHash` (#2262)
+- **Send to *{title}* works on an answer streamed in this tab without a reload.** Live message ids drifted one behind the server after each tool round, and feedback, rewind and fork used the wrong message too (#2212)
+- **The chat's file preview shows decks the pptx skill builds.** It had said "This file couldn't be read as a PowerPoint presentation" for any pptxgenjs deck of two or more slides, which list slide masters the file doesn't contain. Their dark layout backgrounds now preview dark instead of white. The preview repairs its own copy of the file; the download is unchanged (#2331, #2333)
+- The sidebar's focus rings meet 3:1 in dark mode, the user menu's ring is visible on the light sidebar, and the first nav entry's ring is no longer clipped (#2210)
+- Workflow-run fixes from dev checks: a queued step no longer starts while the page unloads (#2203). Steps stay current after a reload (#2242), and a waiting step's approval card shows in the designer's test run after a reload (#2238). The sidebar reads only runs that are still going (#2247). A run row and its first send work in a conversation with no turns (#2234), and a starting Runtime session is polled every 0.5 s (#2243). The merge starts while the run's own file is still on the composer (#2256), Start takes the run's files off the composer, and the sheet stays on screen on phones (#2260). **Stop run** stops Agent steps in every tab (#2307). Prompt-step cost rows no longer read as avoidable cache misses, and answers are no longer cut off (#2277). Stopped prompt and checklist parts are named as steps, and prompt answers render as Markdown (#2289). Two cleanups (#2315)
+
+### 🔒 Security
+
+- **Every Code Interpreter tool now runs in one interpreter with no network path out.** That covers Word, Excel and PowerPoint generation, `generate_diagram_and_validate`, `analyze_spreadsheet` and Word skill scripts. The interpreter is `VPC`-mode in an isolated VPC: no gateway, NAT, endpoint or route, a security group with no egress, and DNS off. It replaces the `PUBLIC` and `SANDBOX` interpreters (#2245)
+- Generated documents now count against the user's file storage quota for every caller of `_store_document` (#2254)
+
+### 🏗️ Infrastructure
+
+- Isolated sandbox VPC (2 subnets, 2 route tables, a security group with no egress, `DeletionPolicy: Retain` on network resources) and one `VPC`-mode Code Interpreter, replacing the two old interpreters, net +8 resources, one more VPC (#2245)
+- While `CODE_SANDBOX_ENABLED` is on: a Route 53 Resolver DNS Firewall on the sandbox VPC (4 resources). While `CODE_SANDBOX_OFFICE_ENABLED` is also on: an EFS file system, its read-only access point and a seeding interpreter on its own role (about 14 resources) (#2285)
+- `ContainerUri` is no longer an SSM-resolved template parameter, and `CDK_AGENTCORE_RUNTIME_GENERATION` is forwarded in `platform.yml` (#2240)
+- New `CDK_*_ENABLED` variables forwarded in `platform.yml`: `HANDOFF_SUGGESTIONS`, `WORKFLOW_RUNS`, `WORKFLOWS`, `PROMPT_STEPS`, `CHECKLIST_STEPS`, `AGENT_VERSION_PINNING`, `CODE_SANDBOX`, `CODE_SANDBOX_OFFICE`
+- Our prod turns on three existing in-development flags: the release ledger, concurrent tool execution and project file readiness. `environment.production.ts` sets `features.releaseLedger` and `features.projectFileReadiness`. All three stay off by default (#1798)
+- Shipped defaults: 437/500 resources. With every opt-in flag on: 466/500 (#2326)
+
+### 📚 Docs
+
+- Kaizen research and review prep for 2026-11-20, and the 2026-11-20 efficiency review (#2198, #2297, #2196)
+- Workflow runs step 1 and step 2 outcomes recorded in their specs (#2217, #2265)
+- Benchmarks republished from this release's runs: Claude Haiku 5.5, Sonnet 5.5 (replacing Sonnet 5) and Opus 5.5, 146 cases at k=3, in `docs-site/src/data/benchmarks.json` and the README table
+
+## [1.38.0] - 2026-11-19
+
+Skills follow the agentskills.io format end to end. A skill can be downloaded as a bundle, and imported from one (a `.zip` or a public GitHub path, in development). Skill files keep their folders. Word skill scripts run in a dedicated sandbox without network access and with a time limit. Skill changes are audited, and an edit that reaches other people's agents asks first. Knowledge-base citations name the document and link to the web page they came from, and can show the indexed text. MCP Apps that render from structured results draw their content and follow dark mode, Run now runs in the background, and the terminal client gains pipe mode.
+
+### 🚀 Added
+
+- **Download a skill as an agentskills.io bundle.** The owner gets **Download skill** on the skill's page (`GET /skills/mine/{id}/export`), and an admin gets it on a catalog skill (`GET /admin/skills/{id}/export`). The bundle is `{slug}.zip` with `SKILL.md`, `references/`, `scripts/` and `assets/`, and an unchanged skill exports to identical bytes. Optional `?version=n` (#2155)
+- **Import a whole skill bundle from a `.zip` or a public GitHub path, in development** (`SKILL_BUNDLE_IMPORT_ENABLED` / `CDK_SKILL_BUNDLE_IMPORT_ENABLED` / `features.skillBundleImport`, app-api only, off by default). A preview lists what the import adds, updates, deletes and skips. A re-import refreshes the live skill and never cuts a version, so a pinned project keeps its version (#2127)
+- **Skill files keep their folders.** A bundle's `references/legal/nda.md` stays at that path through import, export, `read_skill_file`, the REST file routes and the SPA file lists. A bare filename still works when only one file has it. Existing rows read exactly as before, with no migration (#2163)
+- **`my_skill_write_file` can write a skill file from an attachment** (`from_attachment`). A `.md` or `.txt` file is copied byte for byte, and a `.docx` is converted to Markdown, so a long document is no longer retyped by the model. The approval card shows the source, the SHA-256 of what will be written and a diff against the current file (#2128)
+- **Skill changes are audited.** Every create, update, import, refresh, delete, export and Word skill-script run writes one audit record, with ids and hashes only, and a no-op save records nothing. The Runtime writes the `my_skill_*` and script-run records (#2162)
+- **An edit that reaches other people asks first.** Saving or re-importing a skill that is bound, unpinned, to a shared Agent or a project returns `409 skill_reach_unconfirmed` with who it reaches; the SPA asks and resubmits with `confirmReach` (#2162)
+- **Imported skills are pinned when bound to an Agent**, and pickers show "Pinned to v*n*". Skill pages, pickers and the share dialog show where an imported skill came from (#2162)
+- **Knowledge-base citations link to the crawled web page** they came from, with an **Open page** link (#2130, #2132)
+- **View content** on a knowledge-base citation opens the text the knowledge base indexed for a web page or a markdown or plain-text document (`GET /assistants/{id}/documents/{documentId}/content`, read-only, bounded to 1 MB, only when the Agent shows citations and allows downloads) (#2142)
+- **The model is told when a tool result is on screen as an MCP App**, so it does not repeat the App's contents. One constant sentence is appended to successful App results (about 50 input tokens), only while the host can frame Apps (#2179)
+- **Voice mode interrupt level**: a slider with a live mic meter in the voice overlay, stored per browser (#2169)
+- **Terminal client pipe mode** (`aps-tui -p`): one turn, answer to stdout, progress to stderr, stdin appended to the prompt; a paused turn exits 3 (#2145)
+- Design spec for a coding-tool gateway for API keys, docs only (#2170)
+
+### ✨ Improved
+
+- **Word skill scripts run in a dedicated sandbox without network access and with a 120-second time limit.** A second Code Interpreter (`networkMode: SANDBOX`) runs skill scripts only; model-written `python_code` keeps the existing interpreter. Its id is read from `/<prefix>/agentcore/skill-script-interpreter-id` inside the tool call (#2149)
+- **One bounded `SKILL.md` parser on every read and write path**, with size, node and depth limits, no YAML anchors or aliases, and a 200 KiB instructions cap. Skill names and descriptions refuse invisible and control characters. Admin create refuses an id that would activate under another skill's name (#2147)
+- **The projected `SKILL.md` passes agentskills.io validation in strict mode.** Admin create and update accept and return `allowedTools` and `skillMetadata`. A skill that declares `compatibility` shows it when activated. `backfill_skill_bundles.py --projections-only` regenerates stored projections (#2151)
+- **A skill whose stored metadata holds non-string values can be edited again.** Such values, and a non-string `license`, are warnings on input rather than errors (#2153)
+- **One ingest path for `SKILL.md`.** Both **Import SKILL.md** buttons use the server parser and list its errors and warnings. The admin form keeps `allowed-tools` and metadata. A `description: Use when: …` slip imports with a warning. Bundle import takes the skill's id from its frontmatter `name`, and a refresh preview shows a diff (#2157)
+- **Compaction names the skills it retires.** When a cut removes the turn that activated a skill, the summary says which skills were active and to activate them again. The activation result's file listing is now **Bundled files**, grouped as References, Scripts and Assets (#2159)
+- **Knowledge-base citations show the document's own name**, not the indexed file name (#2134), and their excerpts read as plain text instead of raw markdown (#2141)
+- **The clarifying-question picker takes up to 8 options** per question, up from 4 (#2144)
+- The Skill Creator's guidance tells the model to write an attached document by reference (#2128)
+- **Deleting a skill that a project or shared Agent uses asks first** (`DELETE /skills/mine/{id}` → `409 skill_reach_unconfirmed`, then `?confirmReach=true`; pinned bindings count). The import preview reports repaired problems as warnings, and the 50-file cap, branch-name and "No SKILL.md" messages are clearer (#2168)
+
+### 🐛 Fixed
+
+- **Atlassian MCP App widgets render** instead of an empty white frame: the App receives `structuredContent` and `_meta` with the tool result (live, on reload, and on App-initiated calls), and the sandbox proxy sets the App's `dark` class in a dark-mode host (#2175)
+- **Run now no longer times out on long scheduled runs**: `POST /runs/now` returns `202` and runs in the background, and the SPA polls the new `GET /runs/{runId}` (#2171)
+- **Voice mode no longer answers its own voice** through speakers: the mic sends silence while the agent is audible, and speaking above the interrupt level opens it with a pre-roll (#2169)
+- **A pinned project's Skills page names the commit it runs**, not the latest re-import's; versions record their import source (#2168)
+- **The reach check also names projects the author added the skill to as an editor.** A skill its author bound, unpinned, into someone else's Shared Project now appears in the approval card and the `409 skill_reach_unconfirmed` summary; a pinned binding there is listed as pinned. Keyed reads only, on skill writes (#2165)
+- **An MCP App form no longer sits in a white frame in dark mode**, and a submitted form shows its result after a reload instead of an empty form marked "Waiting for you" (#2138)
+
+### 🔒 Security
+
+- Dependabot alerts patched: `soupsieve` 2.9 → 4.1.1, `opentelemetry-api` 1.45.1 → 1.45.2, docs-site `astro` 7.3.3 → 7.4.12 (#2125)
+
+### 🏗️ Infrastructure
+
+- New Code Interpreter for skill scripts (`CfnCodeInterpreterCustom`, `networkMode: SANDBOX`) and its SSM parameter, with Runtime grants on that interpreter and parameter only (#2149)
+- Runtime role gains `dynamodb:PutItem` on the audit-log table only; `DYNAMODB_AUDIT_LOG_TABLE_NAME` joins `derived_environment.json` (#2162)
+- `CDK_SKILL_BUNDLE_IMPORT_ENABLED` forwarded in `platform.yml` (#2127)
+- The MCP App sandbox proxy frames Apps transparently (`proxy.js`, ships with the platform deploy) (#2138)
+
+### 📦 Dependencies
+
+- Backend `requires-python` is now `>=3.12` (every runtime image is 3.12 or 3.13), for `soupsieve` 4.x (#2125)
+
+### 🔧 CI/CD
+
+- The delete-burst event-loop test keeps garbage-collector pauses out of its lag probe (#2131)
+- The eval set benchmarks Sonnet 5.5 instead of Sonnet 5 (#2136)
+
+## [1.37.0] - 2026-11-17
+
+Voice mode runs in Shared Projects. An Agent's knowledge base can import a whole Drive folder and keep it in sync, and the agent composer's settings become folding cards. Word and PowerPoint charts reach the model as their plotted numbers. The SPA moves to Angular 22 with an OnPush chat shell and `FetchBackend`, and `strands-agents` moves to 1.65.0. Stop now reaches an in-flight tool call. A web crawl stays in its section of the site, keeps one document per page, and no longer requests a non-public address. Images stay reachable after compaction. Under the token profile, a turn's attachments are held to the request budget instead of 7 MB. A bulk document delete no longer blocks app-api's event loop; that is the 2026-11-16 prod alarm. Conversation rewind and fork are now on by default, and a rewind says that memories already saved from those messages stay. New flag: `CONCURRENT_TOOL_EXECUTION_ENABLED` (in development, default off). Retired: four default-on rollout switches. No GSI changes, no backfills; one optional re-seed for the Skill Creator's new reference file.
+
+### 🚀 Added
+
+- **Voice mode in Shared Projects.** A project's harness runs in voice the way a typed project turn does: the project's instructions, project memory and its tools, the shared-conversation tools and `project_files`. Voice sessions save `projectId`, so they appear in the project's conversation list and its cost rollup. A new owner-only `voiceEnabled` project setting (on by default, audited) is set through `PATCH /projects/{id}`. Voice is also off while a bound tool isn't `voiceAvailable` or the project's files are too large to send to voice whole. `GET /projects/{id}/voice` returns the status, and the project rail shows a Voice row. Plain voice now applies the conversation mode saved on the session (#2115)
+- **Import a Drive folder into an Agent's knowledge base, and keep it in sync.** `POST /assistants/{id}/documents/import-folder` walks the folder and its subfolders under the folder-attachment caps and skips files the knowledge base already holds, so a re-import picks up only new files. The Drive picker offers **Import this folder** for Agents, and with `features.folderSync` a **Keep in sync with the folder** box. That creates a weekly `drive_folder` policy, which the knowledge-base card lists and manages (interval, Sync now, pause, Reconnect, stop) (#2114, #2116)
+- **Word and PowerPoint charts reach the model as data.** `apis/shared/files/office_charts.py` reads the series, categories and values Office caches in each chart part. It renders them as a `[chart: …]` line with a markdown table, or as one line inside a table cell or the paragraph index. Before, Word wrote `[image: Chart 1]` and `read_powerpoint_presentation` wrote nothing. PowerPoint group shapes are now walked for text, and pictures are named by their alt text (#2069)
+- **Concurrent tool execution, in development** (`CONCURRENT_TOOL_EXECUTION_ENABLED` / `CDK_CONCURRENT_TOOL_EXECUTION_ENABLED`, AgentCore Runtime only, off by default). A model's tool batch runs on Strands' `ConcurrentToolExecutor`. `ToolConcurrencyPlugin` lets only calls known to be read-only overlap and serializes every other call behind one lock per agent. Results reach history in the order the model asked for them, so the prompt and cached prefix are unchanged (#2093)
+- **Kimi K3.1 Pro – Highspeed** (`us.moonshotai.kimi-k3.1`) curated on the `bedrock-responses` transport at the model card's rates ($4.40 / $22.00, cache read $0.22) (#2098)
+- **A Word skill script can read and write the `.docx` itself** (`WORD_SKILL_SCRIPTS_ENABLED`, in development). A script that defines `run_file(input_path, output_path, params)` gets the file paths, and nothing re-saves the package around it. `params` travels as a file, and its limit rises from 16 KB to 64 KB (#2101)
+- **The project page uses the conversation composer**, so starting a project task gets attachments, Drive and folders, `/` skills, dictation, the model picker and the readiness strip. `/` offers the project's skills, not the user's own (#2094)
+- **A project's Skills page shows what is selected, and members can read a bound skill.** A summary with a chip per selected skill, marked rows, and a read-only viewer with the instructions and bundle files. The skill's author also gets **Edit skill** (#2103)
+- **The Skill Creator can add a structured extraction to a skill it writes.** A new reference file, `structured-extraction.md`, tells the model when a field set is worth offering, how to write one (format, the 14-field ceiling, `find` phrases), and what the skill's instructions must say so `document_extract` runs it. `my_skill_write_file`'s result for a `field-set.<name>.md` file now lists the fields it stored, says when structured extraction is off in the deployment, and flags a field set saved under the wrong kind. `my_skill_read` marks field-set files, and deleting one says to update the instructions. The seven `my_skill_*` specs are unchanged (pinned by digest), so the cached prefix is not rewritten. A deployment that already seeded `skill_creator` gets the guidance only after an admin adds the file and the two `SKILL.md` edits (`docs/specs/skill-creator.md`, Field sets) (#2073)
+
+### ✨ Improved
+
+- **The agent composer's settings are folding cards.** Persona, Model, Tools, Skills, Knowledge base, Starters & discovery and Voice mode each get one header with a one-line summary. Optional cards start folded, and a warning that needs action stays outside the fold. Skills use the shared searchable selector, grouped My skills / Shared with me / Organization. The knowledge-base list scrolls in the card and gains search and source filters at six or more documents. Each row has one **Open** action, and the rest moves to a row menu (#2114)
+- **Artifact cards in a conversation use the shared content card**, with a live miniature, a type chip, **Open**, and a menu for Share, Download, Rename and Delete. Clicking the card body no longer opens it. Each card mints one render token the first time it nears the viewport (#2074)
+- **A skill's reference file stays inline up to 16,000 tokens**, instead of being offloaded at 4,000 and fetched straight back. `AGENTCORE_SKILL_FILE_INLINE_MAX_TOKENS=0` restores the old gate (#2102)
+- **`analyze_spreadsheet` names a workbook's other sheets in its rejection**, and links each sheet's own capitalisation to its lowercase CSV, so a model stops spending rounds looking for the second sheet (#2076)
+- **`verify_sources` asks for the bare value, one document per call.** Its spec now says `value` is only the value as the passage prints it, and that claims from different documents go in separate calls. A value that is really a description gets its own method and one hint. The spec change rewrites the cached prefix once per deployment where the tool is on (#2072)
+
+### ⚡ Performance
+
+- **The chat shell's five components are OnPush** (`App`, `Sidenav`, the session page, `ChatInputComponent`, `MessageListComponent`), so a streaming reply no longer re-checks the composer and the message list on every pass (#2044)
+
+### ⚠️ Changed
+
+- **Conversation rewind is now on by default; `SESSION_REWIND_ENABLED=false` / `CDK_SESSION_REWIND_ENABLED=false` opts out** (SPA: `features.sessionRewind`). It ran in production from 1.32.0 with the switch never flipped. It is a feature switch, so the opt-out stays. The AgentCore Runtime copy is now written only while off, so the default spends none of the V2 environment budget. A rewind now ends with a notice that anything already saved to the user's memories from those messages stays there, with a link to Memories, because long-term memory extracts a turn about a minute after it and a rewind cannot undo that (`docs/specs/conversation-rewind-and-fork.md` §7.3) (#2121)
+- **Conversation fork is now on by default; `SESSION_FORK_ENABLED=false` / `CDK_SESSION_FORK_ENABLED=false` opts out** (SPA: `features.sessionFork`). It ran in production from 1.32.0 with the switch never flipped. It is a feature switch, and its Runtime copy is now written only while off (#2121)
+- **`HttpClient` runs on Angular 22's `FetchBackend`.** The global error toast reads the same as before for a request that got no response, and its details say `Network error: Failed to fetch` (#2047)
+- **A web crawl started at a home page no longer follows links into subdomains** (`example.com/` → `docs.example.com`); see Fixed (#2108)
+
+### 🐛 Fixed
+
+- **A bulk document delete no longer takes app-api down.** On 2026-11-16, 658 single-document deletes in four minutes blocked the event loop for up to 8.5 s, and ECS replaced all three tasks on failed health checks. The delete path's DynamoDB calls now run in worker threads (`apis/shared/blocking_io.py`; inline on the Runtime, so TTFT is unchanged). The orphaned-crawl cascade is coalesced per assistant, and background cleanups are capped at 8 per task (#2104)
+- **Stop reaches an in-flight tool call.** `_mark_session_cancelled` called `agent.cancel()` on our wrapper, which has none, so a Stop during a slow MCP call let it run to the end. Each turn now passes its own `cancel_signal` to Strands' `stream_async`, and the write to Strands' private `_cancel_signal` is gone (#2091)
+- **Sonnet 5 no longer hits the model read timeout on a long think.** It thought with display `"omitted"`, which sends no bytes while it reasons: a prod turn sat silent for 603 s. It now gets `display: "summarized"`, which is not part of the cache key (#2085)
+- **A resend just after Stop shows "Already responding", not "Chat Request Failed".** app-api now maps the Runtime's 424 by the status its body names, instead of by whether the lease was still held (#2092)
+- **A null interrupt response is refused before the lease** as `invalid_interrupt_response`, and the pause is kept, ahead of Strands 1.65 raising on one (#2082)
+- **Composer attachments stay with their conversation and message.** A starter prompt sends through the composer, so files from an earlier chat no longer show up in the next new one. Each Agent and project gets its own new-conversation draft. The five-file limit counts uploads still queued. The "over 7 MB" notice is gone, because that path still attaches the file (#2105)
+- **Leaving an Agent or project conversation puts back the user's own model**, instead of keeping the Agent's selected for the next plain chat (#2094)
+- **Kimi K3.1 no longer takes K3's explicit-caching path**, which a substring match sent it down at about 40% more input cost. The match is now on the bare id or the id after a profile prefix (#2098)
+- **A connector's pasted client ID and secret are trimmed before saving**, in the SPA and in `OAuthProviderCreate` / `OAuthProviderUpdate`. A stray newline in a GitHub secret failed consent silently after the user authorized (#2117)
+- **Links in dark mode meet AA contrast**: 6.44:1 on the assistant bubble, up from 2.14:1. The color keeps the brand's hue (#2118)
+- **The knowledge base no longer shows a Managed/Classic badge.** The chip beside Uploaded Documents named which retrieval engine served the knowledge base. Managed is now the default for every new knowledge base, so the label told authors nothing they act on, and it said "Classic" while the engine status was still loading, so a managed knowledge base flashed "Classic" on every page load. The engine still picks the document status wording, and the upgrade card for knowledge bases still on the classic engine is unchanged. (#2110)
+- **A turn's attachments are no longer held to 7 MB under the token profile.** The planner's `token` profile, on in prod since 1.36.0, still applied the legacy 7 MB combined budget, which existed to keep the persisted user message under AgentCore Memory's 10 MB event quota. Handles keep documents and stored images out of that message now (§6.2). So the budget is now the request's 16 MB raw, less the native bytes a warm agent's history will send again, which the route counts with a `len` walk over the live agent's messages on turns that attach something. That count also stops two large warm turns from passing Bedrock's 32 MB payload ("Input is too long"). On 2026-10-30, five image-heavy PDFs (16.5 MB) left a 4.04 MB one on demand, and the model never read it. Every PDF under the 4 MiB per-file limit now goes native. The 7 MB still holds images posted as base64 `files` with no upload row, whose bytes stay in Memory. `GET /files/limits` serves `inlineBudgetBytes: 16777216` under the token profile, so the composer's notice follows. `attachmentPlan` on the `C#` row gains `heldNativeBytes` when non-zero. If naming a message's uploads fails, its documents are still persisted as handles, never as bytes. The `legacy` profile is unchanged (`docs/specs/unified-attachment-delivery.md` §4.4.1) (#2106)
+- **A web crawl keeps one document per page, however many URLs reach it.** Most sites redirect between `example.com` and `www.example.com`, and from `/x` to `/x/`, while linking to both forms. The crawler deduplicated on the URL a link named, so on dev a crawl of `boisestate.edu/research` stored the research home page and a highlights page twice each, spending 2 of its 25 pages on copies. A page is now recorded under the URL it lands on after redirects (the start URL keeps its own record). A second URL that lands on a page already fetched is skipped, and its page-budget slot is given back. Links are resolved against the URL the page landed on. A redirect that leaves the crawl's section, or lands on a non-public address, is no longer ingested; a start URL that does the latter fails. On a KB sync, a page stored twice by an earlier crawl is seen only under its landing URL, so the miss counter retires the other copy after two runs. (#2109)
+- **A web crawl stays in the section of the site it starts from.** A crawl started at `boisestate.edu/research/` followed any link on the domain, so the site navigation pulled in the home page and other sections, and they filled the page budget before the research pages did. The crawler now follows only links at or under the start URL's path (`/research` and `/research/` both mean `/research/`; a page like `/research/index.html` means its folder; a home page means its whole host). `www.` and the bare host count as one site, because most sites redirect between them and then link absolutely. Subdomains are no longer followed from a home-page start, so `example.com/` no longer wanders into `docs.example.com`. The same rule (`url_utils.in_crawl_scope`) now decides which pages belong to a crawl when its web source is deleted, when the orphaned-crawl cleanup runs and when a KB sync re-crawls it. Before, those three matched on `source_file_id.startswith(root_url)`, so a page reached through a `www.` link or outside the start path was left behind when its source was deleted, and was given a second document on every sync. The Add web content dialog now names the section a crawl will stay in. Pages that existing crawls already fetched outside their section stay where they are; delete them from the knowledge base by hand. (#2108)
+- **An image from a compacted turn can be seen again.** Once compaction summarized the turn that attached an image, the image was no longer in the request, while a PDF attached alongside it stayed readable through `document_read`. On dev, a model asked about one of eight PNGs said it "isn't attached to this conversation". `document_read` now lists the conversation's images and, given an image's upload id, returns its stored compact copy (1,568 px, at most 340 KB). The read counts against the tool round's byte budget, and a text-only model is told it can't view images. The tool's description now names images, which adds 32 tokens to its spec and rewrites the cached prefix once per deployment. A conversation with only images still has no `document_read` (`docs/specs/unified-attachment-delivery.md` §6.2) (#2066)
+- **A conversation of images alone keeps them reachable after compaction.** `document_read`, which lists a session's images and returns one by upload id, was injected only for sessions holding a readable document, so a conversation of images had no way back to an image once compaction summarized its turn. Its gate now answers what the session holds (`documents`, `images` or nothing) from the same single upload-row query, so it reads nothing more before the first token. An image-only session gets `document_read` alone (`verify_sources` still needs a document); the agent cache key is unchanged for every other session. A handoff or delivery that carries an image counts on the turn it arrives. The `toolConfig` of an image-only session gains `document_read` from the turn its first image arrives: 696 tokens on Haiku 4.5's CountTokens (869 with the attachments KB), about 1,130 on Haiku 5.5 as measured on dev, read from cache on later turns. New eval cases `attachment_tools.image_after_compaction` and `attachment_tools.image_only_after_compaction` attach sixteen large images, cross Haiku 5.5's 70k hard compaction ceiling (~82–84k), and ask about one image after the cut (#2079)
+
+### 🔒 Security
+
+- **A web crawl no longer requests a non-public address.** It refused only to *store* one, after the request had gone out. httpx followed every redirect hop unchecked, so a public page that 301ed to `169.254.169.254` (EC2 metadata), `169.254.170.2` (ECS task credentials) or an RFC 1918 host was fetched. A discovered link was checked for IP literals only, so a public-looking hostname that resolved to a private address was fetched too, and nothing re-checked the start URL when it was fetched (DNS rebinding). The crawler now follows redirects itself, at most 5 hops, and refuses each hop that names a non-public address before requesting it; robots.txt goes through the same path. Its HTTP client's connection layer (`web_sources/public_transport.py`) resolves each hostname once, off the event loop, refuses it if any address is non-public, and connects to an address it checked, so a rebinding resolver has nothing to swap; TLS still verifies against the hostname. Carrier-grade NAT (`100.64.0.0/10`), IPv4-mapped and NAT64 forms of a blocked address are now refused as well. A link refused this way never becomes a document and gives its page-budget slot back; a start URL refused this way fails. (#2111)
+
+### 📦 Dependencies
+
+| Package | From | To |
+|---|---|---|
+| `strands-agents`, `strands-agents[bidi]` (backend, scheduled-runs Lambdas) | 1.63.0 | 1.65.0 (#2087) |
+| `@angular/*` | 21.2.25 | 22.2.6 (#2041) |
+| `@angular/cli`, `@angular/build` | 21.2.27 | 22.2.7 (#2041) |
+| `@angular/cdk` | 21.2.14 | 22.2.7 (#2041) |
+| `typescript` | 5.9.3 | 6.0.3 (#2041) |
+| `ngx-markdown` | 21.2.0 | 22.1.1 (#2041) |
+| `vite` (override) | 8.1.x | 8.3.x (#2041) |
+| `@analogjs/vite-plugin-angular`, `@analogjs/vitest-angular` | 3.0.0 alphas | removed (#2041) |
+
+- **Angular 22 lands with no behaviour change.** Every v22 default that would change behaviour is switched off explicitly, and two are adopted in their own PRs: OnPush for the chat shell (#2044) and `FetchBackend` (#2047). `paramsInheritanceStrategy` stays `emptyOnly`, and KaTeX goes through `marked-katex-extension`. With 1.65, signed reasoning blocks are no longer merged (harness-sdk#5708), and paused-turn restore drops a stale pending execution. The one request-byte change is a `status` field on Nova tool results, and no curated chat model is Nova (#2041, #2087)
+
+### 🔧 CI/CD
+
+- The terminal client's checks (`scripts/tui/build.sh --check`) run on pull requests that touch `tui/`, `scripts/`, `.github/`, `VERSION` or the file model the TUI reads, instead of only after the merge to `main` (#2070)
+- The nightly teardown empties a bucket again before each retry and before a retained bucket's Cloud Control delete. A late ALB log write had orphaned `nightly-develop-alb-access-logs`, which failed every nightly deploy since 2026-11-05 (#2075)
+- The CLI device-auth rate-limit tests pin the limiter's clock, so a burst cannot split across two windows on a slow runner (#2112)
+
+### 📚 Docs
+
+- Specs and one-pagers: extraction validation against Vandalizer's Validate & Improve (#2064), a shared decision primitive over Strands' `DecisionModel` (#2095), the email triage and relationships epic (#2099), the idle-return policy with its attribution plan (#2088, #2096), multi-agent patterns synced to Strands 1.65.0 (#2100), and the readout keeping the 50k document budget on 1M-context models (#2107)
+- Three Projects workflow examples: award intake, policy revision and teaching evaluations, plus a README **Workflow examples** section (#2077)
+- Kaizen: the Strands 1.55 → 1.63 adoption audit and its docs sync (#2084, #2090), the `strands-release-review` skill (#2080), and the `strands-docs` MCP in both Strands skills (#2097)
+
+### 🧪 Tests
+
+- **Eval harness: a scoped distractor no longer fails a right answer, and a provider outage gets one retry.** A new `expect.first_number` check (failure code `first_number`) scores the answer's leading number; `document_qa.large_handbook_borrow_limit` uses it instead of forbidding `40`, which failed Haiku 5.5 and Opus 5.5 for answering 17 and then naming the visiting-scholars limit. `document_qa.budget_indirect_rate` and `document_qa.large_manual_per_diem` use it too, for the same reason. `eval_harness.py run` retries a sample once, in a fresh session after `--provider-retry-delay` seconds (default 30), when its turn ended in a `provider_unavailable` `stream_error`, and records the replaced attempt under `retried`; a second failure is scored as one. `publish` still refuses a run holding such a sample, names it, and points to the new `run --rerun-outages`, which runs those samples again. `RunResult` gains `error_code`, the `stream_error`'s code (eval-harness spec D34, D35) (#2078, #2086)
+- The smoke matrix's `duplicate_send_409` sends the duplicate on the first stream's first frame and holds the abort until it answers, so it no longer races the lease release. A FAIL now says whether it was inconclusive or a real gap (#2089)
+- Eval harness: `run.file_arms` forces a delivery mode per file, with new `compare_{5,10}_policies_*` cells for the 1M-context budget readout (#2107)
 
 ### 🗑️ Removed
 
-Four default-on rollout switches retire, each shipped by 1.24.0 and never turned off in any environment since. Their "on" behaviour stays exactly as it was; only the opt-out goes. None was forwarded through CDK or a workflow, and none was written to the AgentCore Runtime's environment, so no CDK, workflow or Runtime-environment change comes with them.
+Four default-on rollout switches retire (#2081, tracked in #1422), each shipped by 1.24.0 and never turned off in any environment since. Their "on" behaviour stays exactly as it was; only the opt-out goes. None was forwarded through CDK or a workflow, and none was written to the AgentCore Runtime's environment, so no CDK, workflow or Runtime-environment change comes with them.
 
 - **`AGENT_STATUS_LIVE_DRAIN_ENABLED`.** `agent_status` transitions (and the first turn's `session_title`) are always drained while the agent stream is silent, so a running tool is named while it runs. A deployment that set it `=false` loses that opt-out and can no longer go back to draining only between agent events.
 - **`AGENT_PREPARING_PHASE_ENABLED`.** A non-resume turn always builds its agent inside the response stream, between the `preparing` and `prepared` `agent_status` frames. A deployment that set it `=false` loses that opt-out and can no longer go back to building the agent before the response opens.

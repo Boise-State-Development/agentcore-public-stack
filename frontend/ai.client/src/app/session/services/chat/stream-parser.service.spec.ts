@@ -70,6 +70,26 @@ describe('StreamParserService - Citation Handling', () => {
       );
     });
 
+    it("keeps a crawled web page's sourceUrl, and adds none to an uploaded file", () => {
+      service.parseEventSourceMessage('s1', 'citation', {
+        assistantId: 'a1',
+        documentId: 'd1',
+        fileName: 'home_-_dred.md',
+        text: 'excerpt',
+        sourceUrl: 'https://www.example.edu/research/',
+      });
+      service.parseEventSourceMessage('s1', 'citation', {
+        assistantId: 'a1',
+        documentId: 'd2',
+        fileName: 'handbook.pdf',
+        text: 'excerpt',
+      });
+
+      const [web, upload] = service.citationsFor('s1')();
+      expect(web.sourceUrl).toBe('https://www.example.edu/research/');
+      expect('sourceUrl' in upload).toBe(false);
+    });
+
     // Feature: rag-citation-display, Property: Missing required fields cause rejection
     it('should not add citation when required fields are missing', () => {
       fc.assert(
@@ -640,6 +660,25 @@ describe('StreamParserService - concurrent session isolation', () => {
     // ...and B's own aggregates carry the turn.
     chatState.setViewedSession('b');
     expect(chatState.costDollars()).toBe(0.25);
+    expect(chatState.contextTokens()).toBe(100);
+  });
+
+  it('still adds a turn’s cost after a workflow step’s has moved the meter (#2788)', () => {
+    const chatState = TestBed.inject(ChatStateService);
+    chatState.setViewedSession('a');
+    service.reset('a');
+    // A settled workflow step's frame added its rows' cost (WorkflowPromptService)...
+    chatState.addTurnCost('a', 0.02);
+
+    // ...and the next ordinary turn's metadata adds on top, as before.
+    service.parseEventSourceMessage('a', 'message_start', { role: 'assistant' });
+    service.parseEventSourceMessage('a', 'metadata', {
+      usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+      cost: { total: 0.25 },
+      contextWindow: 200000,
+    });
+
+    expect(chatState.costDollars()).toBeCloseTo(0.27);
     expect(chatState.contextTokens()).toBe(100);
   });
 });

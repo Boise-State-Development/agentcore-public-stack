@@ -192,6 +192,45 @@ def test_read_only_calls_overlap():
     assert tracker.peak == 3
 
 
+class _CatalogClient:
+    """Stands in for an MCP client the agent build registered (weakly referenceable)."""
+
+
+def test_calls_the_catalog_marks_read_only_overlap_and_unmarked_ones_stay_serial():
+    """PA.6b: an admin's ``readOnly`` mark makes a call overlap its batch, as a server's
+    ``readOnlyHint`` does; without it the same calls are serialized."""
+    from apis.shared.tools.read_only import register_catalog_read_only
+
+    batch = ["tracker___list_items", "tracker___get_item"]
+
+    def run(marked: bool) -> int:
+        tracker = _Tracker()
+        tools = _make_tools(tracker, {name: 0.2 for name in batch})
+        client = _CatalogClient()
+        for built in tools:
+            built.mcp_client = client
+        register_catalog_read_only(client, batch if marked else ())
+        asyncio.run(_drain(_agent(batch, tools).stream_async("go")))
+        return tracker.peak
+
+    assert run(marked=False) == 1
+    assert run(marked=True) == 2
+
+
+def test_a_destructive_hint_beats_a_catalog_read_only_mark():
+    from apis.shared.tools.read_only import register_catalog_read_only
+
+    client = _CatalogClient()
+    register_catalog_read_only(client, {"tracker___purge"})
+    marked = SimpleNamespace(mcp_tool=SimpleNamespace(annotations=None), mcp_client=client)
+    destructive = SimpleNamespace(
+        mcp_tool=SimpleNamespace(annotations=SimpleNamespace(readOnlyHint=None, destructiveHint=True)),
+        mcp_client=client,
+    )
+    assert runs_in_parallel(marked, "tracker___purge")
+    assert not runs_in_parallel(destructive, "tracker___purge")
+
+
 def test_other_calls_stay_serial_inside_a_concurrent_batch():
     tracker = _Tracker()
     batch = ["create_word_document", "browse_web", "analyze_spreadsheet"]

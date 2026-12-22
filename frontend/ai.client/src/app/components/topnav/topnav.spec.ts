@@ -60,18 +60,6 @@ describe('Topnav', () => {
     expect(component.currentSession()).toEqual({ sessionId: 'test-session', title: 'Test Session' });
   });
 
-  it('should navigate to home when newChat is called', async () => {
-    const component = await createComponent();
-    component.newChat();
-    expect(mockRouter.navigate).toHaveBeenCalledWith(['']);
-  });
-
-  it('should open sidenav when openSidenav is called', async () => {
-    const component = await createComponent();
-    component.openSidenav();
-    expect(mockSidenavService.open).toHaveBeenCalled();
-  });
-
   describe('title pending / fallback', () => {
     it('is not pending when the session already has a title', async () => {
       const component = await createComponent();
@@ -99,6 +87,27 @@ describe('Topnav', () => {
       const component = await createComponent();
       expect((component as any).titlePending()).toBe(false);
       expect((component as any).displayTitle()).toBe('Untitled Session');
+    });
+  });
+
+  describe('title beside the Agent chip', () => {
+    it('shows the full title when no chip is beside it', async () => {
+      mockSessionService.currentSession.set({ sessionId: 'sess-1', title: 'Timeline checker · Proposal review' });
+      const component = await createComponent();
+      expect((component as any).visibleTitle()).toBe('Timeline checker · Proposal review');
+    });
+
+    it('drops the leading Agent name the chip already shows (a workflow run step)', async () => {
+      const { titleBesideCrumb } = await import('./topnav');
+      expect(titleBesideCrumb('Timeline checker · Proposal review', 'Timeline checker')).toBe('Proposal review');
+    });
+
+    it('leaves any other title whole', async () => {
+      const { titleBesideCrumb } = await import('./topnav');
+      expect(titleBesideCrumb('Proposal review', 'Timeline checker')).toBe('Proposal review');
+      expect(titleBesideCrumb('Timeline checkers · x', 'Timeline checker')).toBe('Timeline checkers · x');
+      expect(titleBesideCrumb('Timeline checker', 'Timeline checker')).toBe('Timeline checker');
+      expect(titleBesideCrumb('Timeline checker · Proposal review', null)).toBe('Timeline checker · Proposal review');
     });
   });
 

@@ -173,6 +173,25 @@ class MCPToolEntry(BaseModel):
         default=False,
         description="If true, the agent must request user confirmation before invoking this tool.",
     )
+    writes: bool = Field(
+        default=False,
+        description=(
+            "If true, this tool changes something outside the conversation. An unattended "
+            "run's call to it is audited as a write, keeps a watch run from being quiet, and "
+            "on a watch run asks first (docs/specs/proactive-trust.md §7.1). Read where the "
+            "tool's metadata already is, so it changes no turn's request."
+        ),
+    )
+    read_only: bool = Field(
+        default=False,
+        description=(
+            "If true, an admin vouches that this tool only reads, for a server that "
+            "doesn't say so with an MCP readOnlyHint. Read by the one read-only "
+            "judgement (apis/shared/tools/read_only.py): a personal-assistant "
+            "blueprint's loop check must be read-only (personal-assistants.md §6.4). "
+            "A server's own destructiveHint still wins. Can't be set with `writes`."
+        ),
+    )
     always_on: bool = Field(
         default=False,
         description=(
@@ -192,6 +211,8 @@ class MCPToolEntry(BaseModel):
         return {
             "name": self.name,
             "needsApproval": self.needs_approval,
+            "writes": self.writes,
+            "readOnly": self.read_only,
             "alwaysOn": self.always_on,
             "description": self.description,
         }
@@ -201,6 +222,10 @@ class MCPToolEntry(BaseModel):
         return cls(
             name=data.get("name", ""),
             needs_approval=bool(data.get("needsApproval", False)),
+            # Absent on every row written before the action audit, so it reads False.
+            writes=bool(data.get("writes", False)),
+            # Absent on every row written before PA.6b, so it reads False.
+            read_only=bool(data.get("readOnly", False)),
             # Absent on every row written before always-on shipped, so it reads
             # back False and the entry behaves exactly as it did.
             always_on=bool(data.get("alwaysOn", False)),
@@ -450,6 +475,17 @@ class MCPServerConfig(BaseModel):
     def approval_required_names(self) -> set[str]:
         """Return the names of tools flagged as requiring user approval."""
         return {entry.name for entry in self.tools if entry.needs_approval}
+
+    def write_marked_names(self) -> set[str]:
+        """Return the names of tools an admin marked ``writes`` (proactive-trust §7.1)."""
+        return {entry.name for entry in self.tools if entry.writes}
+
+    def read_only_marked_names(self) -> set[str]:
+        """Return the names of tools an admin marked ``readOnly`` (personal-assistants §6.4).
+
+        An entry somehow stored with ``writes`` too is a write: the mark fails closed.
+        """
+        return {entry.name for entry in self.tools if entry.read_only and not entry.writes}
 
 
 _DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
@@ -764,6 +800,17 @@ class MCPGatewayConfig(BaseModel):
     def approval_required_names(self) -> set[str]:
         """Return the names of tools flagged as requiring user approval."""
         return {entry.name for entry in self.tools if entry.needs_approval}
+
+    def write_marked_names(self) -> set[str]:
+        """Return the names of tools an admin marked ``writes`` (proactive-trust §7.1)."""
+        return {entry.name for entry in self.tools if entry.writes}
+
+    def read_only_marked_names(self) -> set[str]:
+        """Return the names of tools an admin marked ``readOnly`` (personal-assistants §6.4).
+
+        An entry somehow stored with ``writes`` too is a write: the mark fails closed.
+        """
+        return {entry.name for entry in self.tools if entry.read_only and not entry.writes}
 
 
 class A2AAgentConfig(BaseModel):
@@ -1475,15 +1522,25 @@ class MCPToolEntryPayload(BaseModel):
 
     name: str
     needs_approval: bool = Field(default=False, alias="needsApproval")
+    writes: bool = False
+    read_only: bool = Field(default=False, alias="readOnly")
     always_on: bool = Field(default=False, alias="alwaysOn")
     description: Optional[str] = None
 
     model_config = {"populate_by_name": True}
 
+    @model_validator(mode="after")
+    def _not_both(self) -> "MCPToolEntryPayload":
+        if self.writes and self.read_only:
+            raise ValueError(f"{self.name} can't be marked both writes and read-only")
+        return self
+
     def to_model(self) -> MCPToolEntry:
         return MCPToolEntry(
             name=self.name,
             needs_approval=self.needs_approval,
+            writes=self.writes,
+            read_only=self.read_only,
             always_on=self.always_on,
             description=self.description,
         )
@@ -1493,6 +1550,8 @@ class MCPToolEntryPayload(BaseModel):
         return cls(
             name=entry.name,
             needs_approval=entry.needs_approval,
+            writes=entry.writes,
+            read_only=entry.read_only,
             always_on=entry.always_on,
             description=entry.description,
         )
@@ -2005,6 +2064,13 @@ class MCPDiscoverRequest(BaseModel):
     token at runtime. This lets a same-team MCP server that validates a
     forwarded JWT (Lambda Function URL AuthType=NONE) be discovered without
     any IAM invoke permission.
+
+    `elicitation_enabled` mirrors the catalog flag of the same name
+    (docs/specs/mcp-elicitation.md §6): while ``MCP_ELICITATION_ENABLED`` is on,
+    discovery tells an opted-in server the client supports form elicitation,
+    exactly as the agent loop does, so tools a server lists only to clients that
+    can elicit (GitHub's ``delete_repository``) show up for the admin to allow.
+    Discovery never calls a tool, so no form is ever asked for.
     """
 
     server_url: str = Field(..., alias="serverUrl")
@@ -2021,6 +2087,7 @@ class MCPDiscoverRequest(BaseModel):
     requires_oauth_provider: Optional[str] = Field(
         None, alias="requiresOauthProvider"
     )
+    elicitation_enabled: bool = Field(default=False, alias="elicitationEnabled")
 
     model_config = {"populate_by_name": True, "use_enum_values": True}
 
@@ -2039,6 +2106,7 @@ class MCPDiscoverRequest(BaseModel):
             secret_arn=self.secret_arn,
             custom_headers=self.custom_headers,
             tools=[],
+            elicitation_enabled=self.elicitation_enabled,
         )
 
 

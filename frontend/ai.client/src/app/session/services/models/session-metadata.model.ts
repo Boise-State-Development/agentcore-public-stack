@@ -36,7 +36,12 @@ export interface SessionPreferences {
  * What a conversation's paused turn is waiting on the user for. Matches the
  * backend's `AwaitingInputKind` (`apis/shared/sessions/models.py`).
  */
-export type AwaitingInputKind = 'oauth' | 'tool_approval' | 'user_question' | 'browser_login';
+export type AwaitingInputKind =
+  | 'oauth'
+  | 'tool_approval'
+  | 'user_question'
+  | 'browser_login'
+  | 'mcp_elicitation';
 
 export interface SessionMetadata {
   sessionId: string;
@@ -53,6 +58,11 @@ export interface SessionMetadata {
   rootSessionId?: string;
   /** Set on a fork: where it was cut from its parent. */
   forkedFrom?: { sessionId: string; messageIndex: number; cut: number };
+  /** Set on a handoff's target: the source it came from. `runId` is set on a workflow run's
+   *  step, which the sidebar nests under its source (workflow-runs spec §20.4). `runSteps` is the
+   *  run's kept step count, started or not, and `settled` is true once the handoff is done: with
+   *  both, the sidebar counts a finished run without reading it. */
+  spawnedFrom?: { sessionId: string; handoffId?: string; runId?: string; runSteps?: number; settled?: boolean };
   /** Running USD cost across all turns in this session. Denormalized on the
    *  session row by the backend's _bump_session_aggregates; legacy sessions
    *  are lazily backfilled on first read. */
@@ -61,6 +71,8 @@ export interface SessionMetadata {
   lastContextTokens?: number;
   /** Model context window (max input tokens) at the time of the most recent turn. */
   contextWindow?: number;
+  /** The most recent turn's model's long-context pricing line, when it has one. */
+  longContextThreshold?: number;
   /** Cumulative count of turns the backend has rolled into a compaction
    *  summary in this session. Drives the end-of-conversation summary
    *  indicator after a refresh. */
@@ -96,6 +108,11 @@ export interface SessionMetadata {
    *  drives the amber "needs your input" dot in the session list, which also
    *  reads the in-tab mark ChatStateService keeps from the live stream. */
   awaitingInput?: AwaitingInputKind | null;
+  /** Set on a standing thread's day session: the thread's scope (an assistant id, or `default`).
+   *  The conversation page shows it in its messages layout (chief-of-staff-thread.md §5.5). */
+  threadScope?: string;
+  /** Set on a day session rotation made: the day before's session, for scrolling back. */
+  previousSessionId?: string;
   /** When the user pinned this conversation. Present only on entries of the
    *  list response's `pinned` array (and on optimistic pins). */
   pinnedAt?: string;

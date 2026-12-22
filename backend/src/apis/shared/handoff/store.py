@@ -266,6 +266,193 @@ class HandoffStore:
             raise
         return _from_item(resp["Attributes"])
 
+    def claim_task_run(
+        self, user_id: str, handoff_id: str, *, request: str, prompt_edited: bool
+    ) -> Optional[Handoff]:
+        """A task card's **Run** (chief-of-staff-thread.md §9.4): mark it claimed, once.
+
+        The row stays ``open``, because the target's first turn accepts it (``open → running``)
+        exactly as for any handoff; ``runClaimedAt`` is the guard against a second Run. The
+        edited prompt replaces ``request``. ``None`` when the row isn't the caller's open
+        suggestion or was already claimed.
+        """
+        table = self._require_table()
+        try:
+            resp = table.update_item(
+                Key={"PK": f"USER#{user_id}", "SK": f"{_SK_PREFIX}{handoff_id}"},
+                UpdateExpression="SET runClaimedAt = :now, #request = :request, promptEdited = :edited, #updatedAt = :now",
+                ConditionExpression="attribute_exists(SK) AND #status = :open AND #kind = :suggested "
+                "AND attribute_not_exists(runClaimedAt)",
+                ExpressionAttributeNames={
+                    "#status": "status",
+                    "#kind": "kind",
+                    "#updatedAt": "updatedAt",
+                    "#request": "request",
+                },
+                ExpressionAttributeValues={
+                    ":now": datetime.now(timezone.utc).isoformat(),
+                    ":request": request,
+                    ":edited": bool(prompt_edited),
+                    ":open": "open",
+                    ":suggested": "suggested",
+                },
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as exc:
+            if _is_conditional_failure(exc):
+                return None
+            raise
+        return _from_item(resp["Attributes"])
+
+    def mark_task_started(self, user_id: str, handoff_id: str, run_id: str) -> bool:
+        """The worker's guard before a task card's run (§9.4): ``True`` once, for the claimed run.
+
+        A retried event finds ``taskStartedAt`` set and runs nothing, so a task never makes a
+        second model call.
+        """
+        table = self._require_table()
+        try:
+            table.update_item(
+                Key={"PK": f"USER#{user_id}", "SK": f"{_SK_PREFIX}{handoff_id}"},
+                UpdateExpression="SET taskStartedAt = :now, taskRunId = :run",
+                ConditionExpression="attribute_exists(SK) AND attribute_exists(runClaimedAt) "
+                "AND attribute_not_exists(taskStartedAt)",
+                ExpressionAttributeValues={":now": datetime.now(timezone.utc).isoformat(), ":run": run_id},
+            )
+            return True
+        except ClientError as exc:
+            if _is_conditional_failure(exc):
+                return False
+            raise
+
+    def release_task_run(self, user_id: str, handoff_id: str) -> None:
+        """Give a claimed card back when its run could not be handed over. Only while still ``open``."""
+        table = self._require_table()
+        try:
+            table.update_item(
+                Key={"PK": f"USER#{user_id}", "SK": f"{_SK_PREFIX}{handoff_id}"},
+                UpdateExpression="REMOVE runClaimedAt",
+                ConditionExpression="attribute_exists(SK) AND #status = :open",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={":open": "open"},
+            )
+        except ClientError as exc:
+            if not _is_conditional_failure(exc):
+                raise
+
+    def start_suggested(
+        self,
+        user_id: str,
+        handoff_id: str,
+        *,
+        agent_id: str,
+        agent_name: str,
+        source_title: str,
+        source_message_index: int,
+        excerpt_hash: str,
+        excerpt_tokens: int,
+        turns_covered: Optional[Dict[str, int]],
+        source_project_id: Optional[str],
+    ) -> Optional[Handoff]:
+        """A suggestion's Start: give the ``open`` row its Agent and the card it is reviewed with (§4.4).
+
+        The row stays ``open``: Start opens the review sheet, and the target's first turn accepts it
+        exactly as it accepts a mention, against the Agent written here. Start can run again after a
+        cancelled sheet (the card is re-rendered from the conversation as it is then). ``None`` when
+        the row isn't the caller's, isn't a suggestion, or was already sent or dismissed.
+        """
+        table = self._require_table()
+        names = {"#status": "status", "#updatedAt": "updatedAt", "#kind": "kind"}
+        values: Dict[str, Any] = {
+            ":open": "open",
+            ":suggested": "suggested",
+            ":agentId": agent_id,
+            ":agentName": agent_name[:HANDOFF_DISPLAY_MAX_CHARS],
+            ":sourceTitle": source_title,
+            ":sourceMessageIndex": int(source_message_index),
+            ":excerptHash": excerpt_hash,
+            ":excerptTokens": int(excerpt_tokens),
+            ":now": datetime.now(timezone.utc).isoformat(),
+        }
+        sets = [
+            "agentId = :agentId",
+            "agentName = :agentName",
+            "sourceTitle = :sourceTitle",
+            "sourceMessageIndex = :sourceMessageIndex",
+            "excerptHash = :excerptHash",
+            "excerptTokens = :excerptTokens",
+            "#updatedAt = :now",
+        ]
+        removes = []
+        for attr, value in (("turnsCovered", turns_covered), ("sourceProjectId", source_project_id)):
+            if value is None:
+                removes.append(attr)
+            else:
+                values[f":{attr}"] = value
+                sets.append(f"{attr} = :{attr}")
+        update = "SET " + ", ".join(sets) + (" REMOVE " + ", ".join(removes) if removes else "")
+        try:
+            resp = table.update_item(
+                Key={"PK": f"USER#{user_id}", "SK": f"{_SK_PREFIX}{handoff_id}"},
+                UpdateExpression=update,
+                ConditionExpression="attribute_exists(SK) AND #status = :open AND #kind = :suggested",
+                ExpressionAttributeNames=names,
+                ExpressionAttributeValues=values,
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as exc:
+            if _is_conditional_failure(exc):
+                return None
+            raise
+        return _from_item(resp["Attributes"])
+
+    def approve_run_step(
+        self,
+        user_id: str,
+        handoff_id: str,
+        *,
+        run_id: str,
+        approved_at: str,
+        request: Optional[str] = None,
+        run_steps: Optional[int] = None,
+    ) -> Optional[Handoff]:
+        """Mark an ``open`` step row of ``run_id`` approved, and set its request if it was edited.
+
+        ``run_steps`` is how many steps the run kept; acceptance carries it into the step
+        conversation's ``spawnedFrom`` (workflow-runs spec §20.4), with no read of the run.
+
+        The row stays ``open``: the tab's queue sends it, and the target's first turn accepts it
+        exactly as it accepts any mention. ``runApprovedAt`` is what keeps it from reading as
+        ``abandoned`` while it waits (``Handoff.effective_status``). The run id is part of the
+        condition, so a handoff of its own can't be marked this way. ``None`` when the row isn't
+        the caller's, isn't a step of this run, or was already sent or dismissed.
+        """
+        table = self._require_table()
+        names = {"#status": "status", "#updatedAt": "updatedAt", "#runId": "runId"}
+        values: Dict[str, Any] = {":open": "open", ":run": run_id, ":approved": approved_at, ":now": approved_at}
+        sets = ["runApprovedAt = :approved", "#updatedAt = :now"]
+        if run_steps is not None and run_steps > 0:
+            values[":steps"] = run_steps
+            sets.append("runSteps = :steps")
+        if request is not None:
+            names["#request"] = "request"
+            values[":request"] = request
+            sets.append("#request = :request")
+        try:
+            resp = table.update_item(
+                Key={"PK": f"USER#{user_id}", "SK": f"{_SK_PREFIX}{handoff_id}"},
+                UpdateExpression="SET " + ", ".join(sets),
+                ConditionExpression="attribute_exists(SK) AND #status = :open AND #runId = :run",
+                ExpressionAttributeNames=names,
+                ExpressionAttributeValues=values,
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as exc:
+            if _is_conditional_failure(exc):
+                return None
+            raise
+        return _from_item(resp["Attributes"])
+
     def record_brief(
         self,
         user_id: str,
@@ -330,7 +517,7 @@ class HandoffStore:
 
 def _from_item(item: Dict[str, Any]) -> Handoff:
     data = {k: v for k, v in item.items() if k not in _KEY_ATTRS}
-    for key in ("sourceMessageIndex", "excerptTokens"):
+    for key in ("sourceMessageIndex", "excerptTokens", "runSteps", "outputTokens", "agentVersion"):
         if key in data:
             data[key] = int(data[key])
     turns = data.get("turnsCovered")

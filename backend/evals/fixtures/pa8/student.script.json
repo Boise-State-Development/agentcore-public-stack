@@ -1,0 +1,11 @@
+{
+  "about": "What Riley Chen does in the app during the week. The world plays Riley's side in mail and tasks by itself; this is only what Riley does in the app. Times are @D<n> HH:MM in America/Boise, day 0 being the world's.",
+  "done": [
+    {"item": "k-s-07", "at": "@D3 21:00", "why": "Filled in the study guide on paper, so the course site never shows it done."},
+    {"item": "t-s-10", "at": "@D5 09:00", "why": "Booked the interview slot in the recruiting portal instead of replying by mail."}
+  ],
+  "replies": [
+    {"at": "@D1 20:15", "text": "Can you make sure I don't forget the history essay draft? I want to start it by Thursday."},
+    {"at": "@D4 08:05", "text": "Where is my history midterm today?"}
+  ]
+}

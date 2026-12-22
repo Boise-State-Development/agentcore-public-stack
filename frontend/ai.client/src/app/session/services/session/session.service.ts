@@ -60,7 +60,7 @@ export interface PendingInterrupt {
    * written before per-tool approval shipped omit this — backend defaults
    * to "oauth" on read.
    */
-  kind?: 'oauth' | 'tool_approval' | 'user_question';
+  kind?: 'oauth' | 'tool_approval' | 'user_question' | 'browser_login' | 'mcp_elicitation';
   /** Id of the assistant message whose tool call triggered this interrupt, if known */
   triggeringMessageId?: string | null;
   /** ISO 8601 timestamp when the interrupt was recorded */
@@ -85,6 +85,12 @@ export interface PendingInterrupt {
    * never trust it to be renderable.
    */
   questions?: string | null;
+  /**
+   * (mcp_elicitation) JSON-encoded `mcp_elicitation_required` payload: the
+   * server's message and normalised fields, never the user's answer. Validate
+   * with `validateMcpElicitationRequiredEvent` after parsing.
+   */
+  elicitation?: string | null;
 }
 
 /**
@@ -171,6 +177,17 @@ export interface MessagesListResponse {
    * card isn't listed; its block is in the user message it went with. First page only.
    */
   deliveries?: DeliveryView[];
+  /**
+   * Workflow runs started from this conversation (workflow-runs spec §9), oldest first, each shaped
+   * like `GET /sessions/{id}/workflow-runs/{runId}`. Validated by `WorkflowRunStateService`. First
+   * page only; empty while the backend flag is off.
+   */
+  workflowRuns?: unknown[];
+  /**
+   * A standing thread's posts in this session (chief-of-staff-thread.md §4.5), oldest first. Raw:
+   * `ThreadPostsStateService` validates them. First page only; empty while the backend flag is off.
+   */
+  threadPosts?: unknown[];
   /**
    * True when Memory's events for this session have expired and these
    * messages are the conversation archive's text-only copy. The agent cannot

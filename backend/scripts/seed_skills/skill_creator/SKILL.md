@@ -16,7 +16,7 @@ Read this before drafting, because it shapes what a good skill looks like on thi
 
 - **The model sees a skill in three stages.** The name and description are listed whenever the skill is turned on. The instructions load only when the skill is used. Reference files load one at a time, when the instructions point to them. So the description decides whether the skill gets used at all, the instructions should stay lean, and long detail belongs in reference files.
 - **Skills are off until the user turns them on**, under **Customize → Skills**. A new skill starts off, and it cannot be used in the conversation where it was created. To try it, the user turns it on and starts a new conversation. Its slash command appears once it is on.
-- **Limits:** 50 skills per person, 50 files per skill, 1 MiB per file, a description of at most 1,024 characters, and a name of at most 200.
+- **Limits:** 50 skills per person, 64 files per skill, 1 MiB per file, a description of at most 1,024 characters, and a name of at most 200.
 - **Files are flat.** A file is a name with an extension, with no folders (`forms.md`, not `docs/forms.md`). Instructions refer to a reference file as `references/<filename>`.
 - **Scripts are stored but never run.** Don't design a skill that depends on executing code. Write the steps out instead, or rely on tools the user has.
 - **A skill grants no tools.** An `allowed-tools` list is advisory only. A skill can use only the tools the user already has turned on, so if it needs one, the instructions should name it and say what to do when it is missing.
@@ -38,6 +38,7 @@ Use this path only if `my_skill_create` appears in your list of tools for this c
 
 - **New skill:** call `my_skill_create` with the display name, description and instructions. Then call `my_skill_write_file` once per reference file, with the `skill_id` it returned. A field set is one of these files (`references/structured-extraction.md` covers its name and format).
 - **Existing skill:** find it with `my_skill_list`, read its fields and file list with `my_skill_read`, and read one file with `my_skill_read_file`. Change only what needs changing. `my_skill_update` replaces the instructions whole, so start from the current text.
+- **A file the user attached goes in by reference.** When a reference file is a document the user attached to this conversation (a playbook, a policy, a Word export of a Google Doc), call `my_skill_write_file` with `from_attachment` set to its filename or upload id, not with `content`. The server copies a `.md` or `.txt` file exactly and converts a `.docx` to Markdown, so no wording changes by accident. To update such a file, ask the user to attach the new version and write it the same way.
 - **Every write asks the user first.** They see an approval card showing exactly what will be written. Say what you're about to save before you call, so the card isn't a surprise. If they decline, ask what to change rather than retrying the same call.
 - **An edit reaches other people.** The card for an edit says which of the user's shared agents and projects use the skill. Any that use it unpinned get the new version on their next turn. When that list is not empty, point it out.
 - After an update, any copy of the skill activated earlier in this conversation is out of date.

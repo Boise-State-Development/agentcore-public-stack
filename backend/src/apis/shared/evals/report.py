@@ -196,7 +196,9 @@ def build_baseline(
     return baseline
 
 
-def merge_family_baseline(existing: Mapping[str, Any], promoted: Mapping[str, Any]) -> Dict[str, Any]:
+def merge_family_baseline(
+    existing: Mapping[str, Any], promoted: Mapping[str, Any], *, partial: bool = False
+) -> Dict[str, Any]:
     """``existing`` with ``promoted``'s families replaced by ``promoted``'s cases.
 
     ``baseline --family`` promotes one family's run without re-running the
@@ -204,6 +206,12 @@ def merge_family_baseline(existing: Mapping[str, Any], promoted: Mapping[str, An
     old cases go (a case removed from the family leaves the baseline too).
     Each promotion is recorded under ``familyPromotions`` with its own time
     and source, since the file's ``promotedAt`` no longer describes every case.
+
+    ``partial`` is ``baseline --family --match``: the run covered only some of
+    the family's cases, so only those are replaced and the family's other
+    entries stay. The family's own promotion record stays too, since it still
+    describes the cases left alone; each replaced case is recorded under
+    ``casePromotions`` instead, until a whole-family promotion clears it.
     """
     if existing.get("modelId") != promoted.get("modelId"):
         raise ReportError(f"the baseline is for {existing.get('modelId')}, the run is on {promoted.get('modelId')}")
@@ -212,23 +220,35 @@ def merge_family_baseline(existing: Mapping[str, Any], promoted: Mapping[str, An
     if existing.get("k") != promoted.get("k"):
         raise ReportError(f"the baseline has k={existing.get('k')}, the run k={promoted.get('k')}")
     families = set(promoted.get("families") or ())
+    promoted_cases = dict(promoted.get("cases") or {})
+    existing_cases = dict(existing.get("cases") or {})
+
+    def replaced(cid: str) -> bool:
+        if partial:
+            return cid in promoted_cases
+        return existing_cases.get(cid, {}).get("family") in families
+
     merged = json.loads(json.dumps(existing))
-    merged["cases"] = {
-        cid: entry for cid, entry in (existing.get("cases") or {}).items() if entry.get("family") not in families
-    }
-    merged["cases"].update(promoted.get("cases") or {})
+    merged["cases"] = {cid: entry for cid, entry in existing_cases.items() if not replaced(cid)}
+    merged["cases"].update(promoted_cases)
     merged["families"] = sorted(set(existing.get("families") or ()) | families, key=FAMILIES.index)
-    scores = {
-        cid: v for cid, v in (existing.get("judgeScores") or {}).items()
-        if (existing.get("cases") or {}).get(cid, {}).get("family") not in families
-    }
+    scores = {cid: v for cid, v in (existing.get("judgeScores") or {}).items() if not replaced(cid)}
     scores.update(promoted.get("judgeScores") or {})
+    merged.pop("judgeScores", None)
     if scores:
         merged["judgeScores"] = scores
-    promotions = dict(merged.get("familyPromotions") or {})
-    for family in sorted(families, key=FAMILIES.index):
-        promotions[family] = {"promotedAt": promoted.get("promotedAt"), "source": promoted.get("source")}
-    merged["familyPromotions"] = promotions
+    record = {"promotedAt": promoted.get("promotedAt"), "source": promoted.get("source")}
+    case_promotions = {cid: v for cid, v in (merged.get("casePromotions") or {}).items() if not replaced(cid)}
+    if partial:
+        case_promotions.update({cid: record for cid in sorted(promoted_cases)})
+    else:
+        promotions = dict(merged.get("familyPromotions") or {})
+        for family in sorted(families, key=FAMILIES.index):
+            promotions[family] = record
+        merged["familyPromotions"] = promotions
+    merged.pop("casePromotions", None)
+    if case_promotions:
+        merged["casePromotions"] = case_promotions
     return merged
 
 
@@ -330,6 +350,7 @@ def explain_family(
         if base is None or bool(base.get("passed")) == run.passed:
             continue
         direction = "LOST" if base.get("passed") else "GAINED"
+        uncovered = sorted({str(note) for r in samples_by_case[case_id] for note in (r.get("uncovered") or [])})
         lines = [
             f"{direction}  {case_id}  ({run.passes}/{run.samples} samples passed)",
             f"  failures: {'; '.join(run.failures) or '—'}",
@@ -337,6 +358,8 @@ def explain_family(
             f"  baseline: {str(base.get('answer') or '')[:max_chars]!r}",
             f"  run:      {run.answer[:max_chars]!r}",
         ]
+        if uncovered:
+            lines.insert(3, f"  uncovered: {'; '.join(uncovered)}")
         if calls_by_session is not None:
             lines.append("  calls:")
             for sample in sorted(samples_by_case[case_id], key=lambda r: int(r.get("sample") or 0)):
@@ -349,6 +372,28 @@ def explain_family(
                 lines.append(f"    [{sample.get('sample')}] {outcome}  {detail}")
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks) or f"no flipped cases in {family}"
+
+
+def format_uncovered(rows: Iterable[Mapping[str, Any]]) -> str:
+    """The cases with samples whose conditional check had no scenario to test (``SampleScore.uncovered``).
+
+    One line per case: how many of its samples were uncovered and why, so a
+    pass that tested nothing is never read as coverage. Empty when none were.
+    """
+    by_case: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
+    for row in rows:
+        by_case[str(row.get("case_id"))].append(row)
+    lines = []
+    for case_id in sorted(by_case):
+        samples = by_case[case_id]
+        notes = sorted({str(note) for r in samples for note in (r.get("uncovered") or [])})
+        if not notes:
+            continue
+        count = sum(1 for r in samples if r.get("uncovered"))
+        lines.append(f"  {case_id}  {count}/{len(samples)} samples: {'; '.join(notes)}")
+    if not lines:
+        return ""
+    return "uncovered (passed without the scenario under test happening):\n" + "\n".join(lines)
 
 
 def any_gate_failed(comparisons: Iterable[FamilyComparison]) -> bool:

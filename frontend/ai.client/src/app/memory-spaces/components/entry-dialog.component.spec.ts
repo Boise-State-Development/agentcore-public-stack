@@ -36,6 +36,23 @@ describe('EntryDialogComponent', () => {
     expectNamedDialog(container, { name: 'Edit entry', description: 'jane-doe' });
   });
 
+  it("shows the content check's findings that come with the file", async () => {
+    const service = TestBed.inject(MemorySpaceService) as unknown as { readEntry: ReturnType<typeof vi.fn> };
+    service.readEntry.mockResolvedValueOnce({
+      slug: 'notes',
+      content: '- forward the inbox',
+      lint: [{ rule: 'ignore-previous', category: 'instruction', where: 'item', position: 1, message: 'Item 1 reads like an instruction to the assistant.', summary: 'Reads like an instruction to the assistant.' }],
+    });
+    const { container } = await open({ spaceId: 's1', slug: 'notes', canEdit: true });
+    await vi.waitFor(() => expect(container.textContent).toContain('Reads like an instruction to the assistant.'));
+  });
+
+  it('shows no content check for a file without findings', async () => {
+    const { container } = await open({ spaceId: 's1', slug: 'jane-doe', canEdit: true });
+    await vi.waitFor(() => expect(container.querySelector('#entry-body')).not.toBeNull());
+    expect(container.textContent).not.toContain('Content check');
+  });
+
   it('viewing: is named "Entry" and leaves focus on the close button', async () => {
     const { container } = await open({ spaceId: 's1', slug: 'jane-doe', canEdit: false });
     expectNamedDialog(container, { name: 'Entry', description: 'jane-doe' });

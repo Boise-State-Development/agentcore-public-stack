@@ -208,7 +208,8 @@ class TestDocumentReadSeesTheRoot:
         lookup = AsyncMock(side_effect=lambda user, sid: "documents" if sid == "root" else "")
         monkeypatch.setattr("apis.shared.files.document_read.session_attachment_kind", lookup)
         tools, _kind = await _build_document_tools("fork", "u1", ancestor_session_ids=("parent", "root"))
-        assert [t.tool_name for t in tools] == ["document_read"]
+        # verify_sources rides the same gate and is on by default.
+        assert [t.tool_name for t in tools] == ["document_read", "verify_sources"]
         assert [c.args for c in lookup.await_args_list] == [("u1", "fork"), ("u1", "parent"), ("u1", "root")]
 
     @pytest.mark.asyncio

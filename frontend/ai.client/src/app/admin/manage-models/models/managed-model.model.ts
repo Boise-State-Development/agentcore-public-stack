@@ -39,6 +39,8 @@ export const OPENAI_SURFACE_PROVIDERS: readonly ModelProvider[] = ['mantle', 'be
  * Mirrors `_resolve_supports_caching` on the backend. The form has to know
  * this because it always posts a `supportsCaching` value — so the backend's
  * own provider default never sees `None` from the UI and can never apply.
+ *
+ * Adding a provider? See `.kiro/steering/model-caching.md`.
  */
 export const CACHING_DEFAULT_PROVIDERS: readonly ModelProvider[] = ['bedrock', 'bedrock-responses'];
 
@@ -68,11 +70,19 @@ export const CACHING_FORCED_PROVIDERS: readonly ModelProvider[] = ['bedrock-resp
  * were priced at $0.00 while the provider billed them. Measured live on
  * `openai.gpt-5.4`: a warm turn read 3,642 tokens from cache and contributed
  * nothing to the recorded cost.
+ *
+ * `openai` and `gemini` are here for the same reason. Direct OpenAI caches a
+ * long prompt prefix automatically, and Gemini 2.5+ caches implicitly, so both
+ * bill cache reads at a discount with no write fee. Their usage is normalized
+ * to disjoint buckets at the model seam (`usage_normalization.py`), so a
+ * cache-read rate entered here prices those tokens correctly (issue #642).
  */
 export const CACHING_CAPABLE_PROVIDERS: readonly ModelProvider[] = [
   'bedrock',
   'bedrock-responses',
   'mantle',
+  'openai',
+  'gemini',
 ];
 
 /**
@@ -236,6 +246,16 @@ export interface ManagedModel {
   speechInputPricePerMillionTokens?: number | null;
   /** Speech output price per million tokens (in USD). Speech-to-speech models only. */
   speechOutputPricePerMillionTokens?: number | null;
+  /**
+   * Prompt tokens (input + cache read + cache write) past which the model bills
+   * every bucket on its "Long Context" row. Claude Haiku 5.5: 100,000. The
+   * OpenAI family: 272,000. Absent on a model with one rate card.
+   */
+  longContextThresholdTokens?: number | null;
+  /** Long-context multiplier on the input, cache-read and cache-write rates (Haiku 5.5: 5). */
+  longContextInputMultiplier?: number | null;
+  /** Long-context multiplier on the output rate (Haiku 5.5: 5, OpenAI: 1.5). */
+  longContextOutputMultiplier?: number | null;
   /** Knowledge cutoff date for the model */
   knowledgeCutoffDate?: string | null;
   /** Whether this model supports prompt caching (Bedrock only) */
@@ -298,6 +318,24 @@ export interface ManagedModel {
   retiresOn?: string | null;
   /** Free text shown wherever a non-active model is surfaced. Display only. */
   retirementNote?: string | null;
+  /**
+   * How the provider handles conversations sent to this model, as stored
+   * (`apis/shared/models/data_handling.py`). Read `effectiveDataHandling` to
+   * decide what to show: it applies the covered-model floor.
+   */
+  dataHandling?: DataHandling | null;
+  /** The row's own notice; empty means the platform default. */
+  dataHandlingNotice?: string | null;
+  /**
+   * `provider_review` when the provider keeps conversations for review: the
+   * stored value, or the covered-model floor (Fable and Mythos 5+, Opus 5.6+). Computed by
+   * the backend; absent on an older API, which reads as `standard`.
+   */
+  effectiveDataHandling?: DataHandling | null;
+  /** The notice users and admins are shown; null for a standard model. */
+  dataHandlingNoticeText?: string | null;
+  /** Identifies the notice's wording; a user's acknowledgement records it. */
+  dataHandlingNoticeDigest?: string | null;
   /** Date the model was added to the system (ISO string from API) */
   createdAt?: string | Date;
   /** Date the model was last updated (ISO string from API) */
@@ -368,6 +406,16 @@ export interface ManagedModelFormData {
   speechInputPricePerMillionTokens?: number | null;
   /** Speech output price per million tokens (in USD). Speech-to-speech models only. */
   speechOutputPricePerMillionTokens?: number | null;
+  /**
+   * Prompt tokens (input + cache read + cache write) past which the model bills
+   * every bucket on its "Long Context" row. Claude Haiku 5.5: 100,000. The
+   * OpenAI family: 272,000. Absent on a model with one rate card.
+   */
+  longContextThresholdTokens?: number | null;
+  /** Long-context multiplier on the input, cache-read and cache-write rates (Haiku 5.5: 5). */
+  longContextInputMultiplier?: number | null;
+  /** Long-context multiplier on the output rate (Haiku 5.5: 5, OpenAI: 1.5). */
+  longContextOutputMultiplier?: number | null;
   /** Knowledge cutoff date for the model */
   knowledgeCutoffDate?: string | null;
   /** Whether this model supports prompt caching (Bedrock only) */
@@ -402,6 +450,46 @@ export interface ManagedModelFormData {
   replacedBy?: string;
   retiresOn?: string;
   retirementNote?: string;
+  /** See `ManagedModel.dataHandling`. A covered model is stored provider_review whatever is sent. */
+  dataHandling?: DataHandling;
+  /** `''` clears it back to the platform default on an update. */
+  dataHandlingNotice?: string;
+  /**
+   * The admin read the notice. The backend refuses (409) a write that enables
+   * a provider_review model, or marks an enabled one, without it. Not stored.
+   */
+  acknowledgeDataHandling?: boolean;
+}
+
+/** Mirrors `DataHandling` in `apis/shared/models/data_handling.py`. */
+export const DATA_HANDLING_VALUES = ['standard', 'provider_review'] as const;
+export type DataHandling = (typeof DATA_HANDLING_VALUES)[number];
+
+export const DATA_HANDLING_LABELS: Record<DataHandling, string> = {
+  standard: 'Standard',
+  provider_review: 'Kept for provider review',
+};
+
+/** Short badge text for a provider_review model, wherever it is listed. */
+export const PROVIDER_REVIEW_BADGE = 'Kept for review';
+
+/**
+ * Whether a model id names a covered model (Fable and Mythos 5+, Opus 5.6+), which the
+ * backend always stores as provider_review. Mirrors `requires_provider_review`
+ * in `apis/shared/models/data_handling.py`; the backend is the gate, this only
+ * locks the form's select so it doesn't offer a choice the save would ignore.
+ */
+export function requiresProviderReview(modelId: string | null | undefined): boolean {
+  const match = /claude-(fable|mythos|opus)-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec((modelId ?? '').toLowerCase());
+  if (match === null) return false;
+  const major = Number(match[2]);
+  if (match[1] !== 'opus') return major >= 5;
+  return major > 5 || (major === 5 && Number(match[3] ?? 0) >= 6);
+}
+
+/** Whether a model's provider keeps its conversations for review. */
+export function keepsConversationsForReview(model: Pick<ManagedModel, 'effectiveDataHandling'> | null | undefined): boolean {
+  return model?.effectiveDataHandling === 'provider_review';
 }
 
 /** Model lifecycle states (docs/specs/model-retirement.md §7). */

@@ -8,8 +8,9 @@ those makes metadata-only edits (scopes, display name, icon, enabled)
 impossible for any provider that has one — the admin has no way to satisfy the
 rotation requirement. See `apis/app_api/admin/oauth/routes.py`.
 
-A Microsoft connector's Entra tenant follows the same rule, for the same
-reason: AgentCore must be sent the full config, tenant included.
+A Microsoft connector's Entra tenant and a custom connector's client
+authentication method follow the same rule, for the same reason: AgentCore must
+be sent the full config, both included.
 """
 
 from __future__ import annotations
@@ -82,6 +83,10 @@ class _FakeProviderRepo:
             self._provider.oauth_discovery_url = updates.oauth_discovery_url
         if updates.tenant_id is not None:
             self._provider.tenant_id = updates.tenant_id or None
+        if updates.client_authentication_method is not None:
+            self._provider.client_authentication_method = (
+                updates.client_authentication_method or None
+            )
         self._provider.updated_at = "2026-09-10T00:00:00Z"
         return self._provider
 
@@ -353,4 +358,99 @@ class TestTenantGuard:
 
         assert exc.value.status_code == 400
         assert "microsoft" in exc.value.detail
+        assert registrar.update_calls == []
+
+
+class TestClientAuthenticationMethodGuard:
+    @pytest.mark.asyncio
+    async def test_rotation_alone_carries_the_existing_method_forward(self):
+        """Dropping it would silently put the connector back on Basic."""
+        repo = _FakeProviderRepo(
+            _provider(client_authentication_method="CLIENT_SECRET_POST")
+        )
+        registrar = _FakeRegistrar()
+
+        response = await _update(
+            OAuthProviderUpdate(client_id="new-client", client_secret="new-secret"),
+            repo,
+            registrar,
+        )
+
+        assert (
+            registrar.update_calls[0]["client_authentication_method"]
+            == "CLIENT_SECRET_POST"
+        )
+        assert response.client_authentication_method == "CLIENT_SECRET_POST"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("stored", "resent"), [("CLIENT_SECRET_POST", "CLIENT_SECRET_POST"), (None, "")]
+    )
+    async def test_unchanged_method_allows_metadata_only_edit(self, stored, resent):
+        repo = _FakeProviderRepo(_provider(client_authentication_method=stored))
+        registrar = _FakeRegistrar()
+
+        await _update(
+            OAuthProviderUpdate(scopes=["openid"], client_authentication_method=resent),
+            repo,
+            registrar,
+        )
+
+        assert registrar.update_calls == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("new_method", ["CLIENT_SECRET_BASIC", ""])
+    async def test_changed_method_without_credentials_400s(self, new_method):
+        repo = _FakeProviderRepo(
+            _provider(client_authentication_method="CLIENT_SECRET_POST")
+        )
+        registrar = _FakeRegistrar()
+
+        with pytest.raises(HTTPException) as exc:
+            await _update(
+                OAuthProviderUpdate(client_authentication_method=new_method),
+                repo,
+                registrar,
+            )
+
+        assert exc.value.status_code == 400
+        assert "credential rotation" in exc.value.detail
+        assert registrar.update_calls == []
+        assert repo.metadata_updates == []
+
+    @pytest.mark.asyncio
+    async def test_clearing_with_rotation_goes_back_to_the_default(self):
+        repo = _FakeProviderRepo(
+            _provider(client_authentication_method="CLIENT_SECRET_POST")
+        )
+        registrar = _FakeRegistrar()
+
+        response = await _update(
+            OAuthProviderUpdate(
+                client_id="c", client_secret="s", client_authentication_method=""
+            ),
+            repo,
+            registrar,
+        )
+
+        assert registrar.update_calls[0]["client_authentication_method"] is None
+        assert response.client_authentication_method is None
+
+    @pytest.mark.asyncio
+    async def test_method_on_a_built_in_vendor_400s(self):
+        repo = _FakeProviderRepo(_microsoft_provider())
+        registrar = _FakeRegistrar()
+
+        with pytest.raises(HTTPException) as exc:
+            await _update(
+                OAuthProviderUpdate(
+                    client_id="c",
+                    client_secret="s",
+                    client_authentication_method="CLIENT_SECRET_POST",
+                ),
+                repo,
+                registrar,
+            )
+
+        assert exc.value.status_code == 400
         assert registrar.update_calls == []

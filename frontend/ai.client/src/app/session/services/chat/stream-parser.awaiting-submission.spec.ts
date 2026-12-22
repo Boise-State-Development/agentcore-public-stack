@@ -60,9 +60,41 @@ describe('StreamParserService: a tool result with structuredContent', () => {
     });
   });
 
+  it('keeps what the user did with an MCP server form on the result', () => {
+    // docs/specs/mcp-elicitation.md §13: a decline must not read as a failure.
+    streamToolResult({
+      status: 'error',
+      content: [{ text: 'Repository deletion was not confirmed' }],
+      elicitation: { action: 'decline' },
+    });
+
+    expect(toolUse()?.result).toEqual({
+      status: 'error',
+      content: [{ text: 'Repository deletion was not confirmed' }],
+      elicitation: { action: 'decline' },
+    });
+  });
+
   it('adds no structuredContent key to a result that had none', () => {
     streamToolResult({ status: 'success', content: [{ text: 'ok' }] });
 
     expect(toolUse()?.result).toEqual({ status: 'success', content: [{ text: 'ok' }] });
+  });
+
+  it("keeps the tool's _meta (Strands' metadata) for an MCP App to render from", () => {
+    const widgetContext = { 'atlassian.com/jira-widget-context': { cloudId: 'c-1' } };
+    streamToolResult({
+      status: 'success',
+      content: [{ text: 'Found 0 issues' }],
+      structuredContent: { issues: { nodes: [] } },
+      metadata: widgetContext,
+    });
+
+    expect(toolUse()?.result).toEqual({
+      status: 'success',
+      content: [{ text: 'Found 0 issues' }],
+      structuredContent: { issues: { nodes: [] } },
+      metadata: widgetContext,
+    });
   });
 });

@@ -50,24 +50,39 @@ _CHIEF_OF_STAFF = SpaceTemplate(
     name="Chief of Staff",
     description=(
         "An institutional-memory space for a chief-of-staff-style assistant: "
-        "people, projects, and commitments, with a daily log and periodic "
+        "people and projects, with a daily log and periodic "
         "briefs."
     ),
     entry_types=["entity", "episodic", "fact"],
     always_load=["MEMORY.md", "latest:episodic/daily", "latest:episodic/brief"],
+    # No "open commitments" section: who owes what lives in the standing thread's open loops
+    # (``docs/specs/personal-assistants.md`` §6.4), so there is one home for it.
     starter_index=(
         "# Memory\n\n"
         "## Strategic priorities\n"
         "_What matters most right now. Everything maps back to these._\n\n"
         "## Key people\n"
-        "_Pointers to `people/` entries — role, what they care about, what's "
-        "owed in both directions._\n\n"
+        "_Pointers to `people/` entries — role and what they care about._\n\n"
         "## Active projects\n"
-        "_Pointers to `projects/` entries — status and stakeholders._\n\n"
-        "## Open commitments\n"
-        "_Who owes what, and by when. The commitments sections in each person "
-        "entry are the CRM._\n"
+        "_Pointers to `projects/` entries — status and stakeholders._\n"
     ),
+)
+
+#: Starter indexes templates wrote before they changed. A space keeps the index it was created
+#: with, so an untouched one must still read as untouched (``hydration._has_content``).
+LEGACY_STARTER_INDEXES: tuple = (
+    # chief-of-staff, before its open-commitments section moved to the thread's open loops.
+    "# Memory\n\n"
+    "## Strategic priorities\n"
+    "_What matters most right now. Everything maps back to these._\n\n"
+    "## Key people\n"
+    "_Pointers to `people/` entries — role, what they care about, what's "
+    "owed in both directions._\n\n"
+    "## Active projects\n"
+    "_Pointers to `projects/` entries — status and stakeholders._\n\n"
+    "## Open commitments\n"
+    "_Who owes what, and by when. The commitments sections in each person "
+    "entry are the CRM._\n",
 )
 
 _RESEARCH_NOTEBOOK = SpaceTemplate(

@@ -42,11 +42,19 @@ own treats as disjoint. See :mod:`apis.shared.models.usage_normalization`.
 
 import logging
 import os
+import re
 from typing import Any, Dict, Optional
 
 # The OpenAI Responses API's native param names are a property of the *API*,
 # not of the transport, so this is the Mantle map aliased rather than copied —
 # the two surfaces can never drift apart.
+from apis.shared.observability.prompt_cache import (  # noqa: F401 - re-exported for this transport's callers
+    EXPLICIT_CACHE_ENABLED_ENV,
+    EXPLICIT_CACHE_REQUIRED_MODELS as _EXPLICIT_CACHE_REQUIRED_MODELS,
+    explicit_prompt_cache_enabled,
+    requires_explicit_cache as _requires_explicit_cache,
+)
+
 from .mantle import MANTLE_RESPONSES_PARAM_MAP as BEDROCK_RESPONSES_PARAM_MAP
 from .usage_normalization import usage_normalized
 
@@ -59,6 +67,11 @@ __all__ = [
     "EXPLICIT_CACHE_OPTIONS",
     "EXPLICIT_CACHE_TTL",
     "apply_explicit_prompt_cache",
+    "move_system_prompt_to_developer_message",
+    "sends_system_prompt_as_developer_message",
+    "sanitizes_tool_schema_formats",
+    "sanitize_request_tool_formats",
+    "strip_unsupported_schema_formats",
     "build_bedrock_responses_model",
     "build_prompt_cache_key",
     "explicit_prompt_cache_enabled",
@@ -184,7 +197,10 @@ def _warn_on_missing_inference_profile(model_id: str) -> None:
 # `inference-agentcore-construct.ts` is AT that cap — a 51st entry fails
 # CloudFormation *changeset validation*, i.e. after synth, tsc, jest and green
 # CI (it broke the dev Platform Stack deploy on 2026-08-05).
-EXPLICIT_CACHE_ENABLED_ENV = "BEDROCK_RESPONSES_EXPLICIT_CACHE_ENABLED"
+#
+# Defined in `apis.shared.observability.prompt_cache` (`EXPLICIT_CACHE_ENABLED_ENV`),
+# beside the cache windows, so the cache classifier reads the same rule without
+# importing this transport.
 
 # ── …but the measurement above is about GPT-5.6, and it does not generalize ──
 #
@@ -245,20 +261,9 @@ EXPLICIT_CACHE_ENABLED_ENV = "BEDROCK_RESPONSES_EXPLICIT_CACHE_ENABLED"
 # substring: `us.` / `global.` / `in.` all hit, but `moonshotai.kimi-k3.1`
 # does NOT — a substring match on "moonshotai.kimi-k3" swept it onto the
 # measurably worse path.
-_EXPLICIT_CACHE_REQUIRED_MODELS = ("moonshotai.kimi-k3",)
+#
+# Defined in `apis.shared.observability.prompt_cache` (`EXPLICIT_CACHE_REQUIRED_MODELS`).
 
-
-def _requires_explicit_cache(model_id: str) -> bool:
-    """Whether ``model_id`` names a member of the explicit-only list exactly.
-
-    ``model_id`` may be a bare model id or an inference profile
-    (``<geo>.<model id>``); a later version that merely starts with a listed
-    id (``moonshotai.kimi-k3.1``) is a different model and does not match.
-    """
-    return any(
-        model_id == name or model_id.endswith("." + name)
-        for name in _EXPLICIT_CACHE_REQUIRED_MODELS
-    )
 
 # Request-level cache controls. `ttl` is the string form of the same window
 # the cache-status classifier measures gaps against
@@ -272,35 +277,193 @@ EXPLICIT_CACHE_OPTIONS: Dict[str, str] = {"mode": "explicit", "ttl": EXPLICIT_CA
 _CACHE_BREAKPOINT = {"mode": "explicit"}
 
 
-def explicit_prompt_cache_enabled(model_id: Optional[str] = None) -> bool:
-    """Whether to send explicit cache breakpoints for ``model_id``.
+# ── GPT-6.2 and 6.3: the system prompt caches only as a developer message ──
+#
+# Strands sends the system prompt as the top-level ``instructions`` string. The
+# GPT-6.2 and 6.3 families never cache ``instructions``: they bill them as plain
+# input on every call, while the conversation behind them does cache. Measured on dev
+# 2026-12-01 (us-west-2, ``us.openai.gpt-6.2-sol``, unique 8k system prompt
+# per arm, ~1.5k of history added a turn, 4 turns; turn 4 shown):
+#
+#                                         input   read   write   turn 4 $
+#   stock (``instructions``)              5,813  4,556   1,521    0.0175
+#   developer message, implicit               2 10,368   1,521    0.0053
+#   explicit (developer + breakpoint)     6,079  5,811       0    0.0140
+#
+# Moved into a leading ``developer`` message with no cache options, the whole
+# prefix caches the way it does on GPT-6.1 Sol; explicit mode caches the system
+# prompt but leaves the growing history uncached. On the deployed turn path the
+# uncached part was 2,754 tokens a turn, ~48% of a warm turn's cost.
+#
+# GPT-6.3 Astra behaves the same. Measured on dev 2026-12-13 (us-west-2,
+# ``us.openai.gpt-6.3-astra``, unique 7,248-token system prompt, 3 calls per
+# arm): as ``instructions``, 0 cached on every call; as a developer message,
+# 7,246 cached from the second call on.
+#
+# Upstream does a similar move from its model info
+# (``capabilities.systemPromptPlacement: "message"``: GPT-6.2 since 1.66.0,
+# harness-sdk #6396; GPT-6.3 Astra since 1.70.0, #7054). It never runs here:
+# ``BedrockRuntimeResponsesModel._format_request_system_prompt`` always returns
+# ``instructions``, so this mover stays the only one. Upstream's message has no
+# ``"type": "message"``, so switching movers would change the bytes of every
+# live GPT-6.2/6.3 conversation (one cache re-write each), and the explicit-cache
+# path needs ``instructions`` to place its breakpoint. Don't retire this for an
+# upstream model-info entry; retire it only by measuring that upstream's bytes
+# cache the same and accepting the one-time re-write. #7066 (open) would mark
+# every ``gpt-6*`` id; our override makes that inert too.
+#
+# Matched as a family after any inference-profile prefix: ``gpt-6.2-sol``,
+# ``gpt-6.2-astra`` and ``gpt-6.3-astra``, not ``gpt-6.21`` or ``gpt-6.31``.
+# Adding a model? Its caching decision checklist is .kiro/steering/model-caching.md.
+DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES = ("openai.gpt-6.2", "openai.gpt-6.3")
 
-    Two independent ways to be on, because the right answer is model-specific:
 
-    - **Per model, always on.** ``model_id`` naming a member of
-      :data:`_EXPLICIT_CACHE_REQUIRED_MODELS` returns ``True`` regardless of
-      the env flag. Those models do not cache at all without explicit
-      controls — they bill a write every turn and never read one back, which
-      is measurably worse than not caching. The env flag must not be able to
-      turn that back off.
-    - **Globally, default OFF.** For everything else, only the literal string
-      ``"true"`` opts in — explicit mode cost ~57% more than default implicit
-      caching on GPT-5.6 with a growing history.
+_DEVELOPER_MESSAGE_PATTERNS = tuple(
+    re.compile(r"(?:^|\.)" + re.escape(family) + r"(?:-|$)") for family in DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES
+)
 
-    Args:
-        model_id: The inference profile id for this request. ``None`` (the
-            pre-2026-09-21 signature) consults the env flag only, which keeps
-            every existing caller behaving exactly as before.
 
-    Returns:
-        Whether to stamp explicit cache controls onto the request.
+def sends_system_prompt_as_developer_message(model_id: Optional[str]) -> bool:
+    """Whether ``model_id`` gets its system prompt as a leading ``developer`` message."""
+    mid = (model_id or "").strip().lower()
+    return any(pattern.search(mid) for pattern in _DEVELOPER_MESSAGE_PATTERNS)
 
-    Read per call (no module-level caching) so tests and live config changes
-    behave predictably; the env read is negligible next to request assembly.
+
+def move_system_prompt_to_developer_message(request: Dict[str, Any]) -> Dict[str, Any]:
+    """Re-express ``instructions`` as a leading ``developer`` message, nothing more.
+
+    No breakpoint and no cache options: the model's implicit caching then covers
+    the system prompt and the history behind it. Mutates ``request`` in place and
+    returns it; a request with no ``instructions`` is returned untouched.
     """
-    if model_id and _requires_explicit_cache(model_id):
+    instructions = request.get("instructions")
+    if not instructions:
+        return request
+    developer_message = {
+        "type": "message",
+        "role": "developer",
+        "content": [{"type": "input_text", "text": instructions}],
+    }
+    request.pop("instructions", None)
+    request["input"] = [developer_message, *(request.get("input") or [])]
+    return request
+
+
+# Kimi on bedrock-runtime rejects a request whose tool schema carries a string
+# ``format`` it does not know anywhere below the root's own properties: the
+# HTTP response is 200 and the stream then fails with "The task request was
+# rejected by the target", before any token. Google's Gmail MCP server puts
+# ``format: "byte"`` on ``Attachment.content`` (a ``$defs`` entry reached from
+# ``create_draft``, ``update_draft``, ``send_message``, ``reply`` and
+# ``forward``), so every turn of a user with Gmail connected failed.
+#
+# Measured on dev (us-west-2, 2026-12-14) against ``us.moonshotai.kimi-k3.1``,
+# one nested string property per request: the formats below pass; ``byte``,
+# ``binary``, ``int64`` on a string, ``idn-email``, ``idn-hostname``,
+# ``uri-reference``, ``iri``, ``iri-reference``, ``uri-template``,
+# ``json-pointer``, ``relative-json-pointer``, ``regex`` and a made-up value
+# fail, as does an untyped node or an ``anyOf`` branch carrying one. The
+# accepted set is OpenAI's strict-mode list plus ``uri``. Integer and number
+# formats (``int32``, ``int64``, ``double``) pass. GPT-6.2 Sol, GPT-6.3 Astra
+# and Ergo 1.0 accept every one of these, so only this family is rewritten.
+#
+# A ``format`` is an annotation the model reads as a hint; nothing validates
+# arguments against it, so dropping one loses no behaviour. Matched as a family
+# after any inference-profile prefix: ``kimi-k3`` and ``kimi-k3.1``, which both
+# refuse (Chat Completions as well as Responses), not ``kimi-k2.5``, which
+# accepts ``byte`` on Mantle.
+TOOL_SCHEMA_FORMAT_SANITIZED_FAMILIES = ("moonshotai.kimi-k3",)
+
+_TOOL_SCHEMA_FORMAT_PATTERNS = tuple(
+    re.compile(r"(?:^|\.)" + re.escape(family) + r"(?:[.-]|$)") for family in TOOL_SCHEMA_FORMAT_SANITIZED_FAMILIES
+)
+
+_KEPT_STRING_FORMATS = frozenset(
+    {"date-time", "date", "time", "duration", "email", "hostname", "ipv4", "ipv6", "uri", "uuid"}
+)
+_KEPT_NUMERIC_FORMATS = frozenset({"int32", "int64", "float", "double"})
+_NUMERIC_TYPES = frozenset({"integer", "number"})
+
+# Keywords whose values are data, not subschemas: a ``format`` key inside one
+# is an example value, never an annotation, and must be left alone.
+_SCHEMA_DATA_KEYWORDS = frozenset({"enum", "const", "default", "examples", "example"})
+
+
+def sanitizes_tool_schema_formats(model_id: Optional[str]) -> bool:
+    """Whether ``model_id``'s tool schemas lose the ``format`` values it refuses."""
+    mid = (model_id or "").strip().lower()
+    return any(pattern.search(mid) for pattern in _TOOL_SCHEMA_FORMAT_PATTERNS)
+
+
+def _keeps_format(node: Dict[str, Any], value: str) -> bool:
+    if value in _KEPT_STRING_FORMATS:
         return True
-    return os.environ.get(EXPLICIT_CACHE_ENABLED_ENV, "").lower() == "true"
+    types = node.get("type")
+    type_set = {types} if isinstance(types, str) else set(types or ())
+    return bool(type_set) and type_set <= _NUMERIC_TYPES and value in _KEPT_NUMERIC_FORMATS
+
+
+def strip_unsupported_schema_formats(schema: Any) -> Any:
+    """Return ``schema`` without the ``format`` values Kimi refuses.
+
+    Copy-on-write: the input is never mutated (it is the registry's own tool
+    spec, shared across turns), and a schema with nothing to drop comes back as
+    the same object. Deterministic, so the converted ``toolConfig`` is
+    byte-stable between turns.
+    """
+    if isinstance(schema, list):
+        items = [strip_unsupported_schema_formats(item) for item in schema]
+        return schema if all(new is old for new, old in zip(items, schema)) else items
+    if not isinstance(schema, dict):
+        return schema
+
+    changed = False
+    result: Dict[str, Any] = {}
+    for key, value in schema.items():
+        if key == "format" and isinstance(value, str) and not _keeps_format(schema, value):
+            changed = True
+            continue
+        if key in _SCHEMA_DATA_KEYWORDS:
+            result[key] = value
+            continue
+        new_value = strip_unsupported_schema_formats(value)
+        changed = changed or new_value is not value
+        result[key] = new_value
+    return result if changed else schema
+
+
+def _sanitized_tool(tool: Any) -> Any:
+    """One function tool without refused formats, in either OpenAI wire shape.
+
+    Responses puts ``parameters`` on the tool; Chat Completions nests it under
+    ``function``. Anything else (a built-in such as ``web_search``) is returned
+    as is.
+    """
+    if not isinstance(tool, dict) or tool.get("type") != "function":
+        return tool
+    if isinstance(tool.get("parameters"), dict):
+        parameters = strip_unsupported_schema_formats(tool["parameters"])
+        return tool if parameters is tool["parameters"] else {**tool, "parameters": parameters}
+    function = tool.get("function")
+    if isinstance(function, dict) and isinstance(function.get("parameters"), dict):
+        parameters = strip_unsupported_schema_formats(function["parameters"])
+        if parameters is not function["parameters"]:
+            return {**tool, "function": {**function, "parameters": parameters}}
+    return tool
+
+
+def sanitize_request_tool_formats(request: Dict[str, Any]) -> Dict[str, Any]:
+    """Strip refused ``format`` values from every function tool in ``request``.
+
+    Takes a Responses or a Chat Completions body. Replaces ``request["tools"]``
+    with a new list (the formatter's list may alias configured built-in tools,
+    and a gateway body is the client's own) and only the tools that changed.
+    """
+    tools = request.get("tools")
+    if not isinstance(tools, list) or not tools:
+        return request
+    request["tools"] = [_sanitized_tool(tool) for tool in tools]
+    return request
 
 
 def build_prompt_cache_key(
@@ -434,6 +597,21 @@ def _bedrock_responses_model_cls() -> type:
             args["api_key"] = generate_bedrock_bearer_token(self._bedrock_region)
             return args
 
+        def _format_request_system_prompt(self, system_prompt: str, request: Dict[str, Any]) -> Dict[str, Any]:
+            """Always ``instructions``; :meth:`_format_request` decides where it goes.
+
+            strands-agents 1.66.0 (#6396) moves the system prompt into a leading
+            ``developer`` message itself for the ids its model info marks
+            ``systemPromptPlacement: message`` (GPT-6.2), as
+            ``{"role": "developer", ...}`` with no ``"type"``. We already move it
+            for the same ids, as the measured ``{"type": "message", ...}``, and the
+            opt-in explicit-cache path reads ``instructions`` to place its
+            breakpoint. Two movers would change the bytes of every live GPT-6.2
+            conversation and leave the explicit path nothing to mark, so ours
+            stays the only one.
+            """
+            return {"instructions": system_prompt}
+
         def _format_request(
             self,
             messages: Any,
@@ -451,11 +629,15 @@ def _bedrock_responses_model_cls() -> type:
             so both forms have to work.
             """
             request = super()._format_request(messages, tool_specs, system_prompt, *args, **kwargs)
-            if not explicit_prompt_cache_enabled(self._bedrock_model_id):
-                return request
-            return apply_explicit_prompt_cache(
-                request, system_prompt=system_prompt, tool_specs=tool_specs
-            )
+            if sanitizes_tool_schema_formats(self._bedrock_model_id):
+                sanitize_request_tool_formats(request)
+            if explicit_prompt_cache_enabled(self._bedrock_model_id):
+                return apply_explicit_prompt_cache(
+                    request, system_prompt=system_prompt, tool_specs=tool_specs
+                )
+            if sends_system_prompt_as_developer_message(self._bedrock_model_id):
+                return move_system_prompt_to_developer_message(request)
+            return request
 
     _model_cls = usage_normalized(BedrockRuntimeResponsesModel)
     return _model_cls

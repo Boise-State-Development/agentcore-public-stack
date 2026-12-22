@@ -266,3 +266,95 @@ class TestResolverSendsTheModelCopy:
         s3.get_object.assert_called_once_with(Bucket="b", Key="k/_derived/model-image.jpg")
         assert resolved[0].content_type == "image/jpeg"
         assert resolved[0].filename == "shot.png"
+
+
+def _avif(w: int, h: int, mode: str = "RGB") -> bytes:
+    buf = io.BytesIO()
+    color = (40, 120, 200, 128) if mode == "RGBA" else (40, 120, 200)
+    Image.new(mode, (w, h), color).save(buf, format="AVIF", quality=80)
+    return buf.getvalue()
+
+
+class TestAvifIsAlwaysConverted:
+    """No model reads AVIF, so admission converts it under every profile, or refuses it."""
+
+    @pytest.mark.parametrize("profile", ["token", "legacy"])
+    @pytest.mark.asyncio
+    async def test_a_small_avif_gets_both_copies_in_a_format_models_read(self, profile, request):
+        request.getfixturevalue(profile)
+        raw = _avif(800, 600)
+        meta = _meta(len(raw), mime="image/avif", filename="photo.avif")
+        service, repository, s3, order = _service(meta, raw)
+
+        await service.complete_upload("u1", "up-1")
+
+        puts = {c.kwargs["Key"]: c.kwargs["ContentType"] for c in s3.put_object.call_args_list}
+        assert puts == {
+            "user-files/u1/s1/up-1/_derived/model-image.png": "image/png",
+            "user-files/u1/s1/up-1/_derived/model-image-compact.png": "image/png",
+        }
+        record = repository.update_file_model_image.await_args.args[2]
+        assert record["mimeType"] == "image/png" and record["downscaled"] is True
+        assert record["compact"]["mimeType"] == "image/png"
+        assert [k for k, _ in order][-2:] == ["model_image", "status"]
+        assert model_image_source(meta.model_copy(update={"model_image": record}))[1] == "image/png"
+
+    @pytest.mark.parametrize("profile", ["token", "legacy"])
+    @pytest.mark.asyncio
+    async def test_an_unreadable_avif_is_refused_not_sent_as_uploaded(self, profile, request):
+        request.getfixturevalue(profile)
+        raw = b"not an avif at all"
+        meta = _meta(len(raw), mime="image/avif", filename="photo.avif")
+        service, repository, s3, order = _service(meta, raw)
+        service._reject_upload = AsyncMock()
+
+        with pytest.raises(ImageUnreadableUploadError):
+            await service.complete_upload("u1", "up-1")
+
+        service._reject_upload.assert_awaited_once()
+        assert ("status", FileStatus.READY) not in order
+
+    @pytest.mark.asyncio
+    async def test_a_failed_copy_write_refuses_the_upload(self, legacy):
+        from botocore.exceptions import ClientError
+
+        raw = _avif(400, 300)
+        meta = _meta(len(raw), mime="image/avif", filename="photo.avif")
+        service, repository, s3, order = _service(meta, raw)
+        service._reject_upload = AsyncMock()
+        s3.put_object.side_effect = ClientError({"Error": {"Code": "500"}}, "PutObject")
+
+        with pytest.raises(service_module.FileUploadError):
+            await service.complete_upload("u1", "up-1")
+
+        service._reject_upload.assert_awaited_once()
+        repository.update_file_model_image.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_presign_accepts_avif(self, token):
+        from apis.shared.files.models import PresignRequest
+
+        service, repository, s3, _ = _service(_meta(10), b"")
+        repository.get_user_quota = AsyncMock(return_value=MagicMock(total_bytes=0))
+        repository.create_file = AsyncMock()
+        s3.generate_presigned_url.return_value = "https://example.invalid/put"
+
+        response = await service.request_presigned_url(
+            "u1", PresignRequest(session_id="s1", filename="photo.avif", mime_type="image/avif", size_bytes=1000)
+        )
+
+        assert response.upload_id
+
+    def test_avif_stays_off_the_shared_allowlist(self):
+        from apis.shared.files.models import ALLOWED_EXTENSIONS, is_allowed_mime_type
+
+        assert not is_allowed_mime_type("image/avif")
+        assert ".avif" not in ALLOWED_EXTENSIONS
+
+    def test_document_read_treats_an_avif_row_as_an_image(self):
+        from apis.shared.files.document_read import image_format_for, is_image_upload, uploaded_image_format
+        from apis.shared.files.file_kinds import KIND_IMAGE, file_kinds
+
+        assert is_image_upload("image/avif") and uploaded_image_format("image/avif") == "avif"
+        assert image_format_for("image/avif") is None
+        assert KIND_IMAGE in file_kinds([("image/avif", "photo.avif")])

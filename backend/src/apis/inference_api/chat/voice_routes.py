@@ -453,7 +453,7 @@ async def _end_for_capacity(websocket: WebSocket, session_id: str) -> None:
         await websocket.send_json({"type": "bidi_error", "code": VOICE_CAPACITY_CODE, "message": VOICE_CAPACITY_MESSAGE})
         await websocket.close(code=4029, reason="Voice at capacity")
     except Exception:
-        pass
+        pass  # the client may already be gone; there is nothing left to tell it
 
 
 async def _finalize_voice_session(
@@ -592,7 +592,8 @@ async def _finalize_voice_session(
                     "cacheWriteCost": breakdown.cache_write_cost,
                 }
             except Exception:
-                pass
+                # Usage is still recorded below, just without a cost; say why.
+                logger.warning("Voice cost calculation failed; recording usage without a cost", exc_info=True)
 
         # Voice prices from the catalog row for the Sonic model id; with no row
         # the whole session is free against quota. Make that visible.

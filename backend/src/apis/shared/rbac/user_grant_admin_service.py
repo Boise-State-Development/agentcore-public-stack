@@ -21,9 +21,10 @@ not the turn path, and a grant must not be refused because a tool created a
 minute ago has not reached the cache.
 
 **Every write invalidates the per-user permission cache in this process and
-bumps the roles watermark.** Another process (the AgentCore Runtime) sees the
-change at its own cache TTL, five minutes by default — the same propagation
-a role edit has today.
+announces the change** (``role_changes.announce_role_change``), so every other
+app-api task clears its RBAC caches within one poll. The AgentCore Runtime runs
+no watcher and sees the change at its own cache TTL, five minutes by default,
+the same propagation a role edit has.
 """
 
 from __future__ import annotations
@@ -35,13 +36,12 @@ from typing import Awaitable, Callable, List, Optional, Sequence, Set
 from apis.shared.audit import AuditService, get_audit_service
 from apis.shared.audit.models import TARGET_USER_GRANT, AuditAction
 from apis.shared.auth.models import User
-from apis.shared.timestamps import utc_now_iso
 from apis.shared.tools.scoped_ids import SCOPE_DELIMITER
 
 from .cache import AppRoleCache, get_app_role_cache
 from .models import UserGrant, UserGrantUpdate
 from .repository import AppRoleRepository
-from .version import bump_roles_version
+from .role_changes import announce_role_change
 
 logger = logging.getLogger(__name__)
 
@@ -253,7 +253,7 @@ class UserGrantAdminService:
 
     async def _invalidate(self, user_id: str) -> None:
         await self.cache.invalidate_user(user_id)
-        bump_roles_version()
+        await announce_role_change(self.repository)
 
     async def _validated_ids(
         self, ids: Sequence[str], kind: str, exists: Exists

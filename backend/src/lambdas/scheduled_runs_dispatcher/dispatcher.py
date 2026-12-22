@@ -20,9 +20,28 @@ order, mirroring the KB-sync dispatcher
                        service pauses it when the change happens; this is the
                        backstop for a pause that write missed.
 2. Runaway guard      — `runs_today` (reset on UTC date rollover) compared
-                       against the schedule's own `max_runs_per_day`. A
-                       schedule that would exceed its ceiling is paused
-                       instead of dispatched.
+                       against `runaway_ceiling`: the schedule's own
+                       `max_runs_per_day`, raised for an interval schedule to
+                       the runs its cadence implies. A schedule that would
+                       exceed its ceiling is paused instead of dispatched.
+2b. Budget            — while PROACTIVE_RUNS_ENABLED is on, a personal schedule
+                       held for its daily budget (`budgetHoldUntil`), or whose
+                       budget is below today's spend (one its owner lowered), is
+                       not run (docs/specs/proactive-trust.md §4.2). It is
+                       **re-armed** to the hold's end, never just skipped: a
+                       skipped schedule stays most-overdue, and twenty of them
+                       would fill every tick's sweep and starve the rest.
+                       A hold that ends while the run window is closed re-arms
+                       to the window's next opening instead.
+2c. Run window        — an `interval` schedule with `activeHours` whose window
+                       is closed now (a late tick, a hold that ended at
+                       midnight) is **re-armed** to the window's next opening,
+                       never run and never paused. Nothing is counted against
+                       `runs_today`, the budget or the run history: a closed
+                       hour is not a skipped or failed run. `_next_run_at`
+                       already lands every ordinary re-arm inside the window,
+                       so this is the backstop (apis/shared/scheduled_prompts/
+                       active_hours.py).
 3. Re-arm BEFORE work — `next_run_at` advances via a conditional write
                        (`rearm_schedule`) before the worker is invoked, so
                        a double-fired tick is idempotent: the second
@@ -45,10 +64,14 @@ from typing import Any, Dict
 from apis.shared.scheduled_prompts.service import (
     list_due_schedules,
     rearm_schedule,
-    set_schedule_state,
+    runaway_ceiling,
 )
+from apis.shared.feature_flags import proactive_runs_enabled
+from apis.shared.scheduled_prompts.active_hours import clamp_for_schedule, is_open, next_opening, schedule_window
+from apis.shared.scheduled_prompts.budget import budget_hold_end, later
 from apis.shared.scheduled_prompts.models import ScheduledPrompt
-from apis.shared.projects.schedules import ProjectSchedules, run_block_reason
+from apis.shared.scheduled_prompts.pausing import pause_schedule
+from apis.shared.projects.schedules import run_block_reason
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -103,20 +126,14 @@ def _next_run_at(schedule: ScheduledPrompt, now: datetime) -> str:
     """Recompute the next due timestamp using the schedule's own cadence.
 
     Reuses the exact cadence math the schedule was created with
-    (`compute_next_run_at`) so a daily/weekday/weekly schedule advances
+    (`compute_next_run_at`, through `next_run_for`, which also applies an
+    interval's run window) so a daily/weekday/weekly schedule advances
     correctly — no cron strings, no engine-side interval table.
     """
-    from apis.shared.scheduled_prompts.service import compute_next_run_at, interval_to_minutes
+    from apis.shared.scheduled_prompts.service import next_run_for
 
     try:
-        return compute_next_run_at(
-            schedule.cadence,
-            schedule.hour_local,
-            schedule.timezone,
-            weekday=schedule.weekday,
-            from_time=now,
-            interval_minutes=interval_to_minutes(schedule.interval_value, schedule.interval_unit),
-        )
+        return next_run_for(schedule, from_time=now)
     except Exception as e:
         # Defensive fallback — should never trigger for a valid schedule,
         # but a wedged schedule is worse than a slightly-off re-arm.
@@ -144,27 +161,49 @@ async def _dispatch_schedule(schedule: ScheduledPrompt, now: datetime, counts: D
     if schedule.project_id:
         reason = await asyncio.to_thread(run_block_reason, schedule)
         if reason is not None:
-            await asyncio.to_thread(ProjectSchedules().pause, schedule, reason)
+            await pause_schedule(schedule, reason)
             logger.warning(f"Schedule {schedule.schedule_id}: project {schedule.project_id} refused it ({reason}); pausing")
             counts["PausedProject"] += 1
             return
 
-    # Guard 2 — runaway: would firing this schedule exceed its own daily
-    # ceiling? Check BEFORE re-arming/invoking, using the rollover-aware
-    # counter (a run this tick would be the (runs_today + 1)th today).
+    # Guard 2 — runaway: would firing this schedule exceed its daily ceiling?
+    # Check BEFORE re-arming/invoking, using the rollover-aware counter (a run
+    # this tick would be the (runs_today + 1)th today). The ceiling allows an
+    # interval schedule the runs its cadence implies (``runaway_ceiling``).
     runs_today = _runs_today(schedule, today)
-    if runs_today >= schedule.max_runs_per_day:
-        await set_schedule_state(
-            schedule.user_id,
-            schedule.schedule_id,
-            "paused_error",
-            state_reason="max_runs_per_day_exceeded",
-        )
+    ceiling = runaway_ceiling(schedule)
+    if runs_today >= ceiling:
+        # Tells the owner, and leaves a run row on a project schedule's project.
+        await pause_schedule(schedule, "max_runs_per_day_exceeded")
         logger.warning(
             f"Schedule {schedule.schedule_id}: runaway guard tripped "
-            f"({runs_today}/{schedule.max_runs_per_day} runs today); pausing"
+            f"({runs_today}/{ceiling} runs today); pausing"
         )
         counts["PausedRunaway"] += 1
+        return
+
+    # Guard 2b — the daily budget. Always re-arms, so an over-budget schedule
+    # leaves the due index's head until its hold ends.
+    if proactive_runs_enabled():
+        hold_end = budget_hold_end(schedule, now)
+        if hold_end is not None:
+            rearm_to = later(hold_end, _next_run_at(schedule, now)) or hold_end
+            rearm_to = clamp_for_schedule(schedule, rearm_to) or rearm_to
+            won = await rearm_schedule(schedule.user_id, schedule.schedule_id, schedule.next_run_at, rearm_to)
+            counts["HeldBudget" if won else "RearmLost"] += 1
+            if won:
+                logger.info(f"Schedule {schedule.schedule_id}: over its daily budget; re-armed to {rearm_to}")
+            return
+
+    # Guard 2c — the run window. A closed window re-arms to its next opening, so a
+    # deferred run is neither a run, a skip nor a failure: nothing else is written.
+    window = schedule_window(schedule)
+    if window is not None and not is_open(window, schedule.timezone, now):
+        opening = next_opening(window, schedule.timezone, now).isoformat().replace("+00:00", "Z")
+        won = await rearm_schedule(schedule.user_id, schedule.schedule_id, schedule.next_run_at, opening)
+        counts["HeldWindow" if won else "RearmLost"] += 1
+        if won:
+            logger.info(f"Schedule {schedule.schedule_id}: outside its run window; re-armed to {opening}")
         return
 
     # Guard 3 — re-arm before work; losing the conditional write means
@@ -193,6 +232,8 @@ async def dispatch_once() -> Dict[str, int]:
         "Dispatched": 0,
         "PausedRunaway": 0,
         "PausedProject": 0,
+        "HeldBudget": 0,
+        "HeldWindow": 0,
         "RearmLost": 0,
     }
 

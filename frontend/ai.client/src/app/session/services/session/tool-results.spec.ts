@@ -50,4 +50,47 @@ describe('matchToolResultsToToolUses', () => {
 
     expect(resultOf(merged)).toEqual({ status: 'success', content: [{ text: 'ok' }] });
   });
+
+  it("keeps the tool's _meta (Strands' metadata) for an MCP App to render from", () => {
+    const widgetContext = { 'atlassian.com/jira-widget-context': { cloudId: 'c-1' } };
+    const merged = matchToolResultsToToolUses(
+      conversation({
+        status: 'success',
+        content: [{ text: '{"issues": []}' }],
+        structuredContent: { issues: { nodes: [] } },
+        metadata: widgetContext,
+      }),
+    );
+
+    expect(resultOf(merged)?.['metadata']).toEqual(widgetContext);
+  });
+
+  it('adds no metadata key for an empty or non-object metadata', () => {
+    for (const metadata of [{}, null, 'x', ['a']]) {
+      const merged = matchToolResultsToToolUses(
+        conversation({ status: 'success', content: [{ text: 'ok' }], metadata }),
+      );
+
+      expect(resultOf(merged)).not.toHaveProperty('metadata');
+    }
+  });
+  it('keeps what the user did with an MCP server form, and nothing else from it', () => {
+    const merged = matchToolResultsToToolUses(
+      conversation({
+        status: 'error',
+        content: [{ text: 'Repository deletion was not confirmed' }],
+        elicitation: { action: 'decline', extra: 'dropped' },
+      }),
+    );
+
+    expect(resultOf(merged)?.['elicitation']).toEqual({ action: 'decline' });
+  });
+
+  it('drops an outcome it cannot read', () => {
+    const merged = matchToolResultsToToolUses(
+      conversation({ status: 'error', content: [], elicitation: { action: 'shrug' } }),
+    );
+
+    expect(resultOf(merged)).not.toHaveProperty('elicitation');
+  });
 });

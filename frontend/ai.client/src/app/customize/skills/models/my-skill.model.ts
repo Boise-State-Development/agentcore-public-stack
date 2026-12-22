@@ -9,6 +9,23 @@
  * models and knowledge bind on the Agent, never on a skill.
  */
 
+import {
+  ImportApplyResult as SharedImportApplyResult,
+  SkillImportSource,
+} from '../../../shared/skills/skill-bundle-import.model';
+
+// The bundle import types live in shared/skills (both tiers import); re-exported
+// so My Skills code keeps one import site.
+export type {
+  ImportFileRow,
+  ImportFileStatus,
+  ImportPreview,
+  ImportTextDiff,
+  SkillImportInput,
+  SkillImportSource,
+} from '../../../shared/skills/skill-bundle-import.model';
+export { MAX_IMPORT_ZIP_BYTES } from '../../../shared/skills/skill-bundle-import.model';
+
 import { SkillStatus } from '../../../admin/skills/models/admin-skill.model';
 
 export type { SkillStatus };
@@ -30,6 +47,8 @@ export interface MySkillResourceRef {
   contentType: string;
   s3Key: string;
   kind: SkillResourceKind;
+  /** Path below the kind directory (`legal/nda.md`); equals `filename` for a top-level file. */
+  path?: string;
 }
 
 /**
@@ -49,7 +68,16 @@ export interface MySkill {
   category: string | null;
   createdAt: string | null;
   updatedAt: string | null;
+  /** Set once the skill was imported from a bundle (skill-bundle-import.md §3). */
+  importSource?: SkillImportSource | null;
+  /**
+   * `"workflow"` for a saved workflow's carrying skill (workflow-designer.md §20.3, PR-D.1):
+   * Customize marks it Workflow and links it to its designer. Null for any other skill.
+   */
+  kind?: 'workflow' | null;
 }
+
+export type ImportApplyResult = SharedImportApplyResult<MySkill>;
 
 export interface MySkillListResponse {
   skills: MySkill[];
@@ -85,6 +113,11 @@ export interface UpdateMySkillRequest {
   skillMetadata?: Record<string, unknown>;
   category?: string | null;
   status?: SkillStatus;
+  /**
+   * Sent once the user confirmed the reach a 409 reported: the edit changes what
+   * runs in shared agents or projects that use this skill unpinned.
+   */
+  confirmReach?: boolean;
 }
 
 /**
@@ -108,4 +141,4 @@ export const RESOURCE_KINDS: { value: SkillResourceKind; label: string; hint: st
 export const MAX_RESOURCE_BYTES = 1_048_576;
 
 /** Per-skill file ceiling, mirroring the backend `MAX_RESOURCES_PER_SKILL`. */
-export const MAX_RESOURCES_PER_SKILL = 50;
+export const MAX_RESOURCES_PER_SKILL = 64;

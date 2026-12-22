@@ -24,9 +24,19 @@ import {
   describeToolCall,
   describeToolGroup,
   isAwaitingUserCall,
+  isDeclinedCall,
   isFailedCall,
 } from './tool-summary';
+import {
+  memoryCallKind,
+  memoryWriteDetail,
+  memoryWriteLabel,
+  type MemoryCallKind,
+  type MemoryWriteDetail,
+} from './memory-call';
 import { PinScrollToBottomDirective } from './pin-scroll-to-bottom.directive';
+import { skillScriptCall } from './skill-script-call';
+import { SkillScriptTrustComponent } from './skill-script-trust.component';
 import { ToolResultContent } from '../../../../services/models/message.model';
 
 @Component({
@@ -34,7 +44,7 @@ import { ToolResultContent } from '../../../../services/models/message.model';
   templateUrl: './tool-rail.component.html',
   styleUrl: './tool-rail.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [JsonSyntaxHighlightPipe, KeyValuePipe, PinScrollToBottomDirective, NgIcon],
+  imports: [JsonSyntaxHighlightPipe, KeyValuePipe, PinScrollToBottomDirective, NgIcon, SkillScriptTrustComponent],
   providers: [provideIcons({ heroExclamationTriangle })],
 })
 export class ToolRailComponent {
@@ -128,6 +138,41 @@ export class ToolRailComponent {
     return n === 1 && this.thinkingSteps().length ? '1 tool' : null;
   });
 
+  /**
+   * The header's memory readout ("saved a memory"), counting finished writes
+   * that did not fail. A save is the one step that outlives the conversation,
+   * so it is named even when the headline is a model summary of something
+   * else, the way the thinking readout is.
+   *
+   * Suppressed when the headline is already the deterministic line for that
+   * single call, where it would only repeat "Saved a memory".
+   */
+  memoryLabel = computed<string | null>(() => {
+    const group = this.group();
+    const kinds = group.calls
+      .filter((c) => c.status !== 'pending' && !isFailedCall(c))
+      .map(memoryCallKind)
+      .filter((k): k is MemoryCallKind => k !== null);
+    const label = memoryWriteLabel(kinds);
+    if (!label) return null;
+    const restates =
+      group.calls.length === 1 &&
+      !group.groupSummary &&
+      !this.thinkingSteps().length &&
+      !this.batches().some((b) => !!b.summary);
+    return restates ? null : label;
+  });
+
+  /** A call that ran a skill's own script by name (`run_code`, the Word tools). */
+  isSkillScript(call: ToolCallDisplay): boolean {
+    return skillScriptCall(call) !== null;
+  }
+
+  /** What a memory write saved, for its opened row; null for any other call. */
+  memoryDetail(call: ToolCallDisplay): MemoryWriteDetail | null {
+    return memoryWriteDetail(call);
+  }
+
   /** The header button's accessible name. */
   toggleLabel = computed(() => {
     const what = this.thinkingSteps().length
@@ -205,6 +250,7 @@ export class ToolRailComponent {
   /** The label over a call's raw result. */
   resultLabel(call: ToolCallDisplay): string {
     if (isAwaitingUserCall(call)) return 'Waiting for you';
+    if (isDeclinedCall(call)) return 'Declined';
     return isFailedCall(call) ? 'Error' : 'Result';
   }
 
@@ -272,6 +318,7 @@ export class ToolRailComponent {
       case 'error':          return 'status-dot bg-state-danger-500';
       case 'awaiting_auth':
       case 'awaiting_user':  return 'status-dot bg-primary-500 ring-2 ring-primary-300/40 dark:ring-primary-400/30';
+      case 'declined':       return 'status-dot bg-gray-400 dark:bg-gray-500';
       default:               return 'status-dot bg-gray-400';
     }
   }

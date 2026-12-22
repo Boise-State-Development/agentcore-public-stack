@@ -18,17 +18,43 @@ import logging
 import os
 import uuid
 from datetime import date, datetime, timedelta, timezone
-from typing import List, Optional, Tuple, Union
+from decimal import Decimal
+from typing import Any, Dict, List, Optional, Tuple, Union
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .models import DUE_INDEX_PK, DeliverTo, IntervalUnit, ScheduleCadence, ScheduledPrompt, ScheduledPromptState
+from .active_hours import clamp_iso
+from .models import (
+    BLUEPRINT_LINK_ATTRIBUTES,
+    DUE_INDEX_PK,
+    ActiveHours,
+    DeliverTo,
+    IntervalUnit,
+    ScheduleCadence,
+    ScheduledPrompt,
+    ScheduledPromptState,
+    ScheduleMode,
+)
 
 logger = logging.getLogger(__name__)
 
-#: Floor for the custom "every N" cadence. Below this a schedule fires faster
-#: than the runaway guard (``max_runs_per_day``) tolerates and just self-pauses;
-#: 15 minutes keeps the smallest interval useful without inviting a hot loop.
+#: Floor for the custom "every N" cadence: 15 minutes keeps the smallest
+#: interval useful without inviting a hot loop. The runaway guard allows such a
+#: schedule its cadence's runs a day (``runaway_ceiling``).
 MIN_INTERVAL_MINUTES = 15
+
+#: Runs a day an ``interval`` schedule may make beyond what its cadence implies
+#: before the runaway guard pauses it. A UTC day can hold one fire more than
+#: ``1440 / interval``, and an edit or a resume restarts the interval from now,
+#: which can add a few more. A stuck re-arm fires on every 5-minute tick, far
+#: past this.
+RUNAWAY_SLACK_RUNS = 4
+
+
+#: The longest ``interval`` cadence whose watch runs ask for the 1h static-prefix
+#: cache TTL (``watch_static_prefix_ttl``). A run fires on the first 5-minute
+#: dispatcher tick after its interval, so a 50-minute watcher's runs land 50–55
+#: minutes apart, still inside the hour with room for the worker's own latency.
+WATCH_LONG_TTL_MAX_INTERVAL_MINUTES = 50
 
 
 class _Unset:
@@ -119,6 +145,15 @@ def _get_table():
     return boto3.resource("dynamodb").Table(_table_name())
 
 
+def schedules_table():
+    """The sessions-metadata table schedules live in, for a writer outside this module.
+
+    ``personal_assistants.schedules`` makes the one conditional write this module has no
+    function for (a sync that must lose to a concurrent edit).
+    """
+    return _get_table()
+
+
 def _due_sort_key(next_run_at: str, schedule_id: str) -> str:
     return f"{next_run_at}#{schedule_id}"
 
@@ -139,6 +174,45 @@ def interval_to_minutes(value: Optional[int], unit: Optional[IntervalUnit]) -> O
     return value * 60 if unit == "hours" else value
 
 
+def watch_static_prefix_ttl(schedule: ScheduledPrompt) -> Optional[str]:
+    """``"1h"`` when a watch schedule's next run lands inside the hour, else ``None``.
+
+    Bedrock's default cache entry lives 5 minutes, so a watcher running every 30
+    minutes re-writes its whole tools + system prefix on every run, at 1.25x the
+    model's base input rate. A 1h entry costs 2x to write and is refreshed by
+    every read, so on a cadence under the hour only a stretch's first run writes
+    it and every later one reads it at 0.1x. On a daily, weekly or hourly-or-
+    longer cadence the entry is gone before the next run, so the 1h write would
+    only add 0.75x base to every run: those keep the default
+    (``docs/specs/quiet-watcher.md`` §6.2). Derived from the cadence the worker
+    already holds, so nothing is stored. The caller decides whether the run is a
+    watch run.
+    """
+    minutes = interval_to_minutes(schedule.interval_value, schedule.interval_unit)
+    if schedule.cadence != "interval" or not minutes or minutes <= 0:
+        return None
+    return "1h" if minutes <= WATCH_LONG_TTL_MAX_INTERVAL_MINUTES else None
+
+
+def runaway_ceiling(schedule: ScheduledPrompt) -> int:
+    """The most runs ``schedule`` may make in a UTC day before the runaway guard pauses it.
+
+    The guard exists to catch a schedule firing faster than its cadence (a stuck
+    re-arm), not to cap the cadence its owner chose. ``max_runs_per_day`` is 24
+    for every schedule (nothing sets it), so an ``interval`` schedule under an
+    hour would pause itself partway through each day: a 15-minute one after 24
+    of its 96 runs. Such a schedule is allowed its cadence's runs plus
+    ``RUNAWAY_SLACK_RUNS``. Every other cadence keeps ``max_runs_per_day``.
+    Derived here, from the cadence the dispatcher already holds, so nothing is
+    stored and an edit to the cadence can't leave it stale.
+    """
+    minutes = interval_to_minutes(schedule.interval_value, schedule.interval_unit)
+    if schedule.cadence != "interval" or not minutes or minutes <= 0:
+        return schedule.max_runs_per_day
+    implied = -(-1440 // minutes)  # ceil(1440 / minutes)
+    return max(schedule.max_runs_per_day, implied + RUNAWAY_SLACK_RUNS)
+
+
 def compute_next_run_at(
     cadence: ScheduleCadence,
     hour_local: int,
@@ -146,6 +220,7 @@ def compute_next_run_at(
     weekday: Optional[int] = None,
     from_time: Optional[datetime] = None,
     interval_minutes: Optional[int] = None,
+    active_hours: Optional[ActiveHours] = None,
 ) -> str:
     """Compute the next due timestamp (ISO 8601 UTC) for a cadence.
 
@@ -158,12 +233,20 @@ def compute_next_run_at(
     is required for cadence == "weekly"; ignored otherwise. ``interval_minutes``
     is required for cadence == "interval" (a plain delta from ``from_time`` —
     no wall-clock or timezone anchor); ignored otherwise.
+
+    ``active_hours`` (``activeHours``, interval only) moves an interval's next run
+    that falls outside the window, read in ``timezone_name``, to the window's next
+    opening (``active_hours.py``). ``None`` computes exactly what it did before.
     """
     if cadence == "interval":
         if interval_minutes is None or interval_minutes <= 0:
             raise ValueError("interval_minutes is required and must be positive when cadence == 'interval'")
         base_utc = (from_time or datetime.now(timezone.utc)).astimezone(timezone.utc)
-        return _iso(base_utc + timedelta(minutes=interval_minutes))
+        next_run_at = _iso(base_utc + timedelta(minutes=interval_minutes))
+        if active_hours is None:
+            return next_run_at
+        _zone(timezone_name)
+        return clamp_iso(active_hours, timezone_name, next_run_at)
 
     tz = _zone(timezone_name)
     base = (from_time or datetime.now(timezone.utc)).astimezone(tz)
@@ -191,6 +274,23 @@ def compute_next_run_at(
     return _iso(candidate.astimezone(timezone.utc))
 
 
+def next_run_for(schedule: ScheduledPrompt, from_time: Optional[datetime] = None) -> str:
+    """``compute_next_run_at`` with every cadence field of ``schedule``, its run window included.
+
+    The one call the dispatcher, a resume and a project schedule's re-arm share, so none
+    of them can forget the window.
+    """
+    return compute_next_run_at(
+        schedule.cadence,
+        schedule.hour_local,
+        schedule.timezone,
+        weekday=schedule.weekday,
+        from_time=from_time,
+        interval_minutes=interval_to_minutes(schedule.interval_value, schedule.interval_unit),
+        active_hours=schedule.active_hours if schedule.cadence == "interval" else None,
+    )
+
+
 async def create_scheduled_prompt(
     user_id: str,
     label: str,
@@ -209,6 +309,15 @@ async def create_scheduled_prompt(
     deliver_to: DeliverTo = "owner",
     notify_members: bool = False,
     publish_outputs: bool = False,
+    mode: ScheduleMode = "standard",
+    model_id: Optional[str] = None,
+    max_cost_per_day: Optional[Decimal] = None,
+    act_without_asking: Optional[List[str]] = None,
+    standing_instructions: Optional[str] = None,
+    include_held: bool = False,
+    post_to_thread: bool = False,
+    active_hours: Optional[ActiveHours] = None,
+    blueprint_link: Optional[Dict[str, Any]] = None,
 ) -> ScheduledPrompt:
     """Create an active scheduled prompt, due at the next occurrence of its cadence.
 
@@ -216,7 +325,21 @@ async def create_scheduled_prompt(
     to check it is cheap). ``enabled_tools`` is a snapshot — the caller
     passes the RBAC-resolved tool set at creation time; it is never
     re-resolved lazily at fire time (Phase A punch #7).
+
+    ``active_hours`` is honoured on an ``interval`` cadence only; the caller refuses
+    it on any other.
+
+    ``blueprint_link`` ties the schedule to a personal assistant's blueprint
+    (``BLUEPRINT_LINK_ATTRIBUTES``, camelCase, personal-assistants §7); only
+    ``personal_assistants.schedules`` passes it.
     """
+    if cadence != "interval":
+        active_hours = None
+    else:
+        minutes = interval_to_minutes(interval_value, interval_unit)
+        if minutes is not None and minutes < MIN_INTERVAL_MINUTES:
+            # The routes refuse it first; this keeps any other caller to the same floor.
+            raise ValueError(f"An interval schedule runs at most every {MIN_INTERVAL_MINUTES} minutes")
     _zone(timezone_name)  # an interval cadence never reads it, but stores it
     existing = await list_scheduled_prompts(user_id)
     if len(existing) >= max_schedules_per_user():
@@ -231,6 +354,7 @@ async def create_scheduled_prompt(
         timezone_name,
         weekday=weekday,
         interval_minutes=interval_to_minutes(interval_value, interval_unit),
+        active_hours=active_hours,
     )
     schedule = ScheduledPrompt(
         schedule_id=_generate_schedule_id(),
@@ -244,6 +368,7 @@ async def create_scheduled_prompt(
         interval_value=interval_value,
         interval_unit=interval_unit,
         timezone=timezone_name,
+        active_hours=active_hours,
         state="active",
         next_run_at=next_run_at,
         runs_today=0,
@@ -255,11 +380,30 @@ async def create_scheduled_prompt(
         deliver_to=deliver_to,
         notify_members=notify_members,
         publish_outputs=publish_outputs,
+        mode=mode,
+        model_id=model_id,
+        max_cost_per_day=max_cost_per_day,
+        act_without_asking=act_without_asking or None,
+        standing_instructions=standing_instructions or None,
+        include_held=include_held,
+        post_to_thread=post_to_thread,
         created_at=now,
         updated_at=now,
+        **{k: v for k, v in (blueprint_link or {}).items() if k in BLUEPRINT_LINK_ATTRIBUTES},
     )
 
     item = schedule.model_dump(by_alias=True, exclude_none=True)
+    if schedule.mode == "standard":
+        # A standard schedule's record is exactly what it was before watchers.
+        item.pop("mode", None)
+    if not schedule.include_held:
+        # Stored only while true, so every other schedule's record is as it was.
+        item.pop("includeHeld", None)
+    if not schedule.post_to_thread:
+        item.pop("postToThread", None)
+    # Kept by the worker as runs happen; a schedule starts with none of them.
+    for counter in ("spendToday", "budgetDaysAtLimit", "costPendingRuns"):
+        item.pop(counter, None)
     item["PK"] = f"USER#{user_id}"
     item["SK"] = f"SCHEDPROMPT#{schedule.schedule_id}"
     item["GSI3_PK"] = DUE_INDEX_PK
@@ -270,10 +414,15 @@ async def create_scheduled_prompt(
     return schedule
 
 
-async def get_scheduled_prompt(user_id: str, schedule_id: str) -> Optional[ScheduledPrompt]:
+def read_scheduled_prompt(user_id: str, schedule_id: str) -> Optional[ScheduledPrompt]:
+    """The schedule, or ``None``. Blocking (one ``GetItem``): app-api calls it with ``asyncio.to_thread``."""
     response = _get_table().get_item(Key={"PK": f"USER#{user_id}", "SK": f"SCHEDPROMPT#{schedule_id}"})
     item = response.get("Item")
     return ScheduledPrompt.model_validate(item) if item else None
+
+
+async def get_scheduled_prompt(user_id: str, schedule_id: str) -> Optional[ScheduledPrompt]:
+    return read_scheduled_prompt(user_id, schedule_id)
 
 
 async def get_scheduled_prompts(keys: List[Tuple[str, str]]) -> List[ScheduledPrompt]:
@@ -403,6 +552,34 @@ async def set_schedule_state(
         raise
 
 
+def remember_owner_email(user_id: str, schedule_id: str, email: str) -> bool:
+    """Record the owner's email on a schedule that has none. Returns whether it wrote.
+
+    The inbox is keyed by email, and the scheduled-runs Lambdas can't read the
+    users table, so a pause notice (``pausing.notify_schedule_paused``) needs the
+    email on the record. Personal schedules created before it was stored get it
+    here, when their owner next lists them. Never overwrites one already there.
+
+    Blocking (one ``UpdateItem``): app-api calls it with ``asyncio.to_thread``.
+    """
+    from botocore.exceptions import ClientError
+
+    if not email:
+        return False
+    try:
+        _get_table().update_item(
+            Key={"PK": f"USER#{user_id}", "SK": f"SCHEDPROMPT#{schedule_id}"},
+            UpdateExpression="SET ownerEmail = :email",
+            ExpressionAttributeValues={":email": email},
+            ConditionExpression="attribute_exists(PK) AND attribute_not_exists(ownerEmail)",
+        )
+        return True
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return False
+        raise
+
+
 async def rearm_schedule(
     user_id: str,
     schedule_id: str,
@@ -451,7 +628,8 @@ async def record_run_result(
     Bumps the runaway-guard counter (``runs_today``/``runs_today_date``,
     reset on a UTC date rollover) and maintains ``consecutive_failures`` — a
     ``"completed"`` run resets it to 0, any other status increments it
-    (mirrors ``sync_policies.update_sync_result``). The B2 worker uses the
+    (mirrors ``sync_policies.update_sync_result``), and also clears
+    ``lastError``. The B2 worker uses the
     returned streak to trip the repeated-failure breaker at any threshold;
     the dispatcher reads ``runs_today`` to auto-pause a schedule that exceeds
     ``max_runs_per_day``.
@@ -487,10 +665,13 @@ async def record_run_result(
     if error is not None:
         set_parts.append("lastError = :error")
         values[":error"] = error
+    # A completed run clears the last failure's message, so a schedule that
+    # recovered never shows the error that once stopped it.
+    clear_error = status == "completed" and error is None
 
     _get_table().update_item(
         Key={"PK": f"USER#{user_id}", "SK": f"SCHEDPROMPT#{schedule_id}"},
-        UpdateExpression="SET " + ", ".join(set_parts),
+        UpdateExpression="SET " + ", ".join(set_parts) + (" REMOVE lastError" if clear_error else ""),
         ExpressionAttributeValues=values,
     )
     return consecutive_failures
@@ -514,6 +695,14 @@ async def update_scheduled_prompt(
     deliver_to: Optional[DeliverTo] = None,
     notify_members: Optional[bool] = None,
     publish_outputs: Optional[bool] = None,
+    mode: Optional[ScheduleMode] = None,
+    model_id: Union[str, None, _Unset] = UNSET,
+    max_cost_per_day: Union[Decimal, None, _Unset] = UNSET,
+    act_without_asking: Union[List[str], None, _Unset] = UNSET,
+    standing_instructions: Union[str, None, _Unset] = UNSET,
+    include_held: Optional[bool] = None,
+    post_to_thread: Optional[bool] = None,
+    active_hours: Union[ActiveHours, None, _Unset] = UNSET,
 ) -> Optional[ScheduledPrompt]:
     """Edit a schedule's fields in place.
 
@@ -527,9 +716,28 @@ async def update_scheduled_prompt(
     ``assistant_id`` and ``enabled_tools`` are *clearable*: pass ``UNSET``
     (the default) to leave them untouched, a value to set them, or ``None``
     to clear them (the attribute is removed — the schedule falls back to the
-    default agent / all-RBAC-allowed tools). All other fields keep the plain
-    ``None`` == "leave unchanged" contract.
+    default agent / all-RBAC-allowed tools). ``model_id`` is clearable the
+    same way (cleared, a run uses the Agent's or the user's default model).
+    All other fields keep the plain ``None`` == "leave unchanged" contract;
+    ``mode="standard"`` removes the attribute, so a standard schedule's record
+    reads as it did before watchers.
+
+    ``max_cost_per_day`` is clearable the same way (docs/specs/proactive-trust.md
+    §4.2). A recomputed ``next_run_at`` never lands before a budget hold ends,
+    except that a budget raised above today's spend (or cleared) releases the
+    hold and recomputes ``next_run_at`` from now, so the schedule runs again today.
+
+    ``include_held``: ``None`` leaves it, ``True`` sets it, ``False`` removes the attribute,
+    so a schedule without it reads as it did before (hold-for-brief-and-daily-limit.md §3.3).
+    ``post_to_thread`` follows the same rule (chief-of-staff-thread.md §11).
+
+    ``active_hours`` (the run window) is clearable like ``model_id``. A change to it is a
+    cadence change: an active schedule's ``next_run_at`` is recomputed with the new window.
+    A cadence that is not ``interval`` has no window, so a switch away from ``interval``
+    removes it.
     """
+    from .budget import active_hold, later, spend_for_today, to_usd, utc_now
+
     if timezone_name is not None:
         _zone(timezone_name)  # a paused schedule stores it unread until it resumes
     schedule = await get_scheduled_prompt(user_id, schedule_id)
@@ -542,6 +750,9 @@ async def update_scheduled_prompt(
     new_interval_value = interval_value if interval_value is not None else schedule.interval_value
     new_interval_unit = interval_unit if interval_unit is not None else schedule.interval_unit
     new_timezone = timezone_name if timezone_name is not None else schedule.timezone
+    new_active_hours = schedule.active_hours if isinstance(active_hours, _Unset) else active_hours
+    if new_cadence != "interval":
+        new_active_hours = None
 
     cadence_changed = (
         new_cadence != schedule.cadence
@@ -550,13 +761,24 @@ async def update_scheduled_prompt(
         or new_interval_value != schedule.interval_value
         or new_interval_unit != schedule.interval_unit
         or new_timezone != schedule.timezone
+        or new_active_hours != schedule.active_hours
     )
+
+    now_dt = utc_now()
+    release_hold = False
+    if not isinstance(max_cost_per_day, _Unset) and active_hold(schedule, now_dt):
+        new_budget = to_usd(max_cost_per_day)
+        release_hold = new_budget is None or new_budget > spend_for_today(schedule, now_dt)
 
     names: dict = {}
     values = {":updated_at": _get_current_timestamp()}
     set_parts = ["updatedAt = :updated_at"]
+    remove_parts: List[str] = []
 
-    if cadence_changed:
+    if release_hold:
+        remove_parts.append("budgetHoldUntil")
+
+    if cadence_changed or (release_hold and schedule.state == "active"):
         names["#tz"] = "timezone"
         set_parts += ["cadence = :cadence", "hourLocal = :hour_local", "#tz = :timezone"]
         values[":cadence"] = new_cadence
@@ -578,8 +800,15 @@ async def update_scheduled_prompt(
                 new_hour_local,
                 new_timezone,
                 weekday=new_weekday,
+                from_time=now_dt,
                 interval_minutes=interval_to_minutes(new_interval_value, new_interval_unit),
+                active_hours=new_active_hours,
             )
+            if not release_hold:
+                # The hold's raw end, then one clamp against the edit's own window and zone:
+                # respect_hold would clamp it against the stored window first.
+                held = later(next_run_at, active_hold(schedule, now_dt)) or next_run_at
+                next_run_at = clamp_iso(new_active_hours, new_timezone, held)
             set_parts += ["nextRunAt = :next", "GSI3_PK = :gsipk", "GSI3_SK = :gsisk"]
             values[":next"] = next_run_at
             values[":gsipk"] = DUE_INDEX_PK
@@ -600,8 +829,39 @@ async def update_scheduled_prompt(
 
     # Clearable fields: UNSET == leave, None == clear (REMOVE the attribute),
     # any other value == set.
-    remove_parts: List[str] = []
-    for attr, value in (("assistantId", assistant_id), ("enabledTools", enabled_tools)):
+    if mode == "standard":
+        remove_parts.append("#mode")
+        names["#mode"] = "mode"
+    elif mode is not None:
+        set_parts.append("#mode = :mode")
+        names["#mode"] = "mode"
+        values[":mode"] = mode
+    if include_held is True:
+        set_parts.append("includeHeld = :includeHeld")
+        values[":includeHeld"] = True
+    elif include_held is False:
+        remove_parts.append("includeHeld")
+    if new_active_hours != schedule.active_hours:
+        if new_active_hours is None:
+            remove_parts.append("activeHours")
+        else:
+            set_parts.append("activeHours = :activeHours")
+            values[":activeHours"] = new_active_hours.model_dump()
+    if post_to_thread is True:
+        set_parts.append("postToThread = :postToThread")
+        values[":postToThread"] = True
+    elif post_to_thread is False:
+        remove_parts.append("postToThread")
+    for attr, value in (
+        ("assistantId", assistant_id),
+        ("enabledTools", enabled_tools),
+        ("modelId", model_id),
+        ("maxCostPerDay", max_cost_per_day),
+        # An empty list clears it, like None: a watch run then asks before every write.
+        ("actWithoutAsking", (act_without_asking or None) if isinstance(act_without_asking, list) else act_without_asking),
+        # An empty text clears it, like None (proactive-trust §3.1).
+        ("standingInstructions", (standing_instructions or None) if isinstance(standing_instructions, str) else standing_instructions),
+    ):
         if isinstance(value, _Unset):
             continue
         if value is None:
@@ -628,8 +888,20 @@ async def update_scheduled_prompt(
 
 async def delete_scheduled_prompt(user_id: str, schedule_id: str) -> bool:
     """Delete = total revocation. No orphan timers: the row's absence is
-    the only signal the (future) dispatcher needs — there is nothing else
-    to clean up."""
+    the only signal the dispatcher needs.
+
+    A watcher's state item (``SCHEDSTATE#``) and its feedback item
+    (``SCHEDFEEDBACK#``) go with it, best-effort: a failure is logged and never
+    fails the delete. Its run-history rows (``SCHEDRUN#``) are left to their 30-day TTL.
+    """
+    from .watch_feedback import delete_watch_feedback
+    from .watch_state import clear_watch_state
+
     _get_table().delete_item(Key={"PK": f"USER#{user_id}", "SK": f"SCHEDPROMPT#{schedule_id}"})
     logger.info(f"Deleted scheduled prompt {schedule_id} for user {user_id}")
+    for clear, what in ((clear_watch_state, "state"), (delete_watch_feedback, "feedback")):
+        try:
+            clear(user_id, schedule_id)
+        except Exception:
+            logger.warning("Could not delete the watcher %s of schedule %s", what, schedule_id, exc_info=True)
     return True

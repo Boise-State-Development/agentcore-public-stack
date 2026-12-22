@@ -38,6 +38,8 @@
     (dragover)="onDragOver($event)"
     (dragleave)="onDragLeave($event)"
     (drop)="onDrop($event)"
+    [class.opacity-60]="!!lockedReason()"
+    [attr.data-locked]="lockedReason() ? 'true' : null"
   >
     <!-- Drop Zone Overlay -->
     @if (isDraggingOver()) {
@@ -195,6 +197,15 @@
       than the caret: a composer is anchored to the bottom of the viewport, so "above the
       input" is where the menu can always open without being clipped.
     -->
+    @if (mentionLimitReached()) {
+      <!-- Workflow runs: a ninth mention is refused (§20.5). Polite, so the user hears why no menu opened. -->
+      <p
+        role="status"
+        class="absolute bottom-full left-0 z-20 mb-2 rounded-2xl border border-gray-200 bg-white px-3 py-2 text-xs/5 text-gray-700 shadow-sm dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+      >
+        Up to 8 Agents in one handoff
+      </p>
+    }
     @if (isMentionMenuOpen()) {
       <app-agent-mention-menu
         [items]="mentionResults()"
@@ -249,9 +260,12 @@
           <div #highlightMirror aria-hidden="true" class="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words text-base text-transparent" [class]="fieldPadding()">@for (segment of segments; track $index) {@if (segment.mark) {<mark class="composer-token">{{ segment.text }}</mark>} @else {<span>{{ segment.text }}</span>}}</div>
         }
 
+        <!-- #2863: always present, so the reason is announced when a locked workflow's sheet opens. -->
+        <span id="composer-locked-reason" class="sr-only" role="status" data-testid="composer-locked-status">{{ lockedReason() ?? '' }}</span>
+
         <!-- Screen readers get in words what the tint shows. -->
         <span class="sr-only" role="status">
-          @if (mentionedAgent(); as agent) {
+          @for (agent of mentionedAgents(); track agent.agentId) {
             This message goes to {{ agent.name }}.
           }
           @for (command of invokedSkills(); track command.skillId) {
@@ -266,6 +280,8 @@
           rows="1"
           [value]="composerText()"
           [readOnly]="isDictating()"
+          [disabled]="!!lockedReason()"
+          [attr.aria-describedby]="lockedReason() ? 'composer-locked-reason' : null"
           (input)="onTextareaInput($event)"
           (paste)="onTextareaPaste($event)"
           (keydown)="onKeyDown($event)"
@@ -292,7 +308,7 @@
                 ? 'skill-command-option-' + skillActiveIndex()
                 : null
           "
-          class="relative block w-full resize-none bg-transparent text-base focus:outline-hidden overflow-y-auto"
+          class="relative block w-full resize-none bg-transparent text-base focus:outline-hidden overflow-y-auto disabled:cursor-not-allowed"
           [class]="textareaClass()"
           style="max-height: 200px;"
         ></textarea>
@@ -344,12 +360,14 @@
           <app-composer-add-menu
             [remainingFiles]="remainingFileSlots()"
             [showSkills]="showSkillCommands()"
-            [disabled]="isDictating()"
+            [disabled]="isDictating() || !!lockedReason()"
             (pickFromDevice)="openFilePicker()"
             (sourceFilesPicked)="onSourceFilesPicked($event)"
             [remainingFolders]="remainingFolderSlots()"
             (sourceFolderPicked)="onSourceFolderPicked($event)"
             (skillPicked)="insertSkillCommand($event)"
+            [showWorkflows]="workflowsOffered()"
+            [sessionId]="sessionId()"
           />
         }
       </div>
@@ -410,7 +428,7 @@
             <button
               type="button"
               (click)="startDictation()"
-              [disabled]="isVoiceActive()"
+              [disabled]="isVoiceActive() || !!lockedReason()"
               class="flex size-10 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-40 dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-gray-300"
               aria-label="Dictate"
               appTooltip="Dictate"
@@ -439,7 +457,7 @@
               <button
                 type="button"
                 (click)="toggleVoice()"
-                [disabled]="isDictating()"
+                [disabled]="isDictating() || (!!lockedReason() && !isVoiceActive())"
                 [class]="voiceButtonClass() + ' disabled:cursor-not-allowed disabled:opacity-40'"
                 [attr.aria-label]="voiceAriaLabel()"
                 [appTooltip]="voiceTooltip()"
@@ -490,7 +508,7 @@
                   [cdkMenuPosition]="voiceMenuPositions"
                   (cdkMenuOpened)="onVoiceMenuOpened()"
                   (cdkMenuClosed)="onVoiceMenuClosed()"
-                  [disabled]="isDictating()"
+                  [disabled]="isDictating() || !!lockedReason()"
                   class="voice-menu-trigger flex h-10 w-5 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-40 dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-gray-300"
                   aria-label="Voice mode options"
                   appTooltip="Voice options"
@@ -688,7 +706,7 @@
             <button
               type="button"
               (click)="onSubmit()"
-              [disabled]="hasActivePendingUploads()"
+              [disabled]="hasActivePendingUploads() || !!lockedReason()"
               class="flex size-10 items-center justify-center rounded-full bg-secondary-500 text-white shadow-sm transition-colors hover:bg-secondary-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary-500 disabled:cursor-not-allowed disabled:opacity-40"
               [attr.aria-label]="hasActivePendingUploads() ? 'Upload in progress' : 'Send message'"
             >
@@ -715,12 +733,19 @@
         [remainingFiles]="remainingFileSlots()"
         [remainingFolders]="remainingFolderSlots()"
         [attachedFolderKeys]="attachedFolderKeys()"
-        [disabled]="isDictating()"
+        [disabled]="isDictating() || !!lockedReason()"
         (sourceFolderPicked)="onSourceFolderPicked($event)"
         (sourceFilesPicked)="onSourceFilesPicked($event)"
       />
     }
-    @if (statusHint(); as hint) {
+    @if (lockedReason(); as reason) {
+      <!-- Said in words beside the lock, not by the greyed box alone (#2863). The live region in
+           the field announces it; this copy is for the eye. -->
+      <span class="flex min-w-0 items-center gap-1 text-gray-700 dark:text-gray-300" aria-hidden="true" data-testid="composer-locked-reason">
+        <ng-icon name="heroLockClosed" class="size-3.5 shrink-0" />
+        <span class="truncate">{{ reason }}</span>
+      </span>
+    } @else if (statusHint(); as hint) {
       <span class="truncate">{{ hint }}</span>
     }
   </div>
@@ -728,7 +753,9 @@
     @if (incognitoOffered()) {
       <app-incognito-toggle class="shrink-0" />
     }
-    <app-model-dropdown size="compact" [menuOpens]="compact() ? 'up' : 'down'" class="shrink-0" />
-    <ng-content select="[composerMeta]" />
+    @if (!plain()) {
+      <app-model-dropdown size="compact" [menuOpens]="compact() ? 'up' : 'down'" [disabled]="!!lockedReason()" class="shrink-0" />
+      <ng-content select="[composerMeta]" />
+    }
   </div>
 </div>

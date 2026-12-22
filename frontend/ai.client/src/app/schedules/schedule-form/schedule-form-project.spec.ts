@@ -12,6 +12,7 @@ import { ToolService } from '../../services/tool/tool.service';
 import { ToastService } from '../../services/toast/toast.service';
 import { ProjectApiService } from '../../projects/services/project-api.service';
 import { Project, ProjectSchedule } from '../../projects/models/project.model';
+import { FEATURES } from '../../services/features';
 
 /**
  * The schedule form's project mode (`?projectId=…`, shared-projects 3.2c): the
@@ -69,7 +70,7 @@ describe('ScheduleFormPage — project mode', () => {
   const agents = { agents$: signal([]), loadAgents: vi.fn() };
   const tools = { tools: signal([]), initialized: signal(false), loadTools: vi.fn() };
   const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() };
-  const runNow = { run: vi.fn() };
+  const runNow = { run: vi.fn(), running: signal(false) };
 
   async function mount(scheduleId: string | null = null, project: Project = PROJECT, loaded = schedule()): Promise<void> {
     TestBed.resetTestingModule();
@@ -87,6 +88,7 @@ describe('ScheduleFormPage — project mode', () => {
         { provide: AgentService, useValue: agents },
         { provide: ToolService, useValue: tools },
         { provide: ToastService, useValue: toast },
+        { provide: FEATURES, useValue: { proactiveRuns: false } },
         {
           provide: ActivatedRoute,
           useValue: {

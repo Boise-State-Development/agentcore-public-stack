@@ -444,6 +444,8 @@ _PHASE3_DEFAULTS = {
     "searchable": False, "conversation": None,
     # The persisted-bytes budget that replaced the token profile's 7 MB combined budget.
     "persisted_inline_max_bytes": 0,
+    # A model that refuses native PDFs (the GPT-6.2 family): its own table below.
+    "native_pdf": True,
 }
 
 
@@ -952,6 +954,55 @@ TOKEN_TABLE_DIGEST = "03717c1c1bbd582cf1d0b13ef544238450bf8c322a6e5ed5c21d09fbff
 def test_the_token_table_digest_is_pinned():
     digest = hashlib.sha256(_table_payload(TOKEN_CASES).encode("utf-8")).hexdigest()
     assert digest == TOKEN_TABLE_DIGEST, f"the token table changed: {digest}"
+
+
+#: The GPT-6.2 family: images yes, a native PDF never (a 400 on the first one).
+GPT62 = ModelFacts(
+    converse=False, context_window=272_000, model_id="us.openai.gpt-6.2-sol", chat_ceiling=100_000, native_pdf=False
+)
+GPT62_NO_CEILING = replace(GPT62, chat_ceiling=None)
+
+NO_NATIVE_PDF_CASES: List[Case] = [
+    Case("a PDF goes as its text layer, never a native block", [pdf("ten.pdf", 10)],
+         [(T, "pdf", "no_native_pdf")], GPT62, TOKEN, tokens=[13_440]),
+    Case("an image beside it stays native", [pdf("a.pdf", 2), img("p.jpg", 1_400_000)],
+         [(T, "pdf", "no_native_pdf"), (N, "image", "inline")], GPT62, TOKEN),
+    Case("a PDF whose text is over the budget goes on demand", [pdf("long.pdf", 150)],
+         [(OD, "pdf", "no_native_pdf")], GPT62, TOKEN, tokens=[0]),
+    Case("a scanned PDF has no text to send: on demand", [pdf("scan.pdf", 5, scanned=True)],
+         [(OD, "pdf", "no_native_pdf")], GPT62, TOKEN),
+    Case("a PDF before its facts goes on demand", [up("fresh.pdf", PDF, 59_470)],
+         [(OD, "pdf", "no_native_pdf")], GPT62, TOKEN),
+    Case("a direct PDF with no row goes as text", [pdf("direct.pdf", 3, row=False)],
+         [(T, "pdf", "no_native_pdf")], GPT62, TOKEN),
+    Case("non-PDF documents keep the ladder", [doc("a.docx", DOCX, 2_000)],
+         [(T, "document", "within_budget")], GPT62, TOKEN),
+    Case("no known ceiling: the PDF still goes as text", [pdf("b.pdf", 20)],
+         [(T, "pdf", "no_native_pdf")], GPT62_NO_CEILING, TOKEN),
+    Case("the legacy profile sends the PDF as text too", [up("a.pdf", PDF, 90_000), f("p.png", PNG)],
+         [(T, "pdf", "no_native_pdf"), (N, "image", "inline")], GPT62, LEGACY),
+    Case("a forced native PDF still cannot go native", [pdf("arm.pdf", 3, forced_mode="native")],
+         [(T, "pdf", "no_native_pdf")], GPT62, TOKEN),
+]
+
+
+@pytest.mark.parametrize("case", NO_NATIVE_PDF_CASES, ids=[c.name for c in NO_NATIVE_PDF_CASES])
+def test_the_no_native_pdf_table(case: Case):
+    test_the_table(case)
+
+
+NO_NATIVE_PDF_TABLE_DIGEST = "33b877fe01acf878db8294c4cd26cdab66cb5b1a9d03cf984f65260386f76306"
+
+
+def test_the_no_native_pdf_table_digest_is_pinned():
+    digest = hashlib.sha256(_table_payload(NO_NATIVE_PDF_CASES).encode("utf-8")).hexdigest()
+    assert digest == NO_NATIVE_PDF_TABLE_DIGEST, f"the no-native-PDF table changed: {digest}"
+
+
+def test_no_native_pdf_text_limit_is_the_budget_or_the_text_only_share():
+    assert ap.no_native_pdf_text_limit(GPT62, TOKEN) == 50_000 * ap.CHARS_PER_TOKEN
+    assert ap.no_native_pdf_text_limit(GPT62_NO_CEILING, TOKEN) == TOKEN.text_only_max_chars
+    assert ap.no_native_pdf_text_limit(GPT62, LEGACY) == LEGACY.text_only_max_chars
 
 
 @pytest.mark.parametrize("model_id,factor", [

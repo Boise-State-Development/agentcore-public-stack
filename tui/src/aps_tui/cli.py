@@ -1,6 +1,7 @@
 """Command-line entrypoint.
 
-``aps-tui`` with no subcommand launches the chat UI. The subcommands cover
+``aps-tui`` with no subcommand launches the chat UI, and ``aps-tui -p`` runs one
+turn without it (pipe mode, see :mod:`aps_tui.pipe`). The subcommands cover
 credential and diagnostic tasks that do not need a full-screen app.
 """
 
@@ -8,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import os
 import sys
 from pathlib import Path
 
@@ -30,6 +32,7 @@ from .config import (
 from .credential_file import CredentialFile, WrongPassphraseError
 from .errors import AgentCoreTuiError, ConfigError
 from .keyring_store import StorePreference
+from .update import UpdateRequest
 from .logging_setup import (
     ENV_LOG_CONTENT,
     ENV_LOG_LEVEL,
@@ -83,6 +86,19 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Terminal client for the AgentCore platform. Run with no arguments to start chatting.",
     )
     parser.add_argument("--version", action="version", version=f"aps-tui {__version__}")
+    parser.add_argument(
+        "-p",
+        "--print",
+        dest="print_prompt",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="PROMPT",
+        help=(
+            "Pipe mode: send PROMPT (plus anything piped on stdin), print the answer to stdout, and exit. "
+            "No local tools. Exit codes: 0 answered, 1 failed, 2 nothing sent, 3 paused waiting for you."
+        ),
+    )
     # Banner flags are on the root parser only: they affect the chat UI, which
     # is the no-subcommand path. A mutually exclusive group means
     # `--banner --no-banner` is rejected rather than silently resolved.
@@ -161,7 +177,19 @@ PASSPHRASE_ATTEMPTS = 3
 
 
 def _interactive() -> bool:
-    return sys.stdin.isatty()
+    """True when a passphrase can be asked for.
+
+    Not just "stdin is a terminal": ``getpass`` reads the controlling terminal
+    directly, so ``cat file | aps-tui -p ...`` can still ask while stdin is a
+    pipe.
+    """
+    if sys.stdin.isatty():
+        return True
+    try:
+        with open("/dev/tty", encoding="utf-8"):
+            return True
+    except OSError:
+        return False
 
 
 def _ask(prompt: str) -> str:
@@ -283,6 +311,7 @@ def _command_login_sso(args: argparse.Namespace) -> int:
             # SSH, and in some WSL setups, and the URL is the only way through.
             if _try_open_browser(authorization.verification_uri_complete):
                 print("Opened your browser. ", end="")
+            print("Check that the code in your browser matches, then choose Continue.")
             print("Waiting for you to approve the sign-in...")
 
             try:
@@ -359,15 +388,24 @@ def _command_login_api_key(args: argparse.Namespace) -> int:
     return 0
 
 
-def _command_logout(args: argparse.Namespace) -> int:
-    """Remove every credential stored for this deployment.
+#: How long `logout` waits for the server before removing the local copy anyway.
+_LOGOUT_TIMEOUT_SECONDS = 10.0
 
-    Local only, deliberately. There is no client-side revocation call: the
-    sealed session is opaque to this client, and app-api exposes logout as a
-    cookie-clearing route the CLI has no cookie for. Dropping the local copy is
-    what a CLI can honestly do; the session then lapses on its TTL. Anyone
-    needing immediate server-side revocation should sign out in the web app,
-    which invalidates the underlying session record.
+
+def _command_logout(args: argparse.Namespace) -> int:
+    """End the stored session on the server, then remove every local credential.
+
+    A stored session is first presented to ``POST /auth/logout`` as
+    ``Authorization: BFF <sealed>``. app-api deletes the session row behind it
+    and revokes its Cognito refresh token, so the session stops working
+    everywhere, not only on this machine.
+
+    The server call is best effort. If it cannot be reached or refuses, the
+    local copy is still removed and the user is told the server-side session
+    will lapse on its own (its idle timeout or absolute lifetime). Logging out
+    must never leave the credential on disk because the network was down.
+
+    An API key is only removed locally. Keys are revoked from the web app.
     """
     config = resolve_config(base_url=args.base_url, config_file=args.config_file, use_keyring=False)
     if not config.base_url:
@@ -376,6 +414,10 @@ def _command_logout(args: argparse.Namespace) -> int:
 
     _prepare_credential_store(args, create=False)
     removed_any = False
+
+    sealed, _unavailable = load_session_from_keyring(config.base_url)
+    if sealed:
+        _end_server_session(config.base_url, sealed)
 
     if delete_session_from_keyring(config.base_url):
         print(f"Removed the stored session for {config.base_url}.")
@@ -389,6 +431,44 @@ def _command_logout(args: argparse.Namespace) -> int:
         print(f"Nothing stored for {config.base_url}.")
         return 1
     return 0
+
+
+def _end_server_session(base_url: str, sealed: str) -> bool:
+    """Ask app-api to end the session. Prints the outcome; never raises.
+
+    Redirects are not followed: a redirect would carry the session header to
+    wherever it pointed.
+    """
+    # Lazily, like `login`'s client: the client package imports the whole
+    # stream and catalog stack, which `logout` has no use for.
+    from .client.endpoints import Endpoints
+
+    url = Endpoints(base_url).auth_logout
+    try:
+        response = httpx.post(
+            url,
+            headers={
+                "Authorization": f"BFF {sealed}",
+                "Accept": "application/json",
+                "User-Agent": f"aps-tui/{__version__}",
+            },
+            timeout=_LOGOUT_TIMEOUT_SECONDS,
+            follow_redirects=False,
+        )
+    except httpx.HTTPError as exc:
+        print(
+            f"Could not reach {url} ({type(exc).__name__}); the session will expire on its own.",
+            file=sys.stderr,
+        )
+        return False
+    if response.is_success:
+        print("Signed out on the server.")
+        return True
+    print(
+        f"The server answered HTTP {response.status_code} to sign-out; the session will expire on its own.",
+        file=sys.stderr,
+    )
+    return False
 
 
 def _describe_key(config: Config) -> str:
@@ -405,6 +485,26 @@ def _describe_session(base_url: str) -> str:
     if sealed:
         return f"present ({len(sealed)} chars, in {keyring_store.describe_backend()})"
     return f"none ({unavailable})" if unavailable else "none"
+
+
+def _describe_updates(config: Config) -> str:
+    """One line on whether a newer release exists. Uses the day-old cache."""
+    import asyncio
+
+    from . import update
+
+    if not config.update_check:
+        return "not checked (update_check = false)"
+    repo = update.resolve_repo(config.update_repo, update.detect_installation())
+    if repo is None:
+        return "unknown source (not a `uv tool install` from a release; see update_repo)"
+    result = asyncio.run(update.check(repo))
+    if result.latest is None:
+        return f"could not check ({result.error})"
+    newer = result.newer_than(__version__)
+    if newer is None:
+        return f"up to date (latest release in {repo} is {result.latest.version})"
+    return f"{newer.version} available from {repo}; `/update` in chat installs it"
 
 
 def _command_status(args: argparse.Namespace) -> int:
@@ -426,6 +526,8 @@ def _command_status(args: argparse.Namespace) -> int:
         if not keyring_store.using_file_store():
             # The variable's NAME (config.ENV_API_KEY), never a key value.
             print("              set AGENTCORE_API_KEY in your environment instead")
+
+    print(f"updates     : {_describe_updates(config)}")
 
     if not config.base_url:
         return 1
@@ -472,11 +574,96 @@ def _command_chat(args: argparse.Namespace) -> int:
             # still ours; inside the app there is no way to.
             _create_credential_file(keyring_store.credential_file_path(), automatic=True)
         result = ChatApp(config, config_file=args.config_file).run()
+        if isinstance(result, UpdateRequest):
+            return _install_update(result)
         if result != RESTART:
             return 0
         # First-run setup stored a base URL and a credential; start again from
         # them. The banner was already shown (or already seen), so not again.
         force_banner = False
+
+
+def _install_update(request: UpdateRequest) -> int:
+    """Run uv to install ``request``, then start the new version in this terminal.
+
+    Done here, after the app has exited, so uv's output reaches a normal
+    terminal and the new code is loaded by a fresh process: a running Python
+    cannot swap its own modules.
+    """
+    import subprocess
+
+    print(f"Updating aps-tui {__version__} -> {request.release.version}\n  {' '.join(request.command)}\n", flush=True)
+    try:
+        completed = subprocess.run(list(request.command), check=False)
+    except OSError as exc:
+        print(f"error: could not run uv: {exc}", file=sys.stderr)
+        return 1
+    if completed.returncode != 0:
+        print(f"error: uv exited with status {completed.returncode}; aps-tui was not updated.", file=sys.stderr)
+        print(f"  Release notes and the wheel: {request.release.page_url}", file=sys.stderr)
+        return 1
+
+    print(f"\nUpdated to {request.release.version}. Notes: {request.release.page_url}")
+    entrypoint = Path(sys.argv[0])
+    if sys.platform == "win32" or not entrypoint.is_file():
+        # Windows has no exec that replaces the process in place, and without
+        # a real entrypoint path there is nothing safe to exec.
+        print("Start aps-tui again to use it.")
+        return 0
+    print("Restarting...\n", flush=True)
+    # The same command line, so flags such as --base-url survive the restart.
+    os.execv(str(entrypoint), [str(entrypoint), *sys.argv[1:]])
+    return 0  # pragma: no cover - execv does not return
+
+
+def _read_piped_stdin() -> str | None:
+    """Whatever was piped in, or None when stdin is a terminal.
+
+    Read as bytes and decoded leniently: piped input is often a log or a build
+    output, and one stray byte should not fail the whole run.
+    """
+    if sys.stdin is None or sys.stdin.isatty():
+        return None
+    return sys.stdin.buffer.read().decode("utf-8", errors="replace")
+
+
+def _command_print(args: argparse.Namespace) -> int:
+    """Pipe mode: one turn, the answer on stdout, then exit."""
+    import asyncio
+    import os
+
+    from . import pipe
+
+    if args.command is not None:
+        print(f"error: -p/--print cannot be combined with `{args.command}`.", file=sys.stderr)
+        return pipe.EXIT_USAGE
+    if args.local_tools is True:
+        print("error: --local-tools is not available with -p/--print.", file=sys.stderr)
+        print("  Nothing in pipe mode can approve a local tool call. Use `aps-tui` for those.", file=sys.stderr)
+        return pipe.EXIT_USAGE
+
+    prompt = pipe.compose_prompt(args.print_prompt, _read_piped_stdin())
+    if not prompt:
+        print('error: no prompt. Pass one (`aps-tui -p "..."`) or pipe text on stdin.', file=sys.stderr)
+        return pipe.EXIT_USAGE
+
+    _prepare_credential_store(args, create=False)
+    config = resolve_config(base_url=args.base_url, model_id=args.model_id, config_file=args.config_file, local_tools=False)
+    if not config.is_complete:
+        print(f"error: not configured: no {' and '.join(config.missing())}.", file=sys.stderr)
+        if config.keyring_unavailable_reason:
+            print(f"  {config.keyring_unavailable_reason}", file=sys.stderr)
+        print("  Run `aps-tui login --sso --base-url https://your-host/api`, or set AGENTCORE_API_KEY.", file=sys.stderr)
+        return pipe.EXIT_USAGE
+
+    code = asyncio.run(pipe.run_pipe(config, prompt, out=sys.stdout, err=sys.stderr))
+    if code == pipe.EXIT_BROKEN_PIPE:
+        # The reader is gone. Point stdout at /dev/null so the interpreter's
+        # final flush does not print a BrokenPipeError traceback on exit.
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        os.close(devnull)
+    return code
 
 
 def _normalise(args: argparse.Namespace) -> argparse.Namespace:
@@ -485,7 +672,7 @@ def _normalise(args: argparse.Namespace) -> argparse.Namespace:
     Shared flags default to SUPPRESS so a subcommand cannot overwrite a value
     given before it; the cost is that absent flags have no attribute at all.
     """
-    for name in ("base_url", "model_id", "config_file", "api_key", "command", "log_level", "log_file", "banner", "local_tools"):
+    for name in ("base_url", "model_id", "config_file", "api_key", "command", "log_level", "log_file", "banner", "local_tools", "print_prompt"):
         if not hasattr(args, name):
             setattr(args, name, None)
     return args
@@ -506,7 +693,7 @@ def main(argv: list[str] | None = None) -> int:
         "status": _command_status,
         None: _command_chat,
     }
-    handler = handlers[args.command]
+    handler = _command_print if args.print_prompt is not None else handlers[args.command]
 
     try:
         return handler(args)

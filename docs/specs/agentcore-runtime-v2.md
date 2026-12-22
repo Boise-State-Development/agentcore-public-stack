@@ -1,6 +1,6 @@
 # AgentCore Runtime V2 migration
 
-**Status:** plan steps 1–3 shipped in 1.27.0. The first dev V2 attempt (2026-10-09) failed on an environment-variable size limit (B4) and was rolled back to V1. Step 4, PR A (#1533) and PR B (#1535), is merged to `develop`, and **dev has run V2 since 2026-10-10 19:10Z** (step 5). V2 must not be selected on any release before PR B ships (§8). **The first GB-hours readout (2026-10-16, §9) is "need more data" for prod:** on dev, V2 used about as many GB-hours per day as V1 while carrying more traffic, and Runtime spend roughly doubled. **Prod has run V2 since 2026-10-16 19:25Z** (1.28.0), and the prod readout (2026-10-20, §10) gives its V1 baseline — **1.179 GB-hours per session** — and reads prod's first V2 days as cost-neutral to modestly cheaper, not the near-doubling dev saw. Tracks `docs/kaizen/review-queue.md ▸ [2026-09-25] A/B the V2 AgentCore Runtime in dev`.
+**Status:** plan steps 1–3 shipped in 1.27.0. The V2 build warmup hook was spiked on dev on 2026-11-26 (§5b): built behind a switch that is off everywhere, recommended to ship dev first. The first dev V2 attempt (2026-10-09) failed on an environment-variable size limit (B4) and was rolled back to V1. Step 4, PR A (#1533) and PR B (#1535), is merged to `develop`, and **dev has run V2 since 2026-10-10 19:10Z** (step 5). V2 must not be selected on any release before PR B ships (§8). **The first GB-hours readout (2026-10-16, §9) is "need more data" for prod:** on dev, V2 used about as many GB-hours per day as V1 while carrying more traffic, and Runtime spend roughly doubled. **Prod has run V2 since 2026-10-16 19:25Z** (1.28.0), and the prod readout (2026-10-20, §10) gives its V1 baseline — **1.179 GB-hours per session** — and reads prod's first V2 days as cost-neutral to modestly cheaper, not the near-doubling dev saw. Tracks `docs/kaizen/review-queue.md ▸ [2026-09-25] A/B the V2 AgentCore Runtime in dev`.
 **Sources:**
 - The AWS ML blog post [The new AgentCore Runtime: elastic, optimized, and consistently fast starts](https://aws.amazon.com/blogs/machine-learning/the-new-agentcore-runtime-elastic-optimized-and-consistently-fast-starts/) (2026-09-18).
 - The [What's New post](https://aws.amazon.com/about-aws/whats-new/2026/09/new-agentcore-runtime-generally-available).
@@ -10,6 +10,7 @@
 - The failed dev V2 update on 2026-10-09 (§3 B4), and read-only `GetAgentRuntime` calls against the dev and prod runtimes that day.
 - The AgentCore pricing page and the Price List API, read on 2026-10-16. Read-only Cost Explorer, CloudWatch and Logs Insights queries against the dev account the same day (§9).
 - Read-only Cost Explorer, CloudWatch and Logs Insights queries against the **prod** account on 2026-10-20 (§10), covering 2026-09-29 → 2026-10-20.
+- AWS's [lifecycle hooks](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-lifecycle-hooks.html), [V2 optimization](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-v2-optimize.html) and [troubleshooting](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-troubleshooting.html) pages, the CloudFormation registry schema, and the dev and prod Runtime log groups, all read on 2026-11-26 (§5b).
 
 Labels used in this document:
 - **Verified**: checked against AWS or our tree on 2026-09-27.
@@ -181,7 +182,7 @@ The billing basis inverts, so conclusions from V1 don't carry over:
 
 ## 5a. Phase 2: prewarm the session when the user engages (after the dev A/B)
 
-**Status (2026-10-10): built, behind `SESSION_PREWARM_ENABLED` / `features.sessionPrewarm` (in development, default off).** The trigger depends on how strong the page's intent to send is (decided with the developer driving this, 2026-10-10):
+**Status: built, behind `SESSION_PREWARM_ENABLED` / `features.sessionPrewarm`. Off by default. On in dev since 2026-10-10 and, from 1.28.0, in prod (the `production` GitHub environment and `environment.production.ts`).** The trigger depends on how strong the page's intent to send is (decided with the developer driving this, 2026-10-10):
 
 - **A new conversation warms on page load, while the tab is visible.** Opening it is almost always intent to send, the composer takes focus as it loads, and it is where paste-then-send and prompt-starter sends happen, which a keystroke trigger would miss or warm too late (a warm needs ~1.5–2 s, the session start it hides). A background tab warms when the user first looks at it, and again on return after 10 minutes.
 - **An existing conversation warms on the composer's first input (typing or paste).** Opening one is often just reading, and a reply takes long enough to type that the warm still finishes first. The page arms the conversation on load; the composer reports input; nothing else warms it. A conversation this tab just created, or any conversation with a turn in the last 10 minutes, is skipped: a real turn already started its microVM.
@@ -193,6 +194,8 @@ What was built:
 - **SPA:** `SessionPrewarmService`. A new conversation's id is minted when the page warms it and claimed by the first send (`chat-request.service.ts`), so the send registers the conversation exactly as before and lands on the warmed microVM. An attach-first conversation adopts the same id for its staged uploads. Existing conversations are armed by the session page and warmed by `ChatInputComponent.onTextareaInput`; composers on other pages (agent preview, marketplace review) arm nothing and never warm.
 
 Measure it client-side, as below: first token on a new conversation's first turn, with the page open a few seconds before sending, flag on against off.
+
+Prepare mode (`SESSION_PREWARM_PREPARE_ENABLED`, in development) extends the warm so it also builds the turn's agent; see `docs/specs/turn-path-ttft.md` §5 P7. The Runtime still has no flag for it, so the V2 byte budget is untouched. The `prewarm invocation` log line still counts every warm call, prepares included, so the cost readout's warm count does not separate the two.
 
 
 The blog's tip is to start the session as soon as the user engages, for example when they open a chat or begin typing, instead of waiting for submit. That hides the start time behind the time they spend typing. **V2 does not do this for us.** A microVM starts only when an invocation arrives with a runtime session ID. We pin that ID per conversation (`runtime_session_id_for` in `apis/shared/harness/runner.py`, a hash of the user and the conversation's session ID). So today **every new conversation's first turn is a cold start**, and nothing happens before the user sends.
@@ -218,7 +221,7 @@ The blog's tip is to start the session as soon as the user engages, for example 
 3. **SPA:**
    - Stage the ID and fire the warm call on intent.
    - Make it fire-and-forget: a failure or a slow warm call must never delay or block the send.
-   - A send that arrives mid-warm simply lands on the same microVM while it restores, which is no worse than today.
+   - A send that arrives mid-warm does **not** share the start: the Runtime data plane answers it **409** before the container sees it (dev, 2026-11-21: a warm forward that took 2,017 ms for a snapshot restore, and a send 270 ms after the first keystroke refused, shown as "Already responding"). Our container's own 409 never arrives raw (the data plane rewrites it to 424), so app-api's chat proxy treats a raw Runtime 409 as "still starting": it waits on its own in-flight warm call for that `(user, session)` when it has one, else polls, then resends the turn, within 15 s (`_wait_out_runtime_session_start`). Only that refused path waits, so the send path is unchanged.
 4. **Optional:** warm on opening an existing conversation whose last activity is older than the idle timeout. That microVM has been reaped, so its next turn is also cold.
 
 **What it hides.** On today's cold path it hides:
@@ -230,9 +233,224 @@ A later step could also pre-build the agent for the currently selected model and
 
 **TTFT.** This adds nothing to the send path. It moves work that is already there to before the send. Measure it client-side, from first keystroke to first delta on turn 1 (B3), not with `PreludeTotalMs`.
 
-**Flag.** In development, so it defaults OFF, with a backend flag (`SESSION_PREWARM_ENABLED`) and a matching SPA flag (`features.sessionPrewarm`), per the Feature Flags section of CLAUDE.md. The backend is the gate: while the flag is off, the endpoint 404s and the SPA never calls it.
+**Flag.** In development, so it defaults OFF, with a backend flag (`SESSION_PREWARM_ENABLED`) and a matching SPA flag (`features.sessionPrewarm`), per the Feature Flags section of CLAUDE.md. The backend is the gate: while the flag is off, the endpoint 404s and the SPA never calls it. Promotion: it stays opt-in until the V2 readout settles what turnless warms cost (the turnless-warm share, §9.4 item 1 and §10.7).
 
 **Interaction with B2.1.** A prewarm puts a real request right after restore, which narrows the stale-idle-clock window. It does not replace the fix, because unwarmed paths (warming off, or a failed warm call) still restore cold.
+
+## 5b. The build warmup hook (spike, 2026-11-26)
+
+**Status: built behind `CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED` (in development, default off), measured on dev, off in dev and prod.** Recommendation in §5b.7. Issue #2473.
+
+### 5b.1 What AWS added, and what we had
+
+A V2 Runtime can declare `hooksConfiguration.build.warmup` ([lifecycle hooks](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-lifecycle-hooks.html), [optimize for V2](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-v2-optimize.html)). While AgentCore prepares a Runtime version, on every `CreateAgentRuntime` and `UpdateAgentRuntime`, it POSTs the hook twice, naming the call in `X-Amzn-Bedrock-AgentCore-Runtime-Warmup-Type`:
+
+| Call | When | What it is for |
+|---|---|---|
+| `memory` | after `/ping` passes, before the snapshot | what the process holds when it returns is what every session starts with |
+| `disk` | after the snapshot | the files read during it are made fast for new sessions; without it a file in the snapshot is slow the first time each session reads it |
+
+The two calls share a fixed 120 s. A call that does not answer 2xx fails the create or update. `/ping` must keep answering throughout. V2 only, and microVMs only (a `ValidationException` on V1 or with a capacity provider).
+
+Before this, `warmup.py` did the `memory` half by holding `/ping` until warm-up finished (B2.2), and nothing did the `disk` half.
+
+### 5b.2 What was built
+
+- **`POST /warmup` on inference-api** (`apis/inference_api/warmup_hook.py`), on the serving port. It is not a data-plane route: AgentCore calls it inside the container during create and update, which is why CLAUDE.md's Inference API boundary allows it.
+  - `memory`: `run_warmup()` again. Startup already ran it, so this is milliseconds.
+  - `disk`: one throwaway agent build with no network (a preview session id, so the in-memory session manager; no catalog read; the local tools passed as `extra_tools`; built through `agent_types.create_agent`, never `get_agent`, so the agent cache and the build counter are untouched), one formatted traceback, then a read of every loaded module's source within a 15 s budget.
+  - The work runs on a worker thread, so `/ping` keeps answering, and the route is excluded from activity tracking, so `/ping` keeps saying `Healthy`.
+- **CDK**: `HooksConfiguration.Build.Warmup.Action.HttpPost.Path = /warmup` as a property override beside `PlatformVersion` (the pinned `aws-cdk-lib` 2.274.0 has no typed property; the CloudFormation schema has had it since at least 2026-11-26). Only when the switch is on **and** the platform version is V2; on V1 the switch is ignored with a synth warning. No port, so AgentCore calls the serving port. Nothing is written to the Runtime's environment.
+- **The image roll** (`deploy-runtime-image-if-changed.sh`): see §5b.4.
+
+### 5b.3 Decisions
+
+1. **The hold-`/ping` contract stays, hook or no hook.** AWS's guidance with a hook is "pass the health check fast, load in the `memory` call". We keep holding `/ping` because (a) the container cannot know the hook is configured without a variable, and the V2 environment is a 2,560-byte budget; (b) `UpdateAgentRuntime` removes a hook an update leaves out, silently, and a snapshot that depended on the hook would then be taken cold; (c) the hold costs a deploy under a second. V1 and hook-less V2 behave exactly as before. The `memory` call is therefore a second, idempotent pass.
+2. **Nothing in the handler fails a deploy by choice.** Every step is best-effort and logged; a step that raises is skipped; a phase past its own bound (45 s each) answers 200 and finishes on its thread; an unknown or missing warmup type answers 200 and does nothing, so a third type AWS adds later cannot fail a deploy of this image. A deploy fails only when the container cannot serve the route at all (no route, a crashed process), which is the failure worth stopping a deploy for. The price of a skipped step is the one paid before the hook existed.
+3. **Nothing new is loaded before the snapshot.** The `memory` call loads only what startup already loads. The throwaway build runs in the `disk` call, after the snapshot, so no stub state, TTL cache or token can be shared by every session.
+4. **Not covered by the `disk` call**, because it cannot be done without a user or the network: the AgentCore Memory session manager and its restore (`session_mgr`, `finalize`), the Gateway and MCP stages, everything in the route before the build (ownership, files, quota), and the model call.
+
+### 5b.4 The image roll
+
+`UpdateAgentRuntime` replaces the whole hook configuration: an update without `hooksConfiguration` removes the hook and still succeeds. This is B1 again, with a worse symptom (nothing fails; first turns get slower).
+
+- The update payload is built from `get-agent-runtime` filtered by the CLI's own update skeleton, so a CLI that knows the field carries it. The runner's CLI did on 2026-11-26.
+- A CLI whose service model predates the field can neither read nor send it. With the switch on (`backend.yml` reads the same two variables `platform.yml` does and passes `--expect-warmup-hook`), the script refuses such a CLI (exit 7) before sending anything.
+- After the update the script compares `hooksConfiguration` before and after and fails the job on a difference (exit 9).
+- **`UPDATE_FAILED` no longer stops the script.** A failed hook call leaves the Runtime in `UPDATE_FAILED` with the previous version still serving, and AWS's remedy is "fix the cause, then update the runtime again". The script used to treat `UPDATE_FAILED` as terminal (exit 4), which would have left every later backend deploy stuck behind the one that failed. It now logs the `failureReason` and sends the next image.
+- Tests: `backend/tests/supply_chain/test_runtime_image_roll.py` runs the real script against a fake `aws` that applies an update the way the service does.
+
+**Ordering hazard, the reason the switch is off by default.** Once the hook is configured, an image without the route fails its own deploy (404 on the hook). So the image goes first: deploy a release that serves `/warmup`, then turn the switch on and run `platform.yml`. Turning it off is `platform.yml` again with the variable unset.
+
+**Two guards make that ordering a refusal, not a failed update.** An image that serves the route carries the label `org.agentcore-public-stack.runtime-warmup-hook=warmup-v1` (`Dockerfile.inference-api`), read without pulling the image (`scripts/common/ecr-image-label.sh`):
+
+- `scripts/platform/check-runtime-warmup-hook-image.sh` runs before `cdk deploy`. When the synthesized Runtime carries `HooksConfiguration` and the live image does not declare the label, or is the CDK bootstrap image a first deploy starts from, the deploy stops with what to do. `SKIP_RUNTIME_WARMUP_HOOK_IMAGE_CHECK=true` is the override for a custom image.
+- The image roll reads the label off the **new** image when the Runtime already has hooks, and refuses one without it (exit 10) before sending anything. That is the rollback-to-an-older-release case. An image it cannot inspect is rolled with a warning.
+
+The hazard is not hypothetical. During this spike the hook was on in dev from a feature branch when a `develop` merge started a Backend Deploy whose image had no route. The hook was removed with a direct `UpdateAgentRuntime` that finished under a minute before that deploy began its image roll, which then succeeded. Neither guard existed on `develop` at the time.
+
+### 5b.5 Dev measurement (2026-11-26)
+
+**What was measured.** `turn_prelude` and `turn_first_token` lines for first turns in new conversations, driven through app-api's `/chat/stream` as the eval user with `smoke_turns.py`'s transport: one short prompt, five local tools enabled, each conversation on its own microVM (25 of 25 in every run). Each run is 25 sessions started as soon as a new Runtime version reported `READY`: a **wave** of 12 at once, then 13 one after another. Four of the five runs are on the same inference-api image (`9e1d8110`), so the only thing that differs between them is the snapshot.
+
+| Run | Runtime version | Hook | Snapshot |
+|---|---|---|---|
+| A0 | the one before 78 (develop image `971f0bdc`) | no | about two hours old, already used by other sessions |
+| A1 | 78 | no | new, first snapshot of image `9e1d8110` |
+| B1 | 79 | **yes** | new, same image |
+| A2 | 80 | no | new, same image |
+| A3 | 81 (develop image `8dbd2225`) | no | new, first snapshot of that image |
+
+**Finding 1: the cost is real, and on dev it is paid by the first sessions on each new snapshot.** In all three no-hook runs on a new snapshot, exactly the 12 wave sessions and the first sequential one built cold (13 of 25), and the other 12 were warm. On the aged snapshot (A0) none of 25 was cold. "Cold" here means the four local build stages (`prompt`, `hooks`, `plugins`, `strands_agent`) summed past 300 ms; warm they sum to about 70 ms.
+
+**Finding 2: with the hook, no session built cold.** 0 of 25 in B1, wave included.
+
+Wave sessions (12 a run), milliseconds, p50 / p90 and the range:
+
+| Stage | A1 | A2 | A3 | **B1 (hook)** |
+|---|---|---|---|---|
+| `agent_build` | 1,568 / 1,676 (1,542–1,678) | 890 / 931 (808–996) | 902 / 1,094 (771–1,600) | **380 / 387 (329–409)** |
+| `prompt` | 524 / 629 | 262 / 278 | 264 / 508 | **53 / 58** |
+| `registry` | 100 / 116 | 74 / 77 | 76 / 116 | **42 / 50** |
+| `hooks` | 181 / 206 | 74 / 96 | 118 / 142 | **8 / 10** |
+| `plugins` | 221 / 252 | 62 / 68 | 62 / 70 | **2 / 2** |
+| `strands_agent` | 276 / 321 | 126 / 145 | 126 / 176 | **6 / 9** |
+| `finalize` | 76 / 84 | 76 / 96 | 68 / 76 | 76 / 81 |
+| `session_mgr` | 178 / 197 | 171 / 189 | 169 / 191 | 174 / 193 |
+| whole prelude (`totalMs`) | 2,706 / 2,945 | 1,756 / 1,820 | 1,774 / 1,896 | **939 / 1,032** |
+| server first token | 4,250 / 4,396 | 2,986 / 3,159 | 2,884 / 3,171 | **1,938 / 2,390** |
+| before the handler (client − server first token) | 3,230 / 3,614 | 2,487 / 3,108 | 2,928 / 3,439 | **2,252 / 2,454** |
+| client first token | 7,484 / 7,843 | 5,436 / 6,288 | 5,924 / 6,382 | **4,227 / 4,846** |
+
+All 25 sessions of each run, p50 / p90:
+
+| Stage | A0 (aged) | A1 | A2 | A3 | **B1 (hook)** |
+|---|---|---|---|---|---|
+| `agent_build` | 350 / 443 | 864 / 1,666 | 808 / 914 | 771 / 1,055 | **373 / 426** |
+| `prompt` | 48 / 57 | 256 / 591 | 225 / 276 | 227 / 296 | **53 / 59** |
+| `registry` | 40 / 46 | 75 / 108 | 65 / 77 | 71 / 103 | **42 / 50** |
+| `hooks` | 8 / 9 | 70 / 198 | 62 / 92 | 59 / 140 | **8 / 10** |
+| `plugins` | 2 / 2 | 73 / 242 | 46 / 64 | 48 / 68 | **2 / 2** |
+| `strands_agent` | 6 / 8 | 123 / 307 | 113 / 141 | 113 / 168 | **6 / 8** |
+| `finalize` | 72 / 82 | 75 / 85 | 74 / 86 | 68 / 82 | 75 / 81 |
+| whole prelude | 866 / 995 | 1,733 / 2,851 | 1,582 / 1,783 | 1,527 / 1,884 | **912 / 1,020** |
+| client first token | 3,685 / 4,126 | 5,513 / 7,779 | 4,860 / 6,071 | 5,325 / 6,298 | **3,991 / 4,505** |
+
+**Which stages improved, by the rule set before measuring** (a stage improved only if its p90 moved by more than the same-day spread between two before-runs). The three before-runs disagree with each other more than expected: A1, the first no-hook snapshot of the day, was about twice as cold as A2 and A3. So the rule is applied twice, over all 25 sessions:
+
+| Stage (p90) | Before: A1 / A2 / A3 | After: B1 | Spread A2–A3 | Spread, all three | Move from the nearest before-run | Improved |
+|---|---|---|---|---|---|---|
+| `agent_build` | 1,666 / 914 / 1,055 | 426 | 141 | 752 | 488 | yes against A2–A3; **not** against the three-run spread |
+| `prompt` | 591 / 276 / 296 | 59 | 20 | 315 | 217 | same |
+| `registry` | 108 / 77 / 103 | 50 | 26 | 31 | 27 | yes against A2–A3 by 1 ms; treat as no evidence |
+| `hooks` | 198 / 92 / 140 | 10 | 48 | 106 | 82 | yes against A2–A3 only |
+| `plugins` | 242 / 64 / 68 | 2 | 4 | 178 | 62 | yes against A2–A3 only |
+| `strands_agent` | 307 / 141 / 168 | 8 | 27 | 166 | 133 | yes against A2–A3 only |
+| `finalize` | 85 / 86 / 82 | 81 | 4 | 4 | 1 | no (and none expected: it is the network restore) |
+
+Read strictly, with A1 in the spread, no stage clears the bar: one after-run cannot be separated from a before-run population that itself ranges 2×. What the data does support without that rule: the wave ranges do not overlap for `agent_build`, `prompt`, `hooks`, `plugins` or `strands_agent` (the slowest of 12 hook sessions built in 409 ms; the fastest of 36 no-hook wave sessions in 771 ms), and the cold count went from 13, 13 and 13 of 25 to 0 of 25. **One after-run is still one after-run.** §5b.8 lists the runs that would close this.
+
+**Finding 3: more than the build got faster.** The throwaway build covers the local build stages, which are about 0.5 to 1.2 s of a cold session's penalty. But a cold wave session's first token reached the client 1.2 to 3.3 s later than a hook session's, and it was not only the build: the rest of the prelude (about 870 to 1,140 ms cold against 560 ms) and the time before our handler moved in all three comparisons, and the first model call in two. Either the `disk` call's own request (routing, middleware) and build touch more shared pages than the stage names suggest, or configuring the hook changes how the platform prepares the snapshot. This spike cannot tell which; the no-op `disk` arm in §5b.8 would.
+
+**The hook's own cost** (`build-logs-*` streams of the Runtime log group, version 79). AgentCore made each call twice, a few seconds apart, as its documentation says a line "can appear more than once":
+
+```text
+[LIFECYCLE-HOOK 1795724284192] [LIFECYCLE] warmup hook (memory) started with 120.0 s of the 120 s warmup budget left
+[LIFECYCLE-HOOK 1795724284210] [LIFECYCLE] warmup hook (memory) succeeded in 0.0 s (120.0 s of the 120 s warmup budget left)
+[LIFECYCLE-HOOK 1795724382462] [LIFECYCLE] warmup hook (disk) started with 120.0 s of the 120 s warmup budget left
+[LIFECYCLE-HOOK 1795724390155] [LIFECYCLE] warmup hook (disk) succeeded in 7.7 s (112.3 s of the 120 s warmup budget left)
+[LIFECYCLE-HOOK 1795724391370] [LIFECYCLE] warmup hook (disk) succeeded in 8.3 s (111.7 s of the 120 s warmup budget left)
+```
+
+| | Time | Of the 120 s |
+|---|---|---|
+| `memory` (the startup warm-up again) | 15–18 ms | 0% |
+| `disk`: throwaway agent build | 438–494 ms | 0.4% |
+| `disk`: one traceback | 0 ms | 0% |
+| `disk`: read 3,638 module sources (46 MB) | 7.3–7.8 s | 6.5% |
+| **`disk` total** | **7.7–8.3 s** | **7%** |
+
+**What it adds to a deploy: nothing measurable.** `UPDATING` to `READY` took 3 min 29 s for the no-hook image roll (version 78), 3 min 32 s for the update that configured the hook (79) and 3 min 20 s for the update that removed it (80). The hook's 8 s is inside the run-to-run variation.
+
+**What the measurement cost:** about 130 turns at $0.000128 each (an 11.4k-token prefix read from the prompt cache), roughly $0.03.
+
+### 5b.6 What prod would get (read-only, 2026-11-26)
+
+The same split on prod's Runtime log group over 72 hours, first build in each new microVM, turns that built an agent (n = 489; ids only, no content):
+
+| Age of the snapshot when the session started | Sessions | Built cold | Local stages p50 / p90 |
+|---|---|---|---|
+| under 10 minutes | 4 | 4 | 850 / 1,717 ms |
+| 10 to 60 minutes | 19 | 18 | 1,000 / 1,633 ms |
+| 1 to 6 hours | 61 | 50 | 808 / 1,045 ms |
+| 6 to 24 hours | 248 | 79 | 89 / 2,016 ms |
+| over 24 hours | 157 | 47 | 86 / 1,999 ms |
+| **all** | **489** | **198 (40%)** | 97 / 1,970 ms |
+
+Warm builds spend 81 / 111 ms (p50 / p90) in the local stages and cold ones 1,213 / 2,191 ms. So prod is not dev: on dev the cold builds end after about 13 sessions, and in prod 30% of new microVMs still build cold on a snapshot more than a day old. Cold and warm builds follow the previous new microVM by the same gap (3 minutes at the median for both), so it is not idle time.
+
+If the hook does in prod what it did on dev, the saving is about 1.1 s of build time, plus whatever of the rest of the cold penalty comes with it, on roughly 40% of the turns that start a microVM. **That "if" is the open question.** Dev shows the hook removes the cold builds that follow an update. It cannot show that it removes the ones prod still has days later, because dev had none left to remove (A0). Only a prod readout of the same query can.
+
+### 5b.7 Recommendation: ship, behind the switch, dev first
+
+1. Merge this with the switch off. It is inert: a route nothing calls, a property that is not synthesized, and deploy-script checks that pass when the Runtime has no hooks.
+2. Turn the switch on in dev once the merged image is live, and run §5b.8 there. *Done 2026-12-12: on in dev, §5b.8 items 1 and 2 run, results in §5b.9.*
+3. Take it to prod with a release, switch on, only after dev has had it for a week with no failed update. Then read §5b.6's query again: the share of new microVMs that build cold is the number that says whether prod got what dev did.
+
+Keep the `disk` build. It costs half a second of a deploy and is the only part of the hook that does what AWS says the `disk` call is for. The 7.5 s source read is the part to question: it targets one first traceback per session, which was not measured here.
+
+Do not replace the hold-`/ping` contract with the hook (§5b.3).
+
+### 5b.8 Not done, in the order to do it
+
+Each needs the hook on in dev, which is safe once every `develop` image serves the route.
+
+1. ~~**A second and third hook run**, one of them on the first snapshot of a new image through the image roll.~~ Done 2026-12-12 (B2, B3 in §5b.9): 0 of 25 cold in both, and the real roll kept the hook.
+2. ~~**A hook run whose `disk` call does nothing.**~~ Done 2026-12-12 (C1 in §5b.9): 13 of 25 cold, the same as no hook. The throwaway build is what warms sessions.
+3. **A deliberate failed hook on dev** (an image whose route answers 500), to see the `UPDATE_FAILED` state and the fix-forward for real. The script's handling is tested only against the fake.
+4. **Extend the `disk` call past the build.** Finding 3 says most of a cold session's penalty is outside the stages the throwaway build names. A best-effort DynamoDB read and a signed request to the model endpoint would exercise the client paths the prelude and the model call use. They need the network, so each must be bounded and unable to fail the call.
+5. **The first-traceback stall**: measure it with and without the source read before keeping 7.5 s of deploy for it.
+
+### 5b.9 Dev follow-up runs (2026-12-12)
+
+Same method as §5b.5: 25 first turns in new conversations as the eval user, started as soon as a new Runtime version reported `READY` (a wave of 12 at once, then 13 one after another), each on its own microVM (25 of 25 in every run). "Cold" is still the four local build stages summed past 300 ms. The switch was turned on in dev for these runs and stays on.
+
+| Run | Runtime version | Image | Hook | How the version was made |
+|---|---|---|---|---|
+| B2 | 192 | `71029f09` | `/warmup` | a no-change `UpdateAgentRuntime` (191 was spent on a run the eval user's quota blocked, which measured nothing) |
+| B3 | 193 | `ca68caca` (new) | `/warmup` | the real image roll of `backend.yml` (PR 2837's merge) |
+| C1 | 194 | `ca68caca` | `/warmup/disk-noop` | a direct update pointing the hook at the no-op arm |
+| A4 | 195 | `ca68caca` | none | a direct update without `hooksConfiguration` (same-day control) |
+
+Afterwards a direct update put the hook back on `/warmup` (version 196), which is what the CloudFormation template says.
+
+All 25 sessions, p50 / p90, milliseconds:
+
+| Stage | B2 (hook) | B3 (hook, real roll) | **C1 (hook, `disk` no-op)** | **A4 (no hook)** |
+|---|---|---|---|---|
+| cold sessions | **0 / 25** | **0 / 25** | **13 / 25** | **13 / 25** |
+| `agent_build` | 388 / 418 | 407 / 462 | 948 / 1,215 | 897 / 1,129 |
+| `prompt` | 51 / 63 | 56 / 81 | 243 / 330 | 222 / 300 |
+| `hooks` | 8 / 9 | 9 / 11 | 63 / 103 | 65 / 120 |
+| `plugins` | 10 / 13 | 11 / 13 | 229 / 291 | 198 / 227 |
+| `strands_agent` | 14 / 20 | 15 / 19 | 62 / 80 | 60 / 78 |
+| whole prelude (`totalMs`) | 1,022 / 1,078 | 1,064 / 1,250 | 1,802 / 2,253 | 1,714 / 2,033 |
+| server first token | 1,895 / 1,996 | 1,908 / 2,186 | 2,735 / 3,211 | 2,696 / 2,972 |
+| client first token | 3,922 / 4,160 | 4,156 / 4,529 | 5,058 / 5,999 | 5,076 / 6,059 |
+
+As in §5b.5, the cold sessions were exactly the 12 wave sessions and the first sequential one, in both C1 and A4.
+
+**Finding 4: the hook's result repeats.** B1, B2 and B3 all built 0 of 25 cold, against 13 of 25 in each of the four no-hook runs on a new snapshot (A1, A2, A3, A4). With the hook, the slowest 10% of `agent_build` stayed at 418–462 ms; without it, 914–1,666 ms. That closes §5b.5's "one after-run" gap.
+
+**Finding 5: the real image roll keeps the hook.** B3's version came from `deploy-runtime-image-if-changed.sh` in `backend.yml`, not a hand-made update. The hook was still `/warmup` afterwards, and the new image's first snapshot was as warm as B2's. Until now only the fake-`aws` test had run this path.
+
+**Finding 6: having a hook does nothing by itself; the throwaway build is what warms.** C1 kept the hook and the `memory` call but answered `disk` without doing anything. AgentCore logged `warmup hook (disk) succeeded in 0.0 s`, and our log showed `outcome=skipped arm=disk-noop`. C1 is indistinguishable from A4, the no-hook control on the same image the same afternoon: the same 13 cold sessions and `agent_build` p90 within 90 ms. So §5b.5's Finding 3 is answered. The extra warmth outside the build stages comes from the `disk` call's work, not from the platform preparing the snapshot differently once a hook is configured. Keep the build in `disk`, and §5b.8 item 4 (warm more paths in `disk`) is the lever worth pulling next.
+
+A4 also gives a same-day baseline. Its `agent_build` p90 (1,129 ms) sits inside A1–A3's range (914–1,666 ms).
+
+**Cost.** About 100 short Haiku 5.5 turns. The eval user's December cost moved from $55.09 to $55.13. Most of each turn's prefix was read from a cache that other sessions had already written.
+
+**Hazard seen.** The eval user had run out of its December quota, and the quota check runs before the agent build. So version 191's run produced 25 `200` answers holding the limit message, and no `turn_prelude` build stages, while spending the one usable window on that snapshot. A driver for these runs should abort when no wave session answers, and the eval user's quota should be checked before the update that makes the version.
 
 ## 6. Open questions for AWS or the docs
 
@@ -292,6 +510,7 @@ The names exist twice: CDK creates them with `getResourceName(config, suffix)`, 
 - **Absence as a feature gate.** Some read sites treat an unset name as "feature off": `UserRepository` and `UserSettingsRepository` (`_enabled = bool(table_name)`), `NotificationService` (`DYNAMODB_PROJECTS_TABLE_NAME`), the tool-result offloader (`S3_USER_FILES_BUCKET_NAME`). On the Runtime every one of these is set today, and hydration sets them to the same values, so nothing changes there. Where it *could* change is a local run with `PROJECT_PREFIX` set and a name deliberately left blank: that name is now filled in, pointing at the deployment the prefix names. That is the intended reading of "prefix set", and the applied names are logged at INFO so it is visible.
 - **The secret by name** (if `AUTH_PROVIDER_SECRETS_ARN` ever moves to the manifest): check that `auth_providers/repository.py` passes the value straight to `GetSecretValue`, and that the Runtime role's statement covers the name as well as the ARN.
 - **Don't derive domains.** `AGENTCORE_MCP_APPS_SANDBOX_ORIGIN`, `FRONTEND_URL` and `CORS_ORIGINS` follow domain and certificate rules that live in CDK; a manifest test asserts they are not listed.
+- **Feature flags cost bytes only in their non-default state.** CDK writes a flag's Runtime copy only when it differs from the reader's default: an in-development flag (`== "true"`) only while on, a promoted one (`!= "false"`) only while off. So a default deployment spends none of the budget on flags. Shared Projects (`PROJECTS_ENABLED`) predates the rule and is written both ways. Where the turn already reads a row that says the same thing, branch on the row instead of adding a variable.
 - **Keep `apis.shared.config` import-light.** The entrypoint imports it before anything else; a test asserts it pulls in no boto3, FastAPI or Strands.
 
 ### 7.5 The payload guard: a synth-time error, not a jest number
@@ -559,3 +778,53 @@ Mirrors §9.2, so the two readouts are comparable.
   3. The turnless-warm share (§9.4 item 1), which bounds the per-session numbers on both environments.
   4. The vCPU question (§9.3 item 5), which prod widened rather than narrowed.
 - **The decision this should be taken on is latency, not cost.** The Runtime line is ~$1,450/year on V1 and the plausible V2 range is roughly ±$600 of it. Prewarm cut dev's median first token by 1.5 s and depends on V2's cheap idle. That is worth more than the money either way, which is what §9.4 already concluded — prod's numbers make the cost side of it closer to free than dev's did.
+
+## 11. Runtime versions: what creates them, and recreating a Runtime at its quota
+
+Every `UpdateAgentRuntime` call creates an immutable Runtime version, including one whose request changes nothing. Service Quotas caps them at **1,000 per Runtime** ("Versions per Agent", `L-61A3A6D8`, adjustable), and AWS has no API to delete a single version. At the cap, every update fails with `ServiceQuotaExceededException: maxAgentVersions`: `backend.yml`'s image step, and any `platform.yml` deploy that touches the Runtime. CloudFormation's rollback of that update fails the same way and leaves the stack `UPDATE_ROLLBACK_FAILED`. Dev reached the cap on 2026-11-21, 151 days after its Runtime was created.
+
+### 11.1 What made dev's versions (2026-11-10 → 2026-11-21, 129 versions, 10.5 days)
+
+| Kind | Versions | Per day | Made by | Real change? |
+|---|---:|---:|---|---|
+| Image, Runtime code changed | 96 | 9.1 | `backend.yml` → `deploy-runtime-image-one.sh` | Yes |
+| Image, only `apis/app_api` changed | 12 | 1.1 | `backend.yml` → `deploy-runtime-image-one.sh` | No: the image hashed and copied all of `backend/src`, and the Runtime never imports `app_api` |
+| Nothing changed | 17 | 1.6 | `platform.yml` → CloudFormation | No |
+| Environment changed (a flag turned on or off) | 3 | 0.3 | `platform.yml` → CloudFormation | Yes |
+
+Method: `list_agent_runtime_versions` and `get_agent_runtime(agentRuntimeVersion=…)` for the last 130 versions, every field diffed against the previous version, then each version matched by timestamp to the job window of `backend.yml`'s "Deploy inference-api image" or `platform.yml`'s "Deploy PlatformStack" (every one matched exactly one). CloudTrail's `UpdateAgentRuntime` events show the "nothing changed" calls come from CloudFormation and carry the image `backend.yml` had set about ten minutes earlier. The Runtime's `ContainerUri` was an `AWS::SSM::Parameter::Value<String>` template parameter, which CloudFormation re-reads on every stack update; `backend.yml` rewrites that parameter on every push, so nearly every `platform.yml` run saw a changed property and re-sent the image the Runtime already ran. For the app-api-only row, each image version's commit was diffed against the previous image version's commit.
+
+### 11.2 What stops the no-op versions
+
+- **CloudFormation:** `ContainerUri` is a `{{resolve:ssm:/<prefix>/inference-api/image-tag}}` dynamic reference. Its template text never changes, so CloudFormation updates the Runtime only when one of the Runtime's own properties changes, and then resolves the URI the pipeline wrote last. A real update is unchanged. The app-api task definition keeps its parameter: task definition revisions have no comparable quota.
+- **The image:** `Dockerfile.inference-api` copies `agents`, `apis/shared` and `apis/inference_api` only, and `build-one.sh` hashes the same three, so an app-api-only merge keeps the tag and the deploy script skips. `TestInferenceApiImageBundlesOnlyRuntimePackages` holds the two lists together and refuses an import of `apis.app_api` or `lambdas` from them.
+- **The deploy script:** `deploy-runtime-image-if-changed.sh` already skipped an identical URI. It now also skips when the live URI and the new one name the same image digest. The payload is the live configuration with only the image swapped, so an equal digest is a call that would change nothing.
+
+Expected on dev: **12.3 → 9.4 versions a day** (the two "No" rows gone), so 1,000 versions last about 106 days instead of 81. What remains is real Runtime code reaching dev about nine times a day; fewer than that means batching dev's Runtime deploys or raising the quota. Expected on prod (from the code; prod's history was not read): a release made two versions (a no-op from `platform.yml`, then the image), and now makes one, and none for a release that changes only app-api. The first `platform.yml` run after this ships makes one more, because the template's text for `ContainerUri` changes once.
+
+### 11.3 Recreating the Runtime: `CDK_AGENTCORE_RUNTIME_GENERATION`
+
+Unset by default, and unset leaves the template unchanged. When set (1–8 lowercase letters or digits, e.g. `g2`), the Runtime is named `{prefix}_agentcore_runtime_{generation}`. CloudFormation cannot replace a Runtime under the same name; a new name makes it create the new Runtime (from the live image in SSM and the current environment), update everything that references it, and delete the old Runtime during cleanup. The new Runtime starts with no versions.
+
+What follows the new Runtime by reference, with no other change (`test/runtime-generation.test.ts` asserts the set template differs from the unset one only by the name):
+
+- the `/<prefix>/inference-api/runtime-id` SSM parameter, which `backend.yml`, `smoke_turns.py`, the eval and spike scripts and `scripts/memory-audit` read;
+- app-api's `INFERENCE_API_URL` and `AGENTCORE_RUNTIME_LOG_GROUP` (the task definition re-registers, and the service rolls before cleanup deletes the old Runtime), and the scheduled-runs Lambdas' endpoint;
+- the alarms' and dashboard's `Name` dimension (`runtimeMetricName`), the log-retention custom resource, and the retention sweep's prefix (the old generation's groups keep the retention already set);
+- the `AgentCoreRuntimeArn` / `AgentCoreRuntimeId` stack exports, which no stack imports.
+
+What does not change: the Runtime's IAM execution role (its log grants are a wildcard over `/aws/bedrock-agentcore/runtimes/*`), the shared `{prefix}-platform-workload` identity (`PlatformIdentityConstruct`), and so the OAuth token vault and every user's connector tokens; AgentCore Memory; every DynamoDB table and bucket.
+
+**What users see:** live Runtime sessions end, so the next turn in an open conversation starts on a cold microVM (prewarm covers the next page load); a turn paused on an interrupt (OAuth consent, a question, a browser handover, an approval) cannot be resumed and asks the user to send the message again. Conversations, files, memories and connector tokens are all kept.
+
+**Runbook (dev).** Run each step only once the previous one has succeeded.
+
+0. **If the stack is `UPDATE_ROLLBACK_FAILED` on the Runtime** (dev was, from 2026-11-21 05:58 UTC), recover it first. The failed update never changed the Runtime, so skipping it is accurate:
+   `aws cloudformation continue-update-rollback --stack-name <prefix>-PlatformStack --resources-to-skip InferenceApiAgentCoreRuntime42085C46`
+   and wait for `UPDATE_ROLLBACK_COMPLETE`.
+1. Set `CDK_AGENTCORE_RUNTIME_GENERATION=g2` in the `development` GitHub environment **before the change that introduces it merges**, or before the next `platform.yml` run after that. A `platform.yml` run with the generation unset would update the at-quota Runtime in place (the `ContainerUri` text changes once) and fail again.
+2. Run `platform.yml` (merging the change runs it). Expect `AWS::BedrockAgentCore::Runtime` `CREATE_*` for the new name, the app-api service to roll, and the old Runtime's `DELETE_COMPLETE` in cleanup.
+3. Run `backend.yml` (or re-run the last one). The new Runtime already runs the image in SSM, so its Runtime step should report "skipping"; the other services deploy as usual.
+4. Check: one Runtime under `{prefix}_agentcore_runtime_g2` with one version; a turn on dev streams; the smoke matrix passes (`/smoke-regression`).
+
+The next recreation uses a new value (`g3`). Going back to unset is also a new name, so it recreates the Runtime too.

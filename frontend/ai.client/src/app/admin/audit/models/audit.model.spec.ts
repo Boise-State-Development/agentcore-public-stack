@@ -61,3 +61,21 @@ describe('formatValue', () => {
     expect(formatValue('Analyst')).toBe('Analyst');
   });
 });
+
+describe('skill audit records', () => {
+  it('labels the skill actions', () => {
+    expect(actionLabel('skill.updated')).toBe('Skill updated');
+    expect(actionLabel('skill.script_run')).toBe('Skill script run');
+    expect(actionLabel('skill.scripts_reviewed')).toBe('Skill scripts allowed');
+    expect(actionLabel('skill.scripts_review_withdrawn')).toBe('Skill scripts no longer allowed');
+    expect(actionLabel('skill.scripts_switched')).toBe('Skill scripts switched on or off');
+    expect(actionLabel('skill.restored')).toBe('Skill version restored');
+    expect(actionLabel('sandbox.code_run')).toBe('Sandbox code run');
+  });
+
+  it('renders a map of file hashes as name: value pairs, not [object Object]', () => {
+    expect(formatValue({ 'notes.md': 'abc', 'x.md': 'def' })).toBe('notes.md: abc, x.md: def');
+    expect(formatValue({})).toBe('(none)');
+    expect(fieldLabel('contentHash')).toBe('Content hash');
+  });
+});

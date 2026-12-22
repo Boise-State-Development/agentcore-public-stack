@@ -17,6 +17,9 @@ const releaseLedgerEnabled = () => inject(FEATURES).releaseLedger;
 /** Matches only in a build with AWS Limits on (compile-time; see environments/feature-flags.ts). */
 const awsLimitsEnabled = () => inject(FEATURES).awsLimits;
 
+/** Matches only in a build with personal assistants on (compile-time; see environments/feature-flags.ts). */
+const personalAssistantsEnabled = () => inject(FEATURES).personalAssistants;
+
 /**
  * Admin console routes.
  *
@@ -116,6 +119,12 @@ export const adminRoutes: Routes = [
     loadComponent: () => import('./manage-models/manage-models.page').then(m => m.ManageModelsPage),
   },
   {
+    path: 'manage-models/tasks',
+    canActivate: [adminScopeGuard],
+    data: { scope: 'admin.models' } satisfies AdminScopeRouteData,
+    loadComponent: () => import('./manage-models/task-models.page').then(m => m.TaskModelsPage),
+  },
+  {
     path: 'manage-models/catalog',
     canActivate: [adminScopeGuard],
     data: { scope: 'admin.models' } satisfies AdminScopeRouteData,
@@ -174,6 +183,15 @@ export const adminRoutes: Routes = [
     canActivate: [adminScopeGuard],
     data: { scope: 'admin.skills' } satisfies AdminScopeRouteData,
     loadComponent: () => import('./skills/pages/skill-list.page').then(m => m.SkillListPage),
+  },
+  {
+    // One skill's scripts, whoever wrote them, and the admin switch
+    // (skill-code-sandbox §8.10). Its own scope: admin.skills reads
+    // user-authored skills as 404 by design.
+    path: 'skills/scripts',
+    canActivate: [adminScopeGuard],
+    data: { scope: 'admin.skill_scripts' } satisfies AdminScopeRouteData,
+    loadComponent: () => import('./skill-scripts/skill-scripts.page').then(m => m.SkillScriptsPage),
   },
   {
     path: 'skills/new',
@@ -386,6 +404,29 @@ export const adminRoutes: Routes = [
     canActivate: [adminScopeGuard],
     data: { scope: 'admin.system_prompts' } satisfies AdminScopeRouteData,
     loadComponent: () => import('./system-prompts/system-prompt-form.page').then(m => m.SystemPromptFormPage),
+  },
+  {
+    // Personal-assistant blueprints (docs/specs/personal-assistants.md §3.3);
+    // unmatched in a build with the feature off. `new` before `:id`.
+    path: 'personal-assistants',
+    canMatch: [personalAssistantsEnabled],
+    canActivate: [adminScopeGuard],
+    data: { scope: 'admin.personal_assistants' } satisfies AdminScopeRouteData,
+    loadComponent: () => import('./personal-assistants/personal-assistants.page').then(m => m.PersonalAssistantsPage),
+  },
+  {
+    path: 'personal-assistants/new',
+    canMatch: [personalAssistantsEnabled],
+    canActivate: [adminScopeGuard],
+    data: { scope: 'admin.personal_assistants' } satisfies AdminScopeRouteData,
+    loadComponent: () => import('./personal-assistants/blueprint-editor.page').then(m => m.BlueprintEditorPage),
+  },
+  {
+    path: 'personal-assistants/:id',
+    canMatch: [personalAssistantsEnabled],
+    canActivate: [adminScopeGuard],
+    data: { scope: 'admin.personal_assistants' } satisfies AdminScopeRouteData,
+    loadComponent: () => import('./personal-assistants/blueprint-editor.page').then(m => m.BlueprintEditorPage),
   },
   {
     path: 'agent-templates',

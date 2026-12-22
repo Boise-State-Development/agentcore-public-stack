@@ -82,8 +82,45 @@ describe('buildAppApiEnvironment — session prewarm', () => {
     const off = buildAppApiEnvironment(createMockConfig(), stubParams());
     expect(off.SESSION_PREWARM_ENABLED).toBe('false');
 
-    const on = buildAppApiEnvironment(createMockConfig({ sessionPrewarm: { enabled: true } }), stubParams());
+    const on = buildAppApiEnvironment(createMockConfig({ sessionPrewarm: { enabled: true, prepareEnabled: false, prepareHoldoutPercent: 0 } }), stubParams());
     expect(on.SESSION_PREWARM_ENABLED).toBe('true');
+  });
+});
+
+describe('buildAppApiEnvironment — session prewarm prepare', () => {
+  it('is off by default and while session prewarm is off', () => {
+    expect(buildAppApiEnvironment(createMockConfig(), stubParams()).SESSION_PREWARM_PREPARE_ENABLED).toBe('false');
+    const prepareOnly = createMockConfig({ sessionPrewarm: { enabled: false, prepareEnabled: true, prepareHoldoutPercent: 0 } });
+    expect(buildAppApiEnvironment(prepareOnly, stubParams()).SESSION_PREWARM_PREPARE_ENABLED).toBe('false');
+  });
+
+  it('is on only with both switches', () => {
+    const both = createMockConfig({ sessionPrewarm: { enabled: true, prepareEnabled: true, prepareHoldoutPercent: 0 } });
+    expect(buildAppApiEnvironment(both, stubParams()).SESSION_PREWARM_PREPARE_ENABLED).toBe('true');
+  });
+
+  it('passes the holdout percent through, and forces 0 while prepare is off', () => {
+    const base = { enabled: true, prepareEnabled: true };
+    expect(buildAppApiEnvironment(createMockConfig({ sessionPrewarm: { ...base, prepareHoldoutPercent: 0 } }), stubParams())
+      .SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT).toBe('0');
+    expect(buildAppApiEnvironment(createMockConfig({ sessionPrewarm: { ...base, prepareHoldoutPercent: 20 } }), stubParams())
+      .SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT).toBe('20');
+    expect(buildAppApiEnvironment(
+      createMockConfig({ sessionPrewarm: { enabled: true, prepareEnabled: false, prepareHoldoutPercent: 20 } }), stubParams())
+      .SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT).toBe('0');
+    expect(buildAppApiEnvironment(
+      createMockConfig({ sessionPrewarm: { enabled: false, prepareEnabled: true, prepareHoldoutPercent: 20 } }), stubParams())
+      .SESSION_PREWARM_PREPARE_HOLDOUT_PERCENT).toBe('0');
+  });
+});
+
+describe('buildAppApiEnvironment — coding-tool gateway', () => {
+  it('forwards the flag, off by default', () => {
+    const off = buildAppApiEnvironment(createMockConfig(), stubParams());
+    expect(off.API_KEY_GATEWAY_ENABLED).toBe('false');
+
+    const on = buildAppApiEnvironment(createMockConfig({ apiKeyGateway: { enabled: true } }), stubParams());
+    expect(on.API_KEY_GATEWAY_ENABLED).toBe('true');
   });
 });
 
@@ -96,16 +133,34 @@ describe('buildAppApiEnvironment — quota requests', () => {
     expect(on.QUOTA_REQUESTS_ENABLED).toBe('true');
   });
 
-  it('forwards the field-set authoring flag, off by default', () => {
+  it('forwards the field-set authoring flag both ways', () => {
     expect(buildAppApiEnvironment(createMockConfig(), stubParams()).FIELD_SET_AUTHORING_ENABLED).toBe('false');
     const on = buildAppApiEnvironment(createMockConfig({ fieldSetAuthoring: { enabled: true } }), stubParams());
     expect(on.FIELD_SET_AUTHORING_ENABLED).toBe('true');
+  });
+
+  it('forwards the skill bundle import flag, off by default', () => {
+    expect(buildAppApiEnvironment(createMockConfig(), stubParams()).SKILL_BUNDLE_IMPORT_ENABLED).toBe('false');
+    const on = buildAppApiEnvironment(createMockConfig({ skillBundleImport: { enabled: true } }), stubParams());
+    expect(on.SKILL_BUNDLE_IMPORT_ENABLED).toBe('true');
+  });
+
+  it('forwards the skill version history flag, off by default', () => {
+    expect(buildAppApiEnvironment(createMockConfig(), stubParams()).SKILL_VERSION_HISTORY_ENABLED).toBe('false');
+    const on = buildAppApiEnvironment(createMockConfig({ skillVersionHistory: { enabled: true } }), stubParams());
+    expect(on.SKILL_VERSION_HISTORY_ENABLED).toBe('true');
   });
 
   it('forwards the AWS Limits flag, off by default', () => {
     expect(buildAppApiEnvironment(createMockConfig(), stubParams()).AWS_LIMITS_ENABLED).toBe('false');
     const on = buildAppApiEnvironment(createMockConfig({ awsLimits: { enabled: true } }), stubParams());
     expect(on.AWS_LIMITS_ENABLED).toBe('true');
+  });
+
+  it('forwards the organize-lists flag, off by default', () => {
+    expect(buildAppApiEnvironment(createMockConfig(), stubParams()).ORGANIZE_LISTS_ENABLED).toBe('false');
+    const on = buildAppApiEnvironment(createMockConfig({ organizeLists: { enabled: true } }), stubParams());
+    expect(on.ORGANIZE_LISTS_ENABLED).toBe('true');
   });
 });
 
@@ -114,8 +169,114 @@ describe('buildAppApiEnvironment — handoffs', () => {
     const off = buildAppApiEnvironment(createMockConfig(), stubParams());
     expect(off.HANDOFFS_ENABLED).toBe('false');
 
-    const on = buildAppApiEnvironment(createMockConfig({ handoffs: { enabled: true, briefEnabled: false } }), stubParams());
+    const on = buildAppApiEnvironment(createMockConfig({ handoffs: { enabled: true, briefEnabled: false, suggestionsEnabled: false } }), stubParams());
     expect(on.HANDOFFS_ENABLED).toBe('true');
+  });
+});
+
+describe('buildAppApiEnvironment — workflow runs', () => {
+  const handoffsOn = { enabled: true, briefEnabled: false, suggestionsEnabled: false };
+
+  it('forwards the flag, off by default', () => {
+    expect(buildAppApiEnvironment(createMockConfig(), stubParams()).WORKFLOW_RUNS_ENABLED).toBe('false');
+    const on = buildAppApiEnvironment(
+      createMockConfig({ handoffs: handoffsOn, workflowRuns: { enabled: true } }),
+      stubParams(),
+    );
+    expect(on.WORKFLOW_RUNS_ENABLED).toBe('true');
+  });
+
+  it('stays off while handoffs are off', () => {
+    const env = buildAppApiEnvironment(createMockConfig({ workflowRuns: { enabled: true } }), stubParams());
+    expect(env.WORKFLOW_RUNS_ENABLED).toBe('false');
+  });
+});
+
+describe('buildAppApiEnvironment — workflows', () => {
+  const handoffsOn = { enabled: true, briefEnabled: false, suggestionsEnabled: false };
+
+  it('forwards the flag, off by default', () => {
+    expect(buildAppApiEnvironment(createMockConfig(), stubParams()).WORKFLOWS_ENABLED).toBe('false');
+    const on = buildAppApiEnvironment(
+      createMockConfig({ handoffs: handoffsOn, workflowRuns: { enabled: true }, workflows: { enabled: true, promptStepsEnabled: false, checklistStepsEnabled: false } }),
+      stubParams(),
+    );
+    expect(on.WORKFLOWS_ENABLED).toBe('true');
+  });
+
+  it('stays off while workflow runs are off', () => {
+    const env = buildAppApiEnvironment(
+      createMockConfig({ handoffs: handoffsOn, workflows: { enabled: true, promptStepsEnabled: false, checklistStepsEnabled: false } }),
+      stubParams(),
+    );
+    expect(env.WORKFLOWS_ENABLED).toBe('false');
+  });
+});
+
+describe('buildAppApiEnvironment — prompt steps', () => {
+  const handoffsOn = { enabled: true, briefEnabled: false, suggestionsEnabled: false };
+  const chain = { handoffs: handoffsOn, workflowRuns: { enabled: true } };
+
+  it('forwards the flag, off by default', () => {
+    expect(buildAppApiEnvironment(createMockConfig(), stubParams()).PROMPT_STEPS_ENABLED).toBe('false');
+    const on = buildAppApiEnvironment(
+      createMockConfig({ ...chain, workflows: { enabled: true, promptStepsEnabled: true, checklistStepsEnabled: false } }),
+      stubParams(),
+    );
+    expect(on.PROMPT_STEPS_ENABLED).toBe('true');
+  });
+
+  it('stays off while saved workflows are off', () => {
+    const env = buildAppApiEnvironment(
+      createMockConfig({ ...chain, workflows: { enabled: false, promptStepsEnabled: true, checklistStepsEnabled: false } }),
+      stubParams(),
+    );
+    expect(env.PROMPT_STEPS_ENABLED).toBe('false');
+  });
+});
+
+describe('buildAppApiEnvironment — checklist steps', () => {
+  const handoffsOn = { enabled: true, briefEnabled: false, suggestionsEnabled: false };
+  const chain = { handoffs: handoffsOn, workflowRuns: { enabled: true } };
+
+  it('forwards the flag, off by default', () => {
+    expect(buildAppApiEnvironment(createMockConfig(), stubParams()).CHECKLIST_STEPS_ENABLED).toBe('false');
+    const on = buildAppApiEnvironment(
+      createMockConfig({ ...chain, workflows: { enabled: true, promptStepsEnabled: true, checklistStepsEnabled: true } }),
+      stubParams(),
+    );
+    expect(on.CHECKLIST_STEPS_ENABLED).toBe('true');
+  });
+
+  it('stays off while prompt steps are off', () => {
+    const env = buildAppApiEnvironment(
+      createMockConfig({ ...chain, workflows: { enabled: true, promptStepsEnabled: false, checklistStepsEnabled: true } }),
+      stubParams(),
+    );
+    expect(env.CHECKLIST_STEPS_ENABLED).toBe('false');
+  });
+});
+
+describe('buildAppApiEnvironment — agent version pinning', () => {
+  const handoffsOn = { enabled: true, briefEnabled: false, suggestionsEnabled: false };
+  const workflowsOn = { enabled: true, promptStepsEnabled: false, checklistStepsEnabled: false };
+  const chain = { handoffs: handoffsOn, workflowRuns: { enabled: true }, workflows: workflowsOn };
+
+  it('forwards the flag, off by default', () => {
+    expect(buildAppApiEnvironment(createMockConfig(), stubParams()).AGENT_VERSION_PINNING_ENABLED).toBe('false');
+    const on = buildAppApiEnvironment(
+      createMockConfig({ ...chain, agentVersionPinning: { enabled: true } }),
+      stubParams(),
+    );
+    expect(on.AGENT_VERSION_PINNING_ENABLED).toBe('true');
+  });
+
+  it('stays off while saved workflows are off', () => {
+    const env = buildAppApiEnvironment(
+      createMockConfig({ ...chain, workflows: { ...workflowsOn, enabled: false }, agentVersionPinning: { enabled: true } }),
+      stubParams(),
+    );
+    expect(env.AGENT_VERSION_PINNING_ENABLED).toBe('false');
   });
 });
 
@@ -320,3 +481,43 @@ describe('buildAppApiEnvironment — MCP elicitation', () => {
     expect(on.MCP_ELICITATION_ENABLED).toBe('true');
   });
 });
+
+describe('buildAppApiEnvironment — structured extraction model id', () => {
+  // The admin Task models tab shows the deployment's extraction default, which only
+  // the Runtime used to receive. Same value, same on-only rule as the Runtime's copy.
+  it('forwards the model id only while extraction is on', () => {
+    const off = buildAppApiEnvironment(createMockConfig(), stubParams());
+    expect(off.DOCUMENT_EXTRACT_MODEL_ID).toBeUndefined();
+
+    const on = buildAppApiEnvironment(
+      createMockConfig({ documentExtract: { enabled: true, modelId: 'us.anthropic.test-model' } }),
+      stubParams(),
+    );
+    expect(on.DOCUMENT_EXTRACT_ENABLED).toBe('true');
+    expect(on.DOCUMENT_EXTRACT_MODEL_ID).toBe('us.anthropic.test-model');
+  });
+});
+
+describe('buildAppApiEnvironment — native sign-in', () => {
+  it('writes an empty allowlist by default, which keeps native sign-in at 404', () => {
+    const env = buildAppApiEnvironment(createMockConfig(), stubParams());
+    expect(env.NATIVE_AUTH_REDIRECT_URIS).toBe('');
+  });
+
+  it('joins the allowlist with commas for the backend reader', () => {
+    const base = createMockConfig();
+    const env = buildAppApiEnvironment(
+      createMockConfig({
+        appApi: {
+          ...base.appApi,
+          nativeAuthRedirectUris: ['edu.example.agentcore://auth/callback', 'http://127.0.0.1/callback'],
+        },
+      }),
+      stubParams(),
+    );
+    expect(env.NATIVE_AUTH_REDIRECT_URIS).toBe(
+      'edu.example.agentcore://auth/callback,http://127.0.0.1/callback',
+    );
+  });
+});
+
