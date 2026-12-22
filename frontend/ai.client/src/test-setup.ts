@@ -43,12 +43,13 @@ afterEach(() => {
 
 // Fail fast on a real network request.
 //
-// Angular 21 root-provides the entire HttpClient chain: `HttpClient`,
+// Angular root-provides the entire HttpClient chain: `HttpClient`,
 // `HttpHandler` and `HttpBackend` are all `providedIn: 'root'`, and
-// `HttpBackend` resolves `useExisting: HttpXhrBackend`. A TestBed that omits
+// `HttpBackend` resolved to `HttpXhrBackend` in Angular 21 (`FetchBackend`
+// since 22; see the `fetch` guard below). A TestBed that omits
 // `provideHttpClientTesting()` therefore does NOT fail with a
-// NullInjectorError — it silently gets a live XHR backend and opens real
-// sockets to the dev API origin.
+// NullInjectorError — it silently gets a live backend and opens real sockets
+// to the dev API origin.
 //
 // That is how `EnvironmentTeardownError: [vitest-worker]: Closing rpc while
 // "onUserConsoleLog" was pending` reached CI. Services that load in their
@@ -84,3 +85,21 @@ if (typeof XMLHttpRequest !== 'undefined') {
   };
   XMLHttpRequest.prototype.open = blockedOpen;
 }
+
+// The same guard for `fetch`, which is the path `HttpClient` really takes:
+// since Angular 22 the root `HttpBackend` resolves to `FetchBackend`, and that
+// reads `globalThis.fetch` on every request, so the XHR guard above no longer
+// sees it. Rejects rather than throws, because that is what a caller of `fetch`
+// handles. A spec that mocks `fetch` with `vi.stubGlobal` replaces this, and
+// `unstubAllGlobals` puts it back.
+globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const request = typeof input === 'object' && 'url' in input ? input : null;
+  const method = init?.method ?? request?.method ?? 'GET';
+  return Promise.reject(
+    new Error(
+      `Unit tests must not make real network requests (attempted ${method} ${request?.url ?? String(input)}). ` +
+        'Add provideHttpClient() and provideHttpClientTesting() to this spec\'s TestBed, ' +
+        'provide a stub for the service that issues the request, or stub fetch with vi.stubGlobal.',
+    ),
+  );
+};

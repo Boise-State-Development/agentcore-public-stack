@@ -24,6 +24,9 @@ Claude Opus 5.6 and Sonnet 5.6 are curated, and long conversations and structure
 ### 📦 Dependencies
 - Backend: `strands-agents` and `strands-agents[bidi]` 1.69.0 → 1.70.0 (also in the scheduled-runs Lambda requirements). No existing golden Bedrock request changed. Our GPT-6.2/6.3 system-prompt mover stays the only one, so GPT conversations keep their cached prefix (#2902, #2903)
 
+### 🔧 CI/CD
+- Frontend unit tests refuse a real `fetch`, not only a real `XMLHttpRequest`. `HttpClient` uses `fetch` since Angular 22, so a spec without the testing backend could open a socket and fail the run from a late console message (#2913)
+
 ### 📚 Docs
 - Admin docs: how to pick a connector's client authentication method (`admin/connectors.md`) (#2907)
 - Scoping note for tagging Bedrock calls with `requestMetadata`; the decision is to wait (`docs/kaizen/scoping/bedrock-request-metadata.md`) (#2904, #2905)
