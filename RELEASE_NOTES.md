@@ -1,3 +1,139 @@
+# Release Notes — v1.46.0
+
+**Release Date:** December 22, 2026
+**Previous Release:** v1.45.0 (December 19, 2026)
+
+---
+
+## Highlights
+
+**For admins:**
+- **Claude Opus 5.6 and Sonnet 5.6 are in the curated catalog**, at the same rates as the 5.5 models. Sonnet 5.6 is ready to add. Opus 5.6 is added disabled, because AWS serves it only to accounts that let it keep traffic for review.
+- **Custom connectors can send the client secret in the request body.** Vendors that refuse a Basic header, such as Smartsheet, can now be connected.
+
+**For everyone:**
+- **Attached files win over old memories.** Long-term memory is now labelled as coming from earlier conversations. Without the label, Sonnet 5.6 could answer a question about an attached file from a saved fact, and get it wrong.
+- **Opening a conversation costs the server far less.** app-api no longer builds a new AWS session each time, which left garbage whose cleanup could stall other people's streaming answers.
+
+**Action required:** none. No feature flags, tables, GSIs, backfills or CDK resources, and the AgentCore Runtime's environment does not change.
+
+---
+
+## Claude Opus 5.6 and Sonnet 5.6
+
+Both models are in the curated Bedrock catalog, and the harness now handles the places where they differ from 5.5 (#2908, #2909).
+
+### Catalog
+
+| | Opus 5.6 | Sonnet 5.6 |
+|---|---|---|
+| Model id | `us.anthropic.claude-opus-5-6` | `us.anthropic.claude-sonnet-5-6` |
+| Input / output, per million tokens | $4.40 / $22.00 | $2.20 / $11.00 |
+| Cache write / read | $5.50 / $0.22 | $2.75 / $0.11 |
+| Context / output | 1M / 128K | 1M / 128K |
+| Added as | disabled, "Kept for review" | enabled |
+
+Neither is featured. An account that allows `global.` profiles can use those ids at their lower rates. This release adds no row to any deployment's catalog and grants nothing to a role.
+
+- **Opus 5.6 is a covered model.** Bedrock serves it only to an account whose data-retention mode is `aws_review`. The backend and the admin console now treat Opus 5.6 and later as "Kept for review" whatever the row says, as they already do for Fable and Mythos 5. Users confirm the notice before their first turn. Opus 5.5 and Sonnet 5.6 are not covered models. In our prod it stays disabled until #1845 is answered.
+
+### Backend
+- **Long conversations keep working.** Both models refuse a request when the history ahead of an earlier thinking block has changed, which is what compaction does. `model_config.py` now sends them the `drop_block` setting the 5.5 models get. Adding it did not re-write the cache of a conversation already under way.
+- **Structured extraction works on both.** They refuse a forced tool call, and Bedrock's error no longer says why, so Strands' own fallback never ran. The extractor now tells Strands not to force the call for these models.
+- **Stopped-turn estimates** use the measured 512-token cache minimum.
+
+### Known limit
+Bedrock answers every bad request to these two models with "The provided request is not valid". A prompt over the 1M window therefore can't be recognized and trimmed. Compaction normally keeps conversations well under that.
+
+## Client authentication method on custom connectors
+
+AgentCore Identity sends a custom connector's client ID and secret in a Basic header unless told otherwise. A vendor that accepts them only in the request body refuses that: the user approves access, and then the connection fails (#2906, #2907).
+
+- **Backend.** `client_authentication_method` on `/admin/oauth-providers` takes `CLIENT_SECRET_BASIC`, `CLIENT_SECRET_POST` or unset, for custom and Canvas connectors only. It goes to AgentCore as `clientAuthenticationMethod`. AgentCore replaces the whole provider config on update, so the choice is stored on the connector and sent again on each credential rotation.
+- **Frontend.** The connector form has a **Client authentication method** field. Changing it on an existing connector means re-entering the client ID and secret; the API answers 400 otherwise.
+- **Existing connectors** read as "Default" and send exactly what they did before.
+- **Docs.** The admin Connectors page explains which method to choose.
+
+A real Smartsheet sign-in and read-only chat turns were checked on dev.
+
+## 🐛 Bug fixes
+
+- **Sonnet 5.6 could answer from memory instead of opening the attached file.** A saved record such as "the deck lists 37 sites" sat in the message unlabelled, so it read as a description of the file attached now. The memory block now opens with "Notes saved from this user's earlier conversations:" (`MEMORY_CONTEXT_LABEL`). With a conflicting saved fact, Sonnet 5.6 opened the file in 8 of 8 turns, up from 2 of 8. Sonnet 5.5 and Opus 5.6 were already 8 of 8 and still are. The label applies to every model and adds about ten tokens, only on turns that retrieve memory. It is in the user message, never the system prompt or tool list (#2910, #2911).
+
+Two Strands 1.70.0 behaviours are held back so that users see no change (#2902, #2903):
+
+- **Too many images or files in one request.** Strands now reports this as a full context, and its recovery would drop the oldest turns and retry. `MediaLimitAwareConversationManager` passes the error through instead, and the user is told to attach fewer files.
+- **Declined answers.** Strands now saves its own "stopped by a safety filter" text in place of a refused answer. `DeclinedAnswerHook` puts our notice back before it is saved, so a reload matches the live stream. A partial answer that was then refused is no longer kept in the conversation.
+
+## ⚡ Performance
+
+- **app-api reuses one AWS session to read stored conversations.** Opening, rewinding, forking or sharing a conversation used to build a new boto3 session and four clients. The leftovers are freed only by a full garbage collection, which stalls every stream in that task. The four call sites now use the process-wide session, as the turn path does (#2893, #2894).
+  - In an offline benchmark, one construction fell from 84 ms of CPU to 16 µs, and from 43,340 garbage objects to 12. The effect on a deployed app-api has not been measured.
+  - Fork and share copies still pace their writes and skip long-term extraction, through a proxy private to each copy, so those settings can't leak into the shared client.
+
+## 📦 Dependencies
+
+| Component | Package | From | To |
+|---|---|---|---|
+| Backend, scheduled-runs Lambdas | `strands-agents` | 1.69.0 | 1.70.0 |
+| Backend (voice) | `strands-agents[bidi]` | 1.69.0 | 1.70.0 |
+
+## 📚 Docs
+
+- Scoping note on tagging Bedrock calls with `requestMetadata` to reconcile the bill with the ledger. The decision is not to build it yet (#2904, #2905).
+
+## 🚩 Feature flags
+
+**New flags:** none.
+
+**Default changes:** none.
+
+**Retired:** none.
+
+**Still opt-in, on in our prod** (#1798). This release promotes none. Each promotion is its own PR into `develop`.
+- `apiKeyGateway` with `API_KEY_GATEWAY_ENABLED`: on since 1.45.0 (2026-12-19); still in development, and its before-prod list (#2695) is open.
+- `quotaRequests` with `QUOTA_REQUESTS_ENABLED`: on since 1.43.0; promotion waits two weeks in prod (2026-12-27), and is also a product choice each deployment may make.
+- **Past two weeks in prod; eligible for their own promotion PR:**
+  - `releaseLedger` with `RELEASE_LEDGER_ENABLED`, `projectFileReadiness` with `PROJECT_FILE_READINESS_ENABLED`, and `CONCURRENT_TOOL_EXECUTION_ENABLED` (on since 1.39.0, 2026-11-23);
+  - `skillBundleImport` with `SKILL_BUNDLE_IMPORT_ENABLED`, and `CODE_SANDBOX_ENABLED` (on since 1.40.0, 2026-11-24);
+  - `organizeLists` with `ORGANIZE_LISTS_ENABLED`, and `skillVersionHistory` with `SKILL_VERSION_HISTORY_ENABLED` (on since 1.41.0, 2026-11-28).
+- `knowledgeBaseMode` with `AGENT_KNOWLEDGE_FILES_ENABLED`, and `CONVERSE_DOCUMENTS_AS_TEXT_ENABLED`: promotion waits on its own PR.
+- `WEB_SEARCH_DEFAULT_MAX_RESULTS_ENABLED`: promotion waits on its readout.
+- `WORD_SKILL_SCRIPTS_ENABLED`: the Word tools still run the script trust verdict in shadow, so promotion waits for enforcement.
+- `attachmentCards`: UI only, still landing.
+- `attachmentPlan` with `ATTACHMENT_PLAN_ENABLED`: a rollout switch that retires in its spec's phase 6.
+- `sessionPrewarm`: waits on the Runtime V2 readout of what turnless warms cost.
+- `attachmentKb`, `CONVERSATION_INDEX_ENABLED` and `CODE_SANDBOX_OFFICE_ENABLED`: a cost or retention decision each deployment makes.
+
+## 🛠️ Manual steps
+
+None required. No backfill scripts are added, and `seed_bootstrap_data.py` is unchanged.
+
+**Optional, after the deploy:**
+- **Offer Sonnet 5.6:** add it from the curated catalog in Admin → Models and grant it to roles.
+- **Leave Opus 5.6 disabled** unless the account's Bedrock data-retention mode is `aws_review` and your governance review allows it.
+- **Connect Smartsheet:** create a custom connector with **Client authentication method** set to **Request body**. Each environment needs its own Smartsheet app, because an app takes one redirect URL.
+
+**Checks after the deploy (production):**
+- Open, fork and share a conversation; each works and shows its full history.
+- Open an existing custom connector in Admin → Connectors: the new field reads **Default (Basic header)**. Don't save a change.
+
+## 🚀 Deployment notes
+
+**Order: `platform.yml`, then `backend.yml`, then `frontend-deploy.yml`.**
+
+- **Platform:** no resource, IAM or Runtime environment change. Only the version moves.
+- **Backend before frontend.** An older backend ignores the connector form's new field, so a method chosen in that gap would not be saved.
+- **The backend deploy rolls the Runtime image**, so live Runtime sessions start on a new version. It also replaces the app-api tasks, which cuts off any in-flight coding-tool session (#2695), and updates the scheduled-runs Lambdas for Strands 1.70.0.
+- **Prompt-cache impact:** none expected. The system prompt and tool list do not change, and existing models' golden requests are unchanged.
+- **Watch after deploy:**
+  - `stream_error` rates, especially the "more images and files than the model can take" message;
+  - log lines "Media-count limit reported as context overflow" and "Strands' placeholder replaced with the notice", which show the two Strands guards at work;
+  - app-api stream stalls, which should fall;
+  - `UnmeteredModelCall` and `model_retry`.
+
+---
+
 # Release Notes — v1.45.0
 
 **Release Date:** December 19, 2026
