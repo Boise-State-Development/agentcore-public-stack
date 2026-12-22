@@ -57,6 +57,7 @@ Then the form:
 | Display name, icon | What users see. An uploaded icon (PNG, JPEG, GIF, WebP or SVG, up to 100 KB) replaces the default |
 | Connector Enabled | A disabled connector is hidden from every user |
 | Client ID, Client Secret | From the OAuth app you registered at the vendor |
+| Client authentication method | Custom (OIDC) only. How AgentCore Identity sends the client ID and secret to the vendor's token endpoint. See [Client authentication method](#client-authentication-method) |
 | Scopes | Comma-separated. What the vendor asks the user to grant |
 | Custom OAuth Parameters | One `key=value` per line, passed to AgentCore Identity as `customParameters` on every consent and token request (for example `hd=example.com` to limit Google to one Workspace domain) |
 | Allowed Roles | Which app roles may use the connector. **Allow all roles** leaves it unrestricted |
@@ -76,8 +77,8 @@ never returns the secret, so:
 
 - To rotate credentials, enter **both** the client ID and the client secret.
   Leave both blank to keep the existing ones.
-- Changing a custom connector's discovery URL, or a Microsoft connector's
-  tenant, also requires re-entering both.
+- Changing a custom connector's discovery URL or client authentication method,
+  or a Microsoft connector's tenant, also requires re-entering both.
 - Metadata edits (name, icon, scopes, roles, enabled, parameters) need neither.
 
 Changing scopes means users are asked to consent again the next time they need
@@ -150,6 +151,12 @@ is not reported as needing consent.
 The SPA deduplicates prompts by provider and remembers a dismissed pre-flight
 prompt for the tab session. See [SSE Streaming](/agentcore-public-stack/features/sse-streaming/)
 for the full event list.
+
+## Client authentication method
+
+A custom connector's token endpoint takes the client ID and secret in one of two ways: in a Basic header (`client_secret_basic`) or in the request body (`client_secret_post`). AgentCore Identity uses the Basic header unless told otherwise. For its built-in vendors it picks the right one itself.
+
+Open the connector's discovery URL and read `token_endpoint_auth_methods_supported`. If it lists only `client_secret_post`, as Smartsheet's does, choose **Request body**. With the wrong method, users can approve access at the vendor and then see the connection fail, because the vendor refuses the token exchange that follows.
 
 ## Microsoft (Entra ID)
 

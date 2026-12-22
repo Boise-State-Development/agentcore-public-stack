@@ -19,6 +19,16 @@ Two halves, one notice:
   call's ``message_stop`` (:func:`needs_notice`), because the call's stream
   events reach the client before the hook runs.
 
+Since strands-agents 1.70.0 (harness-sdk #6719) Strands does not append that
+message for ``content_filtered`` or ``refusal``: it appends a new one holding
+only its own placeholder, so refused partial output never re-enters history
+(it re-triggers the classifier on every later turn). The hook's in-place write
+is then discarded, so :meth:`DeclinedAnswerHook._on_message_added` swaps the
+placeholder for the notice at ``HookOrder.SDK_FIRST``, ahead of the session
+manager's ``append_message``, and history and a reload say what the live
+stream said. A call that streamed some text before it was refused now also
+reloads as the notice, not as its abandoned partial answer.
+
 Cost and latency: the hook runs after the model has answered, never before a
 first token, and does nothing unless the stop reason is one of
 :data:`DECLINE_STOP_REASONS`. The notice is a constant, so a conversation
@@ -31,7 +41,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Iterable, Mapping
 
-from strands.hooks import AfterModelCallEvent, HookProvider, HookRegistry
+from strands.hooks import AfterModelCallEvent, HookOrder, HookProvider, HookRegistry, MessageAddedEvent
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +54,18 @@ DECLINED_NOTICE = (
     "The model declined to respond to this request, so there is no answer. "
     "You can rephrase it or ask something else."
 )
+
+
+def _upstream_refusal_placeholders() -> frozenset:
+    """The exact texts Strands appends in place of a refused message (1.70.0+), or none."""
+    try:
+        from strands.event_loop.event_loop import _REFUSAL_STOP_REASONS, _REFUSED_OUTPUT_PLACEHOLDER
+    except ImportError:  # pragma: no cover - an SDK without #6719
+        return frozenset()
+    return frozenset(_REFUSED_OUTPUT_PLACEHOLDER.format(stop_reason=r) for r in _REFUSAL_STOP_REASONS)
+
+
+_UPSTREAM_PLACEHOLDERS = _upstream_refusal_placeholders()
 
 
 def _has_visible_content(content: Iterable[Any]) -> bool:
@@ -68,6 +90,19 @@ class DeclinedAnswerHook(HookProvider):
 
     def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
         registry.add_callback(AfterModelCallEvent, self._on_after_model_call)
+        registry.add_callback(MessageAddedEvent, self._on_message_added, order=HookOrder.SDK_FIRST)
+
+    def _on_message_added(self, event: MessageAddedEvent) -> None:
+        message = event.message
+        if message.get("role") != "assistant":
+            return
+        content = message.get("content")
+        if not (isinstance(content, list) and len(content) == 1 and isinstance(content[0], Mapping)):
+            return
+        if content[0].get("text") not in _UPSTREAM_PLACEHOLDERS:
+            return
+        message["content"] = [{"text": DECLINED_NOTICE}]
+        logger.info("model declined at the provider; Strands' placeholder replaced with the notice")
 
     def _on_after_model_call(self, event: AfterModelCallEvent) -> None:
         response = getattr(event, "stop_response", None)

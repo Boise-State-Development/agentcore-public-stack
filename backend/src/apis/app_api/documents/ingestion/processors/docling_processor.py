@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -149,6 +150,24 @@ def _ensure_utf8_bytes(file_bytes: bytes, mime_type: str) -> bytes:
     return file_bytes.decode("utf-8", errors="replace").encode("utf-8")
 
 
+# A leading "---" fenced block, matched the way Docling's Markdown backend does.
+_FRONT_MATTER = re.compile(
+    rb"\A(?:\xef\xbb\xbf)?---[ \t]*\r?\n(?![ \t]*\r?\n)(.*?)^(?:---|\.\.\.)[ \t]*(?:\r?\n|\Z)",
+    re.DOTALL | re.MULTILINE,
+)
+
+
+def _keep_front_matter(file_bytes: bytes) -> bytes:
+    """
+    Turn leading YAML front matter into an ordinary paragraph.
+
+    Docling drops the block, so a title, owner or effective date held there would
+    never reach the knowledge base. Only the two fences are removed: left in, the
+    closing one would make the block a heading, which is dropped when it has no body.
+    """
+    return _FRONT_MATTER.sub(lambda match: match.group(1) + b"\n", file_bytes, count=1)
+
+
 # Changed return type hint to allow returning list of chunks (Preferred)
 # or string (Legacy)
 async def process_with_docling(
@@ -234,6 +253,9 @@ async def process_with_docling(
     if ext == ".txt" or mime_type == "text/plain":
         logger.info("Plain text input detected; handing to Docling as Markdown so it resolves to a supported format")
         ext = ".md"
+
+    if ext in (".md", ".markdown"):
+        file_bytes = _keep_front_matter(file_bytes)
 
     # Docling reads Word paragraphs through python-docx, which only sees runs that
     # are direct children of the paragraph. Tracked changes sit one level down,

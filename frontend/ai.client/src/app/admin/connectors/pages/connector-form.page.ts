@@ -31,6 +31,7 @@ import {
 import { ConnectorsService } from '../services/connectors.service';
 import { RoleOptionsService } from '../../roles/services/role-options.service';
 import {
+  ClientAuthenticationMethod,
   Connector,
   ConnectorCreateRequest,
   ConnectorUpdateRequest,
@@ -57,6 +58,8 @@ interface ConnectorFormGroup {
   oauthDiscoveryUrl: FormControl<string>;
   /** Microsoft only: Entra tenant ID or verified domain, `''` when unset. */
   tenantId: FormControl<string>;
+  /** Custom/Canvas only: `''` leaves AgentCore's default (Basic). */
+  clientAuthenticationMethod: FormControl<ClientAuthenticationMethod>;
   /** Tenant-hosted vendors only (Okta, Auth0, ...): sent as `authorizationServerMetadata`. */
   tenantIssuer: FormControl<string>;
   tenantAuthorizationEndpoint: FormControl<string>;
@@ -464,6 +467,30 @@ const ICON_ACCEPTED_MIME_TYPES = [
                   />
                   <p [class]="helpClass">AgentCore fetches this URL to resolve the authorization and token endpoints.</p>
                 </div>
+
+                <div>
+                  <label for="clientAuthenticationMethod" [class]="labelClass">Client authentication method</label>
+                  <div class="relative mt-1">
+                    <select
+                      id="clientAuthenticationMethod"
+                      formControlName="clientAuthenticationMethod"
+                      aria-describedby="clientAuthenticationMethod-help"
+                      class="pr-9"
+                      [class]="selectClass"
+                    >
+                      <option value="">Default (Basic header)</option>
+                      <option value="CLIENT_SECRET_BASIC">Basic header (client_secret_basic)</option>
+                      <option value="CLIENT_SECRET_POST">Request body (client_secret_post)</option>
+                    </select>
+                    <ng-icon name="heroChevronDown" class="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-gray-400 dark:text-gray-500" aria-hidden="true" />
+                  </div>
+                  <p id="clientAuthenticationMethod-help" [class]="helpClass">
+                    How the provider's token endpoint takes the client ID and secret. Look for
+                    <code class="rounded bg-gray-100 px-1 py-0.5 dark:bg-gray-700">token_endpoint_auth_methods_supported</code>
+                    in the discovery document.
+                    @if (isEditMode()) { Changing it requires re-entering the client ID and secret. }
+                  </p>
+                </div>
               }
 
               @if (needsTenantEndpoints()) {
@@ -826,6 +853,7 @@ export class ConnectorFormPage implements OnInit {
       // Mirrors the backend's `normalize_tenant_id`: a GUID or a domain.
       validators: [Validators.pattern(/^\s*[A-Za-z0-9](?:[A-Za-z0-9.-]{0,126}[A-Za-z0-9])?\s*$/)],
     }),
+    clientAuthenticationMethod: this.fb.control<ClientAuthenticationMethod>('', { nonNullable: true }),
     tenantIssuer: this.fb.control('', { nonNullable: true }),
     tenantAuthorizationEndpoint: this.fb.control('', { nonNullable: true }),
     tenantTokenEndpoint: this.fb.control('', { nonNullable: true }),
@@ -916,6 +944,9 @@ export class ConnectorFormPage implements OnInit {
 
   /** The tenant loaded from the server, for the same reason as discovery. */
   private readonly tenantLoadedFromServer = signal<string>('');
+
+  /** The client authentication method as loaded, for the same reason. */
+  private readonly authMethodLoadedFromServer = signal<ClientAuthenticationMethod>('');
 
   /** Every file-source adapter shipped in the backend registry. */
   readonly fileSourceAdapters = computed(() =>
@@ -1088,6 +1119,7 @@ export class ConnectorFormPage implements OnInit {
     } else {
       ctrl.clearValidators();
       ctrl.setValue('');
+      this.connectorForm.controls.clientAuthenticationMethod.setValue('');
     }
     ctrl.updateValueAndValidity({ emitEvent: false });
     this.applyTenantValidator();
@@ -1136,6 +1168,7 @@ export class ConnectorFormPage implements OnInit {
         clientSecret: '',
         oauthDiscoveryUrl: connector.oauthDiscoveryUrl ?? '',
         tenantId: connector.tenantId ?? '',
+        clientAuthenticationMethod: connector.clientAuthenticationMethod ?? '',
         tenantIssuer: String(connector.authorizationServerMetadata?.['issuer'] ?? ''),
         tenantAuthorizationEndpoint: String(
           connector.authorizationServerMetadata?.['authorizationEndpoint'] ?? '',
@@ -1156,6 +1189,7 @@ export class ConnectorFormPage implements OnInit {
       this.exportAdapterLoadedFromServer.set(connector.exportTargetAdapterId ?? '');
       this.discoveryLoadedFromServer.set(connector.oauthDiscoveryUrl ?? '');
       this.tenantLoadedFromServer.set(connector.tenantId ?? '');
+      this.authMethodLoadedFromServer.set(connector.clientAuthenticationMethod ?? '');
       this.applyDiscoveryValidator();
       this.tenantEndpointsLoadedFromServer.set(
         requiresTenantEndpoints(connector.providerType) ? JSON.stringify(this.tenantMetadata()) : '',
@@ -1325,6 +1359,11 @@ export class ConnectorFormPage implements OnInit {
         ) {
           updates.oauthDiscoveryUrl = currentDiscovery;
         }
+        // Same rule; `''` is a real value (back to AgentCore's default).
+        const currentAuthMethod = formValue.clientAuthenticationMethod;
+        if (this.needsDiscovery() && currentAuthMethod !== this.authMethodLoadedFromServer()) {
+          updates.clientAuthenticationMethod = currentAuthMethod;
+        }
         // Tenant: same rule, except `''` is a real value (it clears one).
         const currentTenant = formValue.tenantId.trim();
         if (this.isMicrosoft() && currentTenant !== this.tenantLoadedFromServer()) {
@@ -1357,6 +1396,9 @@ export class ConnectorFormPage implements OnInit {
         }
         if (this.needsDiscovery() && formValue.oauthDiscoveryUrl) {
           createData.oauthDiscoveryUrl = formValue.oauthDiscoveryUrl;
+        }
+        if (this.needsDiscovery() && formValue.clientAuthenticationMethod) {
+          createData.clientAuthenticationMethod = formValue.clientAuthenticationMethod;
         }
         if (this.isMicrosoft() && formValue.tenantId.trim()) {
           createData.tenantId = formValue.tenantId.trim();

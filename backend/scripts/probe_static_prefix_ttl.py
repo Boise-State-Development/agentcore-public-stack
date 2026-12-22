@@ -66,6 +66,8 @@ _TOOL_SPECS: List[Dict[str, Any]] = [
 ]
 
 RATES = {  # $/MTok base input from curated-models.ts; adjust for the model under test
+    "us.anthropic.claude-opus-5-6": 4.40,
+    "us.anthropic.claude-sonnet-5-6": 2.20,
     "us.anthropic.claude-opus-5-5": 4.40,
     "us.anthropic.claude-opus-4-7": 5.50,
     "us.anthropic.claude-sonnet-5-5": 2.20,
@@ -76,8 +78,10 @@ RATES = {  # $/MTok base input from curated-models.ts; adjust for the model unde
 }
 
 # Cache read as a multiple of base input. 0.1x unless the catalog row says
-# otherwise (Opus 5.5 and Sonnet 5.5 read at 0.05x).
+# otherwise (Opus and Sonnet 5.5 and 5.6 read at 0.05x).
 READ_MULTIPLIERS = {
+    "us.anthropic.claude-opus-5-6": 0.05,
+    "us.anthropic.claude-sonnet-5-6": 0.05,
     "us.anthropic.claude-opus-5-5": 0.05,
     "us.anthropic.claude-sonnet-5-5": 0.05,
 }

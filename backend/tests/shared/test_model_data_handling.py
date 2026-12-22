@@ -1,6 +1,6 @@
 """Data handling on catalog rows (apis/shared/models/data_handling.py).
 
-A covered model (Fable 5.x, Mythos 5.x) is served only to an account in the
+A covered model (Fable 5.x, Mythos 5.x, Opus 5.6) is served only to an account in the
 `aws_review` data-retention mode, so its row is `provider_review` and users are
 told before they pick it. These pin the floor, the notice and its digest, the
 write rules, and the storage round trip.
@@ -57,6 +57,9 @@ class TestCoveredModels:
         "anthropic.claude-mythos-5-1",
         "anthropic.claude-fable-6",
         "GLOBAL.ANTHROPIC.CLAUDE-FABLE-5-2",
+        "us.anthropic.claude-opus-5-6",
+        "global.anthropic.claude-opus-5-6",
+        "anthropic.claude-opus-6",
     ])
     def test_covered(self, model_id):
         assert requires_provider_review(model_id)
@@ -65,6 +68,11 @@ class TestCoveredModels:
     @pytest.mark.parametrize("model_id", [
         "us.anthropic.claude-opus-5-5",
         "us.anthropic.claude-sonnet-5-5",
+        "us.anthropic.claude-sonnet-5-6",
+        "anthropic.claude-opus-5",
+        # A date stamp is not a minor version.
+        "anthropic.claude-opus-5-20260701",
+        "anthropic.claude-opus-4-20250514-v1:0",
         "us.anthropic.claude-haiku-5-5",
         "openai.gpt-oss-120b-1:0",
         "",

@@ -40,6 +40,13 @@ export type ConnectorType =
   | 'custom';
 
 /**
+ * How a custom provider's token endpoint takes the client credentials: in a
+ * Basic header or in the request body. `''` means unset, which leaves
+ * AgentCore's default (Basic).
+ */
+export type ClientAuthenticationMethod = 'CLIENT_SECRET_BASIC' | 'CLIENT_SECRET_POST' | '';
+
+/**
  * Connector record as returned by the admin API.
  *
  * AgentCore Identity is authoritative for `clientId`, `clientSecret`, the
@@ -69,6 +76,8 @@ export interface Connector {
    * consent is sent to. Needed for a single-tenant app registration.
    */
   tenantId?: string | null;
+  /** Custom/Canvas only; null uses AgentCore's default (Basic). */
+  clientAuthenticationMethod?: ClientAuthenticationMethod | null;
   /**
    * Vendor-specific OAuth params merged into AgentCore Identity's
    * `customParameters` at request time. Examples: Google `hd=mycorp.com`
@@ -127,6 +136,8 @@ export interface ConnectorCreateRequest {
   authorizationServerMetadata?: Record<string, unknown>;
   /** Microsoft only; omit to use AgentCore's vendor default. */
   tenantId?: string;
+  /** Custom/Canvas only; omit to use AgentCore's default (Basic). */
+  clientAuthenticationMethod?: ClientAuthenticationMethod;
   customParameters?: Record<string, string>;
   /** File-source adapter key; omit when the connector is not a file source. */
   fileSourceAdapterId?: string;
@@ -158,6 +169,11 @@ export interface ConnectorUpdateRequest {
    * real change must ride a credential rotation, like a discovery change.
    */
   tenantId?: string;
+  /**
+   * Custom/Canvas only. `""` goes back to AgentCore's default; `undefined`
+   * leaves it alone. A real change must ride a credential rotation.
+   */
+  clientAuthenticationMethod?: ClientAuthenticationMethod;
   customParameters?: Record<string, string>;
   /**
    * `""` clears the file-source mapping (the connector stops being a file

@@ -300,15 +300,17 @@ _CACHE_BREAKPOINT = {"mode": "explicit"}
 # arm): as ``instructions``, 0 cached on every call; as a developer message,
 # 7,246 cached from the second call on.
 #
-# Upstream does this move itself from its model info
-# (``capabilities.systemPromptPlacement: "message"``, harness-sdk #6396, released
-# in 1.66.0). On our 1.69.0 pin that already covers GPT-6.2, so for 6.2 this is a
-# no-op: ``instructions`` is gone before we look. GPT-6.3 Astra's entry is
-# harness-sdk #7054 (merged 2026-12-11, unreleased), and #7066 (open) would mark
-# every ``gpt-6*`` id through a family pattern. Retire this shim on the first
-# pinned release that carries #7054. If that release also carries #7066,
-# ``test_every_other_model_keeps_instructions`` fails for GPT-6 and 6.1 Sol by
-# design: re-probe those before accepting the move (they cache either way).
+# Upstream does a similar move from its model info
+# (``capabilities.systemPromptPlacement: "message"``: GPT-6.2 since 1.66.0,
+# harness-sdk #6396; GPT-6.3 Astra since 1.70.0, #7054). It never runs here:
+# ``BedrockRuntimeResponsesModel._format_request_system_prompt`` always returns
+# ``instructions``, so this mover stays the only one. Upstream's message has no
+# ``"type": "message"``, so switching movers would change the bytes of every
+# live GPT-6.2/6.3 conversation (one cache re-write each), and the explicit-cache
+# path needs ``instructions`` to place its breakpoint. Don't retire this for an
+# upstream model-info entry; retire it only by measuring that upstream's bytes
+# cache the same and accepting the one-time re-write. #7066 (open) would mark
+# every ``gpt-6*`` id; our override makes that inert too.
 #
 # Matched as a family after any inference-profile prefix: ``gpt-6.2-sol``,
 # ``gpt-6.2-astra`` and ``gpt-6.3-astra``, not ``gpt-6.21`` or ``gpt-6.31``.

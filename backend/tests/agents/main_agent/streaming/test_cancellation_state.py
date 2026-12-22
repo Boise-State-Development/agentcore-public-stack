@@ -238,15 +238,16 @@ class TestPerTurnSignalThroughStrands:
         assert second_result.stop_reason == "end_turn"
         assert not agent.cancel_signal.is_set()
 
-    def test_agent_cancel_between_turns_is_why_we_do_not_use_it(self):
-        """Pins the hazard the per-turn event avoids.
+    def test_agent_cancel_between_turns_is_a_no_op(self):
+        """Pins strands-agents 1.70.0's fix for the hazard the per-turn event avoided.
 
-        ``agent.cancel()`` sets Strands' internal event, which ``stream_async``
-        clears only when an invocation ends. Armed between turns, it cancels the
-        next one, which is why the old code needed a private ``_cancel_signal``
-        reset at the head of every turn. If upstream ever clears it at the start
-        of an invocation, this test fails and the note in
-        ``reset_cancellation_state`` can go.
+        Through 1.69.0 ``agent.cancel()`` between turns stayed armed and
+        cancelled the next one, which is why the old code needed a private
+        ``_cancel_signal`` reset at the head of every turn. Since harness-sdk
+        #6999 an idle ``cancel()`` does nothing. We still cancel only through
+        the per-turn ``cancel_signal``; if this starts failing, an idle cancel
+        is sticky again and the per-turn event is the only thing keeping a
+        stray one from ending the next turn.
         """
         observed = {"started": None, "saw_cancel": False, "fast": True}
 
@@ -257,7 +258,7 @@ class TestPerTurnSignalThroughStrands:
             agent.cancel()
             return await _drain(agent.stream_async("again"))
 
-        assert asyncio.run(scenario()).stop_reason == "cancelled"
+        assert asyncio.run(scenario()).stop_reason == "end_turn"
 
 
 class TestStrandsCancellationContract:

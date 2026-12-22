@@ -1053,7 +1053,7 @@ them in each other's prompts.** A handoff or delivery says in text what the work
 were made, and the receiver reads them on demand, in bounded pieces, with the tools that already read files.
 
 **What Strands offers, and why we keep the shape and not the code.** Checked against
-`strands-agents==1.63.0` and still true at the pinned 1.69.0 (`SharedContext`, `strands/multiagent/swarm.py:130`):
+`strands-agents==1.63.0` and still true at the pinned 1.70.0 (`SharedContext`, `strands/multiagent/swarm.py:134`):
 
 - **Swarm's `SharedContext`** is a JSON key/value store that agents add to. `Swarm._build_node_input` writes all
   of it into each next agent's input as "Shared knowledge from previous agents". It lasts for one `Swarm` run in one

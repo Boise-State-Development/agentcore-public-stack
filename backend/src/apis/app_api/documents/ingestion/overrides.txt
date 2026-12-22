@@ -1,0 +1,11 @@
+# Overrides for resolving requirements.lock (uv pip compile --override).
+# Resolution only: the Dockerfile installs requirements.lock with --no-deps.
+#
+# An override REPLACES the requirement every package declares.
+#
+# torch / torchvision: the versions Dockerfile.rag-ingestion installs itself.
+# They are never emitted into the lock; naming them here keeps the resolver from
+# following a newer torch and re-resolving everything torch depends on. Keep in
+# step with the Dockerfile.
+torch==2.10.0
+torchvision==0.25.0

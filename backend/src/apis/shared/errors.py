@@ -367,6 +367,34 @@ def unsupported_attachment_message(error_lower: str, raw: Optional[str] = None) 
     return f"{headline}\n\n{quote}{advice}"
 
 
+# Bedrock's wording when a request carries more images or documents than the
+# model takes in one call. strands-agents 1.70.0 (harness-sdk #6959) lists these
+# in ``BEDROCK_CONTEXT_WINDOW_OVERFLOW_MESSAGES``, so they arrive as a
+# ``ContextWindowOverflowException``; ``MediaLimitAwareConversationManager``
+# re-raises them instead of trimming history.
+_MEDIA_LIMIT_MARKERS = (
+    "too much media",
+    "too many images and documents",
+    "image inputs but this model supports at most",
+)
+
+
+def is_media_limit_error(error_lower: str) -> bool:
+    """Whether the (lowercased) error is a per-request media-count limit."""
+    return any(marker in error_lower for marker in _MEDIA_LIMIT_MARKERS)
+
+
+def media_limit_message(raw: str) -> str:
+    """User-facing copy for a request over the model's image or document count."""
+    return (
+        "⚠️ This conversation has more images and files than the model can "
+        "take in one request.\n\n"
+        f"> {raw}\n\n"
+        "Try attaching fewer files at once, or start a new conversation for "
+        "the rest."
+    )
+
+
 def build_conversational_error_event(
     code: ErrorCode,
     error: Exception,
@@ -514,6 +542,12 @@ Please try again."""
     unsupported = unsupported_attachment_message(error_lower, raw=error_str)
     if unsupported:
         message = unsupported
+        recoverable = False
+
+    # Not recoverable: history counts toward the limit too, so a resend fails
+    # the same way until the attachments change.
+    if is_media_limit_error(error_lower):
+        message = media_limit_message(error_str)
         recoverable = False
 
     # Only while the outage copy survived the more specific checks above: a

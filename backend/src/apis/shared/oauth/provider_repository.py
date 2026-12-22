@@ -196,6 +196,11 @@ class OAuthProviderRepository:
         if updates.tenant_id is not None:
             # Empty string clears the tenant; `None` leaves it alone.
             existing.tenant_id = updates.tenant_id or None
+        if updates.client_authentication_method is not None:
+            # Empty string goes back to AgentCore's default.
+            existing.client_authentication_method = (
+                updates.client_authentication_method or None
+            )
         if updates.custom_parameters is not None:
             # Empty dict (`{}`) explicitly clears the field; pass None on the
             # update model to leave the existing value alone.
