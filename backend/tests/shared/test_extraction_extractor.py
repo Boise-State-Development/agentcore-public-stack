@@ -251,6 +251,10 @@ class TestMechanismOrderOnTheInstalledSdk:
             "us.anthropic.claude-sonnet-5-5",
             "us.anthropic.claude-opus-5-5",
             "us.anthropic.claude-haiku-5-5",
+            # Not in Strands 1.70.0's model data, and their 400 names no cause,
+            # so the extractor has to say it itself.
+            "us.anthropic.claude-opus-5-6",
+            "us.anthropic.claude-sonnet-5-6",
         ],
     )
     def test_a_model_that_refuses_forcing_goes_straight_to_auto(

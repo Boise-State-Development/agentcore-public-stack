@@ -78,6 +78,8 @@ from typing import Any, Dict, List, Optional, Tuple, Type
 
 from pydantic import BaseModel, ValidationError
 
+from apis.shared.models.forced_tool_choice import model_accepts_forced_tool_choice
+
 from .field_sets import FieldSet
 from .schema import model_for_field_set
 
@@ -154,7 +156,16 @@ def _build_model(model_id: str, *, strict: bool, effort: Optional[str] = None):
     """
     from strands.models import BedrockModel, ModelCapabilities, ModelInfo
 
-    no_native_output = ModelInfo(capabilities=ModelCapabilities(native_structured_output=False))
+    # forced_tool_choice: Strands skips the forced call only for a model its
+    # bundled data lists as refusing one, and otherwise recovers by reading the
+    # 400's text. Opus 5.6 and Sonnet 5.6 are in neither: not in 1.70.0's data,
+    # and their 400 doesn't name the cause. None leaves its own data in charge.
+    no_native_output = ModelInfo(
+        capabilities=ModelCapabilities(
+            native_structured_output=False,
+            forced_tool_choice=None if model_accepts_forced_tool_choice(model_id) else False,
+        )
+    )
     # max_tokens=None: omit maxTokens and take Bedrock's per-model maximum,
     # not the strands-agents 1.63.0 default from its model_info.json, which
     # overstates some Claude limits (see ModelConfig.to_bedrock_config).

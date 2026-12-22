@@ -17,6 +17,10 @@ model                              auto    any    tool
 ``us.anthropic.claude-haiku-4-5``  OK      OK     OK
 =================================  ======  =====  =====
 
+Opus 5.6 and Sonnet 5.6 measured the same way on 2026-12-22: ``auto`` works and
+``any`` / ``tool`` are 400s, but the message is only "The provided request is
+not valid", so nothing downstream can recognize the refusal by its text.
+
 Fable 5.2 could not be called from dev (its account must opt in to the
 ``aws_review`` data-retention mode first), so its row comes from Anthropic's
 published contract, which lists Fable 5.1 / 5.2 and Mythos 5.1 / 5.2 beside
@@ -31,7 +35,9 @@ Two of our side channels force a tool, and they fare differently:
   through Strands' ``BedrockModel.structured_output``, which matches this exact
   400 and retries with native structured output (``outputConfig``). Measured
   on dev 2026-11-14 for Opus 5.5 and Sonnet 5.5: both runs came back
-  ``schema_enforced=True``. It needs no guard.
+  ``schema_enforced=True``. Strands knows those two refuse from its bundled
+  model data. For a refusing model that data doesn't list yet, the extractor
+  passes ``forced_tool_choice=False`` itself, from this module.
 
 Unknown models, non-Claude models and versions older than the ones above
 accept a forced choice. A newer Opus, Sonnet, Fable or Mythos is assumed to

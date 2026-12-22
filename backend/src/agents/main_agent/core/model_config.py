@@ -68,12 +68,22 @@ _FINE_GRAINED_TOOL_STREAMING_BETA = "fine-grained-tool-streaming-2025-05-14"
 # conversation-prefix check on every account, take `block_binding` through
 # `additionalModelRequestFields` with the same beta, think by default with no
 # way to disable it, and default to the "omitted" display like the 5.5 models.
+#
+# Opus 5.6 and Sonnet 5.6 probed on dev 2026-12-22: without this dict, a
+# replayed thinking block behind a changed system prompt is a 400 on both
+# models (on 5.5 only some accounts enforced it); with it the call succeeds.
+# Their summaries arrive after the reasoning ends instead of during it, but
+# empty deltas keep the stream moving (largest gap 1.9 s at effort high).
+# Bedrock reports every bad request to these two as "The provided request is
+# not valid", so no recovery that reads the error text can fire for them.
 _THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
 _THINKING_BINDING_DROP_BLOCK = {"prefix_mismatch_behavior": "drop_block"}
 _BEDROCK_THINKING_BINDING_MARKERS = (
     "claude-haiku-5-5",
     "claude-opus-5-5",
+    "claude-opus-5-6",
     "claude-sonnet-5-5",
+    "claude-sonnet-5-6",
     "claude-fable-5-2",
     "claude-mythos-5-2",
 )
@@ -206,6 +216,10 @@ _BEDROCK_ADAPTIVE_THINKING_MARKERS = (
     "claude-opus-5-5",
     # Same as Opus 5.5: `budget_tokens` is a 400 on this model.
     "claude-sonnet-5-5",
+    # Thinking can't be turned off on either: `disabled` and `between_tools`
+    # are both 400s (probed 2026-12-22).
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     # Always thinks; `{type: "enabled", budget_tokens}` and `disabled` are
     # both 400s (card). Mythos 5.2 is already covered by "claude-mythos".
     "claude-fable-5-2",
@@ -223,7 +237,8 @@ def _bedrock_uses_adaptive_thinking(model_id: Optional[str]) -> bool:
 #: stripped, everything else identical), at the thinking config each model's
 #: turns run under:
 #:
-#: - ``"bound"`` — Haiku 5.5, Opus 5.5 and Sonnet 5.5 (measured 2026-11-13:
+#: - ``"bound"`` — Haiku 5.5, Opus 5.5, Sonnet 5.5, Opus 5.6 and Sonnet 5.6
+#:   (5.6 measured 2026-12-22 with the same result; Sonnet 5.5 measured 2026-11-13:
 #:   the replayed block billed 706 input tokens with the system prompt
 #:   unchanged and 0 once it changed) with the ``drop_block`` binding
 #:   (``_apply_thinking_binding``): a block is billed, on every later turn,
@@ -258,7 +273,7 @@ def reasoning_replay_mode(model_id: Optional[str]) -> str:
 
 
 def _apply_thinking_binding(config: Dict[str, Any], model_id: Optional[str]) -> None:
-    """Ask a listed 5.5-generation model to drop stale replayed thinking blocks
+    """Ask a listed model (5.5 generation on) to drop stale replayed thinking blocks
     and to stream its reasoning.
 
     These models think by default, so a request that names no ``thinking``
@@ -292,7 +307,7 @@ def _apply_summarized_display(config: Dict[str, Any], mid: str) -> None:
     display: "summarized"}``, and an adaptive dict without a display gets
     ``display: "summarized"``. Anything else is left as written. The caller
     has already routed the binding models away, so ``claude-sonnet-5`` here
-    never means Sonnet 5.5."""
+    never means Sonnet 5.5 or 5.6."""
     if not any(marker in mid for marker in _BEDROCK_SUMMARIZED_DISPLAY_MARKERS):
         return
     arf = config.get("additional_request_fields") or {}

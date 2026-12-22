@@ -12,6 +12,8 @@ from apis.shared.models.forced_tool_choice import model_accepts_forced_tool_choi
         "us.anthropic.claude-opus-5-5",
         "global.anthropic.claude-opus-5-5",
         "us.anthropic.claude-sonnet-5-5",
+        "us.anthropic.claude-opus-5-6",
+        "us.anthropic.claude-sonnet-5-6",
         # Anthropic's published contract (dev cannot call these yet).
         "global.anthropic.claude-fable-5-2",
         "us.anthropic.claude-fable-5-1",

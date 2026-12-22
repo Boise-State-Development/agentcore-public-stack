@@ -328,7 +328,7 @@ export interface ManagedModel {
   dataHandlingNotice?: string | null;
   /**
    * `provider_review` when the provider keeps conversations for review: the
-   * stored value, or the covered-model floor (Fable / Mythos 5.x). Computed by
+   * stored value, or the covered-model floor (Fable and Mythos 5+, Opus 5.6+). Computed by
    * the backend; absent on an older API, which reads as `standard`.
    */
   effectiveDataHandling?: DataHandling | null;
@@ -474,14 +474,17 @@ export const DATA_HANDLING_LABELS: Record<DataHandling, string> = {
 export const PROVIDER_REVIEW_BADGE = 'Kept for review';
 
 /**
- * Whether a model id names a covered model (Fable / Mythos 5.x), which the
+ * Whether a model id names a covered model (Fable and Mythos 5+, Opus 5.6+), which the
  * backend always stores as provider_review. Mirrors `requires_provider_review`
  * in `apis/shared/models/data_handling.py`; the backend is the gate, this only
  * locks the form's select so it doesn't offer a choice the save would ignore.
  */
 export function requiresProviderReview(modelId: string | null | undefined): boolean {
-  const match = /claude-(fable|mythos)-(\d+)/.exec((modelId ?? '').toLowerCase());
-  return match !== null && Number(match[2]) >= 5;
+  const match = /claude-(fable|mythos|opus)-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec((modelId ?? '').toLowerCase());
+  if (match === null) return false;
+  const major = Number(match[2]);
+  if (match[1] !== 'opus') return major >= 5;
+  return major > 5 || (major === 5 && Number(match[3] ?? 0) >= 6);
 }
 
 /** Whether a model's provider keeps its conversations for review. */

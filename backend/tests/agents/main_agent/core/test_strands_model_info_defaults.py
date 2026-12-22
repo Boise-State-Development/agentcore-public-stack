@@ -30,6 +30,10 @@ from agents.main_agent.core.model_config import ModelConfig
 # The curated Converse ids (us.* and the global.* ids prod uses), Haiku 5.5
 # ahead of its catalog row, and the side-channel Nova ids.
 CACHE_CAPABLE_IDS = [
+    "us.anthropic.claude-opus-5-6",
+    "global.anthropic.claude-opus-5-6",
+    "us.anthropic.claude-sonnet-5-6",
+    "global.anthropic.claude-sonnet-5-6",
     "us.anthropic.claude-opus-5-5",
     "global.anthropic.claude-opus-5-5",
     "us.anthropic.claude-opus-4-7",

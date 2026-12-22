@@ -178,6 +178,51 @@ const ratesWithDerivedCache = (
 
 export const CURATED_BEDROCK_MODELS: CuratedModel[] = [
   {
+    key: 'claude-opus-5-6',
+    tagline: 'Anthropic\'s Opus 5.6 — long-running agentic coding and knowledge work.',
+    capabilities: ['Adaptive thinking', 'Effort control', 'Vision', 'Long context', 'Prompt caching'],
+    pricingTier: 'regional',
+    template: {
+      ...claude4xDefaults(),
+      // ⚠️ A covered model, unlike Opus 5.5: Bedrock serves it only to an
+      // account in a data retention mode such as `aws_review`. So, like Fable
+      // 5.2, it is added DISABLED and marked for the notice; opting an account
+      // in is a governance decision (issue #1845). Not featured for the same
+      // reason: Opus 5.5 needs no notice.
+      enabled: false,
+      dataHandling: 'provider_review',
+      isFeatured: false,
+      // `us.` because dev's SCP denies every `global.*` profile. Without that
+      // SCP, `global.anthropic.claude-opus-5-6` at $4.00 / $20.00 (cache read
+      // $0.20) is the cheaper id.
+      modelId: 'us.anthropic.claude-opus-5-6',
+      maxInputTokens: 1_000_000,
+      modelName: 'Claude Opus 5.6',
+      shortDescription: 'For long-running agentic work',
+      maxOutputTokens: 128_000,
+      // Regional (CRIS): $4.40 / $22.00, cache write $5.50, cache READ $0.22
+      // (0.05x). Price List API, `AmazonBedrockFoundationModels`, us-west-2,
+      // 2026-12-22. Same rates as Opus 5.5.
+      ...ratesWithDerivedCache(4.4, 22.0, 0.05),
+      knowledgeCutoffDate: '2026-10-01',
+      // Measured against `us.anthropic.claude-opus-5-6` 2026-12-22: same
+      // contract as Opus 5.5 (temperature, top_p and `thinking.disabled` all
+      // 400), so only these two params are declared. The backend sends the
+      // thinking dict (`_apply_thinking_binding` in model_config.py).
+      // max_tokens defaults to 64K for the reason given on Opus 5.5.
+      supportedParams: {
+        params: {
+          max_tokens: { supported: true, min: 1, max: 128_000, default: 64_000 },
+          effort: {
+            supported: true,
+            allowed: ['low', 'medium', 'high', 'xhigh', 'max'],
+            default: 'medium',
+          },
+        },
+      },
+    },
+  },
+  {
     key: 'claude-opus-5-5',
     tagline: 'Anthropic\'s most capable model — coding, knowledge work and long-running tasks.',
     capabilities: ['Adaptive thinking', 'Effort control', 'Vision', 'Long context', 'Prompt caching'],
@@ -320,6 +365,45 @@ export const CURATED_BEDROCK_MODELS: CuratedModel[] = [
       supportedParams: {
         params: {
           max_tokens: { supported: true, min: 1, max: 64_000, default: 32_000 },
+          effort: {
+            supported: true,
+            allowed: ['low', 'medium', 'high', 'xhigh', 'max'],
+            default: 'medium',
+          },
+        },
+      },
+    },
+  },
+  {
+    key: 'claude-sonnet-5-6',
+    tagline: 'Anthropic\'s Sonnet 5.6 — fast, well-scoped coding, agent and knowledge work.',
+    capabilities: ['Adaptive thinking', 'Effort control', 'Vision', 'Long context', 'Prompt caching'],
+    pricingTier: 'regional',
+    template: {
+      ...claude4xDefaults(),
+      // `us.` because dev's SCP denies every `global.*` profile. Without that
+      // SCP, `global.anthropic.claude-sonnet-5-6` at $2.00 / $10.00 (cache
+      // read $0.10) is the cheaper id. Not a covered model.
+      modelId: 'us.anthropic.claude-sonnet-5-6',
+      modelName: 'Claude Sonnet 5.6',
+      shortDescription: 'Fast coding and agentic work',
+      // Not featured yet. In the 2026-12-22 dev smoke it answered a question
+      // about an attached deck from long-term memory without opening the file,
+      // and got it wrong; Sonnet 5.5 and Opus 5.6 read the deck.
+      isFeatured: false,
+      maxInputTokens: 1_000_000,
+      maxOutputTokens: 128_000,
+      // Regional (CRIS): $2.20 / $11.00, cache write $2.75, cache READ $0.11
+      // (0.05x). Price List API, `AmazonBedrockFoundationModels`, us-west-2,
+      // 2026-12-22. Same rates as Sonnet 5.5.
+      ...ratesWithDerivedCache(2.2, 11.0, 0.05),
+      knowledgeCutoffDate: '2026-10-01',
+      // Measured against `us.anthropic.claude-sonnet-5-6` 2026-12-22: same
+      // contract as Sonnet 5.5, except that `between_tools` thinking is now a
+      // 400 too. The backend sends the thinking dict.
+      supportedParams: {
+        params: {
+          max_tokens: { supported: true, min: 1, max: 128_000, default: 128_000 },
           effort: {
             supported: true,
             allowed: ['low', 'medium', 'high', 'xhigh', 'max'],
