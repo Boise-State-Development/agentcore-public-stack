@@ -14,6 +14,10 @@
 **For everyone:**
 - **Attached files win over old memories.** Long-term memory is now labelled as coming from earlier conversations. Without the label, Sonnet 5.6 could answer a question about an attached file from a saved fact, and get it wrong.
 - **Opening a conversation costs the server far less.** app-api no longer builds a new AWS session each time, which left garbage whose cleanup could stall other people's streaming answers.
+- **Tables in PDFs are searchable.** Document ingestion used to leave their contents out of the knowledge base. New uploads include them; documents already there need uploading again.
+
+**For operators:**
+- **The container images are patched.** The document ingestion image goes from 6 critical and 283 high-severity findings to none, and is about 5 GB smaller. app-api and inference-api have no critical findings left.
 
 **Action required:** none. No feature flags, tables, GSIs, backfills or CDK resources, and the AgentCore Runtime's environment does not change.
 
@@ -56,6 +60,35 @@ AgentCore Identity sends a custom connector's client ID and secret in a Basic he
 
 A real Smartsheet sign-in and read-only chat turns were checked on dev.
 
+## Patched container images and a new document converter
+
+The weekly image scan was failing on critical findings in three images. They are fixed, and the document ingestion image was brought up to date with them (#2915, #2917, #2919, #2921).
+
+| Image | Critical | High |
+|---|---|---|
+| rag-ingestion | 6 → 0 | 283 → 0 |
+| app-api, inference-api | → 0 | 72 each remain; the weekly scan fails only on critical |
+| The seven other Lambda images | 0 | 224 in the old base → 30 |
+
+These are local scans with the Trivy version CI uses. The first weekly scan to confirm them is due December 27.
+
+- **Base images.** app-api and inference-api move to Python 3.13.18 with OpenSSL 3.5.10. All eight Lambda images move to the current Python 3.12 Lambda base.
+- **Smaller ingestion image.** It carried 18 GPU packages that its CPU-only Lambda can't use. Without them it goes from 8.41 GB to 3.29 GB unpacked.
+- **docling 2.81.0 → 2.159.1**, the library that converts uploaded documents to text, along with transformers 5. `docling_processor.py` keeps the title block at the top of a Markdown or text file, which the new version would drop.
+
+### What changes in a knowledge base
+This applies to files ingested by the rag-ingestion Lambda from now on. Existing documents keep their stored text until they are uploaded again.
+
+- Text from **tables in PDFs** is included, and so are the Markdown table cells that were dropped before.
+- Clauses in Word files keep their own numbering, such as `(a)` and `(b)`.
+
+### Known limits
+- PDF table values are stored in order as plain text, not tied to their column headings. In a wide table, or one with blank cells, an answer could match a value to the wrong heading.
+- In a Markdown or text file, lines directly above a `---` line are dropped when another heading follows straight away.
+- The first PDF in a new container took about 2 seconds longer in local tests.
+
+On dev, a PDF with a table, a Word file and a Markdown file each stored the right text through the deployed Lambda.
+
 ## 🐛 Bug fixes
 
 - **Sonnet 5.6 could answer from memory instead of opening the attached file.** A saved record such as "the deck lists 37 sites" sat in the message unlabelled, so it read as a description of the file attached now. The memory block now opens with "Notes saved from this user's earlier conversations:" (`MEMORY_CONTEXT_LABEL`). With a conflicting saved fact, Sonnet 5.6 opened the file in 8 of 8 turns, up from 2 of 8. Sonnet 5.5 and Opus 5.6 were already 8 of 8 and still are. The label applies to every model and adds about ten tokens, only on turns that retrieve memory. It is in the user message, never the system prompt or tool list (#2910, #2911).
@@ -77,6 +110,15 @@ Two Strands 1.70.0 behaviours are held back so that users see no change (#2902, 
 |---|---|---|---|
 | Backend, scheduled-runs Lambdas | `strands-agents` | 1.69.0 | 1.70.0 |
 | Backend (voice) | `strands-agents[bidi]` | 1.69.0 | 1.70.0 |
+| rag-ingestion | `docling` | 2.81.0 | 2.159.1 |
+| rag-ingestion | `docling-core` | 2.70.2 | 2.110.0 |
+| rag-ingestion | `transformers` | 4.57.6 | 5.27.1 |
+| rag-ingestion | `pillow` | 12.1.1 | 13.0.0 |
+| rag-ingestion | `certifi` | 2026.2.25 | 2026.10.19 |
+| app-api, inference-api | `python:3.13-slim` | `739e7213` | `608ead88` |
+| All Lambda images | `lambda/python:3.12` | `745b0eb8` | `ac81fb44` |
+
+rag-ingestion's `requirements.lock` has the full list.
 
 ## 📚 Docs
 
@@ -112,11 +154,14 @@ None required. No backfill scripts are added, and `seed_bootstrap_data.py` is un
 **Optional, after the deploy:**
 - **Offer Sonnet 5.6:** add it from the curated catalog in Admin → Models and grant it to roles.
 - **Leave Opus 5.6 disabled** unless the account's Bedrock data-retention mode is `aws_review` and your governance review allows it.
+- **Re-upload PDFs whose tables matter** to a knowledge base served by the rag-ingestion Lambda, so their contents become searchable.
 - **Connect Smartsheet:** create a custom connector with **Client authentication method** set to **Request body**. Each environment needs its own Smartsheet app, because an app takes one redirect URL.
 
 **Checks after the deploy (production):**
 - Open, fork and share a conversation; each works and shows its full history.
 - Open an existing custom connector in Admin → Connectors: the new field reads **Default (Basic header)**. Don't save a change.
+- Upload a PDF with a table to a knowledge base served by the rag-ingestion Lambda, and ask about a value in the table.
+- Attach a large document to a chat and check that it becomes ready.
 
 ## 🚀 Deployment notes
 
@@ -124,12 +169,13 @@ None required. No backfill scripts are added, and `seed_bootstrap_data.py` is un
 
 - **Platform:** no resource, IAM or Runtime environment change. Only the version moves.
 - **Backend before frontend.** An older backend ignores the connector form's new field, so a method chosen in that gap would not be saved.
-- **The backend deploy rolls the Runtime image**, so live Runtime sessions start on a new version. It also replaces the app-api tasks, which cuts off any in-flight coding-tool session (#2695), and updates the scheduled-runs Lambdas for Strands 1.70.0.
+- **The backend deploy rolls the Runtime image**, so live Runtime sessions start on a new version. It also replaces the app-api tasks, which cuts off any in-flight coding-tool session (#2695), and updates all eight Lambda images.
 - **Prompt-cache impact:** none expected. The system prompt and tool list do not change, and existing models' golden requests are unchanged.
 - **Watch after deploy:**
   - `stream_error` rates, especially the "more images and files than the model can take" message;
   - log lines "Media-count limit reported as context overflow" and "Strands' placeholder replaced with the notice", which show the two Strands guards at work;
   - app-api stream stalls, which should fall;
+  - rag-ingestion errors and duration, for the new document converter;
   - `UnmeteredModelCall` and `model_retry`.
 
 ---
