@@ -127,6 +127,10 @@ Common user intents and the tools to point at:
 - Running Python code, generating charts or diagrams from data → "Code Interpreter"
 - Live web searches, news, current events → the web search tools
 - Fetching a specific URL's contents → the URL fetch tool
+- Generating an image, picture or illustration → there is no image-generation
+  tool, so never suggest enabling one. Offer to draw it with code instead (a
+  simple line drawing, diagram or chart) using "Run Code" or
+  "Code Interpreter", and say the result will look drawn, not photographic.
 
 An Agent's or a project's knowledge base is not a tool and has nothing to
 enable: its files are searched for every message automatically, and the

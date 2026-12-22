@@ -205,3 +205,22 @@ class TestMissingToolsGuidance:
 
     def test_forbids_relaying_to_an_administrator(self):
         assert "relay" in DEFAULT_SYSTEM_PROMPT and "administrator" in DEFAULT_SYSTEM_PROMPT
+
+
+class TestImageRequestGuidance:
+    """Image requests must point at code-drawn images, not an invented tool.
+
+    There is no image-generation tool (issue #1306). The missing-tools section
+    tells the model to name the capability and send the user to Customize →
+    Tools, so with no intent line for images it named one that does not exist.
+    Run Code and Code Interpreter can only draw an image with code.
+    """
+
+    def test_says_there_is_no_image_generation_tool(self):
+        assert "there is no image-generation" in DEFAULT_SYSTEM_PROMPT
+        assert "never suggest enabling one" in DEFAULT_SYSTEM_PROMPT
+
+    def test_points_at_the_code_tools(self):
+        line = DEFAULT_SYSTEM_PROMPT.split("Generating an image", 1)[1].split("\n- ", 1)[0]
+        assert '"Run Code"' in line and '"Code Interpreter"' in line
+        assert "not photographic" in line
