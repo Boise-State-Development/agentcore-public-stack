@@ -9,12 +9,12 @@
 #     --no-emit-package torch --no-emit-package torchvision
 #
 # uv keeps every version already in the lock; to move one, add
-# `--upgrade-package <name>==<version>`. overrides.txt says why pillow is
-# overridden. The platform is fixed so the result does not depend on the machine
-# that runs it (on a Mac, uv would add macOS-only packages). It is arm64 because
-# the Lambda is: resolved for x86_64, torch adds about 5 GB of CUDA packages that
-# the Dockerfile's --no-deps install would put in the image. The hashes still
-# cover every platform's wheels.
+# `--upgrade-package <name>==<version>`. overrides.txt says why torch and
+# torchvision are overridden. The platform is fixed so the result does not
+# depend on the machine that runs it (on a Mac, uv would add macOS-only
+# packages). It is arm64 because the Lambda is: resolved for x86_64, torch adds
+# about 5 GB of CUDA packages that the Dockerfile's --no-deps install would put
+# in the image. The hashes still cover every platform's wheels.
 #
 # torch and torchvision are excluded because the Dockerfile installs torch+cpu
 # from the PyTorch index separately (step 4). Including them here would cause

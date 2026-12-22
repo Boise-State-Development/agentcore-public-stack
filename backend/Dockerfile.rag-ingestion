@@ -95,6 +95,7 @@ download_models( \
     with_layout=True, \
     with_tableformer=True, \
     with_tableformer_v2=False, \
+    with_form_field_classifier=False, \
     with_code_formula=True, \
     with_picture_classifier=True, \
     with_smolvlm=False, \
@@ -112,7 +113,10 @@ download_models( \
 # - easyocr (~200 MB) and table_structure_model are legacy folder names from
 #   older docling versions; left as defensive cleanup so future docling default
 #   changes don't silently bloat the image. `rm -rf` on a missing path is a no-op.
+# - docling-layout-heron-onnx comes with with_layout=True and has no switch of its
+#   own. Only onnxruntime can load it, and onnxruntime isn't in the image.
 RUN rm -rf /tmp/models/docling-artifacts/easyocr \
+  /tmp/models/docling-artifacts/docling-project--docling-layout-heron-onnx \
   /tmp/models/docling-artifacts/table_structure_model
 
 # ==========================================
