@@ -39,4 +39,18 @@ describe('test setup', () => {
     const instance = TestBed.inject(FakeUnlinked as unknown as Type<unknown>);
     expect(instance).toBeInstanceOf(FakeUnlinked);
   });
+
+  it('refuses a real request from HttpClient when a spec forgets the testing backend', async () => {
+    const { TestBed } = await import('@angular/core/testing');
+    const { HttpClient } = await import('@angular/common/http');
+    const { firstValueFrom } = await import('rxjs');
+    const request = firstValueFrom(TestBed.inject(HttpClient).post('http://localhost:8000/guard', {}));
+    await expect(request).rejects.toMatchObject({
+      error: {
+        message: expect.stringContaining(
+          'must not make real network requests (attempted POST http://localhost:8000/guard)',
+        ),
+      },
+    });
+  });
 });

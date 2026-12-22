@@ -4,22 +4,43 @@ All notable changes to this project are documented in this file. Format follows 
 
 For narrative release notes written for operators and product owners, see [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
-## [Unreleased]
+## [1.46.0] - 2026-12-22
+
+Claude Opus 5.6 and Sonnet 5.6 are curated, and long conversations and structured extraction work on both. Custom connectors can send the client secret in the request body, which Smartsheet needs. Long-term memory is labelled as coming from earlier conversations, so Sonnet 5.6 opens an attached file instead of answering from a saved fact. app-api no longer builds a boto3 session each time a conversation is opened. Strands Agents moves to 1.70.0. The container images are patched: the document ingestion image goes from 6 critical and 283 high-severity findings to none, and text from PDF tables now reaches the knowledge base. No feature flags added, re-defaulted or retired. No backfills, new tables, GSIs or CDK resources; no required manual step.
 
 ### 🚀 Added
-- **Custom connectors can choose how the client secret is sent:** a **Client authentication method** on the connector form (`client_authentication_method` on `/admin/oauth-providers`), passed to AgentCore Identity as `clientAuthenticationMethod`. Vendors whose token endpoint accepts only `client_secret_post`, such as Smartsheet, refused AgentCore's default Basic header. Unset, a connector sends what it did before (#2906)
-
-### ⚠️ Changed
-- Backend: `strands-agents` and `strands-agents[bidi]` 1.69.0 → 1.70.0 (also in the scheduled-runs Lambda requirements). No Bedrock Claude request changes byte for byte. Our GPT-6.2/6.3 system-prompt mover stays the only one, so GPT conversations keep their cached prefix
+- **Claude Opus 5.6 and Sonnet 5.6** in the curated Bedrock catalog, at the 5.5 rates and not featured. Opus 5.6 is an AWS covered model: it is added disabled, always marked "Kept for review", and runs only in an account whose Bedrock data-retention mode is `aws_review` (#2908, #2909)
+- **Custom connectors can choose how the client secret is sent:** a **Client authentication method** on the connector form (`client_authentication_method` on `/admin/oauth-providers`), passed to AgentCore Identity as `clientAuthenticationMethod`. Vendors whose token endpoint accepts only `client_secret_post`, such as Smartsheet, refused AgentCore's default Basic header. Unset, a connector sends what it did before (#2906, #2907)
 
 ### 🐛 Fixed
-- **A request over the model's image or document count is no longer met by trimming the conversation.** Strands 1.70.0 reports Bedrock's "too many images and documents" errors as context overflow, which would drop the oldest turns and retry. They now end the turn with a message saying to attach fewer files, as before
-- **A request the model declines still reloads with our notice.** Strands 1.70.0 replaces a refused answer with its own "stopped by a safety filter" placeholder before it is saved; the placeholder is swapped for the same notice the live stream shows. A refused partial answer is no longer kept in the conversation
-- **Long conversations no longer fail on Claude Opus 5.6 and Sonnet 5.6.** Both refuse a request whose history changed ahead of an earlier thinking block, which is what compaction does. They now get the `drop_block` setting the 5.5 models already send. Structured extraction also works on both (#2908)
-- **Claude Sonnet 5.6 opens an attached file instead of answering from long-term memory.** Retrieved memory now starts with a line saying it was saved from earlier conversations. Before, a saved fact about an earlier copy of a file read as a description of the one just attached (#2910)
+- **Long conversations no longer fail on Claude Opus 5.6 and Sonnet 5.6.** Both refuse a request whose history changed ahead of an earlier thinking block, which is what compaction does. They now get the `drop_block` setting the 5.5 models already send. Structured extraction also works on both (#2908, #2909)
+- **Claude Sonnet 5.6 opens an attached file instead of answering from long-term memory.** Retrieved memory now starts with a line saying it was saved from earlier conversations. Before, a saved fact about an earlier copy of a file read as a description of the one just attached (#2910, #2911)
+- **A request over the model's image or document count is not met by trimming the conversation.** Strands 1.70.0 reports Bedrock's "too many images and documents" errors as context overflow, which would drop the oldest turns and retry. They end the turn with a message saying to attach fewer files (#2902, #2903)
+- **A request the model declines still reloads with our notice.** Strands 1.70.0 replaces a refused answer with its own "stopped by a safety filter" placeholder before it is saved; the placeholder is swapped for the notice the live stream shows. A refused partial answer is no longer kept in the conversation (#2902, #2903)
 
-### 🚀 Added
-- **Claude Opus 5.6 and Sonnet 5.6** in the curated Bedrock catalog, at the 5.5 rates and not featured. Opus 5.6 is an AWS covered model: it is added disabled, always marked "Kept for review", and runs only in an account whose Bedrock data-retention mode is `aws_review` (#2908)
+- **Tables in PDFs reach the knowledge base.** Document ingestion dropped their contents, and most cells of Markdown tables. Applies to files ingested from now on; existing documents keep their old chunks until uploaded again. A leading `---` block (title, owner, dates) in Markdown and text files is kept as a paragraph (#2920, #2921)
+
+### 🔒 Security
+- **Critical findings cleared in three images:** `rag-ingestion` (Pillow, certifi), `app-api` and `inference-api` (Python base image: Python 3.13.18, OpenSSL 3.5.10, perl-base) (#2914, #2915)
+- **High-severity findings in `rag-ingestion`: 283 → 0**, through patched OS and Python packages and the docling and transformers upgrades. All eight Lambda images move to the current `lambda/python:3.12` base; the other seven go from 224 in that base to 30 (#2918, #2919, #2920, #2921)
+
+### ⚡ Performance
+- **Opening, rewinding, forking or sharing a conversation no longer builds a new boto3 session and four clients.** The four app-api Memory session managers use the process-wide session, as the turn path does. In an offline benchmark, one construction fell from 84 ms of CPU and ~43,000 garbage objects to 16 µs and 12. Fork and share copies keep their write pacing and extraction skip to themselves (#2893, #2894)
+
+### 📦 Dependencies
+- Backend: `strands-agents` and `strands-agents[bidi]` 1.69.0 → 1.70.0 (also in the scheduled-runs Lambda requirements). No existing golden Bedrock request changed. Our GPT-6.2/6.3 system-prompt mover stays the only one, so GPT conversations keep their cached prefix (#2902, #2903)
+
+- `rag-ingestion`: `docling` 2.81.0 → 2.159.1, `docling-core` 2.70.2 → 2.110.0, `transformers` 4.57.6 → 5.27.1, `pillow` 12.1.1 → 13.0.0, `certifi` 2026.2.25 → 2026.10.19, `urllib3` 2.6.3 → 2.8.1, `lxml` 6.0.2 → 6.2.1; `opencv-python` replaced by `opencv-python-headless`. `requirements.lock` has the full list (#2915, #2919, #2921)
+- `rag-ingestion` no longer ships 18 GPU packages it can't use; the image goes from 8.41 GB to 3.29 GB unpacked (#2916, #2917)
+- Base images: `python:3.13-slim` `739e7213` → `608ead88`; `lambda/python:3.12` `745b0eb8` → `ac81fb44` (#2915, #2919)
+
+### 🔧 CI/CD
+- Frontend unit tests refuse a real `fetch`, not only a real `XMLHttpRequest`. `HttpClient` uses `fetch` since Angular 22, so a spec without the testing backend could open a socket and fail the run from a late console message (#2913)
+- The iOS test job boots its simulator before the build, with a time limit and one retry, so a simulator that never comes up no longer fails the job after a 15-minute wait (#2913)
+
+### 📚 Docs
+- Admin docs: how to pick a connector's client authentication method (`admin/connectors.md`) (#2907)
+- Scoping note for tagging Bedrock calls with `requestMetadata`; the decision is to wait (`docs/kaizen/scoping/bedrock-request-metadata.md`) (#2904, #2905)
 
 ## [1.45.0] - 2026-12-19
 

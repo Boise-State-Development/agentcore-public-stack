@@ -1,3 +1,5 @@
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MarkdownService, provideMarkdown } from 'ngx-markdown';
@@ -33,7 +35,8 @@ describe('MessageActionsComponent — a locked workflow’s sheet holds the acti
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [MessageActionsComponent],
-      providers: [provideMarkdown()],
+      // Continue records an implicit signal, a fire-and-forget POST.
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideMarkdown()],
     }).compileComponents();
     TestBed.inject(MarkdownService).parse = async () => '';
     runState = TestBed.inject(WorkflowRunStateService);
