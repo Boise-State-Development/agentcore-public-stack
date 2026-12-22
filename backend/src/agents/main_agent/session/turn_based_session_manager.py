@@ -102,6 +102,15 @@ class LiveConversation:
 _NO_STASHED_ROW = object()
 
 
+#: First line of the injected long-term memory block: says where the records came
+#: from. Without it a record like "User has an attached deck named smoke.pptx;
+#: the deck says 14 sites" reads as a description of the file attached to THIS
+#: message, and Claude Sonnet 5.6 answered from it without opening the file
+#: (5 of 16 opened it; 40 of 40 with this line, at unchanged memory recall).
+#: Constant, and on the user message only, so it never touches the cached prefix.
+MEMORY_CONTEXT_LABEL = "Notes saved from this user's earlier conversations:"
+
+
 _LTM_PREFETCH_POOL: Optional["ThreadPoolExecutor"] = None
 _LTM_PREFETCH_POOL_LOCK = threading.Lock()
 
@@ -682,7 +691,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             items = self._fetch_customer_context(query)
         if items:
             tag = getattr(self.config, "context_tag", "user_context")
-            messages[-1]["content"].insert(0, {"text": f"<{tag}>{chr(10).join(items)}</{tag}>"})
+            text = "\n".join([MEMORY_CONTEXT_LABEL, *items])
+            messages[-1]["content"].insert(0, {"text": f"<{tag}>{text}</{tag}>"})
             logger.info("Retrieved %s customer context items", len(items))
         return None
 
