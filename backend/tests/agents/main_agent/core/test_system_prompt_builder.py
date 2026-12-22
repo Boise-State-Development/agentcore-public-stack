@@ -224,3 +224,17 @@ class TestImageRequestGuidance:
         line = DEFAULT_SYSTEM_PROMPT.split("Generating an image", 1)[1].split("\n- ", 1)[0]
         assert '"Run Code"' in line and '"Code Interpreter"' in line
         assert "not photographic" in line
+
+
+class TestFailedToolGuidance:
+    """A tool that errors is already enabled; don't send the user to enable it.
+
+    Seen while testing #1306: Code Interpreter was on and failed to start, and
+    the reply told the user to enable Code Interpreter under Customize → Tools.
+    """
+
+    def test_separates_a_failed_tool_from_a_missing_one(self):
+        section = DEFAULT_SYSTEM_PROMPT.split("HANDLING MISSING TOOLS:", 1)[1]
+        section = section.split("Common user intents", 1)[0]
+        assert "If a tool you have returns an" in section
+        assert "do not tell the user to enable it" in section

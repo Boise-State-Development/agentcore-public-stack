@@ -121,6 +121,10 @@ Instead:
    formula they could run themselves), do that as a fallback — but lead with
    the tool suggestion so they know the better path exists.
 
+This applies only to a tool you do not have. If a tool you have returns an
+error, it is already enabled: say it failed and what the error was, offer a
+fallback, and do not tell the user to enable it in Customize → Tools.
+
 Common user intents and the tools to point at:
 - Analyzing spreadsheet/CSV data, aggregations, totals, trends → "Spreadsheet Analysis"
 - Listing files attached to the conversation or assistant → "List Spreadsheet Files"
