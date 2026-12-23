@@ -143,7 +143,7 @@ approval, audit or concurrency code sees it.
   [Anthropic's documentation](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool).
 
 What 55,000 tokens of definitions cost to write once at the 5-minute rate (55k is
-Anthropic's example for five servers, not a measurement of ours):
+Anthropic's example for five servers, and close to what prod shows below):
 
 | Model | All loaded | With search, up to 4,000 tokens found |
 |---|---|---|
@@ -154,6 +154,32 @@ Search also adds one or two model rounds when a tool is first needed. Those
 re-read the cached prefix and write a short call. **Below about 10k tokens of
 connector definitions the saving is too small to be worth a lookup**, so such a
 blueprint should keep loading everything.
+
+**Sized on prod, 2026-11-23 to 12-23** (read-only, content-free). The catalog has 40
+connectors, 36 of which list their tools: 411 in all. Of 6,074 conversations, 81%
+had 0–2 connectors on, 9% had 3–5 and 10% had 6 or more. Prod rows carry no
+`prefixTokens`, so size is read from each conversation's **smallest prompt**, which is
+mostly the fixed prefix:
+
+| Connectors on | Conversations | Smallest prompt, p25 | p50 | p75 |
+|---|---|---|---|---|
+| 0 | 1,073 | 6.9k | 6.9k | 8.0k |
+| 1–2 | 3,844 | 13.6k | 15.5k | 22.3k |
+| 3–5 | 559 | 24.5k | 33.2k | 47.2k |
+| 6–9 | 252 | 45.3k | 60.5k | 88.7k |
+| 10 or more | 346 | 77.9k | 110.0k | 149.0k |
+
+- **An assistant's likely mix is 50–75k tokens of connectors.** Conversations with
+  mail, calendar, tasks and drive, and at most three more, had a median smallest
+  prompt of 59.7k (n = 35). With the learning system too it was 84.0k (n = 6, so only a hint).
+- **Ten or more connectors is typically past Haiku 5.5's 100,000-token line** before
+  the user has said much.
+- **Conversations with six or more made 11% of calls and 24% of cache-write tokens.**
+
+These are estimates: a first message or attachment is inside the smallest prompt, the
+connector list is the conversation's last saved one, and a connector that was on but
+not signed in loaded nothing. Per-connector figures from the same data were too
+tangled to use, because people turn connectors on together.
 
 ### 2. What was considered
 
@@ -321,7 +347,7 @@ It could return as a read-only tool for bulk reads once 1 and 3 are solved.
 
 | PR | Scope |
 |---|---|
-| **TS.0: size it** | Token sizes of the real dev connectors (CountTokens) and the tool share of an assistant's prefix. **Stop here if a realistic assistant is under about 10k tokens** |
+| **TS.0: size it** (gate passed 2026-12-23) | The gate was about 10k tokens; prod puts a realistic assistant at 50–75k (§1). Still useful: exact sizes per connector with CountTokens, to choose `alwaysLoaded` |
 | **TS.1: the bridge** | The two tools, `ToolBridgeHook`, the registry override, the offload exemption, `bridge.py` and the harness unwrap. Reachable only from tests |
 | **TS.2: clients** | Unwrap in the SPA, TUI and iOS. Ships before TS.3, so no user sees "call_tool" |
 | **TS.3: the blueprint field** | `toolLoading` and `alwaysLoaded`: publish checks, copy, cache key, snapshot, source block, editor |
@@ -335,8 +361,9 @@ It could return as a read-only tool for bulk reads once 1 and 3 are solved.
 2. **Argument checks.** `jsonschema` is in `uv.lock` only through other packages.
    Either make it a direct dependency, which needs approval, or check only required
    and unknown argument names. Recommendation: the second, since the server validates anyway.
-3. **Ordinary Agents and chat.** The bridge isn't specific to assistants, but a chat
-   turn stays warm more often, so the saving is smaller. Decide after TS.4.
+3. **Ordinary Agents and chat.** The bridge isn't specific to assistants. A chat turn
+   stays warm more often, so each one saves less, but the 10% of prod conversations
+   with six or more connectors write 24% of the cache-write tokens (§1). Decide after TS.4.
 
 ## Related
 
