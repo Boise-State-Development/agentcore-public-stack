@@ -779,6 +779,47 @@ def test_each_kind_of_pause_has_its_own_waiting_line():
     assert worker._task_waiting_line("oauth_required", set()) == worker._TASK_WAITING_OAUTH
 
 
+def _consent(interrupt_id=None):
+    from apis.shared.harness.models import OAuthConsentRequired
+
+    return [OAuthConsentRequired(provider_id="github", authorization_url="https://example.com/c", interrupt_id=interrupt_id)]
+
+
+@pytest.mark.parametrize(
+    "interrupt_id,pending,seen,status,kind",
+    [
+        (None, [], {"done": 1}, "completed", "task_result"),
+        (None, ["i1"], {"done": 1}, "needs_user", "waiting"),
+        (None, [], {}, "error", "task_result"),
+        ("i1", [], {"done": 1}, "oauth_required", "waiting"),
+    ],
+)
+def test_a_lapsed_sign_in_is_a_task_pause_only_when_a_call_paused_on_it(interrupt_id, pending, seen, status, kind):
+    result = _result("oauth_required", final_message="Drafted it.", oauth_required=_consent(interrupt_id),
+                     pending_interrupt_ids=pending, events_seen=seen)
+    worker._settle_task_consent(result)
+    assert result.status == status
+    assert worker._task_post_text(result)[0] == kind
+
+
+async def test_a_finished_task_posts_its_result_when_a_connector_needs_signing_in(
+    inbox, sessions_metadata_table, tasks_on, monkeypatch
+):
+    from apis.shared.handoff.store import HandoffStore
+
+    await _offering_run(monkeypatch, await _watcher())
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    store = HandoffStore()
+    (card,) = store.list_for_session(USER_ID, thread.current_session_id)
+    store.claim_task_run(USER_ID, card.handoff_id, request=card.request, prompt_edited=False)
+    _stub(monkeypatch, _result("oauth_required", run_id="run-task1", session_id=TASK_SESSION,
+                               final_message="Drafted it.", oauth_required=_consent(), events_seen={"done": 1}))
+    summary = await worker.run_task(_task_payload(card, thread.current_session_id))
+    assert summary["result"] == "completed"
+    last = _posts(thread)[-1]
+    assert (last["kind"], last["text"]) == ("task_result", "Drafted it.")
+
+
 async def test_a_task_paused_on_nothing_live_leaves_no_row(inbox, sessions_metadata_table, tasks_on, monkeypatch):
     from apis.shared.handoff.store import HandoffStore
 

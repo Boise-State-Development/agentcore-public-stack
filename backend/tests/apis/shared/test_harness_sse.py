@@ -167,6 +167,9 @@ def test_accumulator_oauth_required_and_final_message_fallback():
     # No message_stop — unterminated buffer must still surface.
     assert acc.final_message == "partial"
     assert acc.oauth_required[0].provider_id == "google-drive"
+    assert acc.oauth_required[0].interrupt_id is None
+    acc.handle("oauth_required", {"providerId": "github", "authorizationUrl": "https://c", "interruptId": "i1"})
+    assert acc.oauth_required[1].interrupt_id == "i1"
 
 
 def test_accumulator_keeps_timing_from_the_final_metadata_frame_only():
