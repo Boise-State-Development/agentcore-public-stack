@@ -13,7 +13,7 @@
   class="composer-add-trigger flex size-10 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-40 dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-gray-300"
   [class.bg-gray-100]="open()"
   [class.dark:bg-white/5]="open()"
-  aria-label="Add files, skills and tools"
+  [attr.aria-label]="filesOnly() ? 'Add files' : 'Add files, skills and tools'"
   appTooltip="Add"
   appTooltipPosition="top"
   data-testid="composer-add-trigger"
@@ -63,6 +63,7 @@
       </button>
     }
 
+    @if (!filesOnly()) {
     <div class="my-1.5 border-t border-gray-200 dark:border-gray-700" role="separator"></div>
 
     <!-- The three Customize tabs, as submenus -->
@@ -121,6 +122,7 @@
       <span class="flex-1 text-left">Connectors</span>
       <ng-icon name="heroChevronRight" class="size-4 shrink-0 text-gray-400 dark:text-gray-500" aria-hidden="true" />
     </button>
+    }
   </div>
 </ng-template>
 

@@ -538,6 +538,12 @@ export class ChatInputComponent {
    * prefix stays the one the scope set.
    */
   readonly plain = input<boolean>(false);
+
+  /** Goes before this composer's element ids, for a second composer on the same page. */
+  readonly idPrefix = input<string>('');
+
+  /** The resting placeholder and the field's label, in place of the general one. */
+  readonly idleText = input<string | null>(null);
   private readonly incognitoChat = inject(IncognitoChatService);
   protected readonly incognitoOffered = computed(
     () => this.offerIncognito() && !this.compact() && this.incognitoChat.available(),
@@ -649,9 +655,13 @@ export class ChatInputComponent {
   messageSubmitted = output<Message>();
   messageCancelled = output<void>();
 
+  /** The service holds every composer's uploads; this one shows and sends its own. */
+  private readonly isMine = (upload: PendingUpload): boolean => (upload.composer ?? '') === this.idPrefix();
+
   // File upload state from service
-  readonly pendingUploads = this.fileUploadService.pendingUploadsList;
-  readonly readyUploadIds = this.fileUploadService.readyUploadIds;
+  readonly pendingUploads = computed(() => this.fileUploadService.pendingUploadsList().filter(this.isMine));
+  private readonly readyUploads = computed(() => this.fileUploadService.readyUploads().filter(this.isMine));
+  readonly readyUploadIds = computed(() => this.readyUploads().map(upload => upload.uploadId));
 
   /**
    * Files on their way from a connected file source (the `+` menu's "Add from
@@ -722,7 +732,8 @@ export class ChatInputComponent {
   readonly hasActivePendingUploads = computed(
     () =>
       this.queuedFileCount() > 0 ||
-      this.fileUploadService.hasActivePendingUploads() ||
+      this.fileUploadService.presigningFor(this.idPrefix()) > 0 ||
+      this.pendingUploads().some(upload => upload.status === 'uploading' || upload.status === 'completing') ||
       this.importingAttachments().some(upload => upload.status === 'uploading') ||
       this.attachedFolders().some(folder => folder.phase === 'attaching'),
   );
@@ -802,7 +813,7 @@ export class ChatInputComponent {
       this.maxFilesPerMessage() -
         this.pendingUploads().length -
         this.queuedFileCount() -
-        this.fileUploadService.presigningCount() -
+        this.fileUploadService.presigningFor(this.idPrefix()) -
         this.restoredAttachments().length -
         this.importingAttachments().length -
         // A folder is ONE attachment, whatever its file count (spec §9 D1).
@@ -858,7 +869,7 @@ export class ChatInputComponent {
    */
   private readonly idlePlaceholder = computed(() => {
     const project = this.project();
-    return project ? `Ask anything in ${project.name}…` : IDLE_PLACEHOLDER;
+    return this.idleText() ?? (project ? `Ask anything in ${project.name}…` : IDLE_PLACEHOLDER);
   });
 
   /**
@@ -1818,7 +1829,7 @@ export class ChatInputComponent {
       const draft = this.composerDraftSnapshot();
       this.draftStorage.write(this.mirroredDraftKey, draft);
       this.composerEmpty.note(this.mirroredDraftKey, draft);
-      this.fileUploadService.clearReadyUploads();
+      this.fileUploadService.clearReadyUploads(this.idPrefix());
     });
     // A folder card's poll must not outlive the composer that shows it.
     inject(DestroyRef).onDestroy(() => {
@@ -1888,7 +1899,7 @@ export class ChatInputComponent {
   private attachmentMetadata(): StoredAttachment[] {
     return dedupeAttachments([
       ...this.restoredAttachments().map(toStoredAttachment),
-      ...this.fileUploadService.readyUploads().map(upload => ({
+      ...this.readyUploads().map(upload => ({
         uploadId: upload.uploadId,
         filename: upload.file.name,
         mimeType: upload.file.type || 'application/octet-stream',
@@ -1916,7 +1927,7 @@ export class ChatInputComponent {
       // scoped to a conversation by itself. The line above just filed these
       // under the conversation being left; releasing them here is what stops
       // them following the user into the next one.
-      this.fileUploadService.clearReadyUploads();
+      this.fileUploadService.clearReadyUploads(this.idPrefix());
     }
     this.mirroredDraftKey = key;
     this.adoptDraft(key === null ? EMPTY_DRAFT : this.draftStorage.read(key));
@@ -2600,7 +2611,7 @@ export class ChatInputComponent {
     this.restoredAttachments.set([]);
     this.importingAttachments.set([]);
     this.importRequests.clear();
-    this.fileUploadService.clearReadyUploads();
+    this.fileUploadService.clearReadyUploads(this.idPrefix());
     // The folders travel with the send (or the queued entry); only the cards
     // and their polling stop here, never the rows.
     this.stopAllFolderPolls();
@@ -2628,7 +2639,7 @@ export class ChatInputComponent {
 
     // Retry the upload
     try {
-      await this.fileUploadService.uploadFile(sessionId, pendingUpload.file);
+      await this.fileUploadService.uploadFile(sessionId, pendingUpload.file, this.idPrefix());
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Retry failed';
       this.toastService.error('Retry Failed', message);
@@ -3235,7 +3246,8 @@ export class ChatInputComponent {
     // an Agent-pinned one (the session page locks the picker to it). What it
     // cannot know is an `@`-mentioned agent's model, which the backend picks
     // for that turn alone — the model's own note about dropped files covers it.
-    const textOnly = isTextOnlyModel(this.modelService.selectedModel());
+    // A plain composer has no picker: its turns run on the Agent's own model and tools.
+    const textOnly = !this.plain() && isTextOnlyModel(this.modelService.selectedModel());
     let imageNoticeShown = false;
     let documentNoticeShown = false;
 
@@ -3264,7 +3276,7 @@ export class ChatInputComponent {
         continue;
       }
 
-      if (!tabularNudgeShown && this.isTabularFile(file)) {
+      if (!tabularNudgeShown && !this.plain() && this.isTabularFile(file)) {
         const enabled = this.toolService
           .enabledToolIds()
           .includes('analyze_spreadsheet');
@@ -3293,7 +3305,7 @@ export class ChatInputComponent {
 
       // Upload file
       try {
-        await this.fileUploadService.uploadFile(sessionId, file);
+        await this.fileUploadService.uploadFile(sessionId, file, this.idPrefix());
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Upload failed';
         this.toastService.error('Upload Failed', `${file.name}: ${message}`);

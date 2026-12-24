@@ -2,8 +2,8 @@ import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, injec
 import { RouterLink } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
-  heroArrowTopRightOnSquare,
   heroCalendarDays,
+  heroChevronRight,
   heroEnvelope,
   heroLightBulb,
   heroPencilSquare,
@@ -28,6 +28,7 @@ import {
   taskProposalLooksLong,
 } from '../task-card';
 import { TaskAgent, TaskCardsService } from '../task-cards.service';
+import { TasksService } from '../tasks.service';
 
 /** How often a working card re-reads its row. Its task runs headlessly, so nothing streams. */
 const REFRESH_MS = 10_000;
@@ -51,7 +52,7 @@ let nextId = 0;
  * **proposal**, the reply it would send or the changes it would make, as plain text. **Start**
  * runs it as written in one click; **Not now** puts it away; **Edit instructions** opens the Run
  * sheet above the composer. Once started the card is a compact row with the task's state from its
- * row and a link to the task's own conversation.
+ * row, and opens the task's own conversation in the Tasks panel (§9.11).
  *
  * The Agent is the one the watcher named, matched against the Agents the user can mention as a
  * suggestion chip does; else the thread's own Agent. A thread on the default agent has no Agent of
@@ -62,7 +63,7 @@ let nextId = 0;
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [NgIcon, RouterLink, SpinnerComponent],
   viewProviders: [
-    provideIcons({ heroArrowTopRightOnSquare, heroCalendarDays, heroEnvelope, heroLightBulb, heroPencilSquare }),
+    provideIcons({ heroCalendarDays, heroChevronRight, heroEnvelope, heroLightBulb, heroPencilSquare }),
   ],
   host: { class: 'block' },
   template: `
@@ -185,7 +186,7 @@ let nextId = 0;
             </div>
           }
         } @else {
-          <div class="flex items-center gap-3">
+          <div class="relative flex items-center gap-3">
             <span
               class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-gray-300"
               aria-hidden="true"
@@ -204,13 +205,15 @@ let nextId = 0;
               }
             </div>
             @if (card().targetSessionId; as side) {
-              <a
-                [routerLink]="['/s', side]"
-                class="inline-flex shrink-0 items-center gap-1 rounded-md text-sm/6 font-medium text-primary-accessible underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-300"
+              <button
+                type="button"
+                (click)="list.openTask({ taskId: card().handoffId, title: title(), sessionId: side })"
+                [attr.aria-describedby]="titleId"
+                class="inline-flex shrink-0 items-center gap-1 rounded-md text-sm/6 font-medium text-primary-accessible underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-300 after:absolute after:-inset-3 after:content-['']"
               >
                 {{ state() === 'waiting' ? 'Answer it' : 'Open task' }}
-                <ng-icon name="heroArrowTopRightOnSquare" class="size-3.5" aria-hidden="true" />
-              </a>
+                <ng-icon name="heroChevronRight" class="size-3.5" aria-hidden="true" />
+              </button>
             }
           </div>
         }
@@ -224,6 +227,7 @@ export class TaskCardComponent {
   readonly thread = input.required<ThreadView>();
 
   private readonly tasks = inject(TaskCardsService);
+  protected readonly list = inject(TasksService);
   private readonly handoff = inject(AgentHandoffService);
   private readonly mentions = inject(AgentMentionService);
 

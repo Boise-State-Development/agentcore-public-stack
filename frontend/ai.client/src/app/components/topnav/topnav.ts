@@ -87,6 +87,9 @@ export class Topnav {
    */
   readonly crumbName = input<string | null>(null);
 
+  /** False where the crumb already names the conversation (a standing thread), title menu included. */
+  readonly showTitle = input(true);
+
   /** Header label once a title is no longer pending — real title or fallback. */
   protected readonly displayTitle = computed(
     () => this.currentSession().title || 'Untitled Session'

@@ -2,7 +2,7 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { SidenavService } from '../../../services/sidenav/sidenav.service';
 
 /** Which feature currently owns the right-docked rail. */
-export type DockedPaneOwner = 'artifact' | 'file-preview' | 'browser';
+export type DockedPaneOwner = 'artifact' | 'file-preview' | 'browser' | 'tasks';
 
 /**
  * The single right-docked rail, shared by every feature that wants to
@@ -30,10 +30,12 @@ export class DockedPaneService {
 
   private readonly ownerSignal = signal<DockedPaneOwner | null>(null);
 
-  /** Side-nav collapsed state captured the moment the rail opened, so a
+  /** Side-nav collapsed state captured the moment a pane collapsed it, so a
    *  user who had the nav open isn't left with it collapsed after the
-   *  pane closes (and one who had it collapsed keeps it that way). */
-  private navWasCollapsed = false;
+   *  pane closes (and one who had it collapsed keeps it that way). Null
+   *  while no pane holds the nav: `tasks` leaves it alone, being narrow and
+   *  open by default beside a thread (chief-of-staff-thread.md §9.11). */
+  private navWasCollapsed: boolean | null = null;
 
   /** User-controlled rail width in px. Shared with the layout (content
    *  padding + fixed footer/topnav offset) via a CSS var so the chat
@@ -81,14 +83,17 @@ export class DockedPaneService {
   /**
    * Give the rail to `owner`, evicting the current holder if different.
    *
-   * The side nav is collapsed only on a genuine closed -> open
-   * transition: re-claiming for the same owner (switching artifact
-   * version, switching previewed file) or handing over between owners
-   * must not overwrite the captured nav state, because by then the nav
-   * is collapsed by us and we would restore the wrong thing.
+   * The side nav is collapsed only by the first pane that wants it
+   * collapsed: re-claiming for the same owner (switching artifact
+   * version, switching previewed file) or handing over between such
+   * owners must not overwrite the captured nav state, because by then the
+   * nav is collapsed by us and we would restore the wrong thing. Handing
+   * over to `tasks`, which leaves the nav alone, gives it back.
    */
   claim(owner: DockedPaneOwner): void {
-    if (this.ownerSignal() === null) {
+    if (owner === 'tasks') {
+      this.restoreNav();
+    } else if (this.navWasCollapsed === null) {
       this.navWasCollapsed = this.sidenav.isCollapsed();
       this.sidenav.collapse();
     }
@@ -110,9 +115,11 @@ export class DockedPaneService {
     this.restoreNav();
   }
 
-  /** Return the side nav to whatever state it was in before the rail
-   *  opened. If the user had it collapsed already, leave it collapsed. */
+  /** Return the side nav to whatever state it was in before a pane
+   *  collapsed it. If the user had it collapsed already, or no pane
+   *  collapsed it, leave it as it is. */
   private restoreNav(): void {
-    if (!this.navWasCollapsed) this.sidenav.expand();
+    if (this.navWasCollapsed === false) this.sidenav.expand();
+    this.navWasCollapsed = null;
   }
 }

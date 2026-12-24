@@ -70,6 +70,24 @@ interface SessionChatState {
     abortController: AbortController | null;
 }
 
+/** How a conversation's last turn ended, as the message list reads it. */
+export type LastTurnState = {
+    [K in
+        | 'lastTurnContinuable'
+        | 'lastTurnProviderOutage'
+        | 'lastTurnModelNotice'
+        | 'lastTurnInterrupted'
+        | 'lastTurnInterruptReason']: Signal<ReturnType<SessionChatState[K]>>;
+};
+
+const NO_LAST_TURN: LastTurnState = {
+    lastTurnContinuable: signal(false),
+    lastTurnProviderOutage: signal(null),
+    lastTurnModelNotice: signal(null),
+    lastTurnInterrupted: signal(false),
+    lastTurnInterruptReason: signal(null),
+};
+
 @Injectable({
     providedIn: 'root'
 })
@@ -223,6 +241,11 @@ export class ChatStateService {
     // Deliberately read-only: unlike `stateFor` they never create a bucket, so
     // they are safe to call from inside a `computed`. A session that has not
     // streamed yet simply reads zero.
+
+    /** How a session's last turn ended. The same names as the viewed session's facades above. */
+    lastTurnFor(sessionId: string): LastTurnState {
+        return this.states().get(sessionId) ?? NO_LAST_TURN;
+    }
 
     /** A session's running cost total, in dollars. */
     costDollarsFor(sessionId: string): number {

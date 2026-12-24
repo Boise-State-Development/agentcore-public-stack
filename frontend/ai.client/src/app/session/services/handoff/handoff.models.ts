@@ -109,7 +109,7 @@ export interface HandoffView {
    * reads as expired; `runClaimedAt` is set by Run until the task's first turn accepts the card;
    * `promptEdited` says the user changed the prompt before Run.
    */
-  origin?: { scheduleId?: string; runId?: string; itemKey?: string };
+  origin?: { scheduleId?: string; runId?: string; itemKey?: string; source?: string };
   expiresAt?: string;
   runClaimedAt?: string;
   promptEdited?: boolean;
@@ -124,6 +124,8 @@ export interface HandoffView {
    * a watcher read, so it is shown as plain text only. Unlike `request`, the replay carries it.
    */
   proposal?: string;
+  /** When the user marked the task done in their task list (§9.11). */
+  resolvedAt?: string;
 }
 
 /** Why a prompt step stopped (`stoppedReason` on its row, workflow-designer §21.3). */

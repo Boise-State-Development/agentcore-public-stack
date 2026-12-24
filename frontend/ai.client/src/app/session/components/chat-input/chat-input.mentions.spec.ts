@@ -90,7 +90,7 @@ describe('ChatInputComponent — several `@`-mentions (workflow runs)', () => {
           useValue: {
             pendingUploadsList: signal([]),
             hasActivePendingUploads: signal(false),
-            presigningCount: signal(0),
+            presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds: signal([]),
             readyUploads: computed(() => []),
             clearReadyUploads: () => undefined,

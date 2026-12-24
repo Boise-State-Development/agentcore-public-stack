@@ -111,6 +111,17 @@ describe('Topnav', () => {
     });
   });
 
+  it('shows no title or title menu where the crumb names the conversation (a standing thread)', async () => {
+    const { Topnav } = await import('./topnav');
+    mockSidenavService.isCollapsed = signal(false);
+    const fixture = TestBed.createComponent(Topnav);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[aria-haspopup="menu"]')).not.toBeNull();
+    fixture.componentRef.setInput('showTitle', false);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('button, input, [role="status"]')).toBeNull();
+  });
+
   describe('mark as read/unread toggle', () => {
     it('marks a read session unread and surfaces the sidebar dot optimistically', async () => {
       mockSessionService.currentSession.set({ sessionId: 'sess-1', title: 'T', unread: false });
