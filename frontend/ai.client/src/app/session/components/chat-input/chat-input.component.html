@@ -19,9 +19,11 @@
 <!-- Cost quota warning: a tab welded to the composer's top edge. It stays up
      here rather than joining the meta line beneath, because it is a warning
      and the line beneath is quiet metadata. -->
-<div class="flex justify-center">
-  <app-quota-warning-banner class="min-w-0" />
-</div>
+@if (showQuotaNotice()) {
+  <div class="flex justify-center">
+    <app-quota-warning-banner class="min-w-0" />
+  </div>
+}
 
 <!-- Storage quota warning indicator (only shows when files are attached) -->
 <app-storage-quota-banner [showWhenFilesAttached]="showFileAttachments()" />
