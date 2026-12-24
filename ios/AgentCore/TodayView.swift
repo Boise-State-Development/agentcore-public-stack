@@ -30,7 +30,7 @@ struct TodayView: View {
     @State private var openTask: TaskCard?
     /// A paused task being answered here, from its card's Answer.
     @State private var answering: TaskWait?
-    /// Whether the access screen the sparkle opens is up: what the agent can reach.
+    /// Whether the access screen (Connected accounts) is up: what the agent can reach.
     @State private var showingAccess = false
     /// The thread's notes, with its open loops to mark done.
     @State private var notes: ThreadNotesModel?
@@ -44,28 +44,14 @@ struct TodayView: View {
                 .navigationTitle(today.thread?.title ?? "")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    // The thread's mark in the middle, no title text: the
-                    // thread is the whole screen, so the header stays out of it.
+                    // One control for the thread, as in the web app's header: its name,
+                    // which opens everything about it.
                     ToolbarItem(placement: .principal) {
-                        ThreadMark(today: today) { showingAccess = true }
-                    }
-                    if today.thread != nil {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button {
-                                notes = today.notesModel()
-                            } label: {
-                                Label("Notes", systemImage: "list.bullet.clipboard")
-                            }
-                        }
-                    }
-                    if assistant.hasAssistant {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button {
-                                showingAssistant = true
-                            } label: {
-                                Label("Assistant settings", systemImage: "slider.horizontal.3")
-                            }
-                        }
+                        ThreadMenu(
+                            today: today,
+                            openNotes: { notes = today.notesModel() },
+                            openSettings: assistant.hasAssistant ? { showingAssistant = true } : nil,
+                            openAccess: { showingAccess = true })
                     }
                     AccountButton(showingAccount: $showingAccount, user: user)
                 }
@@ -115,7 +101,9 @@ struct TodayView: View {
                 notifications: AccountNotifications(model: pushModel, center: push))
         }
         .sheet(item: $editing) { card in
-            RunTaskSheet(today: today, card: card, threadTitle: today.thread?.title)
+            TaskOfferSheet(
+                today: today, card: card, thread: today.thread, inbox: inbox, opensInstructions: true,
+                ran: { tasksStarted += 1 }, notNow: { Task { await today.dismiss(card) } })
         }
         .sheet(
             item: $answering,
@@ -138,7 +126,7 @@ struct TodayView: View {
             ThreadNotesSheet(model: model)
         }
         .sheet(isPresented: $showingAccess) {
-            ConnectorsView(model: connectors, name: ThreadMark.title(of: today))
+            ConnectorsView(model: connectors, name: ThreadMenu.title(of: today))
         }
         .sheet(isPresented: $showingAssistant) {
             AssistantSettingsView(model: assistant, pushModel: pushModel, push: push)
@@ -214,78 +202,82 @@ struct TodayView: View {
     }
 }
 
-/// The header's middle: a mark for the thread, on glass. A tap opens what the
-/// thread's agent can reach (`ConnectorsView`). With more than one thread (two
-/// chief-of-staff Agents, say) it opens the switcher, which offers the same.
-struct ThreadMark: View {
+/// The header's middle: the thread's name, on glass, opening a menu with its notes, the
+/// assistant's settings, the accounts it can reach (`ConnectorsView`) and, with more than one
+/// thread (two chief-of-staff Agents, say), the others to switch to.
+struct ThreadMenu: View {
     let today: TodayModel
+    let openNotes: () -> Void
+    /// `nil` for a user without a personal assistant.
+    let openSettings: (() -> Void)?
     let openAccess: () -> Void
 
     var body: some View {
-        if today.threads.count > 1 {
-            ThreadSwitcher(today: today, openAccess: openAccess) {
-                mark
+        let title = Self.title(of: today)
+        Menu {
+            if today.thread != nil {
+                Button("Notes", systemImage: "list.bullet.clipboard", action: openNotes)
             }
-            .accessibilityLabel(Text("Switch thread, \(title)"))
-        } else {
-            Button(action: openAccess) {
-                mark
+            if let openSettings {
+                Button("Assistant settings", systemImage: "slider.horizontal.3", action: openSettings)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(title))
-            .accessibilityHint(Text("Shows the accounts it can reach"))
+            Button("Connected accounts", systemImage: "link", action: openAccess)
+            if today.threads.count > 1 {
+                threads
+            }
+        } label: {
+            label(title)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("Options for \(title)"))
     }
-
-    private var title: String { Self.title(of: today) }
 
     /// The thread's name, or "Thread" while it has none.
     static func title(of today: TodayModel) -> String {
-        let title = today.thread?.title ?? ""
-        return title.isEmpty ? String(localized: "Thread") : title
+        name(today.thread?.title ?? "")
+    }
+
+    private static func name(_ title: String) -> String {
+        title.isEmpty ? String(localized: "Thread") : title
+    }
+
+    private var threads: some View {
+        Picker(
+            "Thread",
+            selection: Binding(
+                get: { today.thread?.scope ?? "" },
+                set: { today.select(scope: $0) }
+            )
+        ) {
+            ForEach(today.threads) { thread in
+                Label {
+                    Text(Self.name(thread.title))
+                } icon: {
+                    Image(systemName: thread.unread ? "circle.fill" : "circle")
+                }
+                .tag(thread.scope)
+            }
+        }
     }
 
     @ViewBuilder
-    private var mark: some View {
-        let icon = Image(systemName: "sparkles")
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(.tint)
-            .frame(width: 48, height: 48)
-        if #available(iOS 26.0, *) {
-            icon.glassEffect(.regular.interactive(), in: .circle)
-        } else {
-            icon.background(.bar, in: .circle)
+    private func label(_ title: String) -> some View {
+        let content = HStack(spacing: 6) {
+            Image(systemName: "sparkles")
+                .foregroundStyle(.tint)
+            Text(title)
+                .lineLimit(1)
+            Image(systemName: "chevron.down")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.secondary)
         }
-    }
-}
-
-/// With more than one thread (two chief-of-staff Agents, say), switch between them.
-struct ThreadSwitcher<Mark: View>: View {
-    let today: TodayModel
-    let openAccess: () -> Void
-    @ViewBuilder let label: Mark
-
-    var body: some View {
-        Menu {
-            Button("Connected accounts", systemImage: "link", action: openAccess)
-            Picker(
-                "Thread",
-                selection: Binding(
-                    get: { today.thread?.scope ?? "" },
-                    set: { today.select(scope: $0) }
-                )
-            ) {
-                ForEach(today.threads) { thread in
-                    Label {
-                        Text(thread.title.isEmpty ? String(localized: "Thread") : thread.title)
-                    } icon: {
-                        Image(systemName: thread.unread ? "circle.fill" : "circle")
-                    }
-                    .tag(thread.scope)
-                }
-            }
-        } label: {
-            label
+        .font(.subheadline.weight(.semibold))
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: .capsule)
+        } else {
+            content.background(.bar, in: .capsule)
         }
     }
 }

@@ -54,6 +54,8 @@ public final class ChatModel {
     /// The user pressed Stop on the answer shown.
     public private(set) var wasStopped = false
 
+    /// The files on the message being written.
+    public let attachments: AttachmentList
     /// What the user is typing.
     public var draft = ""
     /// A post the user is replying to: its first line goes ahead of the
@@ -72,7 +74,11 @@ public final class ChatModel {
     private var generation = 0
     private let reloadDelay: Duration
     /// What the last send took from the composer, to put back if it didn't go.
-    private var unsent: (draft: String, quote: String?)?
+    private var unsent: (draft: String, quote: String?, files: [AttachmentList.Item])?
+    /// The files on the message being answered, until the transcript has it.
+    private var pendingFiles: [AttachmentList.Item] = []
+    /// A new conversation's id, once a file went up into it before its first message.
+    private var newConversationId: String?
 
     public init(
         conversationId: String?,
@@ -88,6 +94,16 @@ public final class ChatModel {
         if conversationId == nil {
             transcript = Transcript(messages: [])
         }
+        attachments = AttachmentList(api: source)
+        attachments.conversationId = { [weak self] in self?.idForFiles ?? UUID().uuidString.lowercased() }
+    }
+
+    /// Files go into this conversation, so a new one is named before its first message.
+    private var idForFiles: String {
+        if let conversationId { return conversationId }
+        let id = newConversationId ?? UUID().uuidString.lowercased()
+        newConversationId = id
+        return id
     }
 
     public var isNew: Bool { conversationId == nil }
@@ -98,7 +114,8 @@ public final class ChatModel {
     public var isAnswering: Bool { phase != .idle }
 
     public var canSend: Bool {
-        phase == .idle && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        phase == .idle && !attachments.isUploading
+            && !(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.uploadIds.isEmpty)
     }
 
     /// The conversation in the web app, for prompts the phone can't answer.
@@ -112,7 +129,11 @@ public final class ChatModel {
     public var messages: [TranscriptMessage] {
         var messages = transcript?.shownMessages ?? []
         if let pendingMessage {
-            messages.append(TranscriptMessage(id: "pending-user", role: .user, items: [.text(pendingMessage)]))
+            let files = pendingFiles.map {
+                TranscriptItem.attachment($0.isImage ? .image : .document, name: $0.filename)
+            }
+            let text: [TranscriptItem] = pendingMessage.isEmpty ? [] : [.text(pendingMessage)]
+            messages.append(TranscriptMessage(id: "pending-user", role: .user, items: files + text))
         }
         if let live, !live.isEmpty,
             let answer = TranscriptMessage(
@@ -140,11 +161,13 @@ public final class ChatModel {
     /// Send the draft, after the quote when there is one, and stream the answer.
     public func send() {
         let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard phase == .idle, !typed.isEmpty else { return }
+        guard canSend else { return }
         let message = ThreadReply.compose(quote: quote, message: typed)
         generation += 1
         let current = generation
-        unsent = (typed, quote)
+        let files = attachments.takeReady()
+        pendingFiles = files
+        unsent = (typed, quote, files)
         draft = ""
         quote = nil
         pendingMessage = message
@@ -153,7 +176,8 @@ public final class ChatModel {
         wasStopped = false
         sendProblem = nil
         phase = .sending
-        streamTask = Task { await run(message, generation: current) }
+        let uploadIds = files.compactMap(\.uploadId)
+        streamTask = Task { await run(message, uploadIds: uploadIds, generation: current) }
     }
 
     /// The web app's Stop: tell the server first, so the request leaves while
@@ -212,13 +236,14 @@ public final class ChatModel {
 
     // MARK: - Turn
 
-    private func run(_ message: String, generation current: Int) async {
+    private func run(_ message: String, uploadIds: [String], generation current: Int) async {
         let countBefore = transcript?.messages.count ?? 0
-        let conversationId = self.conversationId ?? UUID().uuidString.lowercased()
+        let conversationId = self.conversationId ?? (uploadIds.isEmpty ? UUID().uuidString.lowercased() : idForFiles)
         let stream: AsyncThrowingStream<ChatEvent, any Error>
         do {
             let selection = try await selection(for: self.conversationId)
-            let turn = ChatTurnRequest(sessionId: conversationId, message: message, selection: selection)
+            let turn = ChatTurnRequest(
+                sessionId: conversationId, message: message, selection: selection, fileUploadIds: uploadIds)
             stream = try await source.call { client, sealed throws(AgentCoreClientError) in
                 try await client.chatStream(session: sealed, turn: turn)
             }
@@ -287,6 +312,8 @@ public final class ChatModel {
     /// Put what the last send took back in the composer, unless the user has
     /// started typing again.
     private func restoreComposer(fallback: String? = nil) {
+        if let files = unsent?.files { attachments.putBack(files) }
+        unsent?.files = []
         guard draft.isEmpty else { return }
         if let unsent {
             draft = unsent.draft

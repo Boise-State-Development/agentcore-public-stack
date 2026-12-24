@@ -5,7 +5,7 @@ import UIKit
 
 /// What the thread's agent can reach: the user's connectors grouped by what
 /// they open up (files, mail, calendar, team chat), each group's connected
-/// accounts, and suggestions to connect. Opened from the sparkle in the Today
+/// accounts, and suggestions to connect. Opened from the menu in the Today
 /// tab's header. Connections belong to the user, so every agent they run can
 /// use them. The model lives as long as the sign-in and is loaded in the
 /// background at launch, so the screen opens on the list rather than a spinner.
@@ -152,7 +152,7 @@ private struct CloseButton: View {
     }
 }
 
-/// The sparkle, large: the same mark the Today tab's header shows.
+/// The sparkle, large, as beside the thread's name in Today.
 private struct AgentMark: View {
     var body: some View {
         let icon = Image(systemName: "sparkles")
