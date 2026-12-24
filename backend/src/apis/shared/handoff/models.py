@@ -253,7 +253,7 @@ class Handoff(BaseModel):
     # A standing thread's task card (chief-of-staff-thread.md §9): a suggestion written by the
     # scheduled-runs worker from a watch run's ``report``, on the thread's day session.
     origin: Optional[Dict[str, str]] = Field(
-        None, description="{scheduleId, runId, itemKey}: the watch run and item a task card came from"
+        None, description="{scheduleId, runId, itemKey}: the watch run and item a task card came from; {source: user}: the user added it"
     )
     expires_at: Optional[str] = Field(
         None, alias="expiresAt", description="A task card left open reads as expired after this time"
@@ -273,6 +273,9 @@ class Handoff(BaseModel):
             "A task card's solution as the user reads it (§9.9): a reply's text, the calendar changes. "
             "Plain text written by a watch run from what it read; display only, never the instructions"
         ),
+    )
+    resolved_at: Optional[str] = Field(
+        None, alias="resolvedAt", description="When the user marked the task done in their task list (§9.11)"
     )
     # A step of a workflow run (docs/specs/workflow-runs.md §3.1, §9). A row with no ``runId`` is
     # a handoff of its own, exactly as before; a step row is a ``mention`` accepted the same way.
@@ -417,7 +420,7 @@ class HandoffView(BaseModel):
     # A standing thread's task card (chief-of-staff-thread.md §9.6): what a client needs to draw
     # its state. Absent on every other row.
     origin: Optional[Dict[str, str]] = Field(
-        None, description="{scheduleId, runId, itemKey}: the watch run and item a task card came from"
+        None, description="{scheduleId, runId, itemKey}: the watch run and item a task card came from; {source: user}: the user added it"
     )
     expires_at: Optional[str] = Field(None, alias="expiresAt", description="An open task card reads as expired after this")
     run_claimed_at: Optional[str] = Field(
@@ -429,6 +432,9 @@ class HandoffView(BaseModel):
     )
     proposal: Optional[str] = Field(
         None, description="The card's solution as the user reads it, plain text; clients never render it as markup"
+    )
+    resolved_at: Optional[str] = Field(
+        None, alias="resolvedAt", description="When the user marked the task done in their task list"
     )
 
     @classmethod
@@ -466,6 +472,7 @@ class HandoffView(BaseModel):
             prompt_edited=row.prompt_edited,
             task_kind=row.task_kind,
             proposal=row.proposal,
+            resolved_at=row.resolved_at,
         )
 
 

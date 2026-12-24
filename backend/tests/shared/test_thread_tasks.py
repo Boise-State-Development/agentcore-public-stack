@@ -258,3 +258,29 @@ def test_task_cards_need_standing_threads_and_handoffs(monkeypatch, threads, han
     monkeypatch.setenv("STANDING_THREADS_ENABLED", threads)
     monkeypatch.setenv("HANDOFFS_ENABLED", handoffs)
     assert standing_thread_tasks_enabled() is expected
+
+
+def test_a_written_card_is_on_the_users_task_list(sessions_metadata_table):
+    from apis.shared.threads.task_list import TaskList
+
+    repo = ThreadRepository()
+    _thread(repo)
+    writer = TaskCardWriter(repo, now=NOW)
+    written = writer.write(
+        user_id=USER,
+        scope=SCOPE,
+        thread_session_id="s-day",
+        schedule_id="s",
+        run_id="r",
+        offers=choose_offers([_item("a"), _item("b")], []),
+    )
+    assert [r.handoff_id for r in TaskList(writer.store, now=NOW).list(USER)] == written[::-1]
+
+
+def test_a_task_the_user_added_is_not_a_landing_signal(sessions_metadata_table):
+    from apis.shared.threads.task_list import TaskList
+
+    store = HandoffStore(ThreadRepository().table)
+    row = TaskList(store, now=NOW).create_user_task(user_id=USER, thread_session_id="s-day", prompt="Draft it.")
+    store.claim_task_run(USER, row.handoff_id, request="Draft it.", prompt_edited=False)
+    assert card_signals(store.list_for_session(USER, "s-day"), "UTC") == []

@@ -1694,6 +1694,7 @@ async def run_task(payload: Dict[str, Any]) -> Dict[str, Any]:
             mark_unread=False,
             audit_started=True,
             handoff_context={"handoffId": handoff_id, "text": payload.get("contextText") or ""},
+            file_upload_ids=payload.get("fileUploadIds") or None,
         )
     except HeadlessAuthError:
         logger.warning(f"Task {run_id}: the owner's headless grant could not be used")
