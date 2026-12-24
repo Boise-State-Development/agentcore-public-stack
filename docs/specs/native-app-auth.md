@@ -147,7 +147,7 @@ A separate `NATIVE_AUTH_ENABLED` boolean would protect nothing. The header trans
 
 ### D9 — Native connector consent
 
-The app connects a connector (an OAuth provider an admin enabled) from the access screen behind the Today tab's sparkle. On the web, consent ends on the SPA's `/oauth-complete`, which finishes it with `POST /connectors/complete-consent` using the browser's cookie. The phone has no cookie in the consent sheet, so it finishes the consent itself:
+The app connects a connector (an OAuth provider an admin enabled) from the access screen, **Connected accounts** in the menu on the thread's name in Today. On the web, consent ends on the SPA's `/oauth-complete`, which finishes it with `POST /connectors/complete-consent` using the browser's cookie. The phone has no cookie in the consent sheet, so it finishes the consent itself:
 
 1. `POST /connectors/{id}/initiate-consent` with `OAuth2CallbackUrl: <server>/connectors/native-callback/<app scheme>` and the `BFF` header. `<server>` is the base URL the user entered (`https://ai.example.edu/api`).
 2. The `authorization_url` opens in `ASWebAuthenticationSession` on Safari's cookies (so a provider the user is already signed in to doesn't ask again), with the app's scheme as the callback.
