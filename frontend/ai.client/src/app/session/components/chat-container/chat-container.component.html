@@ -407,8 +407,9 @@
             <app-send-back-sheet [sessionId]="sid" />
             <app-delivery-cards [sessionId]="sid" />
             <!-- A standing thread's task card's Run sheet (chief-of-staff-thread.md §9.4). -->
-            @if (threadView()) {
+            @if (threadView(); as thread) {
               <app-task-run-sheet [sessionId]="sid" />
+              <app-thread-newer-day [thread]="thread" [sessionId]="sid" />
             }
           }
           <app-chat-input

@@ -8,7 +8,8 @@ import { HandoffStateService } from '../session/services/handoff/handoff-state.s
 import { HandoffView } from '../session/services/handoff/handoff.models';
 import { FEATURES } from '../services/features';
 import { ToastService } from '../services/toast/toast.service';
-import { TASK_FILE_REFUSED, TaskCardsService } from './task-cards.service';
+import { ExpectedTaskPost, TASK_FILE_REFUSED, TaskCardsService } from './task-cards.service';
+import { taskIsWorking, taskListState } from './task-list';
 
 const QUIET = { context: new HttpContext().set(SUPPRESS_ERROR_TOAST, true) };
 
@@ -30,6 +31,19 @@ function addRefusal(status: number): string {
       return 'Choose an Agent to do this task.';
     default:
       return "Couldn't add the task. Try again.";
+  }
+}
+
+/** The post a task's outcome leaves in its thread, or `null` while it has none. */
+function outcomePost(task: HandoffView): ExpectedTaskPost['kind'] | null {
+  switch (taskListState(task)) {
+    case 'waiting':
+      return 'waiting';
+    case 'review':
+    case 'stopped':
+      return 'task_result';
+    default:
+      return null;
   }
 }
 
@@ -218,9 +232,22 @@ export class TasksService {
     try {
       const response = await firstValueFrom(this.http.get<{ tasks: HandoffView[] }>(this.baseUrl(), QUIET));
       this.failed.set(false);
-      if (revision === this.revision) this.rows.set(Array.isArray(response?.tasks) ? response.tasks : []);
+      if (revision !== this.revision) return;
+      const before = this.rows();
+      const after = Array.isArray(response?.tasks) ? response.tasks : [];
+      this.rows.set(after);
+      this.followOutcomes(before ?? [], after);
     } catch {
       this.failed.set(true);
+    }
+  }
+
+  /** A task that was working has stopped: its outcome is in its thread, or about to be, and nothing streams it. */
+  private followOutcomes(before: readonly HandoffView[], after: readonly HandoffView[]): void {
+    const working = new Set(before.filter(row => taskIsWorking(taskListState(row))).map(row => row.handoffId));
+    for (const task of after) {
+      const kind = working.has(task.handoffId) ? outcomePost(task) : null;
+      if (kind) void this.cards.refreshThread(task.sessionId, { taskId: task.handoffId, kind });
     }
   }
 

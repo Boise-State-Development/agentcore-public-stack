@@ -8,6 +8,7 @@ import { HandoffStateService } from '../session/services/handoff/handoff-state.s
 import { HandoffView } from '../session/services/handoff/handoff.models';
 import { TaskCardsService } from './task-cards.service';
 import { ThreadPostsStateService } from './thread-posts-state.service';
+import { ThreadsService } from './threads.service';
 
 const CARD: HandoffView = {
   handoffId: 'h1',
@@ -283,6 +284,26 @@ describe('TaskCardsService', () => {
         await reading;
         await vi.advanceTimersByTimeAsync(20_000);
         http.expectNone(messages);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("waits longer for an outcome, and stops once the thread has moved to a new day", async () => {
+      const threads = TestBed.inject(ThreadsService);
+      const current = vi.spyOn(threads, 'threadForSession').mockReturnValue({ scope: 's', title: 'T', currentSessionId: 'day-1', day: '2026-12-01' });
+      const refresh = vi.spyOn(threads, 'refresh');
+      vi.useFakeTimers();
+      try {
+        const reading = service.refreshThread('day-1', { taskId: 'h1', kind: 'task_result' });
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          http.expectOne(messages).flush({ messages: [], threadPosts: [OFFER, STARTED], handoffs: [] });
+          if (attempt === 4) current.mockReturnValue(null);
+          await vi.advanceTimersByTimeAsync(4_000);
+        }
+        await reading;
+        http.expectNone(messages);
+        expect(refresh).toHaveBeenCalledTimes(5);
       } finally {
         vi.useRealTimers();
       }

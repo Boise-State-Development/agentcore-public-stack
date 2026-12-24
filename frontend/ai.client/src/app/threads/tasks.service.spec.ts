@@ -62,6 +62,20 @@ describe('TasksService', () => {
 
   const ids = () => service.tasks()?.map(task => task.handoffId);
 
+  it("re-reads a task's thread when it stops working, and only then", async () => {
+    const running: HandoffView = { ...TASK, status: 'running', targetSessionId: 'side-1', runClaimedAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    await load({ ...running, handoffId: 'h1' }, { ...running, handoffId: 'h2' }, { ...running, handoffId: 'h3' });
+    expect(refreshThread).not.toHaveBeenCalled();
+    const settled = [{ ...running, handoffId: 'h1', status: 'done' as const }, { ...running, handoffId: 'h2', status: 'needs_input' as const }, { ...running, handoffId: 'h3' }];
+    await load(...settled);
+    expect(refreshThread.mock.calls).toEqual([
+      ['day-1', { taskId: 'h1', kind: 'task_result' }],
+      ['day-1', { taskId: 'h2', kind: 'waiting' }],
+    ]);
+    await load(...settled);
+    expect(refreshThread).toHaveBeenCalledTimes(2);
+  });
+
   it('takes the docked rail, and is closed when another pane takes it', () => {
     service.open();
     expect(service.isOpen()).toBe(true);

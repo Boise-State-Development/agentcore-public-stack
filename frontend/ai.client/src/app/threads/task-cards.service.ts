@@ -7,6 +7,7 @@ import { ToastService } from '../services/toast/toast.service';
 import { HandoffStateService } from '../session/services/handoff/handoff-state.service';
 import { HandoffView } from '../session/services/handoff/handoff.models';
 import { ThreadPostsStateService } from './thread-posts-state.service';
+import { ThreadsService } from './threads.service';
 
 /** Who would do a task: an Agent the user picked or the model named, or the thread's own. */
 export interface TaskAgent {
@@ -37,7 +38,7 @@ interface RunTaskResponse {
 /** The post a thread re-read is waiting to see: one of `kind` that names the card `taskId`. */
 export interface ExpectedTaskPost {
   taskId: string;
-  kind: 'task_started' | 'task_result';
+  kind: 'task_started' | 'task_result' | 'waiting';
 }
 
 /** The parts of `GET /sessions/{id}/messages` a thread re-read takes. */
@@ -51,6 +52,8 @@ const QUIET = { context: new HttpContext().set(SUPPRESS_ERROR_TOAST, true) };
 /** A thread re-read waiting on a post tries this many times in all, this far apart. */
 const THREAD_READ_ATTEMPTS = 3;
 const THREAD_READ_RETRY_MS = 4_000;
+/** An outcome can start the thread's new day, whose notes sweep may take 20 seconds first. */
+const OUTCOME_READ_ATTEMPTS = 8;
 
 /** Why app-api refused to start a task, in words. A 409 is handled apart: the card already ran. */
 /** app-api wouldn't take one of the task's files. */
@@ -81,6 +84,7 @@ export class TaskCardsService {
   private readonly config = inject(ConfigService);
   private readonly state = inject(HandoffStateService);
   private readonly posts = inject(ThreadPostsStateService);
+  private readonly threads = inject(ThreadsService);
   private readonly toast = inject(ToastService);
 
   private readonly sheet = signal<TaskRunSheet | null>(null);
@@ -201,11 +205,20 @@ export class TaskCardsService {
    * With `expected`, a read that doesn't bring that post yet is tried again a few times, since
    * the worker can write the post a moment after the card's row moves; a post already here costs
    * no read at all.
+   *
+   * A task's outcome may instead start the thread's new day, and is then never posted here. The
+   * threads list is refreshed with each read, so the page can offer the new day, and the wait
+   * ends once the list says the thread moved on.
    */
   async refreshThread(sessionId: string, expected?: ExpectedTaskPost): Promise<void> {
-    for (let attempt = 0; attempt < THREAD_READ_ATTEMPTS; attempt += 1) {
+    const outcome = !!expected && expected.kind !== 'task_started';
+    const wasCurrent = this.threads.threadForSession(sessionId) !== null;
+    const attempts = outcome ? OUTCOME_READ_ATTEMPTS : THREAD_READ_ATTEMPTS;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
       if (expected && this.hasPost(sessionId, expected)) return;
       if (attempt > 0) await wait(THREAD_READ_RETRY_MS);
+      if (outcome && wasCurrent && this.threads.threadForSession(sessionId) === null) return;
+      this.threads.refresh();
       const read = await this.readThread(sessionId);
       if (!read || !expected) return;
     }
