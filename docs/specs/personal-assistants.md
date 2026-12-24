@@ -439,6 +439,7 @@ It is a **feature switch** once finished: it costs money per user and is a produ
 3. **Run windows.** *Addressed.* Duet runs check-ins only in waking hours. Our schedules ran all day, and quiet hours only hold pushes (`notification_prefs`), so night runs still cost money. An `interval` schedule now takes an optional `activeHours: {start, end}` window, `"HH:MM"` in its own `timezone` (it may cross midnight), and a run that would land outside it moves to the window's next opening, so the closed hours cost nothing (`apis/shared/scheduled_prompts/active_hours.py`, `quiet-watcher.md` §3.1). No flag of its own: absent is today's behaviour. A blueprint's schedules (PA.5) should set one, for example 07:00–22:00, which cuts a 30-minute watcher from 48 runs a day to 30.
 4. **The dev chief of staff.** Migrate its project harness, memory and schedules into the first copy (a one-off script), or keep it as the reference and set up a fresh copy beside it. Recommendation: keep it until PA.8's readout, then retire it.
 5. **Admin visibility.** Should an admin see a user's assistant settings (sources, schedules) for support? v1 says no beyond counts and cost; the memory space and thread stay the user's.
+6. **Many connectors.** Every source's tool definitions are sent on every run, and past 100,000 tokens Haiku 5.5 bills 5x. Proposed: a blueprint `toolLoading: "search"` that keeps a few tools loaded and lets the assistant find the rest (`tool-search-token-bloat-strategy.md`, the design section). Not built.
 
 ## 13. PR plan
 
