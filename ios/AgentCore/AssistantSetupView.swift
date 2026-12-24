@@ -418,7 +418,9 @@ struct AssistantReadyView: View {
                 } header: {
                     Text("Sign in so it can read your sources")
                 } footer: {
-                    Text("You can connect these later from the sparkle on the Today tab.")
+                    Text(
+                        "You can connect these later: tap your assistant’s name on the Today tab, then Connected accounts."
+                    )
                 }
             }
         }

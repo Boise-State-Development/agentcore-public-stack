@@ -552,9 +552,10 @@ async def test_an_approved_task_runs_once_and_posts_its_result(inbox, sessions_m
         monkeypatch,
         _result(run_id="run-task1", session_id="headless-task0001", final_message="Here's the draft: …"),
     )
-    payload = _task_payload(card, thread.current_session_id)
+    payload = {**_task_payload(card, thread.current_session_id), "fileUploadIds": ["up-1"]}
     assert (await worker.run_task(payload))["result"] == "completed"
     (call,) = calls
+    assert call["file_upload_ids"] == ["up-1"]
     assert (call["run_mode"], call["trigger"], call["session_id"], call["rag_assistant_id"]) == (
         "task",
         "task",

@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import ClipboardJS from 'clipboard';
 import { installLazyMermaid } from '../../shared/utils/lazy-mermaid';
 import { NotificationsService } from '../../services/notifications/notifications.service';
+import { TasksService } from '../tasks.service';
 import { ThreadPost } from '../thread.models';
 import { ThreadPostComponent } from './thread-post.component';
 
@@ -35,17 +36,19 @@ describe('ThreadPostComponent', () => {
     delete globals['mermaid'];
   });
 
+  const openTask = vi.fn();
   let notifications: { notifications: ReturnType<typeof signal>; setFeedbackById: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
     TestBed.resetTestingModule();
+    openTask.mockClear();
     notifications = {
       notifications: signal([{ notificationId: 'n-1', feedback: 'useful' }]),
       setFeedbackById: vi.fn().mockResolvedValue(true),
     };
     TestBed.configureTestingModule({
       imports: [ThreadPostComponent],
-      providers: [provideRouter([]), provideMarkdown(), { provide: NotificationsService, useValue: notifications }],
+      providers: [provideRouter([]), provideMarkdown(), { provide: NotificationsService, useValue: notifications }, { provide: TasksService, useValue: { openTask } }],
     });
   });
 
@@ -139,14 +142,14 @@ describe('ThreadPostComponent', () => {
       taskIds: ['h1'],
       runSessionId: 'side-1',
     };
-    const links = (el: HTMLElement) => [...el.querySelectorAll('a')].map(a => [a.textContent?.trim(), a.getAttribute('href')]);
+    const OPENED = { taskId: 'h1', title: 'Reply to Finance with the cost-center code?', sessionId: 'side-1' };
 
-    it('shows a started message as a reply to the task: its title above the bubble, linking the task', () => {
+    it('shows a started message as a reply to the task: its title above the bubble, opening the task', () => {
       const el = render(STARTED).nativeElement as HTMLElement;
       expect(el.querySelector('article')?.getAttribute('aria-label')).toBe('Task started: Reply to Finance with the cost-center code?');
-      const reference = el.querySelector('[data-task-reference]') as HTMLAnchorElement;
-      expect(reference.tagName).toBe('A');
-      expect(reference.getAttribute('href')).toBe('/s/side-1');
+      const reference = el.querySelector('[data-task-reference]') as HTMLButtonElement;
+      reference.click();
+      expect(openTask).toHaveBeenLastCalledWith(OPENED);
       expect(reference.textContent?.trim()).toBe('Reply to Finance with the cost-center code?');
       expect(reference.getAttribute('aria-label')).toBe('About the task: Reply to Finance with the cost-center code?');
       expect(reference.querySelector('.truncate')).not.toBeNull();
@@ -154,8 +157,9 @@ describe('ThreadPostComponent', () => {
       expect(reference.compareDocumentPosition(el.querySelector('app-streaming-text')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(el.querySelector('article > span')).toBeNull();
       expect(el.querySelectorAll('app-streaming-text')).toHaveLength(1);
-      // Its link is to the task, not to a run that found something.
-      expect(links(el)).toContainEqual(['Open task', '/s/side-1']);
+      // It opens the task, not a run that found something.
+      button(el, 'Open task').click();
+      expect(openTask).toHaveBeenCalledTimes(2);
       expect(el.textContent).not.toContain('How I found this');
     });
 
@@ -175,8 +179,8 @@ describe('ThreadPostComponent', () => {
         items: [{ title: 'Draft ready', notificationId: 'n-1' }],
       }).nativeElement as HTMLElement;
       expect(el.querySelector('article')?.getAttribute('aria-label')).toBe('Task update: Reply to Finance with the cost-center code?');
-      expect(el.querySelector('[data-task-reference]')?.getAttribute('href')).toBe('/s/side-1');
-      expect(links(el)).toContainEqual(['Open task', '/s/side-1']);
+      button(el, 'Open task').click();
+      expect(openTask).toHaveBeenCalledWith(OPENED);
       expect(el.textContent).not.toContain('How I found this');
       expect(button(el, 'Useful')).toBeDefined();
     });
@@ -193,7 +197,8 @@ describe('ThreadPostComponent', () => {
       const el = render({ ...STARTED, kind: 'task_paused' }).nativeElement as HTMLElement;
       expect(el.querySelector('[data-task-reference]')).toBeNull();
       expect(el.querySelector('article')?.getAttribute('aria-label')).toBe('Message from Reply to Finance with the cost-center code?');
-      expect(links(el)).toContainEqual(['How I found this', '/s/side-1']);
+      const how = [...el.querySelectorAll('a')].find(a => a.textContent?.includes('How I found this'));
+      expect(how?.getAttribute('href')).toBe('/s/side-1');
     });
   });
 });

@@ -484,7 +484,7 @@ describe('MessageMapService', () => {
 
   it('reloadMessagesForSession swallows fetch errors (best-effort reconcile)', async () => {
     mockSessionService.getMessages.mockRejectedValue(new Error('API error'));
-    await expect(service.reloadMessagesForSession('session-reload-err')).resolves.toBeUndefined();
+    await expect(service.reloadMessagesForSession('session-reload-err')).resolves.toBe(false);
     expect(service.isLoadingSession()).toBe(null);
   });
 

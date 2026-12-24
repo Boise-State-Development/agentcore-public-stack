@@ -422,9 +422,12 @@
   }
 
   <!-- Fixed-position slide-over; renders only when an artifact is open. -->
-  <app-artifact-panel />
-  <app-file-preview-panel />
-  <!-- The live sign-in browser, on the same rail. Mounted once so its
-       iframe never moves in the DOM (a moved iframe reloads its stream). -->
-  <app-browser-panel />
+  <!-- Only the page's own list mounts these: one of each, however many lists are on screen. -->
+  @if (!besidePage()) {
+    <app-artifact-panel />
+    <app-file-preview-panel />
+    <!-- The live sign-in browser, on the same rail. Mounted once so its
+         iframe never moves in the DOM (a moved iframe reloads its stream). -->
+    <app-browser-panel />
+  }
 </div>

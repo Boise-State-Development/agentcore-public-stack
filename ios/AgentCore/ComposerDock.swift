@@ -105,6 +105,9 @@ private struct DocksComposer: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // Here rather than on the composer, which goes away when a picker takes the
+            // keyboard. Picking brings it back, with the files on it.
+            .attachmentPickers(for: chat.attachments) { dock?.isEditing = true }
             .onAppear { dock?.show(chat) }
             .onDisappear { dock?.hide(chat) }
     }
@@ -120,11 +123,12 @@ private struct DockedComposer: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
+            AttachButton(attachments: model.attachments)
             Button {
                 dock.isEditing = true
             } label: {
-                Text(model.draft.isEmpty ? String(localized: "Message") : model.draft)
+                Text(model.draft.isEmpty ? placeholder : model.draft)
                     .lineLimit(1)
                     .foregroundStyle(model.draft.isEmpty ? .secondary : .primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -132,13 +136,19 @@ private struct DockedComposer: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Message")
-            .accessibilityValue(model.draft)
+            .accessibilityValue(model.draft.isEmpty && !model.attachments.isEmpty ? placeholder : model.draft)
             .accessibilityHint("Opens the keyboard")
             ComposerAction(model: model)
                 .font(placement == .inline ? .title2 : .title)
         }
-        .padding(.leading, 16)
+        .padding(.leading, 8)
         .padding(.trailing, 6)
+    }
+
+    /// Files on a message with no words yet still show that something is waiting to go.
+    private var placeholder: String {
+        let count = model.attachments.items.count
+        return count == 0 ? String(localized: "Message") : String(localized: "Files attached: \(count)")
     }
 }
 
@@ -169,15 +179,21 @@ private struct FloatingComposer: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message", text: $model.draft, axis: .vertical)
-                .lineLimit(1...6)
-                .focused($focused)
-                .padding(.vertical, 8)
-            ComposerAction(model: model)
-                .font(.title)
+        VStack(alignment: .leading, spacing: 6) {
+            AttachmentTray(attachments: model.attachments)
+                .padding(.top, 6)
+                .padding(.leading, 4)
+            HStack(alignment: .bottom, spacing: 4) {
+                AttachButton(attachments: model.attachments)
+                TextField("Message", text: $model.draft, axis: .vertical)
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    .padding(.vertical, 8)
+                ComposerAction(model: model)
+                    .font(.title)
+            }
         }
-        .padding(.leading, 16)
+        .padding(.leading, 8)
         .padding(.trailing, 6)
         .padding(.vertical, 4)
         .floatingGlass()

@@ -1,7 +1,7 @@
 import AgentCoreKit
 import SwiftUI
 
-/// The signed-in app: Today, the Inbox and Schedules as tabs, each with the
+/// The signed-in app: Today, Tasks and Schedules as tabs, each with the
 /// account sheet (and Sign out) one tap away. The app is the user's one
 /// standing thread, so it lists no other conversations.
 struct SignedInView: View {
@@ -11,6 +11,7 @@ struct SignedInView: View {
     @State private var inbox: InboxModel?
     @State private var pushModel: PushModel?
     @State private var today: TodayModel?
+    @State private var tasks: TasksModel?
     @State private var schedules: SchedulesModel?
     @State private var connectors: ConnectorsModel?
     @State private var assistant: PersonalAssistantModel?
@@ -21,17 +22,20 @@ struct SignedInView: View {
         self.push = push
         self._inbox = State(initialValue: session.makeInbox())
         self._pushModel = State(initialValue: session.makePush(environment: PushCenter.environment))
-        self._today = State(initialValue: session.makeToday())
+        let today = session.makeToday()
+        self._today = State(initialValue: today)
+        self._tasks = State(initialValue: today.flatMap { session.makeTasks(today: $0) })
         self._schedules = State(initialValue: session.makeSchedules())
         self._connectors = State(initialValue: session.makeConnectors())
         self._assistant = State(initialValue: session.makePersonalAssistant())
     }
 
     var body: some View {
-        if let inbox, let pushModel, let today, let schedules, let connectors, let assistant {
+        if let inbox, let pushModel, let today, let tasks, let schedules, let connectors, let assistant {
             SignedInTabs(
-                inbox: inbox, pushModel: pushModel, today: today, schedules: schedules,
-                connectors: connectors, assistant: assistant, push: push, session: session, user: user)
+                inbox: inbox, pushModel: pushModel, today: today, tasks: tasks,
+                schedules: schedules, connectors: connectors, assistant: assistant, push: push, session: session,
+                user: user)
         } else {
             // Signed in with no stored session can't last: the next check signs out.
             AccountView(session: session, user: user)
@@ -42,15 +46,16 @@ struct SignedInView: View {
 struct SignedInTabs: View {
     enum Section: Hashable {
         case today
-        case inbox
+        case tasks
         case schedules
     }
 
     let inbox: InboxModel
     let pushModel: PushModel
     let today: TodayModel
+    let tasks: TasksModel
     let schedules: SchedulesModel
-    /// The access screen's model, loaded in the background so the sparkle opens
+    /// The access screen's model, loaded in the background so it opens
     /// on the list.
     let connectors: ConnectorsModel
     /// The personal assistant: its onboarding while one is offered, and device
@@ -80,12 +85,14 @@ struct SignedInTabs: View {
                 TabIcon(title: "Today", symbol: "message", selected: selection == .today, width: tabIconWidth)
             }
             .badge(today.unreadCount)
-            Tab(value: Section.inbox) {
-                InboxView(
-                    inbox: inbox, pushModel: pushModel, push: push, session: session, user: user,
-                    openThread: openThread)
+            // The inbox is behind this tab's bell, so its count is the tab's badge.
+            Tab(value: Section.tasks) {
+                TasksView(
+                    tasks: tasks, today: today, inbox: inbox, schedules: schedules, pushModel: pushModel,
+                    push: push, session: session, user: user, openThread: openThread,
+                    openSchedules: { selection = .schedules })
             } label: {
-                TabIcon(title: "Inbox", symbol: "tray", selected: selection == .inbox, width: tabIconWidth)
+                TabIcon(title: "Tasks", symbol: "checklist", selected: selection == .tasks, width: tabIconWidth)
             }
             .badge(inbox.unreadCount)
             // Hidden only when the server has scheduled runs off.
@@ -101,14 +108,14 @@ struct SignedInTabs: View {
         // On a phone, the open chat's composer sits beside the tab bar, which
         // shrinks while the user scrolls down to read.
         .dockingComposer(dock, enabled: sizeClass == .compact)
-        // The badge needs the count before the Inbox tab is ever opened.
+        // The badge needs the count before the inbox is ever opened.
         .task {
             if !inbox.hasLoaded {
                 await inbox.refresh()
             }
         }
         // Whether the user has a thread or an assistant and, once they do, the
-        // access screen's connectors, so the sparkle opens on them. Someone with
+        // access screen's connectors, so Connected accounts opens on them. Someone with
         // neither has nothing to connect for, so they don't pay for the status reads.
         .task {
             async let threads: Void = today.refreshThreads()
@@ -219,7 +226,7 @@ struct SignedInTabs: View {
     }
 
     /// A tapped notification: a finding posted to a thread opens Today at its
-    /// post; anything else goes to the Inbox, as before. The push carries ids
+    /// post; anything else opens the inbox, in the Tasks tab. The push carries ids
     /// only, so the row is read to learn where it was posted.
     private func follow(_ route: PushRoute) async {
         if case .conversation = route, !today.hasLoaded {
@@ -231,7 +238,7 @@ struct SignedInTabs: View {
             Task { await inbox.markRead(item) }
             return
         }
-        selection = .inbox
+        selection = .tasks
         push.inboxRoute = route
     }
 
@@ -263,7 +270,8 @@ struct SignedInTabs: View {
 }
 
 /// A tab's icon with no title under it: outlined until it is the selected tab,
-/// then filled. The tab bar would fill every icon, so the variant is set here.
+/// then filled, or bolder for a symbol with no filled form. The tab bar would
+/// fill every icon, so the variant is set here.
 /// The title is still what VoiceOver reads.
 private struct TabIcon: View {
     let title: LocalizedStringResource
@@ -281,8 +289,10 @@ private struct TabIcon: View {
     @ViewBuilder
     private var icon: some View {
         if let width,
-            let image = WideTabSymbol.image(
-                named: selected ? "\(symbol).fill" : symbol, width: width, bold: legibilityWeight == .bold)
+            let image = selected
+                ? WideTabSymbol.image(named: "\(symbol).fill", width: width, bold: legibilityWeight == .bold)
+                    ?? WideTabSymbol.image(named: symbol, width: width, bold: true)
+                : WideTabSymbol.image(named: symbol, width: width, bold: legibilityWeight == .bold)
         {
             Image(uiImage: image)
         } else {
@@ -466,9 +476,11 @@ struct NotificationsSection: View {
 }
 
 #Preview("Signed in") {
+    let today = PreviewData.today()
     SignedInTabs(
         inbox: PreviewData.inbox(), pushModel: PreviewData.pushModel(),
-        today: PreviewData.today(), schedules: PreviewData.schedules(), connectors: PreviewData.connectors(),
+        today: today, tasks: PreviewData.tasks(today: today), schedules: PreviewData.schedules(),
+        connectors: PreviewData.connectors(),
         assistant: PreviewData.personalAssistant(state: PreviewData.assistantCreated), push: PushCenter(),
         session: PreviewData.session(), user: PreviewData.user)
 }

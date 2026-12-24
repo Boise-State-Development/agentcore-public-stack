@@ -515,13 +515,14 @@ def sweep_items(posts: Sequence[Mapping[str, Any]], timezone_name: Optional[str]
 
 
 def card_signals(cards: Sequence[Any], timezone_name: Optional[str]) -> List[LandingSignal]:
-    """What the user did with the day's task cards (§9.7): approved, edited, or Not now."""
-    from .tasks import card_landing_signal
+    """What the user did with the day's task cards (§9.7): approved, edited, already done, or Not now."""
+    from .tasks import card_landing_signal, is_user_task
 
     zone = _zone(timezone_name)
     out: List[LandingSignal] = []
     for row in cards:
-        if not getattr(row, "origin", None):
+        # A task the user added says nothing about which offers land.
+        if not getattr(row, "origin", None) or is_user_task(row):
             continue
         signal = card_landing_signal(row)
         if signal is None:

@@ -1,6 +1,6 @@
 # Chief-of-Staff Thread: One Ongoing Conversation for a User's Watchers
 
-**Status:** ST.1 (data, flag and routes), ST.2 (posting and rotation), ST.3 (the thread's turns), ST.4 (runs read the thread), ST.5 (the sweep), ST.6a (the web app), ST.6b (iOS) and ST.8 (task cards, backend) built; ST.7's week-long readout is running on dev, and ST.9 (task cards in the clients) has its web half built, with iOS in progress. The developer settled its open questions on 2026-11-30 (§13) and added suggested tasks (§9).
+**Status:** ST.1 (data, flag and routes), ST.2 (posting and rotation), ST.3 (the thread's turns), ST.4 (runs read the thread), ST.5 (the sweep), ST.6a (the web app), ST.6b (iOS) and ST.8 (task cards, backend) built; ST.7's week-long readout is running on dev, and ST.9 (task cards in the clients) and the task list (§9.11) built on both. The developer settled its open questions on 2026-11-30 (§13) and added suggested tasks (§9).
 **Date:** 2026-11-30
 **Targets branch:** `develop`
 **Parent:** `docs/specs/proactive-agent-gaps.md` §6 Q3 ("a new conversation per notify … a per-watcher feed can come later"). This spec is that feed.
@@ -156,14 +156,14 @@ At the user's next turn in the thread session:
 - The sidebar shows the user's threads above the conversation list ("*{title}*", with the unread dot), from `GET /threads`. Opening one goes to `/s/{currentSessionId}`, an ordinary conversation page with posts rendered. Earlier days are ordinary conversations in the list, titled "*{title}* · *{weekday, date}*" with no Nova call.
 - The schedule form gains **Post to my {title} thread** (watch mode only), under `features.standingThreads`.
 - The schedule detail page's run history links a run to its post when it has one.
-- The thread's header has **Notes**, which shows and edits the notes (§7.4).
+- The thread's name in the top bar opens a menu with **Notes**, which shows and edits the notes (§7.4), and **Schedules**, or **Settings** for the user's own assistant. It takes the place of the conversation's title and its menu: Rename, Share, Pin and Delete act on one day's conversation, so they stay on that day's row in the sidebar.
 
 ### 5.2 iOS: a Today view
 
 Following `ios/CLAUDE.md`:
 
 - **A third tab, Today**, shown only when `GET /threads` returns a thread. The server decides, so there is no build flag and nothing per deployment in the tree. The tab's title comes from the String Catalog; the heading comes from the thread's `title`, the Agent's or project's own name. No institution's name appears anywhere in the app.
-- It is `ChatView` on the thread's current session (the app can already send, `ChatView`), with posts rendered from `threadPosts`, a date header, and the open side threads as cards at the top. With more than one thread, a menu at the top switches between them.
+- It is `ChatView` on the thread's current session (the app can already send, `ChatView`), with posts rendered from `threadPosts`, a date header, and the open side threads as cards at the top. The header is the thread's name, which opens a menu, as on the web (§7.4): Notes, Assistant settings for a user who has one, Connected accounts, and the other threads to switch to. Schedules has its own tab, so it isn't in the menu.
 - **Push and inbox taps.** An `agent_item` whose payload has `threadSessionId` routes to Today, scrolled to `postId`. Today's builds ignore the field and open the run's transcript, as now (`Push.swift:54-62`, `InboxView.swift:43-45`). Both payload fields are additive, and the app's decoders are lenient (`ios/CLAUDE.md:100`).
 - `AgentCoreKit` gains `ThreadModels` (the `GET /threads` list and `threadPosts`), decoded leniently; the views stay in the app target.
 - `docs-site/` documents the Today tab and what a deployment configures to get one (a scope with watch schedules that set `postToThread`). No new deployment value is needed.
@@ -185,6 +185,7 @@ We already have two kinds; the thread only shows them:
 - `GET /threads`: the caller's pointers, `{scope, title, currentSessionId, day, unread, lastPostAt, lastLine}` (`lastLine` added in ST.6a as built, §14).
 - `GET /threads/{scope}/notes`, `PUT /threads/{scope}/notes` (conditional on `notesVersion`; 409 on a stale version).
 - `DELETE /threads/{scope}`: removes the pointer; schedules that post to it start a new one on their next post.
+- `GET /tasks`, `POST /tasks`, `POST /tasks/{id}/done`, `POST /tasks/{id}/reopen`, `DELETE /tasks/{id}`: the task list (§9.11), only while handoffs are on too.
 
 All read and write under `USER#{caller}` only. The terminal client needs nothing: it never sees `threadPosts` unless it asks for a thread session's messages, and then an unknown field is ignored.
 
@@ -307,7 +308,7 @@ Each becomes `{date, label, title, signal}`. The sweep turns them into dated **W
 
 ### 7.4 The user can read and change it
 
-**Notes** in the thread's header (web) and on the Today view (iOS, a read-only sheet from the header) shows the sections. The web app edits them through `PUT /threads/{scope}/notes`. Each open loop also has **Done** (a button on the web, a swipe or VoiceOver action on iOS), which closes it at once through `POST /threads/{scope}/loops/{loopId}/done`: the server removes it, removes any For the brief line about the same item (at least 60% of the loop's content words, date words aside, `describes_loop`), and adds a dated "Marked done" What lands line under `notesVersion` (`personal-assistants.md` §6.4 step 3). Without the second step the next brief raised what the user had just marked done (dev, 2026-12-07). An edit takes effect in the next run's `<thread>` block and the next rotation's seed; the live session's seed is never rewritten.
+**Notes** in the menu on the thread's name (web) and in the same menu in the Today tab (iOS, a read-only sheet) shows the sections. The web app edits them through `PUT /threads/{scope}/notes`. Each open loop also has **Done** (a button on the web, a swipe or VoiceOver action on iOS), which closes it at once through `POST /threads/{scope}/loops/{loopId}/done`: the server removes it, removes any For the brief line about the same item (at least 60% of the loop's content words, date words aside, `describes_loop`), and adds a dated "Marked done" What lands line under `notesVersion` (`personal-assistants.md` §6.4 step 3). Without the second step the next brief raised what the user had just marked done (dev, 2026-12-07). An edit takes effect in the next run's `<thread>` block and the next rotation's seed; the live session's seed is never rewritten.
 
 ## 8. How the thread reaches the next run
 
@@ -446,6 +447,7 @@ The result is a post, not a delivery: deliveries are for a user choosing to carr
 ### 9.6 Clients
 
 - **Web:** the card under its post (title, why, Agent, Approve / Not now); the sheet reuses the handoff review sheet's body with Run in place of Start; the card's state from the row; the side thread link.
+- **Both** also list every task in one place (§9.11).
 - **iOS:** the same card in Today; Approve opens a sheet with the prompt in an editable text view and Run. **No lock-screen action for tasks** in v1: running work deserves the prompt on screen. `AgentCoreKit` decodes `taskIds` and the handoff rows leniently; older builds ignore them.
 - The terminal client needs nothing.
 
@@ -482,6 +484,42 @@ When a card's task starts, the worker posts into the thread, so the conversation
 - **A task that can't start says so.** If the headless grant can't be minted, the worker posts a `task_result` saying scheduled runs need turning on again, rather than leaving a card on Starting.
 - **Clients.** A started or result post shows a small reply-style header naming its card, and its link reads Open task. Neither shows cards of its own. The clients re-read the thread's posts when a card they are following changes state, so both messages appear without a reload.
 - **Known gap, unchanged from ST.8.** A task that paused, and was then answered and finished in its own conversation, still posts no result into the thread.
+
+### 9.11 The task list
+
+A card is easy to lose: it sits under the post that offered it, on that day's session, and a user with a week of cards has no one place to see them. The task list is that place: every task across the user's threads, with the actions a card has and three more (add one, mark one done, delete one).
+
+- **No new kind of task.** A task is still a `kind: "suggested"` `HANDOFF#` row with an `origin`. One the user adds has `origin: {source: "user"}` in place of the run and item.
+- **The index.** Handoff rows can only be listed by session, so each card also writes `PK=USER#{id}, SK=TASKREF#{createdAt}#{handoffId}` in the same table, with a 90-day TTL. The list is one query (newest first, at most 100) and one `BatchGetItem` for the rows. Deleting a source conversation deletes its cards' index rows too. Cards written before this shipped have no index row, so they stay under their posts and aren't listed; they expire within seven days.
+- **Routes** (`apis/app_api/tasks/`, session auth first, then 404 unless `standing_thread_tasks_enabled()`):
+
+| Route | What it does |
+|---|---|
+| `GET /tasks` | `{tasks}`, newest first |
+| `POST /tasks {prompt, scope, agentId?, fileUploadIds?}` | Adds a task to the thread's current session and starts it as **Start** would (`run_task_card`). `prompt` is 1–4,000 characters. The `default` thread has no Agent of its own, so it needs `agentId` (422 without). A task whose start is refused is taken back, so nothing half-made is left |
+| `POST /tasks/{id}/done` | Marks it done (`resolvedAt`). Repeating it changes nothing. 409 while it is working or after Not now |
+| `POST /tasks/{id}/reopen` | Undoes done, and gives a suggestion a fresh seven days |
+| `DELETE /tasks/{id}` | Takes it off the list. A suggestion nobody started is also dismissed, so it isn't offered again. The task's own conversation stays. 409 while working, unless it has been stuck for over an hour |
+
+- **Done and landing signals.** Marking a suggestion done before starting it dismisses the row with "Marked done", so the sweep (§7.3) can tell it from Not now. A task the user added is not a landing signal at all: it says nothing about whether an offer landed.
+- **Groups**, the same on both clients: **Active** (waiting for the user first, then ready for review or stopped, then working), **Suggested**, and **Resolved**, collapsed. `resolvedAt` is read before the status, because a suggestion marked done is also `dismissed`.
+- **Web.** A panel on the shared docked rail (`TasksPanelComponent`): All, Suggested and Scheduled, and a box that adds a task and starts it. From `lg` up it is **open by default** beside a thread, and unlike the rail's other panes it leaves the side nav as the user had it. Closing it holds for the tab, kept in memory as the side nav's state is, and puts **Tasks** at the right of the top bar to open it again. Another pane taking the rail doesn't count as closing it, so the panel comes back when that pane closes. Below `lg` it covers the page, so it opens only from the button. A row's menu, shown on hover and focus and always on touch, has Mark as done and Delete.
+- **Web, a task's conversation.** Opening a task, from its row or from its card or result in the thread, shows it inside the panel with Back (`TaskConversationComponent`). It is a second conversation on screen, so it never becomes the viewed session and never navigates. A reply sends the body the task's headless turn had (the Agent, no model or tools; `submitTaskRequest`), which keeps the model and the cached prefix. While the task works on the server there is no composer and the conversation is read every 5 seconds. A suggestion that hasn't started shows what the user needs to decide (`TaskOfferComponent`): why it was offered, the proposal, the post it came from with its item and **How I found this**, and the instructions its Agent would get. The post is read from the thread's replay, once for an earlier day's session. A note goes after the instructions, under a line saying it comes first where the two differ, and is sent as Run's edited `prompt`; Start without one sends none. **Not now** is Delete. Artifacts and MCP App frames show only in the full conversation, one link away in the panel's header.
+- **Web, keeping current.** Scheduled lists the user's schedules with pause and resume, from `GET /schedules`. The list is read again every 5 seconds while something is working, when the window regains focus, and when a card in the thread changes. The thread itself draws a card only under a post, so any row with an `origin` stays out of the ordinary handoff rows.
+- **iOS.** A **Tasks** tab takes the Inbox tab's place. The inbox is unchanged behind the bell in the tab's toolbar, the tab's badge is still the inbox's unread count, and a push opens the inbox there. The Schedules tab stays; the Scheduled segment links to it. A suggestion opens a sheet with the same parts as the web's (`TaskOfferSheet`): why, the proposal, the post it came from with **How I found this**, the instructions, folded under a proposal and still editable, and a note and files, then **Not now** and **Start**. Edit instructions on a card in Today opens the same sheet with them unfolded. When the thread has no Agent of its own and none was named, the sheet asks which one.
+- **Cost.** Reads and writes in DynamoDB only. Nothing reaches a prompt, `toolConfig` or an SSE event, and nothing is on the turn path. A task the user adds costs what a started card costs (§9.8).
+- **No flag of its own**, gated by what gates task cards.
+
+### 9.12 Files
+
+The thread's composer, a task's reply, **Add a task** and a suggested task's note all take files: from the device or a connected file source on the web, from Photos or Files on iOS. The web's add menu has files only: skills, tools, connectors and workflows stay the scope's, and there are no folders.
+
+- **Each composer has its own.** A thread and a task are on screen together, so an upload names the composer it is on (`PendingUpload.composer`), and each shows, counts and sends only its own.
+- **A thread's files** belong to that day's session, like any conversation's. After rotation the next day's session doesn't have them.
+- **A task that hasn't started** has no conversation yet, so the client makes its id (`headless-` and 16 hex digits, the shape Run mints) with the first file and uploads there. Run and `POST /tasks` take `fileUploadIds` and start the task in that conversation. Its tools find the files as its own, and nothing is copied. app-api answers 400, before the card is claimed, unless every file is the caller's own ready upload in one such conversation that has no session row yet, within the per-message limit. The worker sends them as the first turn's `file_upload_ids`.
+- **Never carried by themselves.** A task started from a thread doesn't get the files the thread holds.
+- **Cost.** A file costs what it costs in any conversation. The system prompt doesn't change, and `toolConfig` changes only where a first document already changes it. A run without files is byte-identical.
+- **iOS.** `AttachmentList` is one message's or task's files, each uploading as it is picked (presign, PUT, complete), and `ChatModel`, `TasksModel` and the suggestion's sheet each own one. Every conversation in the app takes files, not only a thread. A photo is scaled to at most 2,576 px and written again as JPEG or PNG, which turns HEIC into something the server takes and leaves out where it was taken. The pickers hang on the screen, not the button, because the composer above the keyboard goes away when a picker opens. No photo permission is asked for: the picker runs out of process. No connected file sources yet.
 
 ## 10. Cost, latency and cache
 
@@ -612,10 +650,10 @@ Also settled: **suggested tasks** (§9) are in scope, as handoffs the user appro
 
 - **What the backend added for clients.** `GET /threads` items carry `unread` (the current day session row's dot, read in one `BatchGetItem` under the caller's partition; a failed read lists the thread as read) and `lastLine` (the pointer's newest `recent` line, `{at, who, text}`). Rotation writes `previousSessionId` as a top-level attribute of the new day session's row as well as in `threadSeed`, and the session metadata response (and session list rows) expose `threadScope` and `previousSessionId`; a malformed value reads as absent. Days rotated before this have no top-level copy, so they don't link back.
 - **Two more fields the web features need.** After the worker writes a notifying run's `agent_item` rows it records their ids on the post (`itemNotifications`, one `UpdateItem` on the `TPOST#` row, never raising), and `threadPosts[].items[].notificationId` carries them, for Useful / Not useful. A run's `SCHEDRUN#` history row carries `threadSessionId` and `postId` when it posted (notify and waiting runs; a waiting run now posts before its history row is written). An inbox-resumed run's post isn't linked from its original row.
-- **The messages layout** is chosen by the session's metadata row having `threadScope`, never by the URL: the session page builds a `ThreadView` and passes it to the chat container, which passes it to the message list. Every other conversation takes the same template branches as before. In a thread: posts are placed among the turns by `postedAt` against each turn's first message (a post the model read lands before the message that carried it), answers are left-aligned bubbles, timestamps show once per burst (15 minutes), the day is labelled ("Today", "Yesterday", a weekday), typing dots replace the status loader and the turn recap, and the top bar shows the thread like a contact, with **Notes**, in place of the Agent's chip and its new-conversation menu.
+- **The messages layout** is chosen by the session's metadata row having `threadScope`, never by the URL: the session page builds a `ThreadView` and passes it to the chat container, which passes it to the message list. Every other conversation takes the same template branches as before. In a thread: posts are placed among the turns by `postedAt` against each turn's first message (a post the model read lands before the message that carried it), answers are left-aligned bubbles, timestamps show once per burst (15 minutes), the day is labelled ("Today", "Yesterday", a weekday), typing dots replace the status loader and the turn recap, and the top bar shows the thread like a contact, with a menu holding **Notes** (§5.1), in place of the Agent's chip, its new-conversation menu and the conversation's title.
 - **Posts** (`ThreadPostComponent`) show the label, a brief's parts as one burst, item chips (urgency `now` spoken as "Urgent"), **Reply**, **Useful** / **Not useful** (one answer marks every item's inbox row; the current mark is read from the bell's copy when it has the row; a second press clears it) and **How I found this**. A waiting post is a card with **Review**, which opens the run's conversation.
 - **Reply** quotes the post's first line (cut to 140 characters) into the composer as `> …` ahead of what the user has typed, replacing an earlier quote; a swipe right on a touch screen does the same. It is the user's own text, so nothing new is sent.
-- **The composer** in a thread has no model picker, context meter, add menu (files, skills, workflows), voice, `@`-mentions or `/` commands. It sends what the binding sends, so the scope's own choices ride every turn.
+- **The composer** in a thread has no model picker, context meter, voice, skills or workflows in its add menu (files only, §9.12), `@`-mentions or `/` commands. It sends what the binding sends, so the scope's own choices ride every turn.
 - **Scrolling back across days** is an **Earlier messages** link at the top of the day to `previousSessionId`, not an endless scroll that loads the previous session in place. Posts that land while the thread is open show on the next load: they never stream.
 - **The block stripping** (`thread-blocks.ts`) removes `<thread_context>` and `<check_ins>` wherever they sit in a user message, for the debug-off bubble and Copy, beside `watch-state.ts`; the `displayText` split already hides them in normal use.
 - **Not built here:** marking a post's inbox rows read as it scrolls past (§5.5 "Read state"), and arrival animation and sound for a post that lands while the page is open.
@@ -686,6 +724,6 @@ ST.4 and ST.5 can run in parallel with ST.3; ST.6a and ST.6b in parallel with ea
 **Solutions on cards and the started post (§9.9, §9.10) as built, 2026-12-01**, not yet validated on dev:
 
 - **Backend.** `watch_report_tool.py` (schema, digest re-pinned), `watch_run._task`, `Handoff.task_kind` / `proposal` and their `HandoffView` fields, `TaskCardWriter`, `run_block._OFFER_TASKS`, `posting.py` (`task_started`, `ThreadPost.unread`, `post(rotate=)`), `sweep.landing_signals`, and the worker's `_post_task_started` / `_post_task_update`.
-- **iOS.** `TaskCard.kind` / `proposal`, `ThreadPost.Kind.taskStarted` and `reportsTask`, `TodayModel.start(_:)` (optimistic Starting; on a refusal the offer comes back with why in `taskProblems`), `reportedTask(for:)`, a thread refresh whenever a followed card changes state, and `followTasks` starting at 3 s. `TaskCardView` is the new card; `RunTaskSheet` is kept behind Edit instructions.
+- **iOS.** `TaskCard.kind` / `proposal`, `ThreadPost.Kind.taskStarted` and `reportsTask`, `TodayModel.start(_:)` (optimistic Starting; on a refusal the offer comes back with why in `taskProblems`), `reportedTask(for:)`, a thread refresh whenever a followed card changes state, and `followTasks` starting at 3 s. `TaskCardView` is the new card; `RunTaskSheet` is kept behind Edit instructions (since replaced by `TaskOfferSheet`, §9.11).
 - **Web.** `TaskCardComponent` is the new card; `TaskCardsService.start()` and `editInstructions()`; `refreshThread()` re-reads `threadPosts` and `handoffs` with `GET /sessions/{id}/messages?limit=1` when a card changes state, at most three reads four seconds apart, touching no messages. That read still loads the conversation on the server, so a posts-only route is the cheaper follow-up. `placeTaskCards` keeps cards off started and result posts.
 - **Left for later.** Answering a paused task's prompt on the phone (today that is done on the web); the paused-then-finished result gap above; a Gmail connector on dev's chief of staff, without which reply drafts can't be exercised there.

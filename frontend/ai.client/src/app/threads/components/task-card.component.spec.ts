@@ -9,6 +9,7 @@ import { AgentHandoffService } from '../../session/services/handoff/agent-handof
 import { HandoffView } from '../../session/services/handoff/handoff.models';
 import { ThreadView } from '../thread.models';
 import { TaskCardsService } from '../task-cards.service';
+import { TasksService } from '../tasks.service';
 import { TaskCardComponent } from './task-card.component';
 
 const CARD: HandoffView = {
@@ -231,8 +232,9 @@ describe('TaskCardComponent', () => {
     let el = render({ ...CARD, status: 'needs_input', targetSessionId: 'side-1', proposal: LONG_PROPOSAL });
     expect(el.querySelector('h3')?.textContent).toBe('Reply to Finance with the cost-center code?');
     expect(el.querySelector('[role=status]')?.textContent).toContain('Waiting for you');
-    expect([...el.querySelectorAll('a')].find(a => a.textContent?.includes('Answer it'))?.getAttribute('href')).toBe('/s/side-1');
-    expect(el.querySelectorAll('button')).toHaveLength(0);
+    expect(el.querySelectorAll('button')).toHaveLength(1);
+    button(el, 'Answer it')!.click();
+    expect(TestBed.inject(TasksService).opened()).toEqual({ taskId: 'h1', title: 'Reply to Finance with the cost-center code?', sessionId: 'side-1' });
     expect(el.querySelector('[role=group]')).toBeNull();
 
     el = render({ ...CARD, status: 'running', targetSessionId: 'side-1' });
@@ -242,14 +244,14 @@ describe('TaskCardComponent', () => {
     el = render({ ...CARD, status: 'done', targetSessionId: 'side-1' });
     expect(el.querySelector('[role=status]')?.textContent).toContain('Done');
     expect(el.querySelector('app-spinner')).toBeNull();
-    expect([...el.querySelectorAll('a')].find(a => a.textContent?.includes('Open task'))?.getAttribute('href')).toBe('/s/side-1');
+    expect(button(el, 'Open task')).toBeDefined();
 
     el = render({ ...CARD, status: 'stopped', targetSessionId: 'side-1' });
     expect(el.querySelector('[role=status]')?.textContent).toContain('Stopped');
 
     el = render({ ...CARD, status: 'dismissed', statusLine: 'Expired' });
     expect(el.querySelector('[role=status]')?.textContent).toContain('Expired');
-    expect(el.querySelector('a')).toBeNull();
+    expect(el.querySelector('button')).toBeNull();
   });
 
   it('draws nothing once the user said Not now', () => {

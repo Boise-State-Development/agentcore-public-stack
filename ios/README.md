@@ -5,8 +5,8 @@ RBAC, same quotas and the same cost tracking as the web app, on a phone.
 
 ## What it does today
 
-Sign-in, your conversations (to read and to write in), your inbox and your
-schedules:
+Sign-in, your conversations (to read and to write in), your tasks, your inbox
+and your schedules:
 
 - **Choose a server.** The user enters the deployment's app-api address. It
   is checked (`https` anywhere, `http` only on loopback) and must answer
@@ -47,9 +47,17 @@ schedules:
   ends the transcript is read again, so what stays on screen is what the
   server kept. A dropped connection, including the app being in the
   background too long, never resends the message: the app says so and shows
-  the answer when the server has it. Not yet: attachments, choosing a model or
-  an Agent, and `@`-mentions.
-- **Inbox** (`GET /notifications`), with an unread badge on its tab: a
+  the answer when the server has it. Attach photos and files with the plus
+  button, up to the server's own limits (`GET /files/limits`); a photo is sent
+  without where it was taken. Not yet: connected file sources such as Google
+  Drive, choosing a model or an Agent, and `@`-mentions.
+- **Tasks** (`GET /tasks`): what your agents have suggested, are working on and
+  have finished, across your threads. Start a suggestion, add a task of your
+  own (it starts right away), mark one done or delete it. Your schedules are
+  listed there too. It needs `STANDING_THREADS_ENABLED` and `HANDOFFS_ENABLED`
+  on the deployment.
+- **Inbox** (`GET /notifications`), behind the bell on the Tasks tab, whose
+  badge counts what is unread: a
   scheduled run waiting on you, a watcher's finding, a handoff that finished,
   a project or quota update. Opening one marks it read.
 - **Answer a waiting run from the phone**: approve or decline a tool (with
@@ -100,8 +108,7 @@ app-api, off until a deployment lists the app's redirect address in
 `NATIVE_AUTH_REDIRECT_URIS`. A server that has not answers the exchange with a
 404, which the app reports as "doesn't support signing in from the app yet".
 
-Next up: answering a paused prompt in a conversation from the phone, and
-attachments.
+Next up: answering a paused prompt in a conversation from the phone.
 
 ### Trying sign-in
 

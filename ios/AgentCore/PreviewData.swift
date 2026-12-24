@@ -32,6 +32,17 @@ enum PreviewData {
         list().chat(for: "c-3", title: "Plan the field trip")
     }
 
+    /// One file that uploads and one the server doesn't take.
+    @MainActor
+    static func attachments() -> AttachmentList {
+        let client = AgentCoreClient(
+            server: server, transport: PreviewTransport(sessions: sessions, messages: messages))
+        let attachments = AttachmentList(api: SignedInAPI(client: client, sealed: "preview") {})
+        attachments.add(filename: "Syllabus.pdf") { Data("example".utf8) }
+        attachments.add(filename: "Archive.zip") { Data("example".utf8) }
+        return attachments
+    }
+
     /// A conversation not started yet.
     @MainActor
     static func newChat() -> ChatModel {
@@ -166,6 +177,57 @@ enum PreviewData {
             handoffId: "h-4", sessionId: "t-today", title: "Summarise the proposal", status: "done",
             targetSessionId: "c-7"),
     ]
+
+    /// One of `taskList`'s cards as `/tasks/{id}/done` and `/tasks/{id}/reopen` answer it.
+    static func changedTask(path: String) -> String {
+        let parts = path.split(separator: "/").map(String.init)
+        guard let list = try? JSONSerialization.jsonObject(with: Data(taskList.utf8)) as? [String: Any],
+            let cards = list["tasks"] as? [[String: Any]],
+            var card = cards.first(where: { parts.contains($0["handoffId"] as? String ?? "") })
+        else { return "{}" }
+        card["resolvedAt"] = path.hasSuffix("/done") ? Date.now.ISO8601Format() : nil
+        guard let data = try? JSONSerialization.data(withJSONObject: card) else { return "{}" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// One card read on its own, which has the instructions the replay leaves out.
+    fileprivate static let taskWithInstructions = """
+        {"handoffId": "h-1", "sessionId": "t-today", "kind": "suggested", "status": "open", "taskKind": "calendar",
+         "title": "Decline the two meetings you'll miss?", "agentHint": "Writing helper",
+         "tldr": "Your time off now runs through Tuesday, and you're still down for both.",
+         "proposal": "Decline: Security review, Mon 10:00\\nDecline: Planning session, Tue 14:00",
+         "createdAt": "\(iso(-3_000))", "expiresAt": "\(iso(86_400 * 5))",
+         "origin": {"source": "watch", "itemKey": "k1"},
+         "request": "Decline Security review on Monday and Planning session on Tuesday, each with a short note."}
+        """
+
+    /// The user's tasks across their threads: one waiting, one finished, one working, two suggested, one done.
+    @MainActor
+    static func tasks(today: TodayModel) -> TasksModel {
+        let client = AgentCoreClient(
+            server: server, transport: PreviewTransport(sessions: sessions, messages: threadMessages))
+        return TasksModel(api: SignedInAPI(client: client, sealed: "preview") {}, today: today)
+    }
+
+    fileprivate static let taskList = """
+        {"tasks": [
+          {"handoffId": "h-3", "sessionId": "t-today", "kind": "suggested", "status": "needs_input",
+           "title": "Send the agenda", "targetSessionId": "c-8", "updatedAt": "\(iso(-600))"},
+          {"handoffId": "h-2", "sessionId": "t-today", "kind": "suggested", "status": "running",
+           "title": "Book a room for Thursday's review", "targetSessionId": "c-9", "updatedAt": "\(iso(-60))"},
+          {"handoffId": "h-4", "sessionId": "t-today", "kind": "suggested", "status": "done",
+           "title": "Summarise the proposal", "targetSessionId": "c-7", "updatedAt": "\(iso(-86_400))"},
+          {"handoffId": "h-1", "sessionId": "t-today", "kind": "suggested", "status": "open", "taskKind": "calendar",
+           "title": "Decline the two meetings you'll miss?", "expiresAt": "\(iso(86_400 * 5))",
+           "tldr": "Your time off now runs through Tuesday, and you're still down for both.",
+           "proposal": "Decline: Security review, Mon 10:00"},
+          {"handoffId": "h-6", "sessionId": "t-today", "kind": "suggested", "status": "open",
+           "title": "Draft the report answers", "expiresAt": "\(iso(86_400 * 5))",
+           "tldr": "They're due on the 18th and you're out the week before."},
+          {"handoffId": "h-7", "sessionId": "t-older", "kind": "suggested", "status": "done",
+           "title": "Find a date for the lab visit", "targetSessionId": "c-6", "resolvedAt": "\(iso(-86_400 * 2))"}
+        ]}
+        """
 
     @MainActor
     static func inbox() -> InboxModel {
@@ -546,6 +608,10 @@ private struct PreviewTransport: HTTPTransport {
                     ? #"{"connected": true}"# : #"{"connected": false}"#
             } else if path.hasSuffix("/schedules") {
                 PreviewData.schedulesList
+            } else if path.hasSuffix("/tasks") {
+                PreviewData.taskList
+            } else if path.contains("/tasks/") {
+                PreviewData.changedTask(path: path)
             } else if path.hasSuffix("/runs/grant") {
                 #"{"enabled": true}"#
             } else if path.hasSuffix("/threads") {
@@ -556,6 +622,10 @@ private struct PreviewTransport: HTTPTransport {
                 PreviewData.notesAfterDone
             } else if path.hasSuffix("/messages") {
                 messages
+            } else if path.hasSuffix("/files/presign") {
+                #"{"uploadId": "up-1", "presignedUrl": "https://files.example.edu/up-1"}"#
+            } else if path.contains("/handoffs/") {
+                PreviewData.taskWithInstructions
             } else if path.hasSuffix("/prompts") {
                 PreviewData.prompts
             } else if path.hasSuffix("/notifications") {

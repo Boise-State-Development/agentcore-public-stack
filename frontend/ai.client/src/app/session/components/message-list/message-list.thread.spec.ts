@@ -189,6 +189,35 @@ describe('MessageListComponent — standing thread', () => {
     expect(el.querySelector('app-handoff-row')).toBeNull();
   });
 
+  it('draws nothing for a task no post names yet, before or after it starts', () => {
+    const task: HandoffView = {
+      handoffId: 'task-added',
+      sessionId: SESSION,
+      kind: 'suggested',
+      status: 'open',
+      agentId: '',
+      agentName: '',
+      request: '',
+      sourceMessageIndex: -1,
+      excerptTokens: 0,
+      createdAt: '2026-12-01T18:00:00Z',
+      updatedAt: '2026-12-01T18:00:00Z',
+      expiresAt: '2999-01-01T00:00:00Z',
+      title: 'Find three venues',
+      origin: { source: 'user' },
+    };
+    const state = TestBed.inject(HandoffStateService);
+    state.upsertRow(task);
+    const el = render([], THREAD);
+    expect(el.querySelector('app-handoff-suggestion-chip')).toBeNull();
+    expect(el.querySelector('app-handoff-row')).toBeNull();
+
+    state.upsertRow({ ...task, status: 'running', targetSessionId: 'side-1' });
+    fixture.detectChanges();
+    expect(el.querySelector('app-handoff-row')).toBeNull();
+    expect(el.querySelector('app-task-card')).toBeNull();
+  });
+
   it('renders none of it outside a thread', () => {
     const el = render([user(0, '2026-12-01T15:00:00Z'), assistant(1, '2026-12-01T15:00:05Z')], null, true);
     expect(el.querySelector('app-thread-post')).toBeNull();

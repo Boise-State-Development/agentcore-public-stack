@@ -22,7 +22,9 @@
       -->
       <div class="flex min-w-0 flex-1 items-center gap-x-1.5">
         <ng-content select="[topnavCrumb]" />
-        @if (renaming()) {
+        @if (!showTitle()) {
+          <!-- Named by the crumb. -->
+        } @else if (renaming()) {
           <!-- Inline rename input -->
           <input
             #renameInput
@@ -143,5 +145,7 @@
 
       </div>
 
+      <!-- What the page can open beside the conversation, at the bar's right end. -->
+      <ng-content select="[topnavActions]" />
     </div>
   </div>

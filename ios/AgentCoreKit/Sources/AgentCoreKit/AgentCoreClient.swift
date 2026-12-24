@@ -241,16 +241,57 @@ public struct AgentCoreClient: Sendable {
 
     /// `POST /sessions/{id}/handoffs/{handoffId}/run`: run a task card in the
     /// background. No `agentId` runs it on the thread's own Agent; no `prompt`
-    /// runs the card's instructions as they are.
+    /// runs the card's instructions as they are. `fileUploadIds` go with its first message (§9.12).
     public func runTaskCard(
-        session: String, conversationId: String, handoffId: String, agentId: String?, prompt: String?
+        session: String, conversationId: String, handoffId: String, agentId: String?, prompt: String?,
+        fileUploadIds: [String] = []
     ) async throws(TaskRunProblem) -> TaskRunStarted {
         let path = ["sessions", conversationId, "handoffs", handoffId, "run"]
         var request = request(components: path, method: "POST", session: session)
+        var body: [String: JSONValue] = [:]
+        if let agentId { body["agentId"] = .string(agentId) }
+        if let prompt { body["prompt"] = .string(prompt) }
+        if !fileUploadIds.isEmpty { body["fileUploadIds"] = .array(fileUploadIds.map(JSONValue.string)) }
+        return try await startTask(TaskRunStarted.self, with: &request, body: body)
+    }
+
+    /// `GET /tasks`: the user's tasks across their threads, newest first.
+    public func tasks(session: String) async throws(AgentCoreClientError) -> [TaskCard] {
+        let (data, _) = try await send(request(components: ["tasks"], session: session))
+        return try decode(TaskList.self, from: data, keys: .useDefaultKeys).tasks
+    }
+
+    /// `POST /tasks`: add a task in the user's words and start it. No `agentId`
+    /// runs it on the thread's own Agent.
+    public func addTask(
+        session: String, prompt: String, scope: String, agentId: String?, fileUploadIds: [String] = []
+    ) async throws(TaskRunProblem) -> TaskCard {
+        var request = request(components: ["tasks"], method: "POST", session: session)
+        var body: [String: JSONValue] = ["prompt": .string(prompt), "scope": .string(scope)]
+        if let agentId { body["agentId"] = .string(agentId) }
+        if !fileUploadIds.isEmpty { body["fileUploadIds"] = .array(fileUploadIds.map(JSONValue.string)) }
+        return try await startTask(TaskCard.self, with: &request, body: body)
+    }
+
+    /// `POST /tasks/{id}/done`, or `/reopen` to undo it.
+    public func setTaskDone(
+        session: String, handoffId: String, done: Bool
+    ) async throws(AgentCoreClientError) -> TaskCard {
+        let path = ["tasks", handoffId, done ? "done" : "reopen"]
+        let (data, _) = try await send(request(components: path, method: "POST", session: session))
+        return try decode(TaskCard.self, from: data, keys: .useDefaultKeys)
+    }
+
+    /// `DELETE /tasks/{id}`: take a task off the list. Its conversation stays.
+    public func deleteTask(session: String, handoffId: String) async throws(AgentCoreClientError) {
+        _ = try await send(request(components: ["tasks", handoffId], method: "DELETE", session: session))
+    }
+
+    /// Send a request that starts a task; its refusals are the Run route's.
+    private func startTask<T: Decodable>(
+        _ type: T.Type, with request: inout URLRequest, body: [String: JSONValue]
+    ) async throws(TaskRunProblem) -> T {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var body: [String: String] = [:]
-        if let agentId { body["agentId"] = agentId }
-        if let prompt { body["prompt"] = prompt }
         do {
             request.httpBody = try JSONEncoder().encode(body)
         } catch {
@@ -265,8 +306,9 @@ public struct AgentCoreClient: Sendable {
         }
         switch response.statusCode {
         case 200..<300:
-            guard let started = try? JSONDecoder().decode(TaskRunStarted.self, from: data) else { throw .failed }
+            guard let started = try? JSONDecoder().decode(type, from: data) else { throw .failed }
             return started
+        case 400 where body["fileUploadIds"] != nil: throw .filesRefused
         case 409: throw .alreadyHandled
         case 422: throw .needsAgent
         case 404: throw .unavailable

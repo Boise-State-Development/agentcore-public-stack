@@ -178,22 +178,26 @@ struct SendProblemText: View {
     }
 }
 
-/// The message field, with Send, or Stop while an answer streams.
+/// The message field and its files, with Send, or Stop while an answer streams.
 struct Composer: View {
     @Bindable var model: ChatModel
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message", text: $model.draft, axis: .vertical)
-                .lineLimit(1...6)
-                .focused($focused)
-                .padding(.vertical, 8)
-                .padding(.horizontal, 12)
-                .background(.fill.tertiary, in: .rect(cornerRadius: 18))
+        VStack(alignment: .leading, spacing: 8) {
+            AttachmentTray(attachments: model.attachments)
+            HStack(alignment: .bottom, spacing: 8) {
+                AttachButton(attachments: model.attachments)
+                TextField("Message", text: $model.draft, axis: .vertical)
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 12)
+                    .background(.fill.tertiary, in: .rect(cornerRadius: 18))
 
-            ComposerAction(model: model)
-                .font(.title)
+                ComposerAction(model: model)
+                    .font(.title)
+            }
         }
         .padding(.horizontal)
         .padding(.vertical, 8)

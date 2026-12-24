@@ -1,58 +1,51 @@
 import AgentCoreKit
 import SwiftUI
 
-/// The inbox: waiting runs to answer, and everything else the web app's bell shows.
+/// The inbox, behind the Tasks tab's bell: waiting runs to answer, and everything
+/// else the web app's bell shows. It lives in the tab's navigation stack.
 struct InboxView: View {
     let inbox: InboxModel
     let pushModel: PushModel
     let push: PushCenter
-    let session: SessionModel
-    let user: SessionUser
+    @Binding var path: [TasksRoute]
     /// Opens a finding's post in the Today tab; `false` when there is no thread to open.
     var openThread: (InboxItem) -> Bool = { _ in false }
-    @State private var path: [String] = []
     @State private var reviewing: InboxItem?
-    @State private var showingAccount = false
 
     var body: some View {
-        NavigationStack(path: $path) {
-            List {
-                if pushModel.offersTurnOn {
-                    TurnOnNotificationsSection(push: push)
-                }
-                if let problem = inbox.problem, !inbox.items.isEmpty {
-                    Section {
-                        LoadProblemText(problem: problem)
-                            .font(.footnote)
-                    }
-                }
-                ForEach(inbox.items) { item in
-                    Button {
-                        open(item)
-                    } label: {
-                        InboxRow(item: item)
-                    }
-                    .buttonStyle(.plain)
-                    .task { await inbox.loadMore(after: item) }
-                }
-                if inbox.canLoadMore {
-                    loadMoreRow
+        List {
+            if pushModel.offersTurnOn {
+                TurnOnNotificationsSection(push: push)
+            }
+            if let problem = inbox.problem, !inbox.items.isEmpty {
+                Section {
+                    LoadProblemText(problem: problem)
+                        .font(.footnote)
                 }
             }
-            .overlay { placeholder }
-            .refreshable { await inbox.refresh() }
-            .navigationTitle("Inbox")
-            .navigationDestination(for: String.self) { conversationId in
-                TranscriptView(model: inbox.transcript(for: conversationId), title: nil)
-            }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Mark all read") {
-                        Task { await inbox.markAllRead() }
-                    }
-                    .disabled(inbox.unreadCount == 0)
+            ForEach(inbox.items) { item in
+                Button {
+                    open(item)
+                } label: {
+                    InboxRow(item: item)
                 }
-                AccountButton(showingAccount: $showingAccount, user: user)
+                .buttonStyle(.plain)
+                .task { await inbox.loadMore(after: item) }
+            }
+            if inbox.canLoadMore {
+                loadMoreRow
+            }
+        }
+        .overlay { placeholder }
+        .refreshable { await inbox.refresh() }
+        .navigationTitle("Inbox")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Mark all read") {
+                    Task { await inbox.markAllRead() }
+                }
+                .disabled(inbox.unreadCount == 0)
             }
         }
         .task {
@@ -62,7 +55,7 @@ struct InboxView: View {
         }
         .onAppear { push.inboxOnScreen = true }
         .onDisappear { push.inboxOnScreen = false }
-        // A tapped notification lands here (the tabs switch to the Inbox first).
+        // A tapped notification lands here (the Tasks tab opens the inbox first).
         .onChange(of: push.inboxRoute, initial: true) { _, route in
             guard let route else { return }
             push.inboxRoute = nil
@@ -72,26 +65,21 @@ struct InboxView: View {
             InboxReviewView(model: inbox.review(item)) {
                 reviewing = nil
                 if let conversationId = item.conversationId {
-                    path.append(conversationId)
+                    path.append(.conversation(conversationId))
                 }
             }
-        }
-        .sheet(isPresented: $showingAccount) {
-            AccountView(
-                session: session, user: user, showsDone: true,
-                notifications: AccountNotifications(model: pushModel, center: push))
         }
     }
 
     /// Open what a tapped notification is about: its row, read fresh from the server.
     private func follow(_ route: PushRoute) async {
         reviewing = nil
-        path.removeAll()
+        path = [.inbox]
         await inbox.refresh()
         if let item = inbox.item(id: route.notificationId) {
             open(item)
         } else if case .conversation(let conversationId, _) = route {
-            path.append(conversationId)
+            path.append(.conversation(conversationId))
         }
     }
 
@@ -105,7 +93,7 @@ struct InboxView: View {
         if let needsUser = item.needsUser, needsUser.canAnswerHere() {
             reviewing = item
         } else if let conversationId = item.conversationId {
-            path.append(conversationId)
+            path.append(.conversation(conversationId))
         }
     }
 
@@ -389,9 +377,11 @@ enum RowDate {
 }
 
 #Preview("Inbox") {
-    InboxView(
-        inbox: PreviewData.inbox(), pushModel: PreviewData.pushModel(), push: PushCenter(),
-        session: PreviewData.session(), user: PreviewData.user)
+    @Previewable @State var path: [TasksRoute] = []
+    NavigationStack(path: $path) {
+        InboxView(
+            inbox: PreviewData.inbox(), pushModel: PreviewData.pushModel(), push: PushCenter(), path: $path)
+    }
 }
 
 #Preview("Turn on notifications") {

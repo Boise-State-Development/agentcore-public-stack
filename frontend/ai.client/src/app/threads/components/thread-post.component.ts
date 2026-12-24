@@ -2,8 +2,8 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output, si
 import { RouterLink } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
-  heroArrowTopRightOnSquare,
   heroArrowUturnLeft,
+  heroChevronRight,
   heroHandThumbDown,
   heroHandThumbUp,
   heroMagnifyingGlass,
@@ -12,6 +12,7 @@ import { heroHandThumbDownSolid, heroHandThumbUpSolid } from '@ng-icons/heroicon
 import { ItemFeedback } from '../../services/notifications/notification.model';
 import { NotificationsService } from '../../services/notifications/notifications.service';
 import { StreamingTextComponent } from '../../session/components/message-list/components/streaming-text.component';
+import { TasksService } from '../tasks.service';
 import { ThreadPost, isTaskUpdatePost } from '../thread.models';
 import { postBubbles } from '../thread-timeline';
 
@@ -26,7 +27,7 @@ const SWIPE_REPLY_PX = 56;
  * bubbles under one label. A swipe right on a touch screen replies too, like a messages app.
  *
  * A task's own messages (`task_started`, `task_result`, §9.5) read as replies to the task: a
- * one-line reference to it above the bubble (the card's title, linking the task's conversation)
+ * one-line reference to it above the bubble (the card's title, opening the task in the panel)
  * in place of the label, and **Open task** where a finding has How I found this. A started
  * message takes no Useful / Not useful: there is nothing in it to rate.
  */
@@ -36,8 +37,8 @@ const SWIPE_REPLY_PX = 56;
   imports: [NgIcon, RouterLink, StreamingTextComponent],
   viewProviders: [
     provideIcons({
-      heroArrowTopRightOnSquare,
       heroArrowUturnLeft,
+      heroChevronRight,
       heroHandThumbDown,
       heroHandThumbUp,
       heroHandThumbDownSolid,
@@ -59,15 +60,16 @@ const SWIPE_REPLY_PX = 56;
     >
       @if (taskUpdate()) {
         @if (post().runSessionId; as run) {
-          <a
+          <button
+            type="button"
             data-task-reference
-            [routerLink]="['/s', run]"
+            (click)="openTask(run)"
             [attr.aria-label]="'About the task: ' + taskTitle()"
             class="flex max-w-full items-center gap-1 rounded-md pl-3 text-xs/5 font-medium text-gray-600 underline-offset-2 hover:text-gray-900 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-gray-400 dark:hover:text-white"
           >
             <ng-icon name="heroArrowUturnLeft" class="size-3.5 shrink-0" aria-hidden="true" />
             <span class="min-w-0 truncate">{{ taskTitle() }}</span>
-          </a>
+          </button>
         } @else {
           <p data-task-reference class="flex max-w-full items-center gap-1 pl-3 text-xs/5 font-medium text-gray-600 dark:text-gray-400">
             <ng-icon name="heroArrowUturnLeft" class="size-3.5 shrink-0" aria-hidden="true" />
@@ -144,18 +146,22 @@ const SWIPE_REPLY_PX = 56;
             Not useful
           </button>
         }
-        @if (post().runSessionId && post().kind !== 'waiting') {
+        @if (taskUpdate() && post().runSessionId; as run) {
+          <button
+            type="button"
+            (click)="openTask(run)"
+            class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:hover:bg-white/5 dark:hover:text-white"
+          >
+            <ng-icon name="heroChevronRight" class="size-3.5" aria-hidden="true" />
+            Open task
+          </button>
+        } @else if (post().runSessionId && post().kind !== 'waiting') {
           <a
             [routerLink]="['/s', post().runSessionId]"
             class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:hover:bg-white/5 dark:hover:text-white"
           >
-            @if (taskUpdate()) {
-              <ng-icon name="heroArrowTopRightOnSquare" class="size-3.5" aria-hidden="true" />
-              Open task
-            } @else {
-              <ng-icon name="heroMagnifyingGlass" class="size-3.5" aria-hidden="true" />
-              How I found this
-            }
+            <ng-icon name="heroMagnifyingGlass" class="size-3.5" aria-hidden="true" />
+            How I found this
           </a>
         }
         @if (failed()) {
@@ -167,6 +173,7 @@ const SWIPE_REPLY_PX = 56;
 })
 export class ThreadPostComponent {
   private readonly notifications = inject(NotificationsService);
+  private readonly tasks = inject(TasksService);
 
   readonly post = input.required<ThreadPost>();
   /** Reply to this post: the page quotes its first line into the composer. */
@@ -200,6 +207,12 @@ export class ThreadPostComponent {
   });
   protected readonly saving = signal(false);
   protected readonly failed = signal(false);
+
+  /** The task this post is about, in the Tasks panel beside the thread (§9.11). */
+  protected openTask(sessionId: string): void {
+    const taskId = this.post().taskIds?.[0] ?? sessionId;
+    this.tasks.openTask({ taskId, title: this.taskTitle(), sessionId });
+  }
 
   /** A second press of the same answer clears it, as in the bell. */
   async give(value: ItemFeedback): Promise<void> {

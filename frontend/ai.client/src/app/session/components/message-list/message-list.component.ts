@@ -60,7 +60,7 @@ import {
   McpElicitationService,
 } from '../../../services/mcp-elicitation/mcp-elicitation.service';
 import { CompactionSummaryService } from '../../services/chat/compaction-summary.service';
-import { ChatStateService } from '../../services/chat/chat-state.service';
+import { ChatStateService, LastTurnState } from '../../services/chat/chat-state.service';
 import { OutageOffer, outageLabel } from '../../services/chat/provider-outage';
 import type { RequiredModelNotice } from '../../services/chat/model-notice-refusal';
 import { ToolInsightService } from '../../services/chat/tool-insight.service';
@@ -376,6 +376,23 @@ export class MessageListComponent {
   private mcpAppCardState = inject(McpAppCardStateService);
   private mcpAppState = inject(McpAppStateService);
   private chatStateService = inject(ChatStateService);
+
+  /** The conversation this list shows: its own, else the one the page is on. */
+  private readonly listSessionId = computed(() => this.sessionId() ?? this.chatStateService.viewedSessionId());
+  /**
+   * This list shows a conversation other than the page's: a task's, open in the Tasks panel beside
+   * its thread (chief-of-staff-thread.md §9.11). The state services that hold only the page's
+   * conversation (artifacts, app-run tool cards) then have nothing of this one's.
+   */
+  protected readonly besidePage = computed(() => {
+    const own = this.sessionId();
+    const viewed = this.chatStateService.viewedSessionId();
+    return !!own && !!viewed && own !== viewed;
+  });
+  /** How this conversation's last turn ended. */
+  private readonly lastTurn = computed<LastTurnState>(() =>
+    this.besidePage() ? this.chatStateService.lastTurnFor(this.sessionId()!) : this.chatStateService,
+  );
   private toolInsight = inject(ToolInsightService);
   private streamParser = inject(StreamParserService);
 
@@ -405,7 +422,7 @@ export class MessageListComponent {
       // survives the delay or is replaced, and re-running on every tick would
       // just be a slower way to ask the same question.
       effect((onCleanup) => {
-        const sessionId = this.chatStateService.viewedSessionId();
+        const sessionId = this.listSessionId();
         const phase = sessionId
           ? this.toolInsight.status(sessionId)?.phase
           : undefined;
@@ -574,7 +591,7 @@ export class MessageListComponent {
     // first token — so once text is arriving, "Waiting for the model" would
     // contradict what the user can already read. In that case this says
     // exactly what it said before, which is vague but not wrong.
-    const sessionId = this.chatStateService.viewedSessionId();
+    const sessionId = this.listSessionId();
     const phase = sessionId ? this.toolInsight.status(sessionId)?.phase : undefined;
 
     // The agent is being built — tool registry, MCP pre-flight, session
@@ -691,7 +708,7 @@ export class MessageListComponent {
    * thing.
    */
   protected readonly loaderStatusTool = computed<string | null>(() => {
-    const sessionId = this.chatStateService.viewedSessionId();
+    const sessionId = this.listSessionId();
     if (sessionId) {
       const running = this.toolInsight.runningTools(sessionId);
       if (running.length) return running[0].toolName;
@@ -714,7 +731,7 @@ export class MessageListComponent {
 
   /** Epoch ms the viewed conversation's turn started, for the elapsed timer. */
   protected readonly loaderStartedAt = computed<number | null>(() => {
-    const sessionId = this.chatStateService.viewedSessionId();
+    const sessionId = this.listSessionId();
     if (!sessionId) return null;
     return this.toolInsight.turnStartedAt(sessionId) ?? null;
   });
@@ -731,12 +748,11 @@ export class MessageListComponent {
    * apiece.
    */
   protected orphanedMcpAppCards = computed<McpAppCard[]>(() =>
-    this.mcpAppCardState
-      .cards()
+    (this.besidePage() ? [] : this.mcpAppCardState.cards())
       .filter(
         (card) =>
           !this.mcpAppState.get(
-            this.chatStateService.viewedSessionId(),
+            this.listSessionId(),
             card.toolUseId,
           )?.sandboxOrigin,
       ),
@@ -754,7 +770,7 @@ export class MessageListComponent {
   /** What the retry row under a provider-outage reply shows, once per outage;
    *  gated per message by `outageOfferFor`. */
   private readonly outageOffer = computed<OutageOffer | null>(() => {
-    const outage = this.chatStateService.lastTurnProviderOutage();
+    const outage = this.lastTurn().lastTurnProviderOutage();
     return outage ? { label: outageLabel(outage.provider), modelName: outage.modelName } : null;
   });
 
@@ -769,7 +785,7 @@ export class MessageListComponent {
    *  server refused until its model's notice is confirmed. */
   protected modelNoticeFor(messageId: string): RequiredModelNotice | null {
     if (this.isChatLoading() || messageId !== this.lastMessageId()) return null;
-    return this.chatStateService.lastTurnModelNotice();
+    return this.lastTurn().lastTurnModelNotice();
   }
 
   /** Only the final message of a recoverable max_tokens turn gets the
@@ -867,7 +883,7 @@ export class MessageListComponent {
 
   protected canContinueFor(messageId: string): boolean {
     return (
-      this.chatStateService.lastTurnContinuable() &&
+      this.lastTurn().lastTurnContinuable() &&
       !this.isChatLoading() &&
       messageId === this.lastMessageId()
     );
@@ -881,7 +897,7 @@ export class MessageListComponent {
    *  affordance; `user_stopped` shows the chip without one. */
   protected interruptedReasonFor(messageId: string): 'user_stopped' | 'connection_lost' | null {
     if (
-      !this.chatStateService.lastTurnInterrupted() ||
+      !this.lastTurn().lastTurnInterrupted() ||
       this.isChatLoading() ||
       messageId !== this.lastMessageId()
     ) {
@@ -893,7 +909,7 @@ export class MessageListComponent {
     // answer, so Continue is offered. New reasons bucket here by default,
     // which is the safe direction: offering Continue on a turn the user
     // abandoned is recoverable; withholding it on one they still want is not.
-    return this.chatStateService.lastTurnInterruptReason() === 'user_stopped'
+    return this.lastTurn().lastTurnInterruptReason() === 'user_stopped'
       ? 'user_stopped'
       : 'connection_lost';
   }
@@ -902,7 +918,7 @@ export class MessageListComponent {
    *  their producing assistant message (`producedByMessageIndex` matches
    *  the `msg-{sessionId}-{index}` id); the rest fall back to the
    *  end-of-conversation strip. */
-  protected artifacts = this.artifactState.artifacts;
+  protected artifacts = computed(() => (this.besidePage() ? [] : this.artifactState.artifacts()));
 
   /** Trailing 0-based index from a `msg-{sessionId}-{index}` id. Splits
    *  on the last `-` so a session id containing dashes is irrelevant.
@@ -987,8 +1003,9 @@ export class MessageListComponent {
       .rowsFor(this.sessionId())
       // A prompt step (§21.3) has no conversation to open: it only ever draws in its run's row.
       .filter((row) => !isSuggestionChip(row) && !isModelStep(row) && !inRuns.has(row.handoffId))
-      // A standing thread's task card draws under its post, run or not (§9.6).
-      .filter((row) => !this.taskCardIds().has(row.handoffId));
+      // A standing thread's task card draws under its post, run or not (§9.6). One the user added
+      // from the Tasks panel (§9.11) has no post until it starts, so its `origin` says what it is.
+      .filter((row) => !row.origin && !this.taskCardIds().has(row.handoffId));
   });
 
   // Workflow runs (workflow-runs spec §20.2): one row per approved run, anchored like a handoff row
@@ -1052,7 +1069,10 @@ export class MessageListComponent {
   private readonly suggestionChips = computed<readonly HandoffView[]>(() =>
     this.handoffState
       .rowsFor(this.sessionId())
-      .filter((row) => isSuggestionChip(row) && row.status === 'open' && !this.taskCardIds().has(row.handoffId)),
+      .filter(
+        (row) =>
+          isSuggestionChip(row) && row.status === 'open' && !row.origin && !this.taskCardIds().has(row.handoffId),
+      ),
   );
 
   private readonly suggestionChipsByMessageId = computed<ReadonlyMap<string, HandoffView[]>>(() => {

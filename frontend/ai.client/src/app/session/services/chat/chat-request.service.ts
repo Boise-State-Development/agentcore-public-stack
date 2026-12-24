@@ -492,6 +492,55 @@ export class ChatRequestService implements OnDestroy {
   }
 
   /**
+   * Send a message to a task's own conversation from the Tasks panel (chief-of-staff-thread.md
+   * §9.11), while its thread stays the conversation on the page: no navigation and no
+   * `setViewedSession`, as for a preview.
+   *
+   * The body is the one the task's first, headless turn had: the Agent, and no model or tools of
+   * the user's picker. The Agent resolves the same way on both, so the conversation keeps its
+   * model and its cached prefix. Files are ones uploaded to this conversation. A send refused before it streamed stays on screen as "Not sent".
+   */
+  async submitTaskRequest(options: {
+    sessionId: string;
+    agentId: string;
+    message: string;
+    fileUploadIds?: string[];
+  }): Promise<void> {
+    const { sessionId, agentId, message, fileUploadIds } = options;
+    if (!message.trim() && !fileUploadIds?.length) return;
+
+    this.chatStateService.setLastTurnContinuable(sessionId, false);
+    this.chatStateService.setLastTurnInterrupted(sessionId, false);
+    this.chatStateService.setLastTurnProviderOutage(sessionId, null);
+    this.chatStateService.setLastTurnModelNotice(sessionId, null);
+    this.chatStateService.setChatLoading(sessionId, true);
+    const userMessage = this.messageMapService.addUserMessage(
+      sessionId,
+      message,
+      this.getFileAttachments(fileUploadIds),
+    );
+    this.messageFeedbackService.consumePendingRetry(sessionId, userMessage);
+    this.messageMapService.startStreaming(sessionId);
+
+    try {
+      await this.chatHttpService.sendChatRequest({
+        message,
+        session_id: sessionId,
+        rag_assistant_id: agentId,
+        model_id: null,
+        ...(fileUploadIds?.length ? { file_upload_ids: fileUploadIds } : {}),
+      });
+    } catch (error) {
+      this.chatStateService.setChatLoading(sessionId, false);
+      this.messageMapService.endStreaming(sessionId);
+      if (error instanceof StreamNotStartedError) {
+        this.markNotSent(sessionId, userMessage.id, error.reason, () => this.submitTaskRequest(options));
+      }
+      throw error;
+    }
+  }
+
+  /**
    * The body of a handoff brief on the **source** conversation (handoffs spec §4.5.1): exactly
    * what a turn there would send (model, provider, tools, skills, binding or mode), plus
    * `handoff_brief`. Identical matters: the Runtime resolves the agent as a turn does, and any

@@ -49,6 +49,10 @@ logger = logging.getLogger(__name__)
 
 _HANDOFF_TTL_DAYS = 365
 _SK_PREFIX = "HANDOFF#"
+#: A task's entry in the user's task list (chief-of-staff-thread.md §9.11).
+TASK_REF_SK_PREFIX = "TASKREF#"
+#: The status line of a card the user marked done without running it.
+TASK_MARKED_DONE_LINE = "Marked done"
 _KEY_ATTRS = ("PK", "SK", "GSI_PK", "GSI_SK", "ttl")
 
 #: The fields a status change may also set, by attribute name.
@@ -61,6 +65,10 @@ _TRANSITION_FIELDS = (
     "stoppedReason",
 )
 _DISPLAY_FIELDS = ("statusLine", "stoppedReason")
+
+
+def task_ref_key(user_id: str, created_at: str, handoff_id: str) -> Dict[str, str]:
+    return {"PK": f"USER#{user_id}", "SK": f"{TASK_REF_SK_PREFIX}{created_at}#{handoff_id}"}
 
 
 class HandoffStoreUnavailable(RuntimeError):
@@ -91,6 +99,11 @@ class HandoffStore:
     @property
     def enabled(self) -> bool:
         return self._table is not None
+
+    @property
+    def table(self) -> Any:
+        """The table itself, for the task list's references. Raises when it isn't configured."""
+        return self._require_table()
 
     def create(self, handoff: Handoff) -> Handoff:
         """Write a new row. Raises if the table is missing or the id is already taken."""
@@ -340,6 +353,74 @@ class HandoffStore:
             if not _is_conditional_failure(exc):
                 raise
 
+    def resolve_task(self, user_id: str, handoff_id: str) -> Optional[Handoff]:
+        """The user marks a task done (chief-of-staff-thread.md §9.11).
+
+        A card never started is put away as ``dismissed`` with ``resolvedAt``, so it can't be
+        started from its thread afterwards. One that ran keeps its status and gains
+        ``resolvedAt``. ``None`` when it is still working, was put away, or isn't the caller's.
+        """
+        now = datetime.now(timezone.utc).isoformat()
+        unstarted = self._update_task(
+            user_id,
+            handoff_id,
+            "SET #status = :dismissed, statusLine = :line, resolvedAt = :now, updatedAt = :now",
+            "#status = :open AND attribute_not_exists(runClaimedAt)",
+            {":dismissed": "dismissed", ":open": "open", ":line": TASK_MARKED_DONE_LINE, ":now": now},
+        )
+        if unstarted is not None:
+            return unstarted
+        return self._update_task(
+            user_id,
+            handoff_id,
+            "SET resolvedAt = :now, updatedAt = :now",
+            "#status IN (:done, :stopped, :waiting)",
+            {":done": "done", ":stopped": "stopped", ":waiting": "needs_input", ":now": now},
+        )
+
+    def reopen_task(self, user_id: str, handoff_id: str, *, expires_at: str) -> Optional[Handoff]:
+        """Undo :meth:`resolve_task`. A card never started is offered again until ``expires_at``."""
+        now = datetime.now(timezone.utc).isoformat()
+        unstarted = self._update_task(
+            user_id,
+            handoff_id,
+            "SET #status = :open, expiresAt = :expires, updatedAt = :now REMOVE resolvedAt, statusLine",
+            "#status = :dismissed AND attribute_exists(resolvedAt)",
+            {":open": "open", ":dismissed": "dismissed", ":expires": expires_at, ":now": now},
+        )
+        if unstarted is not None:
+            return unstarted
+        return self._update_task(
+            user_id,
+            handoff_id,
+            "SET updatedAt = :now REMOVE resolvedAt",
+            "attribute_exists(resolvedAt) AND #status <> :dismissed",
+            {":dismissed": "dismissed", ":now": now},
+        )
+
+    def _update_task(
+        self, user_id: str, handoff_id: str, update: str, condition: str, values: Dict[str, Any]
+    ) -> Optional[Handoff]:
+        """One conditional update of a ``suggested`` row; ``None`` when the condition fails."""
+        try:
+            resp = self._require_table().update_item(
+                Key={"PK": f"USER#{user_id}", "SK": f"{_SK_PREFIX}{handoff_id}"},
+                UpdateExpression=update,
+                ConditionExpression=f"attribute_exists(SK) AND #kind = :suggested AND {condition}",
+                ExpressionAttributeNames={"#kind": "kind", **({"#status": "status"} if "#status" in update + condition else {})},
+                ExpressionAttributeValues={":suggested": "suggested", **values},
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as exc:
+            if _is_conditional_failure(exc):
+                return None
+            raise
+        return _from_item(resp["Attributes"])
+
+    def delete(self, user_id: str, handoff_id: str) -> None:
+        """Delete one row. For a task whose start failed, so nothing refers to it yet."""
+        self._require_table().delete_item(Key={"PK": f"USER#{user_id}", "SK": f"{_SK_PREFIX}{handoff_id}"})
+
     def start_suggested(
         self,
         user_id: str,
@@ -504,6 +585,8 @@ class HandoffStore:
                 self._table.delete_item(
                     Key={"PK": f"USER#{user_id}", "SK": f"{_SK_PREFIX}{handoff.handoff_id}"}
                 )
+                if handoff.kind == "suggested":
+                    self._table.delete_item(Key=task_ref_key(user_id, handoff.created_at, handoff.handoff_id))
                 deleted += 1
             except ClientError:
                 logger.warning("handoff store: delete failed", exc_info=True)
@@ -526,6 +609,10 @@ def _from_item(item: Dict[str, Any]) -> Handoff:
     return Handoff.model_validate(data)
 
 
+#: For readers that fetch rows by key themselves (the task list's batch read).
+handoff_from_item = _from_item
+
+
 def _is_conditional_failure(exc: Exception) -> bool:
     response = getattr(exc, "response", None) or {}
     return response.get("Error", {}).get("Code") == "ConditionalCheckFailedException"
@@ -542,4 +629,12 @@ def get_handoff_store() -> HandoffStore:
     return _store
 
 
-__all__ = ["HandoffStore", "HandoffStoreUnavailable", "get_handoff_store"]
+__all__ = [
+    "HandoffStore",
+    "HandoffStoreUnavailable",
+    "TASK_MARKED_DONE_LINE",
+    "TASK_REF_SK_PREFIX",
+    "get_handoff_store",
+    "handoff_from_item",
+    "task_ref_key",
+]

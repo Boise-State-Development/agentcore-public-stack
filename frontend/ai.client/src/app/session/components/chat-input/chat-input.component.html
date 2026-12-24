@@ -246,7 +246,7 @@
       [class.composer-row--full]="!compact()"
     >
       <div class="composer-field relative min-w-0">
-        <label for="user-message" class="sr-only">How can I help you today?</label>
+        <label [attr.for]="idPrefix() + 'user-message'" class="sr-only">{{ idleText() ?? 'How can I help you today?' }}</label>
 
         <!--
           Highlight mirror: the draft again, in transparent ink, with the live
@@ -261,7 +261,7 @@
         }
 
         <!-- #2863: always present, so the reason is announced when a locked workflow's sheet opens. -->
-        <span id="composer-locked-reason" class="sr-only" role="status" data-testid="composer-locked-status">{{ lockedReason() ?? '' }}</span>
+        <span [id]="idPrefix() + 'composer-locked-reason'" class="sr-only" role="status" data-testid="composer-locked-status">{{ lockedReason() ?? '' }}</span>
 
         <!-- Screen readers get in words what the tint shows. -->
         <span class="sr-only" role="status">
@@ -275,13 +275,13 @@
 
         <textarea
           #messageInput
-          id="user-message"
+          [id]="idPrefix() + 'user-message'"
           name="user-message"
           rows="1"
           [value]="composerText()"
           [readOnly]="isDictating()"
           [disabled]="!!lockedReason()"
-          [attr.aria-describedby]="lockedReason() ? 'composer-locked-reason' : null"
+          [attr.aria-describedby]="lockedReason() ? idPrefix() + 'composer-locked-reason' : null"
           (input)="onTextareaInput($event)"
           (paste)="onTextareaPaste($event)"
           (keydown)="onKeyDown($event)"
@@ -353,13 +353,14 @@
             class="hidden"
             tabindex="-1"
             (change)="onFileSelect($event)"
-            id="chat-input-file-upload"
+            [id]="idPrefix() + 'chat-input-file-upload'"
             [accept]="acceptedFileTypes"
             multiple
           />
           <app-composer-add-menu
             [remainingFiles]="remainingFileSlots()"
             [showSkills]="showSkillCommands()"
+            [filesOnly]="plain()"
             [disabled]="isDictating() || !!lockedReason()"
             (pickFromDevice)="openFilePicker()"
             (sourceFilesPicked)="onSourceFilesPicked($event)"
