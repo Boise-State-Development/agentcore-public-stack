@@ -89,6 +89,7 @@ const REFRESH_MS = 5_000;
             [draftKey]="sessionId()"
             [isChatLoading]="isLoading()"
             [showAnnouncements]="false"
+            [showQuotaNotice]="false"
             [showVoiceControl]="false"
             [showDictationControl]="false"
             [showAgentMentions]="false"

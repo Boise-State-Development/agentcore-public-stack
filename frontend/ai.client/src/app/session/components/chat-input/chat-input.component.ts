@@ -539,6 +539,9 @@ export class ChatInputComponent {
    */
   readonly plain = input<boolean>(false);
 
+  /** The quota tab. Off for a second composer on the same page, so the notice shows once. */
+  readonly showQuotaNotice = input<boolean>(true);
+
   /** Goes before this composer's element ids, for a second composer on the same page. */
   readonly idPrefix = input<string>('');
 

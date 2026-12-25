@@ -35,6 +35,7 @@ class ChatInputStub {
   readonly draftKey = input<string | null>(null);
   readonly isChatLoading = input(false);
   readonly showAnnouncements = input(true);
+  readonly showQuotaNotice = input(true);
   readonly showFileControls = input(true);
   readonly showVoiceControl = input(true);
   readonly showDictationControl = input(true);

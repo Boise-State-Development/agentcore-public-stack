@@ -1447,6 +1447,9 @@ async def run_inbox_resume(payload: Dict[str, Any]) -> Dict[str, Any]:
     if notification is None:
         logger.warning(f"Inbox resume {resume_run_id}: its notification is gone; nothing to settle")
         return {"resumeRunId": resume_run_id, "result": result.status}
+    task = task_of(notification.payload)
+    if task is not None:
+        _settle_task_consent(result)
     summary = await finish_resumed_run(
         result=result,
         notification=notification,
@@ -1466,7 +1469,6 @@ async def run_inbox_resume(payload: Dict[str, Any]) -> Dict[str, Any]:
     ):
         # The answered run's result posts like any other (chief-of-staff-thread.md §4.3).
         await _post_to_thread(schedule, result, kind="finding", text=result.final_message)
-    task = task_of(notification.payload)
     if task is not None and summary.get("row") == "answered":
         # An answered task posts what it did next into its thread, as its first run did (§9.5):
         # its result, a waiting card for a second pause, or that it couldn't finish. A resume
@@ -1503,6 +1505,24 @@ _TASK_WAITING = "Waiting for you: open the task to answer it."
 _TASK_WAITING_OAUTH = "Waiting for you: the task needs an account connected. Open it to connect it."
 _TASK_STOPPED = "The task couldn't finish. Open it to see where it stopped."
 _TASK_NO_GRANT = "The task couldn't run: scheduled runs need turning on again. Open Schedules to do that, then start it again."
+
+
+def _settle_task_consent(result: RunResult) -> None:
+    """Read a task's ``oauth_required`` for what it is: a pause only when a call paused on it.
+
+    The harness reports any consent the turn named, and a schedule is paused for one on purpose.
+    A task runs once: a connector whose sign-in lapsed only leaves its tools out of the turn, so
+    the task finished, or paused on something else the user can answer.
+    """
+    if result.status != "oauth_required" or any(o.interrupt_id for o in result.oauth_required):
+        return
+    if result.pending_interrupt_ids:
+        result.status = "needs_user"
+    elif result.events_seen.get("done"):
+        result.status = "completed"
+    else:
+        result.status = "error"
+        result.error = "stream ended without a done event"
 
 
 def _task_waiting_line(status: str, prompt_kinds: AbstractSet[str]) -> str:
@@ -1709,6 +1729,7 @@ async def run_task(payload: Dict[str, Any]) -> Dict[str, Any]:
         await _post_task_update(payload, kind="task_result", text=_TASK_NO_GRANT, run_id=run_id)
         return {"runId": run_id, "result": "reauth_required"}
     await started_post
+    _settle_task_consent(result)
     await _post_task_result(payload, result)
     summary: Dict[str, Any] = {"runId": run_id, "result": result.status, "sessionId": payload["targetSessionId"]}
     if result.status == "needs_user":

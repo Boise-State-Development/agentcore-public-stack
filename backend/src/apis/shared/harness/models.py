@@ -47,6 +47,9 @@ class OAuthConsentRequired:
 
     provider_id: str
     authorization_url: str
+    #: The paused call's interrupt. ``None`` is a pre-flight consent: the server's tools were
+    #: left out of the turn, nothing paused, and the turn ran to its end without them.
+    interrupt_id: Optional[str] = None
 
 
 @dataclass

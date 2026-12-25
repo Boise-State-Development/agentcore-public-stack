@@ -217,6 +217,14 @@ describe('ChatInputComponent — the `@` menu keyboard path (D11)', () => {
     expect(noted).toHaveBeenCalledTimes(2);
   });
 
+  it('draws the quota notice unless another composer on the page has it', () => {
+    const banner = () => fixture.nativeElement.querySelector('app-quota-warning-banner');
+    expect(banner()).not.toBeNull();
+    fixture.componentRef.setInput('showQuotaNotice', false);
+    fixture.detectChanges();
+    expect(banner()).toBeNull();
+  });
+
   it('opens the menu on a word-initial `@`', () => {
     type('@');
     expect(component.isMentionMenuOpen()).toBe(true);
