@@ -5,6 +5,94 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 ## Open
 <!-- Newest at top. -->
 
+### [2026-12-25] Stop the turn when AgentCore Memory can't be read, instead of answering as a new conversation (SDK #786)
+- **Source**: research/2026-12-25.md ▸ Top 5 #1; https://github.com/aws/bedrock-agentcore-sdk-python/issues/786 (fix PR #787 open)
+- **Surface**: backend (`agents/main_agent/session/turn_based_session_manager.py:787,896`; the same reads in `apis/shared/sessions/messages.py`)
+- **Effort × Impact**: L × H
+- **Subtracts**: no: addition, justified because a failed read is silent today; delete it once a pinned SDK carries #787
+- **Notes**: confirmed in the pinned 1.24.2 source: `read_agent` and `list_messages` catch every exception and return `None` / `[]`. Not reproduced on our stack, and the rate is unmeasured, so first count "Failed to list messages" and "Failed to read agent" in the prod logs. Separate from [2026-08-14] #564, where the read succeeds but misses the event.
+- **Status**: open
+
+### [2026-12-25] Strands bump to 1.71.0, with MCP tool swapping kept off (#7146)
+- **Source**: research/2026-12-25.md ▸ Top 5 #2; scoping/strands-1-71-0-readout.md; https://github.com/strands-agents/harness-sdk/releases/tag/python/v1.71.0
+- **Surface**: backend (`backend/pyproject.toml`, `uv.lock`, `agents/main_agent/tools/tool_name_conflicts.py`, `integrations/mcp_apps.py:891`, `integrations/gateway_mcp_client.py:95`)
+- **Effort × Impact**: L–M × M
+- **Subtracts**: no: a dependency bump plus one guard
+- **Unlocks**:
+  - upstream model info for Claude Opus 5.6 and Sonnet 5.6 (#7447)
+  - model and tool generators closed at once when a turn is stopped (#5347)
+- **Notes**: Gate 1: 1.71.0 swaps an agent's MCP tools before the next model call when a server announces a list change, which rewrites `toolConfig` and skips our name checks. Reproduced on both wheels with a stub client. None of our tests ran on the new wheel (no synced environment), so the golden requests, interrupted-turn tests, full suite and A/B benchmark are owed. Not urgent.
+- **Status**: open
+
+### [2026-12-25] Re-price the online-evaluation spec (#2173) at the published AgentCore rate, then merge or close it
+- **Source**: research/2026-12-25.md ▸ Top 5 #3; https://aws.amazon.com/bedrock/agentcore/pricing/
+- **Surface**: cross-cutting (the spec on PR #2173)
+- **Effort × Impact**: L × M
+- **Subtracts**: yes: a PR open since 11-19 and a re-price carried by three reviews
+- **Unlocks**:
+  - answer quality measured on live traffic
+  - a quality column for the release ledger
+- **Notes**: $0.50 per 1,000 orchestration tasks plus $0.20 / $1.00 per 1M tokens, against the spec's $2.40 / $12.00. About $0.01–$0.02 per sampled session instead of $0.05–$0.10. The 25% batch discount no longer applies. Replaces the #2173 part of [2026-12-18] "Settle the four month-old PRs"; #2122 from that entry merged 12-23.
+- **Status**: open
+
+### [2026-12-25] Probe field sets wider than 14 fields on Claude Sonnet 5.6
+- **Source**: research/2026-12-25.md ▸ Top 5 #4; https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide
+- **Surface**: backend (`apis/shared/extraction/field_sets.py:91`, `extractor.py:346`)
+- **Effort × Impact**: L × M
+- **Subtracts**: yes, if it holds: the 14-field cap on that model
+- **Unlocks**:
+  - a whole intake form or award notice in one field set
+- **Notes**: a dev probe only, at 14 / 20 / 30 / 40 fields. The guide describes Anthropic's API, and Bedrock compiles its own grammars. Also record what a schema mismatch returns on Bedrock: the guide says an error, and `_should_fall_back` may not recognise it.
+- **Status**: open
+
+### [2026-12-25] Retire the idle-compaction build ([2026-11-03]); log a decline
+- **Source**: research/2026-12-25.md ▸ Top 5 #5; https://github.com/anomalyco/opencode/pull/74413; #2039
+- **Surface**: docs (`docs/kaizen/decisions.md`)
+- **Effort × Impact**: L × L–M
+- **Subtracts**: yes: an unbuilt background job, its flag, and the [2026-11-03] entry
+- **Notes**: #2039 re-sized the lossless share to $30–$90 over 28 days, against the entry's ~$227 a month. opencode built idle compaction, measured it, and removed it on 12-22. Re-open only if post-expiry spend grows or the lossless share is re-measured above the job's cost.
+- **Status**: open
+
+### [2026-12-25] Spec sync: multi-agent-patterns.md §3, §4.2, §10 (use 1.70.0; corrects four 12-18 entries)
+- **Source**: research/2026-12-25.md ▸ Spec sync row 1
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: yes: four [2026-12-18] entries whose proposed text says 1.69.0
+- **Notes**: the pin is 1.70.0 (`backend/pyproject.toml:77`, #2903). Apply these with the 12-18 entries, using the text in the research doc, which also adds a 1.71.0 candidate line to §4.2.
+- **Status**: open
+
+### [2026-12-25] Spec sync: agent-handoffs-and-consults.md §4.0 (Task)
+- **Source**: research/2026-12-25.md ▸ Spec sync row 2
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: yes: "Reserved for Shared Projects. Not used by this feature" (`:191`)
+- **Notes**: standing-thread tasks now use the word: `/tasks`, `TASKREF#` (#2927). Full text in the research doc.
+- **Status**: open
+
+### [2026-12-25] Spec sync: chief-of-staff-thread.md §9.4 (`fileUploadIds` on Run)
+- **Source**: research/2026-12-25.md ▸ Spec sync row 3
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: yes: "run {agentId?, prompt?}" (`:426`)
+- **Notes**: add `fileUploadIds?` and the note on step 4 (§9.12). Evidence: `apis/app_api/handoffs/routes.py:446,537`.
+- **Status**: open
+
+### [2026-12-25] Spec sync: chief-of-staff-thread.md §9.7 (landing signals)
+- **Source**: research/2026-12-25.md ▸ Spec sync row 4
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: yes: "Approved, edited before running, and Not now become landing signals" (`:456`)
+- **Notes**: add "already done", and say a user-added task is not a signal. Evidence: `apis/shared/threads/tasks.py:245–249`.
+- **Status**: open
+
+### [2026-12-25] Spec sync: chief-of-staff-thread.md §9.6 (iOS task sheet)
+- **Source**: research/2026-12-25.md ▸ Spec sync row 5
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: yes: "Approve opens a sheet with the prompt in an editable text view and Run." (`:451`)
+- **Notes**: Start is one tap; Edit instructions opens `TaskOfferSheet` (`71c675502`).
+- **Status**: open
+
 ### [2026-12-18] Strands bump to 1.70.0: rewrite two retry tests, decide #6959, delete the GPT developer-message shim
 - **Source**: research/2026-12-18.md ▸ Top 5 #1; scoping/strands-1-70-0-readout.md; https://github.com/strands-agents/harness-sdk/releases/tag/python/v1.70.0
 - **Surface**: backend (`backend/pyproject.toml`, `uv.lock`, `tests/agents/main_agent/core/test_retry_strategy.py:137,245`, `apis/shared/models/bedrock_responses.py:316`, `agents/main_agent/core/agent_factory.py:485–510`)
