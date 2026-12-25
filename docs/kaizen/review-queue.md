@@ -93,26 +93,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Notes**: Start is one tap; Edit instructions opens `TaskOfferSheet` (`71c675502`).
 - **Status**: open
 
-### [2026-12-18] Strands bump to 1.70.0: rewrite two retry tests, decide #6959, delete the GPT developer-message shim
-- **Source**: research/2026-12-18.md ▸ Top 5 #1; scoping/strands-1-70-0-readout.md; https://github.com/strands-agents/harness-sdk/releases/tag/python/v1.70.0
-- **Surface**: backend (`backend/pyproject.toml`, `uv.lock`, `tests/agents/main_agent/core/test_retry_strategy.py:137,245`, `apis/shared/models/bedrock_responses.py:316`, `agents/main_agent/core/agent_factory.py:485–510`)
-- **Effort × Impact**: L × M
-- **Subtracts**: yes: `DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES` (retired by #7054); finished tool results lost on a cancelled batch (#5012); refused partial output kept in history (#6719)
-- **Unlocks**:
-  - `BedrockModel(request_metadata=…)` (#2338; see the 2026-12-18 `request_metadata` entry)
-  - an interruptible `BeforeModelCallEvent` (#4266)
-  - request-wide Graph/Swarm limits (#5476)
-- **Notes**: the golden-request, cache-point and tool-order tests give 40/40 on both wheels (byte-identical Bedrock Claude requests). Gate 1 is test-only: the backoff schedule is unchanged (4/8/16/32/64 s, jitter `none`). Gate 2: #6959 sends a media-limit error into `reduce_context`, which trims history; accept it with a test, or keep it a `stream_error`. Still owed: the `ModelProxy` A/B benchmark, the full suite, and the smoke interrupt/resume rows.
-- **Status**: open
-
-### [2026-12-18] Pass `shared_boto_session()` to app-api's four `AgentCoreMemorySessionManager` constructions (AgentCore SDK #785)
-- **Source**: research/2026-12-18.md ▸ Top 5 #2; https://github.com/aws/bedrock-agentcore-sdk-python/issues/785
-- **Surface**: backend (`apis/shared/sessions/messages.py:488,849`, `apis/app_api/sessions/services/fork_service.py:87`, `apis/app_api/shares/service.py:650`)
-- **Effort × Impact**: L × M
-- **Subtracts**: yes: a boto3 Session plus Memory clients built on every conversation open, fork and share, and the full-GC pauses (hundreds of ms, holding the GIL) their leftovers cause
-- **Notes**: the turn path already does this (`agents/main_agent/session/session_factory.py:422`, under `agent_build_shared_session_enabled()`). We pin `bedrock-agentcore==1.24.2`, before 1.25.0's half-fix (#682). Measure GC pauses on dev before and after a conversation-open loop.
-- **Status**: open
-
 ### [2026-12-18] Settle the four month-old PRs: #2173, #2129, #2123, #2122
 - **Source**: research/2026-12-18.md ▸ Top 5 #3; `gh pr list --base develop` (only these four open, 29–30 days old; #2122/#2123 `CONFLICTING`)
 - **Surface**: cross-cutting (online-eval spec, KB ingestion concurrency, eval golden set and quota)
@@ -120,17 +100,7 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Subtracts**: yes: the whole stale open-PR list, and #2173's re-price, carried by the 12-04 and 12-11 reviews
 - **Notes**: one decision each in one sitting. #2129 is mergeable. Rebase or close #2122/#2123. Re-price #2173 or close it with a recorded decline.
 - **Status**: open
-
-### [2026-12-18] Tag Bedrock calls with `request_metadata` and reconcile the `C#` ledger with AWS Cost Categories
-- **Source**: research/2026-12-18.md ▸ Top 5 #4; Strands #2338 (in 1.70.0); https://aws.amazon.com/about-aws/whats-new/2026/12/aws-cost-categories-amazon-bedrock/
-- **Surface**: backend + ops (`agents/main_agent/core/model_config.py` `to_bedrock_config`, side-call builders)
-- **Effort × Impact**: M × M
-- **Subtracts**: no: addition, justified because the ledger has never been checked against the AWS bill per model or `callKind` (this week's #642 cache-read pricing bugs were found by hand)
-- **Unlocks**:
-  - bill-vs-ledger reconciliation per model and per `callKind`
-  - chargeback evidence for quota extensions from AWS's own numbers
-- **Notes**: needs the 1.70.0 bump first. Keys like `callKind`, Agent id and deployment prefix only, never user or session ids. `requestMetadata` is outside the cached prefix. Confirm which tags reach Cost Explorer and which only reach invocation logs.
-- **Status**: open
+- **Status 2026-12-25 (review)**: #2122 merged 12-23. #2173 has its own [2026-12-25] entry. Left here: merge or close #2129, and rebase or close #2123.
 
 ### [2026-12-18] Persist MCP App view state (ext-apps v2.2.0 `ui/set-view-state`)
 - **Source**: research/2026-12-18.md ▸ Top 5 #5; https://github.com/modelcontextprotocol/ext-apps/releases/tag/v2.2.0
@@ -141,27 +111,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   - MCP Apps that survive reload and a device switch
   - a base for `_meta.ui.entrypoints` and the new display-mode metadata (#845)
 - **Notes**: display-only, so nothing reaches the model. Spec the size cap, `(user, session)` owner scoping and TTL first.
-- **Status**: open
-
-### [2026-12-18] Spec sync: multi-agent-patterns.md §3 (pinned version)
-- **Source**: research/2026-12-18.md ▸ Spec sync row 1; `backend/pyproject.toml:77`; #2749 (`9a015fa43`)
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Notes**: `:61` "`strands-agents==1.65.0` ships `strands.multiagent`" → "`strands-agents==1.69.0` ships `strands.multiagent`"
-- **Status**: open
-
-### [2026-12-18] Spec sync: multi-agent-patterns.md §4.2 (pinned version)
-- **Source**: research/2026-12-18.md ▸ Spec sync row 2; `backend/pyproject.toml:77`
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Notes**: `:137` "In our pinned 1.65.0:" → "In our pinned 1.69.0 (unchanged here since 1.65.0):"
-- **Status**: open
-
-### [2026-12-18] Spec sync: multi-agent-patterns.md §10 (staleness table pin row)
-- **Source**: research/2026-12-18.md ▸ Spec sync row 3; `backend/pyproject.toml:77`
-- **Surface**: docs
-- **Effort × Impact**: L × L
-- **Notes**: `:347` "Pinned `strands-agents==1.65.0` / `strands-agents-tools==0.8.8`" → "Pinned `strands-agents==1.69.0` / `strands-agents-tools==0.8.8`"
 - **Status**: open
 
 ### [2026-12-18] Spec sync: multi-agent-patterns.md §4.2 (Strands 1.70.0 multi-agent changes; supersedes [2026-11-03] §4 #5306)
@@ -220,6 +169,7 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   - a home for a dry-run ("nothing writes") button on a watch schedule, which `HeadlessActionAudit` and the write gate make cheap
 - **Notes**: no new rows and no turn-path change; behind the existing proactive-runs flags.
 - **Status**: open
+- **Status 2026-12-25 (review)**: #2927 built the task half for one standing thread (a Tasks panel on web, a tab on iOS). Re-scope to what it doesn't cover when this falls due, 2027-01-08.
 
 ### [2026-12-04] Spec sync: workflow-runs.md §2
 - **Source**: research/2026-12-04.md ▸ Spec sync row 1; `a832a3e3a`; `apis/shared/harness/runner.py:227,359`
@@ -276,25 +226,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Effort × Impact**: L × M
 - **Subtracts**: yes: the tolerant multi-select normaliser branch, and the 11-20 item this replaces
 - **Notes**: 4.2.5 serves `subscriptions/listen` by default and warns serverless hosts. Set `FASTMCP_ENABLE_SUBSCRIPTIONS_LISTEN=false` before import. 4.2.4 is the floor for the OAuth proxy fix (GHSA-78c8-3jhx-5mg7). 4.2.6 drops Authlib as a dependency, so grep the servers for direct `authlib` imports.
-- **Status**: open
-
-### [2026-11-27] Measure Strands' dynamic tool loading (stub mode) as the first arm of the cache-stable tool search note
-- **Source**: research/2026-11-27.md ▸ Top 5 #4; harness-sdk#5699 (python/v1.66.0); [2026-11-20] "Design note: cache-stable tool search"; opencode #66465
-- **Surface**: backend (spike: `agents/main_agent/core/agent_factory.py`, a script under `backend/scripts/`)
-- **Effort × Impact**: M × M–H
-- **Subtracts**: yes, if adopted: the tool-search mechanism the design note would otherwise have us write
-- **Unlocks**:
-  - users with many MCP servers get a constant, cacheable `toolConfig`
-  - an MCP tool-list change no longer rewrites the prefix for every session
-- **Notes**: after the bump. `BedrockModel` gets stub mode (name, description, open schema, `load_tools`); native `defer_loading` needs `AnthropicModel`; `strict_tools` models get every spec in full. Measure `toolConfig` tokens, cache reads across an MCP list change, and the first-use round. Check it works without the rest of the Strands context manager.
-- **Correction (2026-12-13)**: #5699 is **TypeScript-only**. Every file it changes is under `strands-ts/` (plus the shared `model-info.json` and one Python model-info test), and the Python 1.69.0 wheel has no deferred tool loading: no `defer`, `load_tools` or `toolSpecs` target in `strands/_context_manager/`. The 11-27 research, the 1.67.0 readout and this item read `Offload.defer('toolSpecs')` (TypeScript syntax) as a Python feature. There is nothing to measure on our stack. The [2026-11-20] design note stands on its own; check each Strands readout for a Python port.
-- **Status**: blocked: no Python implementation upstream
-
-### [2026-11-27] Audit the per-turn text that isn't persisted for prefix drift ahead of the message cachePoint
-- **Source**: research/2026-11-27.md ▸ Top 5 #5; opencode #65788; PR #2498 ($55 `partial_miss` over 28 days)
-- **Surface**: backend (`apis/shared/assistants/kb_readiness.py`, the member note, `<watch_state>`, `apply_turn_prompt_extras`; a two-turn test beside `test_bedrock_golden_requests.py`)
-- **Effort × Impact**: L × M
-- **Subtracts**: no. It's an addition, justified because it turns a silent cost class into a failing test
 - **Status**: open
 
 ### [2026-11-27] Spec sync: multi-agent-patterns.md §9 Q5 (harness-sdk#6088 merged)
@@ -419,6 +350,7 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   - domain and date filters enforced by the client, which the model can't widen
 - **Notes**: `InvokeWebSearch` costs $7/1K (the same as the Gateway connector), is in six regions including us-west-2, and has no Gateway charge. The SDK's `WebSearchClient` needs bedrock-agentcore 1.26.0 and boto3 ≥ 1.43.127. A new tool name means a one-time `toolConfig` re-write and an RBAC catalog entry, so price both.
 - **Status**: open
+- **Status 2026-12-25 (review)**: the missing price is published: AgentCore Web Search is $7 per 1,000 queries, first 5,000 a month free. Still due 2027-01-08.
 
 ### [2026-11-06] Design note: single-iframe MCP Apps hosting, so Apps no longer require the mcp-sandbox stack
 - **Source**: research/2026-11-06.md ▸ Top 5 #4; https://github.com/modelcontextprotocol/ext-apps/pull/717
@@ -574,6 +506,7 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **How to run it**: (1) Run this **before** the cliff prune's second run. The prune never deletes a session with archive objects, so the order only matters for sessions this rescues. (2) Dry-run with `--out` and read the report: `failedSessions` should be about 0, and `oldestCreatedAt` should be just under 90 days old. (3) `--apply --confirm-prefix boisestateai-v2 --archive-without-index --user <one owner>`, then confirm a re-run of that owner reports `toWrite: 0`. (4) The whole fleet with the same flags. With the index off, the 0.2 s default pacing (which exists for the downstream ingest) can drop to `--sleep 0.05`. Memory reads are the remaining load. (5) Re-run once right after #1450 deploys, to catch turns written since the first pass on the old 90-day clock. Optionally, if the release slips, run a pass before #1450 deploys too, because every day of waiting loses sessions. (6) Record the counts here (no ids) and close the entry.
 - **Continuing a rescued conversation**: #1478 serves archive-only conversations read-only, with a *Start a new conversation* button, so a new turn can't overwrite archived turn 0 (spec §10 q4). It needs to be in prod before rescued sessions' events expire there.
 - **Status**: first pass done in production on 2026-10-09 — the archive holds 64,072 objects written that day and 14,680 sessions in total (read-only listing 2026-10-22). #1450, #1475 and #1471 shipped in 1.27.0. **Unconfirmed:** the step-5 re-run after #1450 deployed; a dry run says (`toWrite`). Production's conversation index has been on since 2026-10-09, so `--archive-without-index` should not apply. Phil runs every `--apply`
+- **Status 2026-12-25 (review)**: **last chance is 2027-01-06.** 1.27.0's prod `platform.yml` run finished 2026-10-09 03:51 UTC, so the last events on the old 90-day clock expire by about 2027-01-07 03:51 UTC. A dry run reporting `toWrite: 0` closes this entry. reviews/2026-12-25.md ▸ #1.
 
 ### [2026-10-07] Chore: prune the sessions past the 90-day cliff in production (twice), then arm the daily pruner — after #1450 and #1471 reach `main`
 - **Source**: Phil-initiated, from #1471 (conversation search PR-2c). Before #1450 raised Memory's event expiry from 90 to 365 days, 1,439 of 13,057 active prod sessions (2026-10-06) had already lost their messages and open as "No messages yet". The daily retention pruner only takes sessions past 365 days, so it will not reach them for months. Phil chose a one-off script over a permanent pruner criterion.
@@ -583,6 +516,7 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **q1 is answered (measured on dev, 2026-10-07): raising `eventExpiryDuration` does NOT extend events already written.** All 35 dev sessions whose last turn was 90.09–93.86 days old had zero events; the one at exactly 90.00 days still had its 23. So prod sessions keep falling off the cliff on the old clock until 90 days after #1450's prod deploy, and **the second run in step (5) is required, not conditional.** PR-3's backfill is the only rescue for the sessions still alive. Dev rehearsal on 2026-10-07: `--user` + `--limit 3`, then everything: 100 deleted through the cascade, 0 failures, the one session with a pending interrupt kept; dev's cliff grows by a few sessions a day until ~2027-01-04.
 - **How to run it**: (1) Once #1450 is in prod, dry-run with `--out` and read the report: the count should be the 1,439 order and growing daily, and `held.has_events` should be small. (2) `--apply --user <one owner>`, then confirm in the app that their empty sessions are gone and nothing else is. (3) `--apply` in batches of 500. (4) Put the second run on the calendar for the #1450 prod deploy + 90 days, when the cliff stops growing. (5) Run PR-3's backfill on prod as early as possible, so sessions still inside the 90 days are archived before their events expire; the script never deletes an archived session. (6) Separately, read a few daily pruner dry-run reports from prod logs (app-api log group, `conversation retention prune:`; the SSM record is `/{prefix}/conversation-retention/prune-dry-run`). If they look right, set `CDK_CONVERSATION_RETENTION_PRUNE_ARMED=true` in prod.
 - **Status**: open. The daily pruner's schedule is enabled in production but `CONVERSATION_RETENTION_PRUNE_ARMED=false`, so it deletes nothing (2026-10-22). Whether the one-off script has run is unconfirmed. Unblocked since 1.27.0; Phil runs the `--apply` steps
+- **Status 2026-12-25 (review)**: the second run (step 4) falls due on or after 2027-01-07, once the last 90-day events expire. Run the archive dry run above first.
 
 ### [2026-10-30] Standing: promote flags that are on in prod but off by default, once per release cycle
 - **Source**: Phil-initiated, at the 1.32.0 cut, when rewind and fork went on in prod with the default left off: *"I'm worried I'll forget and then a fresh install won't have all the features."* Tracked in #1798, which has the per-flag checklist and each flag's promotion condition; tick it off there. The sibling of the rollout-switch review below: that one retires switches nobody flips, this one promotes features we run and never ship on.
@@ -618,56 +552,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Subtracts**: no. Both reduce PR wall clock without dropping a test.
 - **Status**: open; issues carry the acceptance criteria. Also worth a decision: `develop` has no required status checks, so the PR gate is advisory today. The job-level filter shape was chosen so that adding them later does not strand a skipped suite as "Expected".
 
-### [2026-09-26] Verify native token counts for `global.*` models in production — after #1343 reaches `main`
-- **Source**: Phil-initiated, from #1343 and its dev validation.
-  - **The gap.** `base_foundation_model_id` never stripped `global.`, so every prod model counted with the heuristic. Since #1337, that means prod records no `prefixTokens` and no `contextBreakdown` at all.
-  - **The fix.** #1343 strips `global.` (plus `au.` and `jp.`), and takes every CountTokens call off the model-call path. The attribution hook now counts in a background task, concurrently with the model call, and places the messages partition against the billed prompt.
-  - **Dev validation, 2026-09-26.** Dev's SCP denies `global.*`, so this ran on `us.*`, which takes the same off-path code.
-    - All 4 `C#` rows of a 2-turn tool conversation carried `prefixTokens`, the first call included.
-    - `contextBreakdown` was on both final messages.
-    - In `aws/spans`: 0 of 4 model calls had a CountTokens call in front of them, against 108 of 108 in the 2 days before (65 ms median blocked, 1,255 ms max).
-  - **Not validated.** The `global.` id itself, which only production can exercise.
-- **Surface**: ops only, read-only. The prod `sessions-metadata` `C#` rows (or `GET /admin/costs/sessions/{id}/calls` on `boisestate.ai`), and the `aws/spans` and runtime log groups in the prod account. No code change.
-- **Effort × Impact**: L × M. Until it's confirmed, the context meter's breakdown bar, the cost page's `prefixTokens`, compaction's history calibration and the 1h-TTL cost correction are all unverified for every production model.
-- **Subtracts**: no. It closes the last open question on #1343.
-- **Status**: blocked on release. Everything here is read-only; do not stage anything in production.
-  1. **Deploy.** Confirm the release's Backend Deploy finished green, and that the production runtime's image was built after the release was cut.
-  2. **Cost rows.** Pick a few production sessions that started after the deploy on a `global.*` Claude model that supports CountTokens (Haiku 4.5 does; Sonnet 5 has no CountTokens and stays "not tracked" by design).
-     - Their `C#` rows should carry `prefixTokens`.
-     - `system + tools` should sit below the call's billed prompt (input + cache read + cache write).
-     - Before this release, the same query returns no `prefixTokens` at all.
-  3. **Breakdown.** The final assistant message of those turns should carry `contextBreakdown` in its metadata. Its partitions should sum to the billed prompt of the turn's last call.
-  4. **Nothing in front of a model call.** In `aws/spans`, filter on `{ $.scope.name = "opentelemetry.instrumentation.botocore.bedrock-runtime" }` and group the spans by `traceId`.
-     - For each `rpc.method = CountTokens` span, check whether it ran *in front of* a model call: it starts after the previous `ConverseStream` in that trace ended, and ends at or before the next one starts. Otherwise it overlapped an open `ConverseStream`, which is expected.
-     - Expect **0** in front. Most turns should make no CountTokens call at all: the split is measured once per agent (4 counts, 3 after the first per model per process) and memoised per session and configuration.
-     - Report counts and durations only. Spans carry session ids and access-key ids, so none of them go in this entry.
-  5. **Runtime logs.** No new error family. The OpenTelemetry "Token was created in a different Context" errors predate #1343 (about 4 per turn in dev) and have their own investigation.
-- **Done when**: steps 2–4 pass on at least one `global.*` Haiku 4.5 session. Record the counts here (no ids) and close the entry.
-
-### [2026-09-26] Chore: settle the production knowledge base the byte-counter repair left for review — after the import-reservation fix reaches `main`
-- **Source**: the prod `--apply` of the entry below adopted 12 of 13 knowledge bases. The 13th reported `reservedBytes 1664866 is not explained by 3 unsettled complete document(s) of 2164701 bytes`. Its two settled documents are Google Drive imports. Before the fix, the ingestion consumer read an import's `sizeBytes` as a request-time reservation, but imports never make one. So it committed 499,835 bytes out of the migrated corpus's reservation, and the corpus reservation came up short by exactly that amount. The same consumer path still runs on `develop` until the fix (`byte_cap.reserved_at_request`) ships. On the 12 adopted knowledge bases, which now reserve 0, every import or crawl drives `reservedBytes` negative. The fix and the `--settle-unexplained` mode of `backend/scripts/repair_managed_kb_byte_counters.py` land in the same PR.
-- **Surface**: ops only, after the release.
-- **Status**: blocked on release. ⛔ Settle only after the release that carries the fix is deployed. If you settle earlier, the next import breaks the counters again. A human runs this; production is read-only from agents. Dev was settled on 2026-09-26 with these same steps: 2 knowledge bases settled, and a re-run found nothing to do.
-  1. Report the whole fleet: `AWS_PROFILE=<prod profile> backend/.venv/bin/python backend/scripts/repair_managed_kb_byte_counters.py --project-prefix <prod prefix> --region us-west-2`. Any knowledge base that had an import between the adoption and the deploy now shows a negative `reservedBytes`. Its note says `explained exactly by N imported/crawled/synced document(s)`.
-  2. Preview each flagged one: `... --settle-unexplained --agent <agent id>`. For the known case, expect the `explained exactly by 2 imported` note and a settle to `storedBytes = totalBytes = 2664536` with `reservedBytes = 0`. A `not settled:` note means it isn't quiet (upload in flight, a delete mid-refund), so wait and retry.
-  3. Apply: `... --settle-unexplained --agent <agent id> --apply --confirm-prefix <prod prefix>`. The script waits `--quiet-seconds` (10) and re-reads, then writes once in a single transaction. `refused` means something moved; re-run.
-  4. Re-run step 1. The knowledge base should have no notes.
-- **Done when**: step 4 is clean for every flagged knowledge base. Record the counts here (no ids) and close the entry.
-
-### [2026-09-26] Chore: repair managed-KB byte counters in production — after #1347 and #1348 reach `main`
-- **Source**: Phil-initiated, from the byte-cap accounting fix (#1347) and the reconciler read grant (#1348). A read-only look at production on 2026-09-25 found every promoted knowledge base (12) with `storedBytes=0` and its whole corpus still in `reservedBytes`. One of them also carries 9 unsettled legacy `failed` rows (about 12.4 MB). #1347 fixes the code but not the counters it already wrote. `backend/scripts/repair_managed_kb_byte_counters.py` fixes those. #1348 turns on the reconciler's daily `storedBytes` refresh, which never ran before because the Lambda had no read access to the documents bucket.
-- **Surface**: ops only. No code change.
-- **Effort × Impact**: L × M. Until the repair runs, owners' caps count migrated corpora as reservations that nothing settles, and a delete from a migrated knowledge base can't refund.
-- **Subtracts**: yes. It removes stale reservations and puts every managed knowledge base back on `totalBytes == storedBytes + reservedBytes`.
-- **Status**: blocked on release. ⛔ **Do not run it before the release carrying #1347 is deployed to production** (the app-api image and the kb-migration Lambda images). The old delete code can't refund documents the repair adopts. A human runs this; production is read-only from agents. Dev was repaired on 2026-09-26 with the same steps: 3 knowledge bases adopted, 2 backfilled, 1 re-anchored, 2 left for review.
-  1. Confirm the release's Backend Deploy and Platform Stack runs finished green.
-  2. Report only: `AWS_PROFILE=<prod profile> backend/.venv/bin/python backend/scripts/repair_managed_kb_byte_counters.py --project-prefix boisestateai-v2 --region us-west-2`. Expect every promoted knowledge base to plan an **adopt**, with its `reservedBytes` equal to the adopted bytes. The 9 `failed` rows should not appear in any plan. A knowledge base with `notes` is left for review, so read those before applying.
-  3. Apply: `... --apply --confirm-prefix boisestateai-v2`. Every write is conditional. A refused one is reported, not forced, and a re-run is safe.
-  4. Re-run the report. Every knowledge base should show nothing left to adopt, backfill or re-anchor, apart from any flagged for review.
-  5. **Timing:** try to finish before the first reconciler run after the deploy (daily, around 18:19 UTC). If the reconciler runs first, nothing is double-counted: #1348 counts only documents carrying ledger markers, and migrated documents have none until the repair adopts them. The worst case is that a document completed before #1347 goes uncounted until the repair backfills it. That lets its owner upload more than they should, never less. The next reconciler pass after the repair corrects it.
-  6. After the next reconciler run, check its log group. The run should log no `AccessDenied … ListObjectsV2`, and the `reconcile complete:` report should list `refreshedBytes` only for knowledge bases that had actually drifted.
-- **Done when**: step 4 shows nothing outstanding and step 6 passes. Record the counts here (no ids) and close the entry.
-
 ### [2026-09-25] Track harness-sdk#4618 — upstream will make Bedrock `inputTokens` inclusive of cache tokens, the opposite of what our cost math assumes
 - **Source**: Phil-initiated. Tracks https://github.com/strands-agents/harness-sdk/issues/4618 (opened 2026-09-25 by a maintainer, labels `area-model` / `area-otel`). It is the declared successor to [#3546](https://github.com/strands-agents/harness-sdk/issues/3546), which will close when [#4617](https://github.com/strands-agents/harness-sdk/pull/4617) (TS only) merges.
 - **What #4618 proposes**: one canonical `Usage` convention, semconv **subset**. `inputTokens` includes cache reads and writes, the cache fields become breakdowns of it, and `totalTokens == inputTokens + outputTokens`. It is enforced **in each provider adapter**, so Bedrock and Anthropic would fold cache tokens into `inputTokens`. The read-time guess (`_total_prompt_tokens`) is deleted, and a reasoning-token field is added as a subset of `outputTokens`. It covers both `strands-py` and `strands-ts`.
@@ -690,18 +574,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 
   Each run, check the thread for replies to these.
 - **Done when**: #4618 either closes without changing Bedrock semantics, or its change is adopted here behind a verified pricing check and `usage_normalization.py` has been reduced to one convention.
-
-### [2026-09-25] Confirm the RAG documents bucket's lifecycle rule drains dev and lands in production (after #1336 reaches `main`)
-- **Source**: Phil-initiated, from the dev validation of #1336. The documents bucket is versioned and had no lifecycle rules, so every delete the app makes in it (document cleanup, icon replace/remove, agent-delete icon cleanup, `cleanup_orphaned_agent_rows.py`) only wrote a delete marker. The deleted bytes stayed forever as noncurrent versions. #1336 adds one rule: noncurrent versions expire after 35 days (the assistants table's PITR window), orphaned delete markers are removed, and incomplete multipart uploads abort after 7 days. It was dev-validated on 2026-09-25: the deployed rule matches the template exactly, versioning is still enabled, and the current object count was unchanged.
-- **Surface**: ops only, read-only. `get-bucket-lifecycle-configuration` and `list-object-versions` on the `rag-documents` bucket in each account. No code change.
-- **Effort × Impact**: L × L–M
-- **Subtracts**: yes. User-deleted documents are actually deleted after 35 days instead of never. It also removes the orphaned-row cleanup's bytes once that cleanup runs in production.
-- **Status**: part 1 is due 2026-09-28 or later. Part 2 is blocked on release. S3 applies lifecycle rules asynchronously, evaluating them once a day and taking up to about 48 hours to act, so the drain can't be observed on deploy day.
-  1. **Dev drain.** Dev baseline right after the deploy: 203 current objects (21.6 MB), 159 noncurrent versions (16.1 MB), 233 delete markers. About 74 versions (5.5 MB) had already been noncurrent for 35 days or more, and about 103 markers had no versions behind them. Expect those to be gone, and the current object count to be unchanged apart from normal user activity. A drop in current objects would be a real problem, because the rule has no current-version `Expiration`.
-  2. **Production.** After the release deploys, confirm the rule is present on the production bucket. Take the same read-only inventory before the first lifecycle pass if you can (count and bytes of noncurrent versions, and how many are 35 days or older). Record the counts here; no ids.
-  3. **Sequencing with the orphan-row cleanup above.** Running the cleanup after the rule is live is fine. The bytes it deletes stay recoverable for 35 days and are then removed automatically.
-- **Note**: the 103 markers with nothing behind them are not a bug. They are document rows whose presigned upload never completed (mostly the 2026-08-31 and 09-01 security probes and oversize tests). Cleanup deletes the key the upload would have used, and a versioned bucket writes a marker even though the key never existed. `ExpiredObjectDeleteMarker` removes them.
-- **Done when**: parts 1 and 2 pass. Record the counts here and close the entry.
 
 ### [2026-09-25] Finish the runtime log retention work: production orphans, the deploy-time race, and the development account's 10-year default
 - **Source**: Phil-initiated, following #1332 (the daily `RuntimeLogRetentionSweepConstruct`), which was merged and dev-validated on 2026-09-25. Content-capture fixes (#1310, #1317) stop new conversation text from reaching the runtime's OTEL logs, but text logged before them is still stored. The audit behind #1332 counted groups and bytes only, never event content:
@@ -750,18 +622,6 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   - Part 3: merged.
   - Part 4: answered, and the development environment's flag is set to match.
 
-### [2026-09-25] Verify the reconciler teardown guard in production — after #1322 reaches `main`
-- **Source**: Phil-initiated, from the dev validation of #1322. The daily KB reconciler could recreate a `KB#` record that a teardown had just removed (a ghost row holding only `vectorState`/`updatedAt`), and could mark a record in `migrationState=teardown` as `vectorState=missing`. #1322 guards every record-side write on the record existing and skips `teardown` records, listing them under `tearingDown` in the report. Dev-validated 2026-09-25: a synthetic `teardown` row came back in `tearingDown`, was not marked missing, and was left untouched; dev had 7 `KB#` rows and 0 ghosts before and after.
-- **Surface**: ops only — the reconciler Lambda's log group (`/{prefix}/kb-migration/reconciler-function-name` in SSM names the function) and the `boisestateai-v2-rag-assistants` table. No code change.
-- **Effort × Impact**: L × L
-- **Subtracts**: yes — closes the last open question on the teardown path before the orphan-row cleanup above runs, so that cleanup is not undone behind it.
-- **Status**: blocked on release. Everything here is read-only; do not stage synthetic rows in production.
-  1. Confirm the deployed reconciler image includes #1322: after the first scheduled run (daily, around 18:19 UTC), the `reconcile complete:` log line carries a `tearingDown=` field. Its absence means the old image is still live.
-  2. Scan for ghost rows: `KB#` items with no `appKbId`. Expect 0. Any found are rows the old code recreated; record their keys here before anyone deletes them.
-  3. Check that no `KB#` record in `migrationState=teardown` carries `vectorState=missing`.
-  4. Run the orphan-row cleanup above only after step 1 passes. Ideally wait for the `KBTOMB#` / `DOC#` upsert guard (the follow-up task spun off from #1322) as well, since a late ingestion event can otherwise recreate the `DOC#` rows that cleanup removes.
-- **Done when**: steps 1–3 pass. Record the counts here and close the entry.
-
 ### [2026-09-25] Chore: clear the rows deleted agents left in production — after #1293 and #1301 reach `main`
 - **Source**: Phil-initiated, from the Shared Projects dev-validation follow-ups (PRs #1293, #1301). A read-only scan of production on 2026-09-25 found 22 `AST#` partitions with no `METADATA` row (agents deleted through `DELETE /agents/{id}`, which until #1301 deleted only the record): 522 `DOC#` rows (507 `complete`, about 30 MB of source objects still in S3 and still in the legacy vector index), 38 `SHARE#` rows (37 on one agent) and 2 `CRAWL#` rows. No orphaned `KB#` records and no orphaned sync policies, so nothing is billing in Bedrock.
 - **Surface**: ops only — `backend/scripts/cleanup_orphaned_agent_rows.py` (#1301). No code change.
@@ -774,6 +634,7 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
   4. Apply to the rest: `... --apply --confirm-prefix boisestateai-v2 --out orphan-apply.json`. Every document should report `deleted`; a `kept` document failed a cleanup phase, and re-running is safe.
   5. Re-run the report. Expect 0 orphans, apart from any agent deleted in the last 24 hours, which the age guard skips.
 - **Done when**: the report shows 0 orphans. Record the before and after counts here and close the entry.
+- **Status 2026-12-25 (review)**: kept open. reviews/2026-12-18.md listed it with the "verify-only" chores, but it isn't one: about 30 MB of deleted agents' source documents may still be in S3 until a person runs the script.
 
 ### [2026-09-25] A/B the V2 AgentCore Runtime in dev
 - **Source**: research/2026-09-25.md ▸ Top 5 #1 — https://aws.amazon.com/about-aws/whats-new/2026/09/new-agentcore-runtime-generally-available (GA 2026-09-18). Relates to [2026-09-04] W5 part (2).
@@ -1190,6 +1051,84 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Status**: open — deferred 4 weeks in reviews/2026-05-15.md (revisit 2026-06-12). Earns its keep when an A2A construct lands.
 
 ## Resolved
+
+### [2026-12-18] Strands bump to 1.70.0: rewrite two retry tests, decide #6959, delete the GPT developer-message shim → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: #2903 merged 2026-12-20, in prod with 1.46.0. Media-limit errors stay a `stream_error` and history is untouched. The GPT developer-message shim was **kept**: upstream's version never runs on our model class, and switching would re-write live GPT prefixes. Still owed: the `ModelProxy` A/B benchmark.
+- **Reviewed in**: reviews/2026-12-18.md ▸ Strands slot (Ship)
+- **Source**: research/2026-12-18.md ▸ Top 5 #1; scoping/strands-1-70-0-readout.md; https://github.com/strands-agents/harness-sdk/releases/tag/python/v1.70.0
+
+### [2026-12-18] Pass `shared_boto_session()` to app-api's four `AgentCoreMemorySessionManager` constructions (AgentCore SDK #785) → RESOLVED — **SHIPPED**
+- **Decision**: shipped.
+- **Reasoning**: #2894 merged 2026-12-20, in prod with 1.46.0. It also scoped the fork/share `create_event` override to its own manager, which the shared client would otherwise have leaked to every later write.
+- **Reviewed in**: reviews/2026-12-18.md ▸ #2 (Ship)
+- **Source**: research/2026-12-18.md ▸ Top 5 #2; https://github.com/aws/bedrock-agentcore-sdk-python/issues/785
+
+### [2026-12-18] Tag Bedrock calls with `request_metadata` and reconcile the `C#` ledger with AWS Cost Categories → RESOLVED — **ANSWERED**
+- **Decision**: don't build it now.
+- **Reasoning**: The docs check (#2905, `scoping/bedrock-request-metadata.md`) found request metadata reaches only model invocation logs, never Cost Explorer or CUR, and this stack enables no invocation logging. What is left needs no code: compare one week per model with Cost Categories. Re-open only with a decision to turn invocation logging on.
+- **Reviewed in**: reviews/2026-12-18.md ▸ #5 (Ship, docs check first)
+- **Source**: research/2026-12-18.md ▸ Top 5 #4; Strands #2338 (in 1.70.0); https://aws.amazon.com/about-aws/whats-new/2026/12/aws-cost-categories-amazon-bedrock/
+
+### [2026-12-18] Spec sync: multi-agent-patterns.md §3 (pinned version) → RESOLVED — **SUPERSEDED**
+- **Decision**: superseded.
+- **Reasoning**: Its text says 1.69.0; the pin is 1.70.0. Replaced by [2026-12-25] "§3, §4.2, §10 (use 1.70.0)".
+- **Reviewed in**: reviews/2026-12-25.md
+- **Source**: research/2026-12-18.md ▸ Spec sync row 1; `backend/pyproject.toml:77`; #2749 (`9a015fa43`)
+
+### [2026-12-18] Spec sync: multi-agent-patterns.md §4.2 (pinned version) → RESOLVED — **SUPERSEDED**
+- **Decision**: superseded.
+- **Reasoning**: Its text says 1.69.0; the pin is 1.70.0. Replaced by [2026-12-25] "§3, §4.2, §10 (use 1.70.0)".
+- **Reviewed in**: reviews/2026-12-25.md
+- **Source**: research/2026-12-18.md ▸ Spec sync row 2; `backend/pyproject.toml:77`
+
+### [2026-12-18] Spec sync: multi-agent-patterns.md §10 (staleness table pin row) → RESOLVED — **SUPERSEDED**
+- **Decision**: superseded.
+- **Reasoning**: Its text says 1.69.0; the pin is 1.70.0. Replaced by [2026-12-25] "§3, §4.2, §10 (use 1.70.0)".
+- **Reviewed in**: reviews/2026-12-25.md
+- **Source**: research/2026-12-18.md ▸ Spec sync row 3; `backend/pyproject.toml:77`
+
+### [2026-11-27] Measure Strands' dynamic tool loading (stub mode) as the first arm of the cache-stable tool search note → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-18.md. The feature is TypeScript-only (correction of 2026-12-13), so there is nothing to measure. See decisions.md ▸ [2026-12-25].
+- **Reviewed in**: reviews/2026-12-18.md ▸ Carried Over (announced default)
+- **Source**: research/2026-11-27.md ▸ Top 5 #4; harness-sdk#5699 (python/v1.66.0); [2026-11-20] "Design note: cache-stable tool search"; opencode #66465
+
+### [2026-11-27] Audit the per-turn text that isn't persisted for prefix drift ahead of the message cachePoint → RESOLVED — **ANSWERED**
+- **Decision**: closed, no test built.
+- **Reasoning**: The look reviews/2026-12-18.md ▸ #7 asked for was done by the 2026-12-25 efficiency review: once compaction, document and switch re-writes are set aside, waste with no recorded cause is $23.86 over 28 days (0.8% of spend), and only $1.52 of the Sonnet 5.5 partial misses has none.
+- **Reviewed in**: reviews/2026-12-18.md ▸ #7 (close the audit if it finds nothing)
+- **Source**: research/2026-11-27.md ▸ Top 5 #5; opencode #65788; PR #2498 ($55 `partial_miss` over 28 days)
+
+### [2026-09-26] Verify native token counts for `global.*` models in production — after #1343 reaches `main` → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-18.md ▸ Carried Over (third unmarked cycle). **Not verified as done**: nobody recorded a prod check. The full steps are in this file's history at `5002585d9`.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: Phil-initiated, from #1343 and its dev validation.
+
+### [2026-09-26] Chore: settle the production knowledge base the byte-counter repair left for review — after the import-reservation fix reaches `main` → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-18.md ▸ Carried Over (third unmarked cycle). **Not verified as done**: nobody recorded a prod check. If one knowledge base's byte counter is ever wrong, `backend/scripts/repair_managed_kb_byte_counters.py --settle-unexplained` is the fix. The full steps are in this file's history at `5002585d9`.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: the prod `--apply` of the entry below adopted 12 of 13 knowledge bases. The 13th reported `reservedBytes 1664866 is not explained by 3 unsettled complete document(s) of 2164701 bytes`. Its two settled documents are Google Drive imports. Before the fix, the ingestion consumer read an import's `sizeBytes` as a request-time reservation, but imports never make one. So it committed 499,835 bytes out of the …
+
+### [2026-09-26] Chore: repair managed-KB byte counters in production — after #1347 and #1348 reach `main` → RESOLVED — **DECLINED**
+- **Decision**: closed.
+- **Reasoning**: Its prod `--apply` ran and adopted 12 of 13 knowledge bases (recorded in the settle entry above). The follow-up check was never recorded. Logged by the default announced in reviews/2026-12-18.md. The full steps are in this file's history at `5002585d9`.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: Phil-initiated, from the byte-cap accounting fix (#1347) and the reconciler read grant (#1348). A read-only look at production on 2026-09-25 found every promoted knowledge base (12) with `storedBytes=0` and its whole corpus still in `reservedBytes`. One of them also carries 9 unsettled legacy `failed` rows (about 12.4 MB). #1347 fixes the code but not the counters it already wrote. …
+
+### [2026-09-25] Confirm the RAG documents bucket's lifecycle rule drains dev and lands in production (after #1336 reaches `main`) → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-18.md ▸ Carried Over (third unmarked cycle). **Not verified as done**: nobody recorded a prod check. The full steps are in this file's history at `5002585d9`.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: Phil-initiated, from the dev validation of #1336. The documents bucket is versioned and had no lifecycle rules, so every delete the app makes in it (document cleanup, icon replace/remove, agent-delete icon cleanup, `cleanup_orphaned_agent_rows.py`) only wrote a delete marker. The deleted bytes stayed forever as noncurrent versions. #1336 adds one rule: noncurrent versions expire after 35 days (the …
+
+### [2026-09-25] Verify the reconciler teardown guard in production — after #1322 reaches `main` → RESOLVED — **DECLINED**
+- **Decision**: declined.
+- **Reasoning**: Logged by the default announced in reviews/2026-12-18.md ▸ Carried Over (third unmarked cycle). **Not verified as done**: nobody recorded a prod check. The full steps are in this file's history at `5002585d9`.
+- **Reviewed in**: reviews/2026-12-18.md (announced default)
+- **Source**: Phil-initiated, from the dev validation of #1322. The daily KB reconciler could recreate a `KB#` record that a teardown had just removed (a ghost row holding only `vectorState`/`updatedAt`), and could mark a record in `migrationState=teardown` as `vectorState=missing`. #1322 guards every record-side write on the record existing and skips `teardown` records, listing them under `tearingDown` in the …
 
 ### [2026-12-11] Land #2643's nightly on `main` so the scheduled run stops calling the deleted deploy track (supersedes [2026-12-04] "Merge #2643") → RESOLVED — **SHIPPED**
 - **Decision**: shipped.
