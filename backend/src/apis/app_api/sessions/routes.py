@@ -28,6 +28,7 @@ from apis.shared.sessions.models import (
     ImplicitSignalRequest,
     BrowserLiveViewResponse,
 )
+from apis.shared.errors import MemoryReadFailed
 from apis.shared.sessions.feedback import (
     SessionNotOwned,
     delete_message_feedback,
@@ -697,6 +698,12 @@ async def get_session_messages_endpoint(
 
         return response
 
+    except MemoryReadFailed:
+        logger.error("Conversation memory could not be read", exc_info=True)
+        raise HTTPException(
+            status_code=503,
+            detail="This conversation's messages can't be loaded right now. Please try again."
+        )
     except ValueError as e:
         logger.error("Configuration error retrieving messages")
         raise HTTPException(

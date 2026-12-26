@@ -43,6 +43,7 @@ from apis.shared.costs.side_call_metering import COMPACTION_SUMMARY, schedule_si
 from apis.shared.models.task_models import TaskModelSlot, resolve_task_model
 from apis.shared.observability.build_stages import mark_stage
 from apis.shared.sessions.fork import ForkOrigin, ancestor_session_ids
+from apis.shared.sessions.memory_reads import checked_read
 from apis.shared.sessions.rewind import RewindState
 from apis.shared.threads.turn import split_thread_blocks
 
@@ -802,8 +803,13 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         Every other caller gets the unfiltered, physical list. The stream
         coordinator counts with this same method to number the turn's new
         messages, and those numbers must never reuse a rewound message's.
+
+        Raises ``MemoryReadFailed`` when Memory could not be read. The SDK
+        returns ``[]`` for that, which a restore would answer as a new
+        conversation and the count would number this turn from 0.
         """
-        messages = super().list_messages(session_id, agent_id, limit=limit, offset=offset, **kwargs)
+        read = super().list_messages
+        messages = checked_read(self, lambda: read(session_id, agent_id, limit=limit, offset=offset, **kwargs))
         if not self._restoring:
             return messages
         if limit is None:
@@ -850,16 +856,30 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         """Where this session was forked from, as its restore read it; None if not a fork."""
         return ForkOrigin.from_row(self._restore_row)
 
+    def read_agent(self, session_id: str, agent_id: str, **kwargs: Any) -> Any:
+        """The SDK's agent read; during a text restore, a failed one raises.
+
+        The SDK returns ``None`` for a failure, which the restore takes for a
+        new conversation: it skips the history and writes a fresh agent record
+        over the saved one. Voice keeps the SDK's behaviour.
+        """
+        read = super().read_agent
+        if not self._restoring:
+            return read(session_id, agent_id, **kwargs)
+        return checked_read(self, lambda: read(session_id, agent_id, **kwargs))
+
     def read_session(self, session_id: str, **kwargs: Any) -> Any:
         """The SDK's session read, preceded by a build-stage mark.
 
         The SDK constructor builds its boto3 clients and then calls this, so the
         mark splits ``agent_build.session_mgr`` into client setup
         (``session_mgr_clients``) and the network calls that follow. A no-op
-        outside a turn's build.
+        outside a turn's build. The SDK already raises when this read fails;
+        ``checked_read`` only gives it the type the other two raise.
         """
         mark_stage("session_mgr_clients")
-        return super().read_session(session_id, **kwargs)
+        read = super().read_session
+        return checked_read(self, lambda: read(session_id, **kwargs))
 
     def initialize(self, agent: "Agent", **kwargs: Any) -> None:
         """

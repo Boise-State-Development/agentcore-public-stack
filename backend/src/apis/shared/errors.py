@@ -44,6 +44,26 @@ class ErrorCode(str, Enum):
     MODEL_NOTICE_REQUIRED = "model_notice_required"
 
 
+class MemoryReadFailed(Exception):
+    """A conversation's saved messages could not be read.
+
+    Never raised for a conversation with nothing saved
+    (``apis.shared.sessions.memory_reads``).
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"AgentCore Memory read failed: {reason}")
+        self.reason = reason
+
+
+CONVERSATION_UNREADABLE_MESSAGE = (
+    "⚠️ I couldn't load the earlier messages in this conversation, so I stopped "
+    "instead of answering without them.\n\n"
+    "This is usually temporary, and your conversation is still saved. Please send "
+    "your message again in a moment."
+)
+
+
 class ErrorDetail(BaseModel):
     """Structured error detail for API responses"""
 
@@ -555,6 +575,13 @@ Please try again."""
     # client's "Try again" row.
     if message == provider_unavailable_message():
         code = ErrorCode.PROVIDER_UNAVAILABLE
+
+    # By type, and last: the reason names an AWS error code that the text
+    # matches above would read as a model provider outage.
+    if isinstance(error, MemoryReadFailed):
+        code = ErrorCode.SERVICE_UNAVAILABLE
+        message = CONVERSATION_UNREADABLE_MESSAGE
+        recoverable = True
 
     metadata: Dict[str, Any] = {}
     if session_id:
