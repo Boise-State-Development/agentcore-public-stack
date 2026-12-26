@@ -254,7 +254,9 @@ def load_turn_context(table: Any, user_id: str, session_id: str) -> TurnContext:
         index = _int(row.get("messageId"))
         if row.get("userId") == user_id and index is not None:
             context.calls.append((index, row.get("turnAgentId") or None, row.get("turnProjectId") or None))
-    context.calls.sort()
+    # Rows can tie on the message index, and None does not compare with a str.
+    # Of a tie, the row that names an agent or project sorts first and wins.
+    context.calls.sort(key=lambda call: (call[0], call[1] is None, call[2] is None))
     return context
 
 
