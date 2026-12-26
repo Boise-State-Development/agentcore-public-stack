@@ -62,7 +62,7 @@ ios/
 │   ├── TaskCardView.swift      A thread's task cards under their posts (the proposal, Not now / Start, then the task's state).
 │   ├── TaskOfferSheet.swift    A suggested task in full: why, the proposal, where it came from, its instructions, a note and files, Not now / Start.
 │   ├── AttachmentViews.swift   The plus button, the photo and file pickers, and the chips for what is attached.
-│   ├── TranscriptView.swift    The transcript's pieces (markdown, attachment chips, prompt cards; no tool calls), and the read-only view the Inbox opens.
+│   ├── TranscriptView.swift    The transcript's pieces (markdown, attached images, attachment chips, prompt cards; no tool calls), and the read-only view the Inbox opens.
 │   ├── MarkdownView.swift      Message markdown laid out: paragraphs, lists, quotes, code, tables.
 │   ├── TasksView.swift         The Tasks tab: every task (All, Suggested, Scheduled), adding one, Start, done, delete; the bell to the inbox.
 │   ├── InboxView.swift         The inbox, behind the Tasks tab's bell: every row kind, Mark all read.
