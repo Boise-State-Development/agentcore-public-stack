@@ -20,8 +20,9 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Subtracts**: no: a dependency bump plus one guard
 - **Unlocks**:
   - upstream model info for Claude Opus 5.6 and Sonnet 5.6 (#7447)
-  - model and tool generators closed at once when a turn is stopped (#5347)
-- **Notes**: Gate 1: 1.71.0 swaps an agent's MCP tools before the next model call when a server announces a list change, which rewrites `toolConfig` and skips our name checks. Reproduced on both wheels with a stub client. None of our tests ran on the new wheel (no synced environment), so the golden requests, interrupted-turn tests, full suite and A/B benchmark are owed. Not urgent.
+  - model and tool generators closed at once when a turn is abandoned (#5347), only after we close `agent_stream` ourselves
+  - a client for a self-hosted Decider (#7313; decision-primitive §5.5 criterion 5)
+- **Notes**: Gate 1: 1.71.0 swaps an agent's MCP tools before the next model call when a server announces a list change, which rewrites `toolConfig` and skips our name checks. Reproduced on both wheels, and on 2026-12-26 through our real client against a live local server, where wrapping the client in `NameExcludingToolProvider` stops it. Full suite on 1.71.0: 3 failures, all in tests (`test_retry_end_to_end.py:110,131`, `test_voice_agent.py:175`). Golden requests are byte-identical and the benchmark adds about 0.03 ms per model call. Still owed: the dev smoke rows and one voice session. Not urgent.
 - **Status**: open
 
 ### [2026-12-25] Re-price the online-evaluation spec (#2173) at the published AgentCore rate, then merge or close it
@@ -58,7 +59,7 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 - **Surface**: docs
 - **Effort × Impact**: L × L
 - **Subtracts**: yes: four [2026-12-18] entries whose proposed text says 1.69.0
-- **Notes**: the pin is 1.70.0 (`backend/pyproject.toml:77`, #2903). Apply these with the 12-18 entries, using the text in the research doc, which also adds a 1.71.0 candidate line to §4.2.
+- **Notes**: once the 1.71.0 bump merges, use 1.71.0 and drop "candidate". Before it, the pin is 1.70.0 (`backend/pyproject.toml:77`, #2903). Apply these with the 12-18 entries, using the text in the research doc, which also adds a 1.71.0 candidate line to §4.2.
 - **Status**: open
 
 ### [2026-12-25] Spec sync: agent-handoffs-and-consults.md §4.0 (Task)

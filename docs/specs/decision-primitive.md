@@ -473,9 +473,9 @@ these hold, measured on our own fixtures (§16) rather than taken from a provide
    readout heads are Apache 2.0, but the base weights (Qwen3.5, Gemma 4) carry their own
    terms, and the training-data inventory records terms per source. The dependency is
    pinned exactly, like every other.
-5. **A client exists.** Strands 1.65 ships none for a self-hosted server, so either
-   Strands adds one or we write a `DecisionModel` subclass against the server's documented
-   API.
+5. **A client exists.** Met since Strands 1.71.0: `strands.decisions.HttpDecisionModel`
+   speaks the Decider's wire format to any HTTPS endpoint, and `AWSSigV4Auth` signs for a
+   Lambda function URL or API Gateway. We have not run it against a Decider.
 6. **It rolls out through a three-way switch per surface:**
    * `BEDROCK`, today's behaviour;
    * `DUAL`, where both backends answer, the Bedrock answer is used, and every

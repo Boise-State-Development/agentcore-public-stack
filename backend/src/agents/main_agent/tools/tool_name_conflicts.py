@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
 
 from strands.tools import ToolProvider
+from strands.tools.mcp import MCPClient
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +68,9 @@ class SkippedToolName:
 class NameExcludingToolProvider(ToolProvider):
     """A per-agent view of a shared ``ToolProvider`` without some tool names.
 
+    ``excluded_names`` is empty when the view exists only to keep the client's
+    tool list fixed (``pin_mcp_tool_lists``).
+
     Lifecycle calls go to the wrapped provider, so its consumer counting is
     unchanged. Tools keep pointing at the wrapped client (``mcp_client``), which
     is what the OAuth, approval and context-breakdown lookups key on.
@@ -91,6 +95,25 @@ class NameExcludingToolProvider(ToolProvider):
         if name == "inner":
             raise AttributeError(name)
         return getattr(self.inner, name)
+
+
+def pin_mcp_tool_lists(tools: List[Any]) -> List[Any]:
+    """Return ``tools`` with every MCP client's tool list fixed for this agent.
+
+    Since strands-agents 1.71.0 (harness-sdk #7146) a registry follows each
+    ``MCPClient`` it is given: when the server announces a changed tool list,
+    the new one replaces it before the next model call, in the middle of a turn
+    or between two turns on a cached agent. That rewrites ``toolConfig``, the
+    first segment of the cached prompt prefix, and the new names never pass
+    through ``resolve_tool_name_conflicts``, so one over-long name fails the
+    request. It has no off switch; it applies only to an ``MCPClient`` itself,
+    so each one is handed over inside a provider that is not one. The wrapped
+    client then behaves as it did before 1.71.0.
+    """
+    return [
+        NameExcludingToolProvider(entry, frozenset()) if isinstance(entry, MCPClient) else entry
+        for entry in tools
+    ]
 
 
 def _normalized(name: str) -> str:

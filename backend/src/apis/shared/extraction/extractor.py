@@ -158,8 +158,9 @@ def _build_model(model_id: str, *, strict: bool, effort: Optional[str] = None):
 
     # forced_tool_choice: Strands skips the forced call only for a model its
     # bundled data lists as refusing one, and otherwise recovers by reading the
-    # 400's text. Opus 5.6 and Sonnet 5.6 are in neither: not in 1.70.0's data,
-    # and their 400 doesn't name the cause. None leaves its own data in charge.
+    # 400's text. Opus 5.6 and Sonnet 5.6 joined that data only in 1.71.0, and
+    # their 400 doesn't name the cause, so our own list says it for a model
+    # Strands doesn't know yet. None leaves its own data in charge.
     no_native_output = ModelInfo(
         capabilities=ModelCapabilities(
             native_structured_output=False,

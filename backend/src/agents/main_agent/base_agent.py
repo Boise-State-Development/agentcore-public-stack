@@ -821,10 +821,14 @@ class BaseAgent(ABC):
         # Two sources offering one tool name would make Strands refuse to build
         # the agent at all, failing every turn. Keep the first, drop the rest.
         from agents.main_agent.tools.tool_name_conflicts import (
+            pin_mcp_tool_lists,
             resolve_tool_name_conflicts,
         )
 
         local_tools, self.skipped_tool_names = resolve_tool_name_conflicts(local_tools)
+        # Last, so no MCP client reaches the agent bare: Strands would swap a
+        # bare client's tools mid-conversation and rewrite the cached prefix.
+        local_tools = pin_mcp_tool_lists(local_tools)
         mark_stage("tools.extra")
 
         return local_tools
