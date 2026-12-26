@@ -130,7 +130,8 @@ public final class ChatModel {
         var messages = transcript?.shownMessages ?? []
         if let pendingMessage {
             let files = pendingFiles.map {
-                TranscriptItem.attachment($0.isImage ? .image : .document, name: $0.filename)
+                TranscriptItem.attachment(
+                    $0.isImage ? .image : .document, name: $0.filename, uploadId: $0.isImage ? $0.uploadId : nil)
             }
             let text: [TranscriptItem] = pendingMessage.isEmpty ? [] : [.text(pendingMessage)]
             messages.append(TranscriptMessage(id: "pending-user", role: .user, items: files + text))

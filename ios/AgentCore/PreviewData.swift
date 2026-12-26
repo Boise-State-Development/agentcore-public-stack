@@ -1,5 +1,6 @@
 import AgentCoreKit
 import Foundation
+import UIKit
 
 /// Example data for `#Preview`s. Example values only, and no network: the
 /// transport answers every request from the bodies below.
@@ -30,6 +31,22 @@ enum PreviewData {
     @MainActor
     static func chat() -> ChatModel {
         list().chat(for: "c-3", title: "Plan the field trip")
+    }
+
+    /// Every picture is the same drawn gradient.
+    @MainActor
+    static func pictures() -> PictureLoader {
+        let client = AgentCoreClient(
+            server: server, transport: PreviewTransport(sessions: sessions, messages: messages))
+        return PictureLoader(api: SignedInAPI(client: client, sealed: "preview") {})
+    }
+
+    fileprivate static let picture = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 300)).pngData { context in
+        let colors = [UIColor.systemTeal.cgColor, UIColor.systemIndigo.cgColor] as CFArray
+        if let gradient = CGGradient(colorsSpace: nil, colors: colors, locations: nil) {
+            context.cgContext.drawLinearGradient(
+                gradient, start: .zero, end: CGPoint(x: 400, y: 300), options: [])
+        }
     }
 
     /// One file that uploads and one the server doesn't take.
@@ -624,6 +641,8 @@ private struct PreviewTransport: HTTPTransport {
                 messages
             } else if path.hasSuffix("/files/presign") {
                 #"{"uploadId": "up-1", "presignedUrl": "https://files.example.edu/up-1"}"#
+            } else if path.hasSuffix("/preview-url") {
+                #"{"url": "https://files.example.edu/up-1"}"#
             } else if path.contains("/handoffs/") {
                 PreviewData.taskWithInstructions
             } else if path.hasSuffix("/prompts") {
@@ -636,6 +655,6 @@ private struct PreviewTransport: HTTPTransport {
         guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
             throw URLError(.badServerResponse)
         }
-        return (Data(body.utf8), response)
+        return (url.host() == "files.example.edu" ? PreviewData.picture : Data(body.utf8), response)
     }
 }

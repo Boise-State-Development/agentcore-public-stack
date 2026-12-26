@@ -27,6 +27,10 @@ enum AttachmentType {
         mimeTypes[(filename as NSString).pathExtension.lowercased()]
     }
 
+    static func isImage(_ filename: String) -> Bool {
+        mimeType(for: filename)?.hasPrefix("image/") == true
+    }
+
     static var contentTypes: [UTType] {
         mimeTypes.keys.sorted().compactMap { UTType(filenameExtension: $0) } + [.heic, .heif]
     }
