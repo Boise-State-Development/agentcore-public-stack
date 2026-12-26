@@ -304,7 +304,8 @@ def make_session_manager(mock_agentcore_config):
 
     yield _factory
 
-    # Cleanup: stop all patches started during this fixture's lifetime
-    for p in active_patches:
+    # Newest first: each patch restores what it replaced, so with two managers
+    # the other order leaves the first one's shim on the SDK class for good.
+    for p in reversed(active_patches):
         p.stop()
     active_patches.clear()
