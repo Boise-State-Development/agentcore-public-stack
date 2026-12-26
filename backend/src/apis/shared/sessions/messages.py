@@ -510,7 +510,7 @@ async def get_messages_from_cloud(
             return identical results and cause duplication.
             """
             return await asyncio.to_thread(
-                checked_read, session_manager, lambda: session_manager.list_messages(session_id, "default")
+                checked_read, session_manager, session_manager.list_messages, session_id, "default"
             )
 
         async def fetch_metadata():
@@ -861,7 +861,7 @@ def list_stored_messages(session_id: str, user_id: str) -> List[Dict[str, Any]]:
         boto_session=shared_boto_session(),
     )
     stored: List[Dict[str, Any]] = []
-    for msg in checked_read(session_manager, lambda: session_manager.list_messages(session_id, "default")):
+    for msg in checked_read(session_manager, session_manager.list_messages, session_id, "default"):
         inner = msg if isinstance(msg, dict) else getattr(msg, "message", None)
         if isinstance(inner, dict):
             stored.append({"role": inner.get("role"), "content": inner.get("content") or []})

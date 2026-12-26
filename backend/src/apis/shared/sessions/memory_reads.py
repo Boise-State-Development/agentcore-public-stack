@@ -59,11 +59,11 @@ class _RecordingListEvents:
                 failures.append(error)
             raise
 
-    def watch(self, read: Callable[[], T]) -> "tuple[T, List[Exception]]":
+    def watch(self, read: Callable[..., T], *args: Any, **kwargs: Any) -> "tuple[T, List[Exception]]":
         failures: List[Exception] = []
         self._local.failures = failures
         try:
-            return read(), failures
+            return read(*args, **kwargs), failures
         finally:
             self._local.failures = None
 
@@ -77,16 +77,16 @@ def _recorder(memory_client: Any) -> _RecordingListEvents:
         return current
 
 
-def checked_read(session_manager: Any, read: Callable[[], T]) -> T:
-    """``read()``, or :class:`MemoryReadFailed` if Memory could not be read.
+def checked_read(session_manager: Any, read: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    """``read(*args, **kwargs)``, or :class:`MemoryReadFailed` if Memory could not be read.
 
-    ``read`` calls one of ``session_manager``'s SDK reads on this thread.
+    ``read`` is, or calls, one of ``session_manager``'s SDK reads on this thread.
     """
     memory_client = getattr(session_manager, "memory_client", None)
     if memory_client is None:
-        return read()
+        return read(*args, **kwargs)
     try:
-        result, failures = _recorder(memory_client).watch(read)
+        result, failures = _recorder(memory_client).watch(read, *args, **kwargs)
     except (BotoCoreError, ClientError) as error:
         # A read the SDK does not swallow (``read_session``).
         if _error_code(error) in (_NOT_FOUND, _INVALID):

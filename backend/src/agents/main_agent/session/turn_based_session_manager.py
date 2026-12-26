@@ -808,8 +808,9 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         returns ``[]`` for that, which a restore would answer as a new
         conversation and the count would number this turn from 0.
         """
-        read = super().list_messages
-        messages = checked_read(self, lambda: read(session_id, agent_id, limit=limit, offset=offset, **kwargs))
+        messages = checked_read(
+            self, super().list_messages, session_id, agent_id, limit=limit, offset=offset, **kwargs
+        )
         if not self._restoring:
             return messages
         if limit is None:
@@ -863,10 +864,9 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         new conversation: it skips the history and writes a fresh agent record
         over the saved one. Voice keeps the SDK's behaviour.
         """
-        read = super().read_agent
         if not self._restoring:
-            return read(session_id, agent_id, **kwargs)
-        return checked_read(self, lambda: read(session_id, agent_id, **kwargs))
+            return super().read_agent(session_id, agent_id, **kwargs)
+        return checked_read(self, super().read_agent, session_id, agent_id, **kwargs)
 
     def read_session(self, session_id: str, **kwargs: Any) -> Any:
         """The SDK's session read, preceded by a build-stage mark.
@@ -878,8 +878,7 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         ``checked_read`` only gives it the type the other two raise.
         """
         mark_stage("session_mgr_clients")
-        read = super().read_session
-        return checked_read(self, lambda: read(session_id, **kwargs))
+        return checked_read(self, super().read_session, session_id, **kwargs)
 
     def initialize(self, agent: "Agent", **kwargs: Any) -> None:
         """
