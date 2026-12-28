@@ -21,14 +21,13 @@ import {
 } from '../../services/quota/quota-request.model';
 import {
   addDays,
-  endOfPeriod,
+  endOfMonth,
   endsMidMonth,
   formatAmount,
   formatQuotaDate,
   formatUsd,
   nextOccurrence,
-  perPeriod,
-  periodAdjective,
+  PER_MONTH,
 } from '../../services/quota/quota-format';
 
 export interface QuotaRequestDialogData {
@@ -159,7 +158,7 @@ const FIELD_CLASS =
 
             <div class="mt-4">
               <label for="quota-request-through" class="block text-sm/6 font-medium text-gray-900 dark:text-white">
-                {{ throughLabel() }}
+                {{ throughLabel }}
               </label>
               <input
                 id="quota-request-through"
@@ -279,7 +278,7 @@ const FIELD_CLASS =
                       <span>
                         Make this ongoing
                         <span class="block text-xs/5 text-gray-600 dark:text-gray-400">
-                          The amount becomes a cap {{ periodWord() }}, charged to this fund, through the end of the fiscal year.
+                          The amount becomes a cap {{ periodWord }}, charged to this fund, through the end of the fiscal year.
                         </span>
                       </span>
                     </label>
@@ -364,11 +363,8 @@ export class QuotaRequestDialogComponent {
   protected readonly error = signal<string | null>(null);
   protected readonly sent = signal<QuotaRequestDialogResult>(undefined);
 
-  protected readonly periodWord = computed(() => perPeriod(this.status()?.periodType));
-  protected readonly throughLabel = computed(() => {
-    const word = this.periodWord();
-    return `${word.charAt(0).toUpperCase()}${word.slice(1)}, through`;
-  });
+  protected readonly periodWord = PER_MONTH;
+  protected readonly throughLabel = 'Per month, through';
   protected readonly presets = computed(() =>
     (this.policy()?.amountPresets ?? []).map(toAmount).filter(n => Number.isFinite(n) && n > 0),
   );
@@ -382,13 +378,13 @@ export class QuotaRequestDialogComponent {
     if (!status?.configured || status.unlimited) return null;
     const standing = (status.extensions ?? []).find(e => e.standing);
     if (standing && status.baseLimit != null) {
-      const cap = standing.amount != null ? `, up to ${formatAmount(standing.amount)} ${perPeriod(status.periodType)}` : '';
+      const cap = standing.amount != null ? `, up to ${formatAmount(standing.amount)} ${PER_MONTH}` : '';
       const fund = standing.fundingLabel ? ` to ${standing.fundingLabel}` : '';
       return `After your ${formatAmount(status.baseLimit)} included quota, usage is charged${fund}${cap}, through ${formatQuotaDate(standing.validUntil)}.`;
     }
     if (status.monthlyLimit == null) return null;
     const reset = status.resetInfo ? ` · ${status.resetInfo}` : '';
-    return `You’ve used ${formatUsd(status.currentUsage)} of your ${formatUsd(status.monthlyLimit)} ${periodAdjective(status.periodType)} quota${reset}`;
+    return `You’ve used ${formatUsd(status.currentUsage)} of your ${formatUsd(status.monthlyLimit)} monthly quota${reset}`;
   });
 
   protected readonly amount = computed(() => {
@@ -403,7 +399,7 @@ export class QuotaRequestDialogComponent {
     if (!Number.isFinite(amount) || amount <= 0) return 'Enter an amount above $0.';
     const max = this.maxAmount();
     if (max > 0 && amount > max) {
-      return `Requests are limited to ${formatAmount(max)} ${this.periodWord()}; your administrator can grant more.`;
+      return `Requests are limited to ${formatAmount(max)} ${this.periodWord}; your administrator can grant more.`;
     }
     return null;
   });
@@ -422,7 +418,7 @@ export class QuotaRequestDialogComponent {
       return `Requests can cover at most ${this.policy()?.maxDurationDays ?? 92} days.`;
     }
     const status = this.status();
-    if (status?.periodType !== 'daily' && endsMidMonth(date) && status?.baseLimit != null) {
+    if (endsMidMonth(date) && status?.baseLimit != null) {
       return `Your quota drops back to ${formatAmount(status.baseLimit)} on that date, mid-month.`;
     }
     return null;
@@ -528,7 +524,7 @@ export class QuotaRequestDialogComponent {
   private defaultThrough(policy: QuotaRequestPolicy): string {
     const days = /^days:(\d+)$/.exec(policy.defaultThrough);
     if (days) return addDays(this.now, Math.min(Number(days[1]), policy.maxDurationDays));
-    return endOfPeriod(this.now, this.status()?.periodType);
+    return endOfMonth(this.now);
   }
 
   protected amountLabel(amount: number): string {

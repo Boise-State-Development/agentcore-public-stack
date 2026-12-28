@@ -11,7 +11,7 @@ import { UserCostSummary } from './models/cost-summary.model';
 import { QuotaStatusService } from '../../../services/quota/quota-status.service';
 import { QuotaRequestService } from '../../../services/quota/quota-request.service';
 import { QuotaRequest, toAmount } from '../../../services/quota/quota-request.model';
-import { formatAmount, formatQuotaDate, formatUsd, perPeriod } from '../../../services/quota/quota-format';
+import { formatAmount, formatQuotaDate, formatUsd, PER_MONTH } from '../../../services/quota/quota-format';
 import { FEATURES } from '../../../services/features';
 import { SpinnerComponent } from '../../../components/spinner/spinner.component';
 import { QuotaRequestActionComponent } from '../../../components/quota-request/quota-request-action.component';
@@ -123,7 +123,7 @@ const REQUEST_STATUS_CLASSES: Record<string, string> = {
                 <span class="font-semibold text-gray-900 dark:text-white">{{ formatCurrency(q.usage) }}</span>
                 <span class="text-gray-500 dark:text-gray-400"> of </span>
                 <span class="font-semibold text-gray-900 dark:text-white">{{ formatCurrency(q.limit) }}</span>
-                <span class="text-gray-500 dark:text-gray-400"> {{ q.periodWord }} quota</span>
+                <span class="text-gray-500 dark:text-gray-400"> monthly quota</span>
               </p>
             </div>
             <div
@@ -373,7 +373,7 @@ export class UsageSettingsPage {
     const standing = status?.extensions?.find(e => e.standing);
     if (!standing || status?.baseLimit == null) return null;
     const fund = standing.fundingLabel ? ` to ${standing.fundingLabel}` : '';
-    const cap = standing.amount != null ? `, up to ${formatAmount(standing.amount)} ${perPeriod(status.periodType)}` : '';
+    const cap = standing.amount != null ? `, up to ${formatAmount(standing.amount)} ${PER_MONTH}` : '';
     return `After your ${formatAmount(status.baseLimit)} included quota, usage is charged${fund}${cap}, through ${formatQuotaDate(standing.validUntil)}.`;
   });
 
@@ -383,15 +383,13 @@ export class UsageSettingsPage {
     const status = this.quotaStatus.value();
     const charged = status?.charged;
     if (!charged) return null;
-    const period = status?.periodType === 'daily' ? 'today' : 'this month';
     const cap = charged.cap != null ? ` of ${formatUsd(charged.cap)}` : '';
-    return `Charged to ${charged.label} ${period}: ${formatUsd(charged.thisPeriod)}${cap}`;
+    return `Charged to ${charged.label} this month: ${formatUsd(charged.thisPeriod)}${cap}`;
   });
 
   requestAmount(r: QuotaRequest): string {
     const amount = formatAmount(toAmount(r.requestedAmount));
-    const per = perPeriod(this.quotaStatus.value()?.periodType);
-    return r.kind === 'standing' ? `Up to ${amount} ${per}, ongoing` : `${amount} ${per}`;
+    return r.kind === 'standing' ? `Up to ${amount} ${PER_MONTH}, ongoing` : `${amount} ${PER_MONTH}`;
   }
 
   /**
@@ -457,7 +455,7 @@ export class UsageSettingsPage {
    * Quota progress bar for the selected period, or null when there is nothing
    * to show a bar against (quota still loading, unconfigured, unlimited, or a
    * zero limit). Numerator is the *selected period's* spend; denominator is
-   * the resolved monthly (or daily) limit — so a past month is compared to the
+   * the resolved monthly limit — so a past month is compared to the
    * user's current quota, which is what they asked to see.
    */
   readonly quotaBar = computed(() => {
@@ -469,7 +467,6 @@ export class UsageSettingsPage {
     const usage = this.totalCost();
     const pct = Math.min(100, Math.max(0, (usage / limit) * 100));
     const remaining = Math.max(0, limit - usage);
-    const periodWord = status.periodType === 'daily' ? 'daily' : 'monthly';
 
     let fillClass = 'bg-state-success-500 dark:bg-state-success-400';
     let textClass = 'text-gray-500 dark:text-gray-400';
@@ -481,7 +478,7 @@ export class UsageSettingsPage {
       textClass = 'text-state-warning-600 dark:text-state-warning-400 font-medium';
     }
 
-    return { usage, limit, pct, remaining, periodWord, fillClass, textClass };
+    return { usage, limit, pct, remaining, fillClass, textClass };
   });
 
   /** True when the user is on an unlimited tier/override. */

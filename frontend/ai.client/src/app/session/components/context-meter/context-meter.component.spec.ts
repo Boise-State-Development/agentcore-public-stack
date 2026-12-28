@@ -321,10 +321,5 @@ describe('ContextMeterComponent', () => {
       expect(c.quotaInfo()).toBeNull();
       expect(c.quotaUnlimited()).toBe(true);
     });
-
-    it('says daily for a daily quota', () => {
-      quotaValue = quota({ periodType: 'daily' });
-      expect(build().c.quotaInfo()!.periodLabel).toBe('Daily');
-    });
   });
 });

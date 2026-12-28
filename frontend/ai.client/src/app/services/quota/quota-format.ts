@@ -24,15 +24,8 @@ export function formatAmount(value: number): string {
   return Number.isInteger(value) ? `$${value}` : USD.format(value);
 }
 
-/** "per month" or "per day", from the tier's period type. Dollar amounts always carry one. */
-export function perPeriod(periodType: string | null | undefined): string {
-  return periodType === 'daily' ? 'per day' : 'per month';
-}
-
-/** "monthly" or "daily". */
-export function periodAdjective(periodType: string | null | undefined): string {
-  return periodType === 'daily' ? 'daily' : 'monthly';
-}
+/** Dollar amounts always carry the period, and every quota period is a UTC month. */
+export const PER_MONTH = 'per month';
 
 /** `"2026-11-30"` or an ISO datetime → "Nov 30, 2026" (UTC). Empty for an unparseable value. */
 export function formatQuotaDate(value: string | null | undefined, withYear = true): string {
@@ -52,9 +45,8 @@ export function isoDate(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** The last day of the period that contains `today`: the UTC month's end, or today for a daily tier. */
-export function endOfPeriod(today: Date, periodType: string | null | undefined): string {
-  if (periodType === 'daily') return isoDate(today);
+/** The last day of the UTC month that contains `today`. */
+export function endOfMonth(today: Date): string {
   return isoDate(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0)));
 }
 

@@ -3,7 +3,7 @@ import { Dialog } from '@angular/cdk/dialog';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { UserService } from '../../../auth/user.service';
-import { formatAmount, formatQuotaDate, perPeriod } from '../../../services/quota/quota-format';
+import { formatAmount, formatQuotaDate, PER_MONTH } from '../../../services/quota/quota-format';
 import {
   ExtendQuotaDialogComponent,
   ExtendQuotaDialogData,
@@ -125,7 +125,7 @@ import { STATUS_LABELS, STATUS_PILL_CLASSES, describeExtensionAmount, describeFu
                   {{ decision.outcome === 'approved' ? 'Approved' : 'Denied' }} {{ date(decision.decidedAt) }}
                   @if (decision.decidedByEmail) { by {{ decision.decidedByEmail }} }
                   @if (decision.outcome === 'approved') {
-                    · {{ grantedText(decision.amount ?? null, !!decision.standing, d.request.context.periodType) }}
+                    · {{ grantedText(decision.amount ?? null, !!decision.standing) }}
                     through {{ date(decision.validUntil ?? '') }} · {{ decision.fundingMode === 'chargeback' ? 'charged back' : 'centrally funded' }}
                   }
                   @if (decision.note) {
@@ -340,12 +340,11 @@ export class RequestDetailPage implements OnInit {
 
   askedFor(request: AdminQuotaRequest): string {
     const amount = formatAmount(toAmount(request.requestedAmount));
-    const per = perPeriod(request.context.periodType);
-    return request.kind === 'standing' ? `Standing chargeback, cap ${amount} ${per}` : `+${amount} ${per}`;
+    return request.kind === 'standing' ? `Standing chargeback, cap ${amount} ${PER_MONTH}` : `+${amount} ${PER_MONTH}`;
   }
 
-  grantedText(amount: string | number | null, standing: boolean, periodType: string): string {
-    return describeExtensionAmount(amount === null ? null : toAmount(amount), standing, perPeriod(periodType));
+  grantedText(amount: string | number | null, standing: boolean): string {
+    return describeExtensionAmount(amount === null ? null : toAmount(amount), standing);
   }
 
   usage(context: QuotaRequestContext): string {

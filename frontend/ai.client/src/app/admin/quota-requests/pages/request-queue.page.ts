@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { formatAmount, formatQuotaDate, perPeriod } from '../../../services/quota/quota-format';
+import { formatAmount, formatQuotaDate, PER_MONTH } from '../../../services/quota/quota-format';
 import { AdminQuotaRequest, QuotaRequestStatus, toAmount } from '../models/quota-requests-admin.models';
 import { QuotaRequestsAdminService, quotaAdminErrorMessage } from '../services/quota-requests-admin.service';
 import { STATUS_LABELS, STATUS_PILL_CLASSES, age, describeFundingSource } from '../utils/quota-admin-copy';
@@ -184,8 +184,7 @@ export class RequestQueuePage implements OnInit {
 
   askedFor(row: AdminQuotaRequest): string {
     const amount = formatAmount(toAmount(row.requestedAmount));
-    const per = perPeriod(row.context.periodType);
-    return row.kind === 'standing' ? `Standing, cap ${amount} ${per}` : `+${amount} ${per}`;
+    return row.kind === 'standing' ? `Standing, cap ${amount} ${PER_MONTH}` : `+${amount} ${PER_MONTH}`;
   }
 
   date(value: string): string {

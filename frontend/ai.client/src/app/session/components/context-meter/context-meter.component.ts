@@ -504,7 +504,7 @@ export class ContextMeterComponent {
       pct,
       barPct: Math.min(100, pct),
       pctLabel: pct < 1 && pct > 0 ? '<1%' : `${Math.round(pct)}%`,
-      periodLabel: status.periodType === 'daily' ? 'Daily' : 'Monthly',
+      periodLabel: 'Monthly',
       usageLabel: formatUsd(status.currentUsage),
       limitLabel: formatUsd(limit),
       remainingLabel: formatUsd(remaining),
