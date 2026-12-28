@@ -27,7 +27,8 @@ export enum QuotaEventType {
   SESSION_NOTICE = 'session_notice',
 }
 
-export type PeriodType = 'daily' | 'monthly';
+/** Monthly is the only quota period; the field stays on the tier for API compatibility. */
+export type PeriodType = 'monthly';
 export type ActionOnLimit = 'block' | 'warn';
 export type WarningLevel = 'none' | '80%' | '90%';
 export type OverrideType = 'custom_limit' | 'unlimited';
@@ -41,7 +42,6 @@ export interface QuotaTier {
 
   // Limits
   monthlyCostLimit: number;
-  dailyCostLimit?: number;
   periodType: PeriodType;
 
   // Soft limits
@@ -71,8 +71,6 @@ export interface QuotaTierCreate {
   tierName: string;
   description?: string;
   monthlyCostLimit: number;
-  dailyCostLimit?: number;
-  periodType: PeriodType;
   softLimitPercentage?: number;
   earlyWarningPercentages?: number[] | null;
   sessionNoticePercentage?: number;
@@ -84,8 +82,6 @@ export interface QuotaTierUpdate {
   tierName?: string;
   description?: string;
   monthlyCostLimit?: number;
-  dailyCostLimit?: number;
-  periodType?: PeriodType;
   softLimitPercentage?: number;
   earlyWarningPercentages?: number[] | null;
   sessionNoticePercentage?: number;
@@ -138,7 +134,6 @@ export interface QuotaOverride {
   overrideType: OverrideType;
 
   monthlyCostLimit?: number;
-  dailyCostLimit?: number;
 
   validFrom: string;
   validUntil: string;
@@ -153,7 +148,6 @@ export interface QuotaOverrideCreate {
   userId: string;
   overrideType: OverrideType;
   monthlyCostLimit?: number;
-  dailyCostLimit?: number;
   validFrom: string;
   validUntil: string;
   reason: string;

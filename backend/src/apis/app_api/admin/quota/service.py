@@ -57,7 +57,6 @@ class QuotaAdminService:
             tier_name=tier_data.tier_name,
             description=tier_data.description,
             monthly_cost_limit=Decimal(str(tier_data.monthly_cost_limit)),
-            daily_cost_limit=Decimal(str(tier_data.daily_cost_limit)) if tier_data.daily_cost_limit else None,
             period_type=tier_data.period_type,
             soft_limit_percentage=Decimal(str(tier_data.soft_limit_percentage)),
             early_warning_percentages=(
@@ -106,7 +105,6 @@ class QuotaAdminService:
         # Convert float values to Decimal for DynamoDB
         for numeric_field in (
             "monthlyCostLimit",
-            "dailyCostLimit",
             "softLimitPercentage",
             "sessionNoticePercentage",
         ):
@@ -343,11 +341,7 @@ class QuotaAdminService:
         base_limit = None
         if resolved:
             tier = resolved.tier
-            _limit = (
-                tier.daily_cost_limit
-                if tier.period_type == "daily" and tier.daily_cost_limit
-                else tier.monthly_cost_limit
-            )
+            _limit = tier.monthly_cost_limit
             # Convert Decimal limit to float for calculations
             base_limit = float(_limit) if _limit else 0
             extensions = active_extensions(resolved.extensions, utc_now_iso())
@@ -406,7 +400,6 @@ class QuotaAdminService:
             user_id=override_data.user_id,
             override_type=override_data.override_type,
             monthly_cost_limit=Decimal(str(override_data.monthly_cost_limit)) if override_data.monthly_cost_limit else None,
-            daily_cost_limit=Decimal(str(override_data.daily_cost_limit)) if override_data.daily_cost_limit else None,
             valid_from=override_data.valid_from,
             valid_until=override_data.valid_until,
             reason=override_data.reason,
@@ -445,8 +438,6 @@ class QuotaAdminService:
         # Convert float values to Decimal for DynamoDB
         if "monthlyCostLimit" in updates_dict:
             updates_dict["monthlyCostLimit"] = Decimal(str(updates_dict["monthlyCostLimit"]))
-        if "dailyCostLimit" in updates_dict:
-            updates_dict["dailyCostLimit"] = Decimal(str(updates_dict["dailyCostLimit"]))
 
         # Get existing override to invalidate cache
         existing = await self.repository.get_override(override_id)

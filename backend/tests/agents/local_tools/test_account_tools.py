@@ -40,12 +40,11 @@ def _user(user_id="u1", roles=None):
     )
 
 
-def _tier(monthly=20.0, period_type="monthly", daily=None, name="Standard"):
+def _tier(monthly=20.0, name="Standard"):
     return SimpleNamespace(
         tier_name=name,
         monthly_cost_limit=monthly,
-        period_type=period_type,
-        daily_cost_limit=daily,
+        period_type="monthly",
     )
 
 
@@ -169,19 +168,6 @@ class TestGetMyQuota:
         )
         out = await _call(make_get_my_quota_tool(_user()))
         assert out["unlimited"] is True and out["configured"] is True
-
-    @pytest.mark.asyncio
-    async def test_daily_tier_uses_daily_limit(self, monkeypatch):
-        _patch_quota(
-            monkeypatch,
-            resolved=SimpleNamespace(
-                tier=_tier(monthly=100.0, period_type="daily", daily=4.0)
-            ),
-            usage=1.0,
-        )
-        out = await _call(make_get_my_quota_tool(_user()))
-        assert out["quota_limit"] == 4.0 and out["period_type"] == "daily"
-        assert out["remaining"] == 3.0
 
     @pytest.mark.asyncio
     async def test_no_tier_configured(self, monkeypatch):
