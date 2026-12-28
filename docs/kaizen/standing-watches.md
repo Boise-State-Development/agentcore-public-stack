@@ -260,3 +260,38 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
    neither hooks nor plugins to a child). #5933 adds `Agent(sort_tools=…)` default `False`; a later
    default flip would rewrite every live session's prefix once, so treat it as a bump gate
    (`test_tool_config_order.py` guards the order today).
+
+2c. **Token counting for the context breakdown — standing watch (added 2026-12-28)**
+
+   The context meter's system / tools / messages split needs a native token count. Bedrock refuses to count
+   newer Claude models, so for those we show an **estimate**: Sonnet 4.6's count, scaled (system ×1.4, tools
+   ×1.25). It is display only, so `prefixTokens`, long-TTL pricing and compaction read "not tracked" on every
+   current Claude. This is a **subtraction** item: real counts delete the estimate and give those three their
+   data back.
+
+   | Ours | Retired by |
+   |---|---|
+   | `proxy_count_tokens` / `proxy_count_available` in `core/bedrock_count_tokens.py`; `_estimate_split`, `_estimated_breakdown` and the `_PROXY_*_RATIO` constants in `session/hooks/context_attribution.py` | `bedrock-runtime` CountTokens accepting the curated models. **No code is needed to benefit:** the real model is always asked first. Then delete the estimate |
+   | The same, by another route | `bedrock-mantle`'s `/anthropic/v1/messages/count_tokens` serving the curated models **in us-west-2**. Needs a Messages-shaped body and Mantle signing on the runtime role. Not worth a cross-region hop to us-east-1 for a few percent |
+   | `PROXY_COUNT_MODEL_ID` in `app_api/v1/count_tokens.py` (the coding-tool gateway's proxy count, unscaled) | Either of the above |
+   | No breakdown at all on the OpenAI surfaces | `review-queue.md` ▸ [2026-09-21] "Re-enable context attribution on the OpenAI surfaces", with its own probe |
+
+   Each run, answer:
+   - **Did support change?** Measure it, don't read it. Free, a few seconds, runs no model:
+
+         cd backend
+         AWS_PROFILE=dev-ai uv run python scripts/probe_bedrock_count_tokens.py
+
+     Exit 1 is a finding: queue it, and update the script's `KNOWN` in the PR that acts on it. Exit 2, or no
+     credentials, is "not probed", never "still unsupported"; say so in Sources Scanned.
+   - **Was a new Claude curated?** Add its base id to the script's `MODELS`. If it brings a new tokenizer, the
+     two ratios need re-measuring against billed usage.
+   - **Strands:** does the candidate release change `BedrockModel.count_tokens`, `_SKIP_COUNT_TOKENS_MODELS`
+     (a private name we import), or add a per-part usage breakdown or a Mantle counter? A renamed skip list is
+     a bump gate.
+   - **Bedrock and AgentCore:** does Converse `usage`, or AgentCore observability, now report tokens by
+     system / tools / messages? That would beat every counter here, because it is the billed number.
+   - **Status 2026-12-28:** Runtime CountTokens (us-west-2) counts Haiku 4.5 and Sonnet 4.6 only. Mantle counts
+     Haiku 4.5 in us-west-2, and Haiku 4.5, Opus 4.8, Sonnet 5 and Opus 5.5 in us-east-1. Sonnet 5.5, Sonnet
+     5.6, Haiku 5.5 and Opus 5.6 are counted nowhere on Bedrock. Estimate against billed on our base prompt
+     and six tools: system 2,841 / 2,897, tools 5,891 / 5,925.
