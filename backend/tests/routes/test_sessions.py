@@ -982,6 +982,21 @@ class TestGetSessionMessages:
         resp = client.get("/sessions/sess-001/messages")
         assert resp.status_code == 401
 
+    def test_returns_503_when_memory_cannot_be_read(self, app, make_user, authenticated_client):
+        """Never an empty page: the SPA retries a GET once on a 503."""
+        from apis.shared.errors import MemoryReadFailed
+
+        client = authenticated_client(app, make_user())
+        with patch(
+            "apis.app_api.sessions.routes.get_messages",
+            new_callable=AsyncMock,
+            side_effect=MemoryReadFailed("ThrottledException"),
+        ):
+            resp = client.get("/sessions/sess-001/messages")
+
+        assert resp.status_code == 503
+        assert "ThrottledException" not in resp.text
+
     def test_returns_404_when_session_not_found(self, app, make_user, authenticated_client):
         """Req 3.8: Should return 404 when session has no messages."""
         user = make_user()

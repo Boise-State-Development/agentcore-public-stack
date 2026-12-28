@@ -14,6 +14,7 @@ from apis.shared.files.attachment_handle import handle_of, strip_handles_for_dis
 from apis.shared.models.assistant_prefill import is_continuation_prompt
 
 # Relative imports from shared sessions module
+from .memory_reads import checked_read
 from .models import Message, MessageContent, MessageResponse, MessagesListResponse, MessageMetadata, Citation
 
 logger = logging.getLogger(__name__)
@@ -508,7 +509,9 @@ async def get_messages_from_cloud(
             is sufficient; fetching twice (e.g. "default" + "voice") would
             return identical results and cause duplication.
             """
-            return await asyncio.to_thread(session_manager.list_messages, session_id, "default")
+            return await asyncio.to_thread(
+                checked_read, session_manager, session_manager.list_messages, session_id, "default"
+            )
 
         async def fetch_metadata():
             """Fetch metadata from DynamoDB"""
@@ -839,7 +842,7 @@ def list_stored_messages(session_id: str, user_id: str) -> List[Dict[str, Any]]:
 
     The same ``list_messages`` read ``get_messages_from_cloud`` does, without
     the metadata joins, so its positions are the message ids' indices. Raises
-    on misconfiguration; a failed read comes back empty, as the SDK swallows it.
+    on misconfiguration, and ``MemoryReadFailed`` when Memory can't be read.
     """
     if not AGENTCORE_MEMORY_AVAILABLE:
         raise RuntimeError("bedrock_agentcore package is required")
@@ -858,7 +861,7 @@ def list_stored_messages(session_id: str, user_id: str) -> List[Dict[str, Any]]:
         boto_session=shared_boto_session(),
     )
     stored: List[Dict[str, Any]] = []
-    for msg in session_manager.list_messages(session_id, "default"):
+    for msg in checked_read(session_manager, session_manager.list_messages, session_id, "default"):
         inner = msg if isinstance(msg, dict) else getattr(msg, "message", None)
         if isinstance(inner, dict):
             stored.append({"role": inner.get("role"), "content": inner.get("content") or []})

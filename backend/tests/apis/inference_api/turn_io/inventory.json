@@ -6,7 +6,7 @@
       "awaited": [
         "1x bedrock-agentcore.CreateEvent  <- agents/main_agent/session/turn_based_session_manager.py:_SkipExtractionClient.create_event  [hook AgentInitializedEvent:AgentCoreMemorySessionManager.register_hooks.<locals>.<lambda>]",
         "2x bedrock-agentcore.CreateEvent  <- agents/main_agent/session/turn_based_session_manager.py:_SkipExtractionClient.create_event  [hook MessageAddedEvent:AgentCoreMemorySessionManager.register_hooks.<locals>._on_message_added_persist]",
-        "1x bedrock-agentcore.ListEvents  <- agents/main_agent/session/turn_based_session_manager.py:TurnBasedSessionManager._restore_text_agent  [hook AgentInitializedEvent:AgentCoreMemorySessionManager.register_hooks.<locals>.<lambda>]",
+        "1x bedrock-agentcore.ListEvents  <- agents/main_agent/session/turn_based_session_manager.py:TurnBasedSessionManager.read_agent  [hook AgentInitializedEvent:AgentCoreMemorySessionManager.register_hooks.<locals>.<lambda>]",
         "1x bedrock-agentcore.ListEvents  <- agents/main_agent/session/turn_based_session_manager.py:TurnBasedSessionManager.read_session",
         "1x bedrock-agentcore.ListEvents  <- apis/shared/sessions/messages.py:_first_message_event",
         "7x dynamodb.GetItem app-roles  <- apis/shared/tools/repository.py:ToolCatalogRepository.get_tool",

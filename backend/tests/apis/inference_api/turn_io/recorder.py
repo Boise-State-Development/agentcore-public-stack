@@ -96,8 +96,8 @@ class _Spawn:
     join_seq: Optional[int] = None
 
 
-# Helpers that only forward a call to a thread; the origin is whoever called them.
-_PASS_THROUGH = ("apis/shared/blocking_io.py",)
+# Helpers that only forward a call; the origin is whoever called them.
+_PASS_THROUGH = ("apis/shared/blocking_io.py", "apis/shared/sessions/memory_reads.py")
 
 
 def _origin_of_frame(frame) -> Optional[str]:
