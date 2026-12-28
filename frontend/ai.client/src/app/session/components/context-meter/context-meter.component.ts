@@ -236,7 +236,7 @@ function formatUsd(value: number): string {
 
             <p class="mt-2 text-[11px]/4 text-gray-500 dark:text-gray-400">
               @if (segments().length) {
-                As of the latest response. Itemized rows are estimates.
+                As of the latest response. Rows are estimates.
               } @else {
                 As of the latest response. A breakdown isn't available for this turn.
               }
