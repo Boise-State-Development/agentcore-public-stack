@@ -488,6 +488,10 @@ export class InferenceAgentCoreConstruct extends Construct {
         // call with the answer. Written only while ON, so the default costs
         // nothing against the V2 payload budget.
         ...(config.mcpElicitation.enabled ? { MCP_ELICITATION_ENABLED: 'true' } : {}),
+        // Compaction settings (in development): a turn's compaction thresholds
+        // follow the admin's default level and the user's own. Written only while
+        // ON, so the default costs nothing against the V2 payload budget.
+        ...(config.compactionSettings.enabled ? { COMPACTION_SETTINGS_ENABLED: 'true' } : {}),
         // Release ledger writes: every cost row the Runtime stores also bumps
         // the version-keyed LEDGER# rollups, after the stream. Written only
         // while ON, so the default costs nothing against the V2 payload budget.

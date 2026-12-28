@@ -1,0 +1,101 @@
+"""Which compaction numbers a turn runs on (docs/specs/compaction-threshold-settings.md §3.3).
+
+Resolved per turn and returned as a **new** config. Never store the result on a session manager
+or an agent: a manager is cached with its agent, and one session can be served by several.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, replace
+from typing import Any, Dict, Generic, Optional, Tuple, TypeVar
+
+from apis.shared.feature_flags import compaction_settings_enabled
+
+from .models import (
+    SOURCE_ADMIN,
+    SOURCE_BUILTIN,
+    SOURCE_USER,
+    CompactionLevel,
+    CompactionSettings,
+    level_numbers,
+    settings_problem,
+)
+from .repository import load_settings
+
+logger = logging.getLogger(__name__)
+
+#: A ``CompactionConfig`` (any dataclass with the ``CompactionNumbers`` fields).
+ConfigT = TypeVar("ConfigT")
+
+
+@dataclass(frozen=True)
+class ResolvedCompaction(Generic[ConfigT]):
+    config: ConfigT
+    level: CompactionLevel
+    #: ``builtin``, ``admin`` or ``user``: whose choice the level is.
+    level_source: str
+
+
+def effective_level(
+    settings: Optional[CompactionSettings], user_level: Optional[str]
+) -> Tuple[CompactionLevel, str]:
+    """The user's level when they may choose it, else the admin's default, else ``standard``."""
+    rules = settings or CompactionSettings()
+    if user_level and rules.user_choice_enabled:
+        try:
+            level = CompactionLevel(user_level)
+        except ValueError:
+            level = None
+        if level in rules.allowed_levels:
+            return level, SOURCE_USER
+    return rules.default_level, SOURCE_ADMIN if settings else SOURCE_BUILTIN
+
+
+def apply_level(base: ConfigT, settings: Optional[CompactionSettings], level: CompactionLevel) -> ConfigT:
+    """``base`` with ``level``'s and the admin's shared numbers. ``base`` itself when nothing changes.
+
+    With compaction off, or in legacy mode, levels have no effect.
+    """
+    config: Any = base
+    if not config.enabled or not config.model_relative_enabled:
+        return base
+    rules = settings or CompactionSettings()
+    numbers = level_numbers(level, rules.levels, config)
+    changes: Dict[str, Any] = rules.shared.model_dump(exclude_none=True)
+    changes["ceiling_ratio"] = numbers.ceiling_ratio
+    changes["ceiling_cap_tokens"] = numbers.ceiling_cap_tokens
+    # The trigger when the model's window is unknown. A level may lower it, never raise it:
+    # nothing says a larger prompt fits. Untouched while the cap is the deployment's own, so
+    # `standard` keeps the configured threshold.
+    if numbers.ceiling_cap_tokens != config.ceiling_cap_tokens:
+        changes["token_threshold"] = min(config.token_threshold, numbers.ceiling_cap_tokens)
+    if all(getattr(config, name) == value for name, value in changes.items()):
+        return base
+    return replace(config, **changes)
+
+
+async def resolve_compaction_config(
+    base: ConfigT, *, user_level: Optional[str] = None
+) -> ResolvedCompaction[ConfigT]:
+    """The config a turn runs on. Never raises: any problem resolves to ``base``.
+
+    ``user_level`` is the saved level of the user whose turn it is; pass ``None`` for an
+    unattended run, which always uses the admin's default. While ``COMPACTION_SETTINGS_ENABLED``
+    is off this returns ``base`` without a read. The one read goes through ``config_cache``, so
+    do not await this before the first token.
+    """
+    builtin = ResolvedCompaction(base, CompactionLevel.STANDARD, SOURCE_BUILTIN)
+    if not compaction_settings_enabled():
+        return builtin
+    try:
+        settings = await load_settings()
+        problem = settings_problem(settings, base) if settings else None  # type: ignore[arg-type]
+        if problem:
+            logger.warning("Compaction settings are not usable; using the deployment's own: %s", problem)
+            return builtin
+        level, source = effective_level(settings, user_level)
+        return ResolvedCompaction(apply_level(base, settings, level), level, source)
+    except Exception:
+        logger.warning("Compaction settings unavailable; using the deployment's own", exc_info=True)
+        return builtin

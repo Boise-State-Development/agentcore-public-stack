@@ -239,6 +239,9 @@ function allFlagsOn(base: AppConfig): AppConfig {
     // Adds no resource: a property on the Runtime, and only on V2.
     inferenceApi: { ...base.inferenceApi, runtimeWarmupHookEnabled: true },
     quotaRequests: { enabled: true },
+    // Compaction settings: one app-api variable and one Runtime variable
+    // (written only while on), no resources.
+    compactionSettings: { enabled: true },
     apiKeyGateway: { enabled: true },
     awsLimits: { enabled: true },
     personalAssistants: { enabled: true },

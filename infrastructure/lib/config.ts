@@ -96,6 +96,7 @@ export interface AppConfig {
   sessionRewind: SessionRewindConfig;
   sessionFork: SessionForkConfig;
   quotaRequests: QuotaRequestsConfig;
+  compactionSettings: CompactionSettingsConfig;
   apiKeyGateway: ApiKeyGatewayConfig;
   awsLimits: AwsLimitsConfig;
   personalAssistants: PersonalAssistantsConfig;
@@ -649,6 +650,19 @@ export interface SessionPrewarmConfig {
    * anything else fails synth.
    */
   prepareHoldoutPercent: number;
+}
+
+/**
+ * Compaction settings (docs/specs/compaction-threshold-settings.md): an admin
+ * sets the default compaction level and users pick their own.
+ * **Opt-in while the feature is in development**: off unless
+ * CDK_COMPACTION_SETTINGS_ENABLED=true (or a `compactionSettings.enabled: true`
+ * cdk.json context). Sets COMPACTION_SETTINGS_ENABLED on app-api, and on the
+ * AgentCore Runtime only while on (V2 environment budget). No new resources: the
+ * admin's settings are one item in the existing managed-models table.
+ */
+export interface CompactionSettingsConfig {
+  enabled: boolean;
 }
 
 /**
@@ -2455,6 +2469,12 @@ export function loadConfig(scope: cdk.App): AppConfig {
       enabled: process.env.CDK_QUOTA_REQUESTS_ENABLED
         ? process.env.CDK_QUOTA_REQUESTS_ENABLED.trim().toLowerCase() === 'true'
         : scope.node.tryGetContext('quotaRequests')?.enabled ?? false,
+    },
+    compactionSettings: {
+      // Opt-in while in development, same parsing as quotaRequests above.
+      enabled: process.env.CDK_COMPACTION_SETTINGS_ENABLED
+        ? process.env.CDK_COMPACTION_SETTINGS_ENABLED.trim().toLowerCase() === 'true'
+        : scope.node.tryGetContext('compactionSettings')?.enabled ?? false,
     },
     apiKeyGateway: {
       // Opt-in while in development, same parsing as quotaRequests above.

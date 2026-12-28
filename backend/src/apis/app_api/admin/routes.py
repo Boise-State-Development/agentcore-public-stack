@@ -1222,6 +1222,13 @@ from .task_models.routes import router as task_models_admin_router
 
 router.include_router(task_models_admin_router)
 
+# ========== Include Compaction Settings Admin Subrouter ==========
+# Mounted always; every handler 404s while COMPACTION_SETTINGS_ENABLED is off
+# (checked after the scope dependency).
+from .compaction.routes import router as compaction_admin_router
+
+router.include_router(compaction_admin_router)
+
 # ========== Include System Prompts Admin Subrouter ==========
 from .system_prompts.routes import router as system_prompts_admin_router
 

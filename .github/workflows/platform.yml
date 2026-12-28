@@ -310,6 +310,13 @@ jobs:
       # in an environment to turn it on there. app-api only. The SPA's matching
       # switch is `features.quotaRequests` in src/environments/*.ts.
       CDK_QUOTA_REQUESTS_ENABLED: ${{ vars.CDK_QUOTA_REQUESTS_ENABLED }}
+      # Compaction settings: an admin sets the default compaction level and users
+      # pick their own (docs/specs/compaction-threshold-settings.md). Opt-in
+      # while in development: set `CDK_COMPACTION_SETTINGS_ENABLED` to "true" in
+      # an environment to turn it on there. Set on app-api, and on the AgentCore
+      # Runtime only while on. The SPA's matching switch will be
+      # `features.compactionSettings` in src/environments/*.ts.
+      CDK_COMPACTION_SETTINGS_ENABLED: ${{ vars.CDK_COMPACTION_SETTINGS_ENABLED }}
       # Coding-tool gateway: /v1/messages and /v1/models for API-key holders
       # (docs/specs/api-key-coding-tool-gateway.md). Opt-in while in
       # development: set `CDK_API_KEY_GATEWAY_ENABLED` to "true" in an
