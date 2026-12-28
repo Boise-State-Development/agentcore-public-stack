@@ -124,11 +124,23 @@ describe('ThreadPostComponent', () => {
     expect(replies).toHaveBeenCalledTimes(2);
   });
 
-  it('shows a waiting card with Review and no feedback', () => {
-    const el = render({ ...POST, kind: 'waiting', text: 'Waiting for you: approve a reply', items: [] }).nativeElement as HTMLElement;
+  it('shows a waiting card with Review and no feedback', async () => {
+    const fixture = render({ ...POST, kind: 'waiting', text: 'Waiting for you: approve a reply', items: [] });
+    const el = fixture.nativeElement as HTMLElement;
+    // The bubble's markdown is drawn a moment later.
+    await vi.waitFor(() => expect(el.querySelector('app-streaming-text')?.textContent).toContain('Waiting for you'));
     expect(el.textContent).toContain('Waiting for you: approve a reply');
     expect([...el.querySelectorAll('a')].map(a => a.textContent?.trim())).toEqual(['Review']);
     expect(button(el, 'Useful')).toBeUndefined();
+    expect(el.querySelector('[data-waiting-dot]')).toBeTruthy();
+  });
+
+  it('says a wait with no text and no label is waiting', async () => {
+    const fixture = render({ ...POST, kind: 'waiting', label: '', text: '', items: [] });
+    const el = fixture.nativeElement as HTMLElement;
+    // The bubble's markdown is drawn a moment later.
+    await vi.waitFor(() => expect(el.querySelector('app-streaming-text')?.textContent).toContain('Waiting for you'));
+    expect(el.textContent).toContain('Waiting for you.');
   });
 
   describe("a task's own messages", () => {

@@ -305,8 +305,9 @@ plus header facts for the thread's earlier messages.
   earlier messages oldest first, any JSON with sorted keys. Otherwise two runs over the
   same thread are not comparable, and neither are two backends answering side by side.
 - **A cap per backend.** The Bedrock cap is measured in Phase 3. A thread, once cut,
-  also fits a self-hosted Decider's 4,096-token window, which a whole document does not
-  (decision-primitive §5.5), so mail is a surface that could move to one later.
+  fits a self-hosted Decider: easily in v2's 32,768 tokens, and in the 4,096 of the v1
+  model that runs scale-to-zero on Lambda (decision-primitive §5.5). So mail is a surface
+  that could move to either later.
 - **The item id is the thread id**, and the display label is sender and received time,
   never the subject (decision-primitive §10.1).
 
@@ -466,7 +467,8 @@ As specified, plus project schedules with the creator as the only recipient.
    `addresses_an_ai` threads are ever eligible (proposed: never).
 7. **Is mail the volume for a second backend?** decision-primitive §5.5 puts a hosted
    Decider at about $1,000 a month per always-on instance, and expects only project
-   labels or batch work to repay it. Mail at template scale might: hundreds of users,
+   labels or batch work to repay it. (Its v1 2B model can run scale-to-zero on Lambda for a
+   fraction of a cent per short item, if that model agrees with Bedrock well enough.) Mail at template scale might: hundreds of users,
    ~200 threads a day each, four questions per thread. Phase 7 states the real decision
    volume and cost so §17.8 there can be answered with a number.
 

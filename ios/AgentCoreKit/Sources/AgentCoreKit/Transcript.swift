@@ -70,8 +70,9 @@ public enum TranscriptItem: Sendable, Equatable {
     case text(String)
     /// One tool call: its name and how it ended. Never its arguments or result.
     case tool(name: String, outcome: ToolOutcome)
-    /// An attachment the app labels but doesn't render yet.
-    case attachment(AttachmentKind, name: String?)
+    /// An attachment: an image is drawn from its upload when `uploadId` is known, and
+    /// anything else is labelled.
+    case attachment(AttachmentKind, name: String?, uploadId: String? = nil)
     /// A block this build doesn't know how to show.
     case notShown
 }
@@ -150,6 +151,30 @@ extension TranscriptMessage {
         guard !items.isEmpty || !prompts.isEmpty else { return nil }
         return TranscriptMessage(id: id, role: role, createdAt: createdAt, items: items, prompts: prompts)
     }
+
+    /// The uploads to draw as pictures, which stand outside the user's bubble.
+    public var pictures: [Picture] {
+        items.compactMap {
+            guard case .attachment(.image, let name, let uploadId?) = $0 else { return nil }
+            return Picture(uploadId: uploadId, name: name)
+        }
+    }
+
+    /// Everything else, in order: the bubble's contents.
+    public var itemsBesidePictures: [TranscriptItem] {
+        items.filter {
+            if case .attachment(.image, _, _?) = $0 { return false }
+            return true
+        }
+    }
+}
+
+/// An image the user attached.
+public struct Picture: Sendable, Equatable, Identifiable {
+    public let uploadId: String
+    public let name: String?
+
+    public var id: String { uploadId }
 }
 
 extension Transcript {
@@ -219,6 +244,13 @@ extension Transcript {
         }
         var items: [TranscriptItem] = []
         var usedDisplayText = false
+        // The names the user's images were uploaded under: an image block carries none.
+        var imageNames =
+            role == .user
+            ? wire.content.flatMap { block -> [String] in
+                if case .text(let text) = block { return UserText.attachedFiles(in: text).names }
+                return []
+            }.filter(AttachmentType.isImage)[...] : []
 
         for block in wire.content {
             switch block {
@@ -230,8 +262,9 @@ extension Transcript {
                         guard !usedDisplayText else { continue }
                         usedDisplayText = true
                         text = display
-                    } else if carriesToolResults {
-                        text = UserText.withoutSteeringTags(text)
+                    } else {
+                        if carriesToolResults { text = UserText.withoutSteeringTags(text) }
+                        text = UserText.attachedFiles(in: text).text
                     }
                     text = UserText.withoutThreadBlocks(text)
                 }
@@ -253,7 +286,7 @@ extension Transcript {
                 // Folded into the tool row; the model's reasoning isn't shown.
                 continue
             case .image:
-                items.append(.attachment(.image, name: nil))
+                items.append(.attachment(.image, name: imageNames.popFirst()))
             case .document(let name):
                 items.append(.attachment(.document, name: name))
             case .unknown:
@@ -302,6 +335,17 @@ extension Transcript {
 
 /// What the server adds to a stored user message that the user didn't type.
 enum UserText {
+    /// The `[Attached files: a.pdf, b.png]` line the server ends the stored text with
+    /// (`PromptBuilder.build_prompt`): the names in it, and the text without it. The web app
+    /// reads the same line to show a message's files.
+    static func attachedFiles(in text: String) -> (names: [String], text: String) {
+        guard text.hasSuffix("]"), let start = text.range(of: "\n\n[Attached files: ", options: .backwards) else {
+            return ([], text)
+        }
+        let names = text[start.upperBound...].dropLast().components(separatedBy: ", ")
+        return (names, String(text[..<start.lowerBound]))
+    }
+
     /// A quiet watcher's run starts its user message with a `<watch_state>`
     /// block (`build_watch_prompt`), then its standing instructions, a morning
     /// brief's held items, and the schedule's prompt. The worker writes that

@@ -30,6 +30,9 @@ const SWIPE_REPLY_PX = 56;
  * one-line reference to it above the bubble (the card's title, opening the task in the panel)
  * in place of the label, and **Open task** where a finding has How I found this. A started
  * message takes no Useful / Not useful: there is nothing in it to rate.
+ *
+ * A run waiting on the user is the same neutral bubble, marked by a dot beside its label and a
+ * **Review** button under it: the button is what stands out, not a tinted card.
  */
 @Component({
   selector: 'app-thread-post',
@@ -77,28 +80,27 @@ const SWIPE_REPLY_PX = 56;
             <span class="min-w-0 truncate">{{ taskTitle() }}</span>
           </p>
         }
+      } @else if (post().kind === 'waiting') {
+        <span class="flex max-w-full items-center gap-1.5 pl-3 text-xs/5 font-medium text-gray-600 dark:text-gray-400">
+          <span data-waiting-dot class="size-2 shrink-0 rounded-full bg-state-warning-500 dark:bg-state-warning-400" aria-hidden="true"></span>
+          <span class="min-w-0 truncate">{{ post().label || 'Waiting for you' }}</span>
+        </span>
       } @else if (post().label) {
         <span class="pl-3 text-xs/5 font-medium text-gray-600 dark:text-gray-400">{{ post().label }}</span>
       }
-      @if (post().kind === 'waiting') {
-        <div class="rounded-2xl rounded-bl-md border border-state-warning-300 bg-state-warning-50 px-4 py-2.5 text-sm/6 text-gray-900 dark:border-state-warning-700 dark:bg-state-warning-900/30 dark:text-gray-100">
-          <p class="whitespace-pre-wrap">{{ post().text || 'Waiting for you.' }}</p>
-          @if (post().runSessionId; as run) {
-            <a
-              [routerLink]="['/s', run]"
-              class="mt-1 inline-block font-medium text-primary-700 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-300"
-            >Review</a>
-          }
+      @for (bubble of bubbles(); track $index; let last = $last) {
+        <div
+          class="rounded-2xl bg-gray-100 px-4 py-2.5 text-base/6 text-gray-900 dark:bg-gray-800 dark:text-gray-100"
+          [class.rounded-bl-md]="last"
+        >
+          <app-streaming-text class="[&_p+p]:mt-3" [text]="bubble" />
         </div>
-      } @else {
-        @for (bubble of bubbles(); track $index; let last = $last) {
-          <div
-            class="rounded-2xl bg-gray-100 px-4 py-2.5 text-base/6 text-gray-900 dark:bg-gray-800 dark:text-gray-100"
-            [class.rounded-bl-md]="last"
-          >
-            <app-streaming-text [text]="bubble" />
-          </div>
-        }
+      }
+      @if (post().kind === 'waiting' && post().runSessionId) {
+        <a
+          [routerLink]="['/s', post().runSessionId]"
+          class="my-1 inline-flex rounded-full border border-gray-300 px-4 py-1 text-sm/6 font-semibold text-primary-accessible hover:bg-gray-100 dark:border-white/20 dark:text-primary-300 dark:hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
+        >Review</a>
       }
 
       @if (post().items.length > 0 && post().kind !== 'waiting') {
@@ -179,7 +181,10 @@ export class ThreadPostComponent {
   /** Reply to this post: the page quotes its first line into the composer. */
   readonly replyTo = output<ThreadPost>();
 
-  protected readonly bubbles = computed(() => postBubbles(this.post()));
+  protected readonly bubbles = computed(() => {
+    const bubbles = postBubbles(this.post());
+    return bubbles.length === 0 && this.post().kind === 'waiting' ? ['Waiting for you.'] : bubbles;
+  });
   /** A task's started or finished message, shown as a reply to the task. */
   protected readonly taskUpdate = computed(() => isTaskUpdatePost(this.post()));
   /** The task's name: a task message's label is its card's title. */

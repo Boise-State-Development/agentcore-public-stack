@@ -97,7 +97,11 @@ public struct AgentCoreClient: Sendable {
             if let token = page.nextToken, token == nextToken { break }
             nextToken = page.nextToken
         } while nextToken != nil && pages.count < Self.maxTranscriptPages
-        return Transcript(pages: pages)
+        let transcript = Transcript(pages: pages)
+        guard transcript.hasUnmatchedImages else { return transcript }
+        // An image that can't be matched stays a label, so a failed read costs only that.
+        let files = (try? await uploadedFiles(session: session, conversationId: conversationId)) ?? []
+        return transcript.matchingImages(to: files)
     }
 
     /// `GET /notifications`: one page of the inbox, newest first, with the unread count.

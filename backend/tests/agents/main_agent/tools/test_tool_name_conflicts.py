@@ -17,7 +17,7 @@ import pytest
 from mcp.types import Tool as MCPTool
 from strands import tool
 from strands.tools import ToolProvider
-from strands.tools.mcp import MCPAgentTool
+from strands.tools.mcp import MCPAgentTool, MCPClient
 from strands.tools.registry import ToolRegistry
 
 from agents.main_agent.base_agent import BaseAgent
@@ -27,6 +27,7 @@ from agents.main_agent.tools.tool_name_conflicts import (
     MAX_TOOL_NAME_LENGTH,
     NameExcludingToolProvider,
     SkippedToolName,
+    pin_mcp_tool_lists,
     resolve_tool_name_conflicts,
     skipped_tools_note,
 )
@@ -233,6 +234,91 @@ def test_the_agent_build_resolves_clashes_and_records_them():
     assert agent.skipped_tool_names == [
         SkippedToolName("get_file_content", "Race Test Zoom 2", "Zoom")
     ]
+
+
+# --- the tool list stays fixed for the agent's life -------------------------
+
+
+class _GrowingClient(MCPClient):
+    """A real ``MCPClient`` whose server's tool list is a plain attribute."""
+
+    def __init__(self, label: str, names: List[str]):
+        super().__init__(lambda: None)
+        self.context_label = label
+        self.names = names
+
+    def start(self, *args: Any, **kwargs: Any):
+        return self
+
+    def stop(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+    def _list_all_tools_sync(self):
+        return [
+            MCPAgentTool(MCPTool(name=n, inputSchema={"type": "object"}), self)
+            for n in self.names
+        ]
+
+    def announce(self, names: List[str]) -> None:
+        """What Strands runs when the server sends ``tools/list_changed``."""
+        self.names = names
+        self._refresh_loaded_tools()
+
+
+def _spec_names(registry: ToolRegistry) -> List[str]:
+    # What the event loop does before each model call.
+    registry._apply_provider_refreshes_before_model_call()
+    return [spec["name"] for spec in registry.get_all_tool_specs()]
+
+
+def test_strands_swaps_a_bare_clients_tools():
+    """The behaviour (1.71.0, #7146) the next tests keep out. If this fails,
+    Strands has dropped or moved it, and ``pin_mcp_tool_lists`` may be able to go."""
+    client = _GrowingClient("Server", ["one"])
+    registry = ToolRegistry()
+    registry.process_tools([client])
+
+    client.announce(["one", "two"])
+
+    assert _spec_names(registry) == ["one", "two"]
+
+
+@pytest.mark.parametrize("clash", [False, True])
+def test_the_agent_build_keeps_a_servers_tool_list_fixed(clash):
+    """A changed list would rewrite ``toolConfig`` mid-conversation, with names
+    nobody checked."""
+    first = _FakeServer("First", ["shared"])
+    client = _GrowingClient("Server", ["one", "shared"] if clash else ["one"])
+    agent = _agent_stub([first, client])
+    with patch(
+        "agents.main_agent.integrations.external_mcp_client.get_external_mcp_integration",
+        return_value=_FakeIntegration([first, client]),
+    ):
+        tools = BaseAgent._build_filtered_tools(agent)
+    registry = ToolRegistry()
+    registry.process_tools(tools)
+    assert _spec_names(registry) == ["shared", "one"]
+
+    client.announce(["one", "two", "x" * (MAX_TOOL_NAME_LENGTH + 1)])
+
+    assert _spec_names(registry) == ["shared", "one"]
+
+
+def test_pinning_wraps_only_mcp_clients_and_keeps_the_order():
+    builtin = _named_tool("three")
+    server = _FakeServer("A", ["one"])
+    client = _GrowingClient("Server", ["two"])
+
+    pinned = pin_mcp_tool_lists([client, builtin, server])
+
+    assert pinned[1:] == [builtin, server]
+    assert isinstance(pinned[0], NameExcludingToolProvider)
+    assert pinned[0].inner is client
+    assert pinned[0].context_label == "Server"
+    # The OAuth, approval and itemization lookups key on the tool's client.
+    registry = ToolRegistry()
+    registry.process_tools(pinned)
+    assert registry.registry["two"].mcp_client is client
 
 
 def _chat_agent(skipped=None) -> ChatAgent:

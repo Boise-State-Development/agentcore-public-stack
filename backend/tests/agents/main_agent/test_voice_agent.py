@@ -172,7 +172,8 @@ class TestBidiProviderContract:
             "the provider declares usage_is_cumulative again — _apply_usage_snapshot "
             "sums deltas and would now over-count; see voice_agent.py"
         )
-        assert 'nova_event["usageEvent"]["details"]["delta"]' in source
+        assert '["details"]["delta"]' in source
+        assert '["details"]["total"]' not in source
 
     def test_usage_events_carry_the_modality_split_upstream(self):
         """We deleted our own splitter when the provider started emitting one.

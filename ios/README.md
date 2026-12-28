@@ -30,7 +30,7 @@ and your schedules:
 - **Read a conversation** (`GET /sessions/{id}/messages`, every page): the
   text as markdown (GitHub's flavour: tables, task lists, strikethrough;
   math and diagrams stay text, the web app draws them), each tool call as
-  one line saying whether it finished, attachments as labelled chips, and a
+  one line saying whether it finished, images as pictures and other attachments as labelled chips, and a
   paused prompt (an approval, a question, a form, a sign-in) as a card that
   says it is waiting, with **Open in the web app** to answer it there.
   Anything newer than the app (a content type it doesn't know) shows as

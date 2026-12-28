@@ -15,6 +15,7 @@ struct SignedInView: View {
     @State private var schedules: SchedulesModel?
     @State private var connectors: ConnectorsModel?
     @State private var assistant: PersonalAssistantModel?
+    @State private var pictures: PictureLoader?
 
     init(session: SessionModel, user: SessionUser, push: PushCenter) {
         self.session = session
@@ -28,6 +29,7 @@ struct SignedInView: View {
         self._schedules = State(initialValue: session.makeSchedules())
         self._connectors = State(initialValue: session.makeConnectors())
         self._assistant = State(initialValue: session.makePersonalAssistant())
+        self._pictures = State(initialValue: session.makePictures())
     }
 
     var body: some View {
@@ -35,7 +37,9 @@ struct SignedInView: View {
             SignedInTabs(
                 inbox: inbox, pushModel: pushModel, today: today, tasks: tasks,
                 schedules: schedules, connectors: connectors, assistant: assistant, push: push, session: session,
-                user: user)
+                user: user
+            )
+            .environment(\.pictureLoader, pictures)
         } else {
             // Signed in with no stored session can't last: the next check signs out.
             AccountView(session: session, user: user)

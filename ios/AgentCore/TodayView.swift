@@ -700,7 +700,8 @@ struct MessageBubbles: View {
 
     var body: some View {
         VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 6) {
-            if !message.items.isEmpty {
+            PicturesView(pictures: message.pictures)
+            if !message.itemsBesidePictures.isEmpty {
                 if message.role == .user {
                     UserBubble {
                         VStack(alignment: .leading, spacing: 8) { items }
@@ -731,7 +732,7 @@ struct MessageBubbles: View {
     }
 
     private var items: some View {
-        ForEach(Array(message.items.enumerated()), id: \.offset) { _, item in
+        ForEach(Array(message.itemsBesidePictures.enumerated()), id: \.offset) { _, item in
             ItemView(item: item)
         }
     }
@@ -901,9 +902,16 @@ struct ReplyQuoteBar: View {
                 showRun: { _ in })
             MessageBubbles(
                 message: TranscriptMessage(id: "u", role: .user, items: [.text("> The budget email\n\nDraft a reply")]))
+            MessageBubbles(
+                message: TranscriptMessage(
+                    id: "p", role: .user,
+                    items: [
+                        .attachment(.image, name: "Photo 1.jpg", uploadId: "up-1"), .text("What is in this photo?"),
+                    ]))
             TypingBubble()
             ReplyQuoteBar(quote: "Two new calls for proposals match your interests") {}
         }
         .padding()
     }
+    .environment(\.pictureLoader, PreviewData.pictures())
 }
