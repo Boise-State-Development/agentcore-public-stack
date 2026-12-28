@@ -334,6 +334,23 @@ def test_project_and_agent_come_from_the_turns_cost_rows_then_preferences(world)
     assert (second.project_id, second.assistant_id) == ("proj-1", "ast-mentioned")
 
 
+def test_two_cost_rows_on_one_message_use_the_one_that_names_the_agent(world):
+    """Rows tied on the message index once raised ``TypeError`` and skipped the session."""
+    world.session("s1", TWO_TURNS)
+    world.cost_row("s1", 1)
+    world.cost_row("s1", 1, turnAgentId="ast-1")
+    world.cost_row("s1", 3, turnAgentId="ast-2")
+    world.cost_row("s1", 3, turnAgentId="ast-2", turnProjectId="proj-2")
+
+    report = world.run(apply=True)
+
+    assert (report.failed_sessions, report.written) == (0, 2)
+    first = ArchivedTurn.from_json(world.body(archive_key("user-a", "s1", 0)))
+    second = ArchivedTurn.from_json(world.body(archive_key("user-a", "s1", 2)))
+    assert (first.project_id, first.assistant_id) == (None, "ast-1")
+    assert (second.project_id, second.assistant_id) == ("proj-2", "ast-2")
+
+
 def test_created_at_is_the_time_the_turn_ended(world):
     world.session("s1", TWO_TURNS)
     world.run(apply=True)
