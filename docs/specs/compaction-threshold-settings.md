@@ -529,6 +529,38 @@ current one, and the `C#` rows are unchanged.
 
 PR-1 to PR-5 can be promoted without PR-6 and PR-7: the admin switch is off until someone turns it on.
 
+### 6.1 First quality and cost comparison (2026-12-29)
+
+`backend/scripts/compaction_quality_harness.py` replays synthetic conversations through the production
+compaction code at each level, then asks about facts planted along the way. Summaries were written by
+Haiku 5.5 at low effort, dev's assignment. The pace is the worst case: ten idle minutes before every turn.
+Answers that differ only by a leading "the" or "Room", or a trailing "pages", count as correct on every arm.
+
+| Recall | No compaction | Sooner | Standard | Later |
+|---|---|---|---|---|
+| Haiku 5.5, 18/22/25 turns, 3 answers each | 324/324 | 320/324 | 322/324 | 318/324 |
+| Sonnet 5.5, 70/90/110 turns, 1 answer each | not run | 52/54 | 53/54 | 50/54 |
+
+No level differs from `standard` beyond chance (paired exact McNemar, p at least 0.29). The strict grade, exact
+wording required, is lower on every arm (Haiku: 301, 297, 302, 292; Sonnet: 50, 50, 47) and there `later` trails
+`standard` on Haiku at p = 0.04, uncorrected for the number of comparisons.
+
+**`later` is not safer.** Most of its real misses are identifiers in an old tool result: a restore after an idle gap
+shortens old tool results, and with no cut yet there is no summary holding what was dropped.
+
+Input-side model cost per turn against `standard`, computed from the same replays at one model call per turn
+(no output, summary calls or tool rounds; 6 Haiku and 2 Sonnet conversations per length):
+
+| | Sooner | Later |
+|---|---|---|
+| Haiku 5.5, messages back to back | **7% to 19% more** | 5% less to the same |
+| Haiku 5.5, long pauses | 27% to 32% less | 0% to 11% more |
+| Sonnet 5.5, messages back to back | 26% to 29% less | 1% to 24% more |
+| Sonnet 5.5, long pauses | 37% to 39% less | 56% to 62% more |
+
+`sooner` on a 100k window cuts every four or so turns, and each cut re-writes the cached history, so its copy
+("lower cost") is wrong for a fast Haiku conversation. PR-5 settles whether `sooner` gets a minimum trigger.
+
 ## 7. Dev validation recipes
 
 - **Parity:** turn the flag on in dev with no items. A session's `C#` rows and `compaction.policy`
