@@ -1,6 +1,6 @@
 # Compaction threshold settings: a user picks how soon, an admin sets the default
 
-**Status:** PR-1 built 2026-12-28 (settings, resolver, flag, admin routes). Nothing on the turn path reads a level yet; that is PR-2.
+**Status:** PR-1 built 2026-12-28 (settings, resolver, flag, admin routes). Nothing on the turn path reads a level yet; that is PR-2. The long-context opt-in (§3.11) is specified, not built.
 **Owner:** Phil Merrell
 **Flag:** `COMPACTION_SETTINGS_ENABLED` (in development, default off) · SPA `features.compactionSettings`
 **Related:** `compaction-model-relative-thresholds.md` (the policy this spec makes configurable: ceiling, floor, hard ceiling, hysteresis, paid-when-free apply) · `compaction-over-threshold-cache-spiral.md` · `unified-attachment-delivery.md` §5.2 (`document_budget = 0.5 × chat_ceiling`) · `admin-model-assignments.md` (the `SYSTEM#TASK_MODELS` item this copies) · `proactive-trust.md` §6.1 (the `NOTIFY_PREFS` item this copies) · `turn-path-ttft.md` (C3, I5) · `release-ledger.md`
@@ -204,6 +204,9 @@ is a tool prefix that compaction can't cut, and those calls are priced honestly.
 
 The preview shows the effective numbers per model and marks a clamped cell.
 
+A level never crosses the line by itself. A user who needs to can opt a single conversation in, if
+the admin allows it (§3.11).
+
 ### 3.5 Storage
 
 **Admin item.** One item in the managed-models table, `PK = SK = SYSTEM#COMPACTION`,
@@ -354,6 +357,110 @@ unknown.
   a clamped cell marked "long-context cap").
 - The conversation's compaction divider ("Earlier messages summarized") doesn't change.
 
+### 3.11 Going past the line, one conversation at a time (decided 2026-12-28)
+
+"Later" is a comfort preference, and nobody picking it expects a price jump, so it stays under the
+line. Some work does need the whole conversation word for word, though, and quota already bounds
+what a user can spend. So a user can opt **one conversation** in, on a model that has a price line,
+when an admin allows it.
+
+**Not an account setting.** A standing choice is easy to forget, and it would then raise the price
+of every long conversation on those models.
+
+**What it costs.** Past the line the dearer card applies to the whole call, not to the tokens above
+it, and to every call while the prompt stays over: 5× on every bucket for Haiku 5.5 past 100,000
+tokens, and 2× input and cache with 1.5× output for the OpenAI rows past 272,000. A turn with ten
+tool rounds pays it on each one. `CostCalculator.rates_for_call` already meters this.
+
+**A second window per model.** Skipping the §3.4 clamp isn't enough. Both curated families have a
+1M window but are catalogued *at* their line, so `maxInputTokens` is what holds them back. Raising
+it would move everyone: Haiku at 200,000 puts `standard` at 100k with a 140k hard ceiling, over the
+line for users who never asked. The catalog row gains one optional field instead:
+
+- `longContextMaxInputTokens`: the window an opted-in conversation compacts to. It must be above
+  both `longContextThresholdTokens` and `maxInputTokens`. A row without it doesn't offer the opt-in.
+  The Haiku 5.5 and OpenAI curated rows get 1,000,000. Rows already in a deployment's catalog need
+  the edit by hand.
+
+**The numbers.** The levels' caps would make the opt-in do nothing on the OpenAI rows (`standard`
+stops at 100k whatever the window), so it has its own trigger:
+
+```
+window  = longContextMaxInputTokens
+ratio   = max(level's ratio, 0.5)
+cap     = max(level's cap, admin's longContext.ceilingCapTokens, default 400,000)
+```
+
+On a 1M window that is 400k / 100k / 600k (ceiling / floor / hard ceiling). `over_fixed_prefix`
+still applies and `under_long_context` is skipped. 400,000 is a proposal, settled with the level
+numbers by the PR-5 eval run. The preview marks a row where the result still never reaches the line,
+and that model doesn't offer the opt-in.
+
+**What an admin sets**, on the same item and tab, separate from "Let users choose":
+
+```
+longContext?: { userOptInEnabled: false, ceilingCapTokens?: 100,000–500,000 }
+```
+
+**Off by default**, even with the flag on. Turning it off later sends opted-in conversations back to
+their level and keeps their stored choice.
+
+**Storage.** A top-level string set on the session row, `longContextModelIds`, holding the effective
+model ids the user agreed to. Three properties follow from that shape:
+
+- **The consent names a price, so it is per model.** Someone who accepted 2× on an OpenAI model has
+  not accepted 5× on Haiku. After a model switch the conversation runs on its level until the user
+  opts in there too. The first call after the switch still carries the full history, as it does today.
+- **It isn't a field of `preferences`.** `fork_service` copies `preferences` whole, and a fork is a
+  new conversation that nobody opted in. The metadata `PUT` also rewrites that map.
+- **It isn't in the `compaction` map**, which the Runtime saves whole every turn and would clobber.
+
+**Routes.** `PUT` and `DELETE /sessions/{id}/long-context` with `{modelId}`, on the session cookie
+dependency, 404 after auth while the flag is off or for a session the user doesn't own. `PUT` answers
+403 while the admin switch is off and 409 when the model has no `longContextMaxInputTokens`. Both
+take the session's single-flight lease, as rewind does, and answer 409 while a turn is streaming.
+`GET /sessions/{id}/metadata` returns the set, plus whether the current model offers the opt-in, its
+line and its multipliers.
+
+`PUT` also **clears a parked cut** (`pendingCheckpoint`, `pendingSummary`, `pendingHardCeiling`,
+`pendingSince`) in the same write. A cut computed at the level's ceiling would otherwise land on the
+next cold turn and remove the very messages the user asked to keep. What an earlier cut already
+summarized doesn't come back.
+
+**Reading it.** `update_after_turn` already re-reads the session row every turn
+(`_adopt_persisted_compaction_state`), so the set comes with it: no extra read and nothing before the
+first token. It is used for that turn and never held on the manager. **When the row, the catalog or
+the admin item can't be read, that turn makes no cut decision for a conversation that is, or might
+be, opted in.** Falling back to the level would park a cut that can't be undone because of one failed
+read; waiting a turn costs one turn. Every other conversation keeps the §3.3 fallback.
+
+**What doesn't change.**
+
+- Attachments keep the level's document budget. The opt-in keeps conversation; it doesn't put larger
+  files in the prompt, and `_chat_ceiling` needs nothing new.
+- The metadata event's `contextWindow` becomes the window the conversation really compacts to, so the
+  meter and the cut agree. No new SSE event or request field.
+- Unattended runs never use it: a headless session has nobody to accept the price. In a Shared
+  Project it works as in any conversation, on the member's own quota.
+- The TUI and the iOS app follow the stored choice and have no control of their own at first.
+
+**Opting out** takes effect after the next turn: that turn runs at full length, a cut is parked at
+its end, and the hard ceiling applies it at the head of the turn after. The control says so.
+
+**The control** lives in the context meter, which already names the line ("Prompts over 100K tokens
+are billed at this model's higher long-context rates"). It adds **Keep more of this conversation**,
+which opens a confirmation:
+
+> On Claude Haiku 5.5, messages cost 5 times as much while this conversation is over 100K tokens.
+> This counts toward your monthly limit. It applies only to this conversation and this model.
+
+The multipliers come from the catalog row, never from copy. When input and output differ, both are
+shown. Once on, the meter says so for as long as it lasts, with **Turn off** beside it.
+
+**Observability.** `compaction.policy` and the `C#` row carry `longContextOptIn: true` when it was in
+force, only then. The ledger can then tell chosen long-context spend from a conversation that crossed
+because of a large tool prefix.
+
 ## 4. Feature flag
 
 New and in development: **off by default**. Turning it on is a capability a deployment may
@@ -382,9 +489,14 @@ current one, and the `C#` rows are unchanged.
 | S3 | `self.compaction_config` is never mutated; two agents on one `(session, user)` resolve the same policy after a level change | extend `test_compaction_deferred_apply.py` with a two-manager case |
 | S4 | No new awaited call before the first token | `test_turn_path_io_inventory.py` unchanged (no regenerate) |
 | S5 | A disallowed or invalid saved level falls back to the admin default, and an invalid admin item falls back to env, never raising | same file |
-| S6 | Raised levels never cross `longContextThresholdTokens`; `standard` is never clamped | same file, Haiku 5.5 and OpenAI rows |
+| S6 | Raised levels never cross `longContextThresholdTokens` without an opt-in (§3.11); `standard` is never clamped | same file, Haiku 5.5 and OpenAI rows |
 | S7 | A level change mid-conversation parks the cut under paid-when-free and attributes the rewrite to `compactionRewrite` | session-manager test plus one dev recipe (§7) |
 | S8 | Routes 404 after auth while off; user routes use the session cookie dependency | route tests |
+| S9 | Without an opt-in, `longContextMaxInputTokens` changes nothing: every level gives the same policy with and without it | `test_compaction_settings.py`, Haiku 5.5 and OpenAI rows |
+| S10 | The opt-in holds only for the model it names, only while the admin allows it, and never on a headless session | same file plus a session-manager test |
+| S11 | A fork, a share import and a new conversation start without it | `fork_service` and share tests |
+| S12 | Opting in clears a parked cut, and is refused while a turn is streaming | route test |
+| S13 | A failed read on an opted-in conversation parks no cut | session-manager test |
 
 ## 6. PR breakdown
 
@@ -402,7 +514,14 @@ current one, and the `C#` rows are unchanged.
 5. **PR-5 — observability and tuning.** The ledger split by level, diagnoses reading the snapshot,
    the EMF metric, and an eval run of `sooner` and `later` on the delivery and idle-return cases
    (state the cost per model, per the eval-cost rule) to settle the §3.1 numbers before the flag
-   is promoted.
+   is promoted. The same run settles the §3.11 cap.
+6. **PR-6 — long-context opt-in, backend.** Needs PR-2. The catalog field and its admin form input,
+   the curated rows, the admin switch and cap, the session attribute and routes, and the Runtime read.
+   Tests S9–S13, S4 again, and a `/smoke-regression` pass.
+7. **PR-7 — long-context opt-in, SPA.** The meter control and confirmation, and the switch on the
+   Compaction tab from PR-3.
+
+PR-1 to PR-5 can be promoted without PR-6 and PR-7: the admin switch is off until someone turns it on.
 
 ## 7. Dev validation recipes
 
@@ -418,13 +537,18 @@ current one, and the `C#` rows are unchanged.
   admin default, and the Settings control shows "Set by your organization".
 - **Haiku 5.5:** pick `later`. The preview reads 60k / 15k / 70k, and on a conversation with a
   normal tool set no turn's input passes 100,000 tokens.
+- **Long-context opt-in:** allow it as admin, take a Haiku 5.5 conversation to about 55k so a cut is
+  parked, then opt in. The parked cut is gone, the conversation passes 100k with no cut, and its `C#`
+  rows price at 5× with `longContextOptIn`. Fork it: the fork compacts at its level. Switch to
+  Sonnet 5.5 and back: the choice still holds on Haiku. Turn it off: one more full turn, then the cut.
 
 ## 8. Non-goals
 
 - Turning compaction off, for a user or for the deployment, from the UI. `COMPACTION_ENABLED`
   stays deploy-time.
 - Per-conversation or per-Agent levels. The user item is per user. An Agent Designer field is a
-  possible later extension (§9).
+  possible later extension (§9). The one per-conversation choice is the long-context opt-in (§3.11).
+- An account-wide long-context opt-in (§3.11).
 - A "Compact now" button.
 - Exposing the summary budget, the summary model (Task models owns that) or the cache TTL.
 - Changing the parent spec's floor-seeking cut, hysteresis or paid-when-free rules.
@@ -436,6 +560,8 @@ Decided:
 - **Unattended runs** use the admin default (§3.3).
 - **Shared Projects:** the level of the member running the conversation (§3.3).
 - **`standard` and the long-context line:** no clamp needed on the curated rows (§3.4).
+- **Crossing the line:** a per-conversation, per-model opt-in that an admin must allow. `later` stays
+  under the line (§3.11).
 
 Deferred, neither blocks a PR here:
 
@@ -445,4 +571,5 @@ Deferred, neither blocks a PR here:
    runs it. It would slot in between the user level and the admin default, bounded by the allowed
    levels.
 
-Still to settle: the `sooner` and `later` numbers, by the PR-5 eval run, before promotion.
+Still to settle: the `sooner` and `later` numbers and the opt-in's 400,000 cap, by the PR-5 eval run,
+before promotion.
