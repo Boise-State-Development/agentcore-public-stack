@@ -158,6 +158,11 @@ class AuditAction:
     # set or clear, with the model id and effort before and after.
     TASK_MODEL_UPDATED = "task_model.updated"
 
+    # Compaction settings (docs/specs/compaction-threshold-settings.md §3.5), target
+    # ``compaction_settings``, one deployment-wide item. ``before``/``after`` hold the
+    # default level, the user-choice rules and any advanced numbers.
+    COMPACTION_SETTINGS_UPDATED = "compaction_settings.updated"
+
     # Signed-in apps and terminals (docs/specs/native-app-auth.md D9), target
     # ``user`` keyed by the user id: an admin signed all of a user's native-app
     # and terminal sessions out. ``after`` holds the count and whether the
@@ -206,6 +211,7 @@ TARGET_AWS_LIMIT_REQUEST = "aws_limit_request"
 TARGET_SKILL = "skill"
 TARGET_CONVERSATION = "conversation"
 TARGET_TASK_MODEL = "task_model"
+TARGET_COMPACTION_SETTINGS = "compaction_settings"
 TARGET_USER = "user"
 TARGET_PERSONAL_ASSISTANT_BLUEPRINT = "personal_assistant_blueprint"
 TARGET_MANAGED_MODEL = "managed_model"

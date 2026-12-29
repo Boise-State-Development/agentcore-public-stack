@@ -1241,6 +1241,30 @@ describe('RAG Ingestion Configuration', () => {
   });
 
   // ============================================================
+  // Compaction settings feature flag — opt-in while in development
+  // ============================================================
+
+  describe('Compaction settings feature flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_COMPACTION_SETTINGS_ENABLED;
+    });
+
+    test('is off when unset, empty (unset GitHub variable) or anything but "true"', () => {
+      delete process.env.CDK_COMPACTION_SETTINGS_ENABLED;
+      expect(loadConfig(app).compactionSettings.enabled).toBe(false);
+      for (const value of ['', 'false', 'yes', '1']) {
+        process.env.CDK_COMPACTION_SETTINGS_ENABLED = value;
+        expect(loadConfig(app).compactionSettings.enabled).toBe(false);
+      }
+    });
+
+    test('"true" turns it on', () => {
+      process.env.CDK_COMPACTION_SETTINGS_ENABLED = ' TRUE ';
+      expect(loadConfig(app).compactionSettings.enabled).toBe(true);
+    });
+  });
+
+  // ============================================================
   // Coding-tool gateway feature flag — opt-in while in development
   // ============================================================
 

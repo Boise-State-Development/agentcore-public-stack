@@ -1260,6 +1260,25 @@ def quota_requests_enabled() -> bool:
     return os.environ.get("QUOTA_REQUESTS_ENABLED", "").strip().lower() == "true"
 
 
+def compaction_settings_enabled() -> bool:
+    """Whether admins set the default compaction level and users pick their own.
+
+    ``docs/specs/compaction-threshold-settings.md``. Gates app-api's
+    ``/admin/compaction`` routes, which 404 after authentication while off, and
+    ``resolve_compaction_config``, which returns the deployment's own numbers
+    without a read. **Opt-in while the feature is in development** (CLAUDE.md
+    "Feature flags"): only ``"true"`` (case-insensitive) enables it, so an unset
+    GitHub variable (``""``) is off. CDK sets it from
+    ``config.compactionSettings.enabled``, on app-api always and on the Runtime
+    only while on. The SPA's matching switch will be
+    ``features.compactionSettings``.
+
+    A **feature switch** once finished: letting users keep more context changes
+    what a deployment spends.
+    """
+    return os.environ.get("COMPACTION_SETTINGS_ENABLED", "").strip().lower() == "true"
+
+
 def aws_limits_enabled() -> bool:
     """Whether the AWS Limits admin page (Service Quotas monitoring) is served.
 
