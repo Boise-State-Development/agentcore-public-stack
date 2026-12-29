@@ -24,6 +24,7 @@ function row(overrides: Partial<AgentSpendRow>): AgentSpendRow {
     turns: 40,
     calls: 80,
     cost: 4,
+    wastedUsd: 0.3,
     costShare: 0.4,
     kpis: {
       costPerTurn: { value: 0.1, n: 40 },
@@ -40,11 +41,13 @@ const small = row({
   agentId: 'a2',
   name: 'Course Planner',
   cost: 1,
+  wastedUsd: 0,
   turns: 2,
   costShare: 0.1,
   kpis: { costPerTurn: { value: 0.5, n: 2 }, wastePerTurn: { value: 0, n: 2 }, toolErrorRate: { value: null, n: 2 } },
 });
 const hidden = row({ kind: 'hidden', agentId: null, name: null, ownerName: null, agents: 3, cost: 2, costShare: 0.2 });
+const deleted = row({ kind: 'deleted', agentId: null, name: null, ownerName: null, agents: 1200, cost: 9 });
 const noAgent = row({
   kind: 'no_agent',
   agentId: null,
@@ -52,6 +55,7 @@ const noAgent = row({
   ownerName: null,
   agents: 0,
   cost: 3,
+  wastedUsd: 1.25,
   costShare: 0.3,
   kpis: { costPerTurn: none, wastePerTurn: none, toolErrorRate: none },
   daily: [{ date: '2026-11-04', cost: 3, turns: 9 }],
@@ -103,10 +107,21 @@ describe('AgentsTabComponent', () => {
     expect(el.textContent).toContain('Owner One');
   });
 
-  it('shows a dash, never zero, where there is no figure', async () => {
+  it('describes waste as including expected re-writes', async () => {
+    await answer('2026-11', response());
+    expect(el.textContent).toContain('It includes expected cases, such as switching models.');
+  });
+
+  it('keeps deleted Agents in one row under the Agents, however much they cost', async () => {
+    await answer('2026-11', response({ rows: [row({}), small, deleted, hidden, noAgent] }));
+    expect(names()).toEqual(['Rubric Builder', 'Course Planner', 'Deleted Agents', 'Projects and personal assistants', 'No Agent']);
+    expect(button('Deleted Agents').textContent).toContain('1,200 in total');
+  });
+
+  it('shows a dash, never zero, where there is no figure, and the waste in dollars all the same', async () => {
     await answer('2026-11', response());
     const cells = [...(el.querySelectorAll('tbody tr')[3] as HTMLElement).querySelectorAll('td')].map(c => c.textContent?.trim());
-    expect(cells).toEqual(['40', '$3.00', '—', '—', '—', '30.0%']);
+    expect(cells).toEqual(['40', '$3.00', '—', '$1.25', '—', '—', '30.0%']);
   });
 
   it('sorts by a column and says so, keeping the grouped rows last', async () => {
@@ -176,6 +191,10 @@ describe('agent-spend.util', () => {
     for (const descending of [true, false]) {
       expect(sortRows(rows, { column: 'toolErrorRate', descending }).map(r => r.agentId)).toEqual(['a1', 'a2']);
     }
+  });
+
+  it('sorts by total waste', () => {
+    expect(sortRows([small, row({})], { column: 'wastedUsd', descending: true }).map(r => r.agentId)).toEqual(['a1', 'a2']);
   });
 
   it('fills quiet days with zero, up to the last day anything ran', () => {

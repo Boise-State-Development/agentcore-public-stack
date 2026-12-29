@@ -64,6 +64,8 @@ class AgentSpendRow(_Model):
     turns: int
     calls: int
     cost: float
+    #: Dollars, on every row; ``kpis.wastePerTurn`` is absent where turns are not the right denominator.
+    wasted_usd: float = Field(0.0, alias="wastedUsd")
     cost_share: Optional[float] = Field(None, alias="costShare")
     kpis: Dict[str, LedgerKpi] = Field(default_factory=dict)
     daily: List[AgentSpendDay] = Field(default_factory=list)
@@ -90,7 +92,7 @@ async def get_agent_spend(
     period: Optional[str] = Query(
         None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="Month (YYYY-MM, UTC), defaults to the current one",
     ),
-    limit: int = Query(100, ge=1, le=200, description="Agents with a row of their own, largest first"),
+    limit: int = Query(100, ge=1, le=200, description="Existing Agents with a row of their own, largest first"),
     _: User = Depends(require_agent_spend_admin),
     store: LedgerStore = Depends(get_ledger_store),
 ) -> AgentSpendResponse:

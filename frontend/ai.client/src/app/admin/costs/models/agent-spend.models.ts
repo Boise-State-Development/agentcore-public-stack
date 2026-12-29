@@ -1,8 +1,8 @@
 import { LedgerKpi } from './release-ledger.models';
 
 /**
- * What a row of the Agents tab covers. Only `agent`, `deleted` and `unresolved`
- * are one Agent; the others are groups, so the column adds up to the total.
+ * What a row of the Agents tab covers. Only `agent` and `unresolved` are one
+ * Agent; the others are groups, so the column adds up to the total.
  */
 export type AgentSpendKind = 'agent' | 'deleted' | 'unresolved' | 'other' | 'hidden' | 'no_agent';
 
@@ -23,6 +23,8 @@ export interface AgentSpendRow {
   turns: number;
   calls: number;
   cost: number;
+  /** Given on every row, also where `wastePerTurn` is not. */
+  wastedUsd: number;
   costShare: number | null;
   /** `costPerTurn`, `wastePerTurn`, `toolErrorRate`; a `null` value is not enough evidence, never zero. */
   kpis: Record<string, LedgerKpi>;

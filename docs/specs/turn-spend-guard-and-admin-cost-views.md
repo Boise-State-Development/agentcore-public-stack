@@ -243,18 +243,24 @@ not one of the `/costs/ledger` routes because those carry ids and numbers only
 include private Agents': an admin with `admin.costs` can already see each user's
 spend by email on the same page.
 
-- **Columns:** Agent (owner under it), turns, cost, cost per turn, waste per
-  turn, tool error rate, share of the month's cost. The per-turn figures are
+- **Columns:** Agent (owner under it), turns, cost, cost per turn, waste, waste
+  per turn, tool error rate, share of the month's cost. The per-turn figures are
   `ledger_kpis.group_kpis`'s, so a tool error rate under 20 calls is "—".
 - **The rows add up to the ledger's total for the month.** Grouped rows make that
   true, and stay under the Agents whatever the sort:
-  - *Smaller Agents*: everything past the `limit` largest.
+  - *Smaller Agents*: everything past the `limit` largest that still exist.
+  - *Deleted Agents*: one row, with no ids. One row each took 86 of the 100
+    places on dev and pushed Agents that still exist out of the list. A deleted
+    project's harness is in it too, since its record is gone.
   - *Projects and personal assistants*: hidden Agents (`is_hidden_agent`),
     counted but never named and sent without ids. The label says what the row
     holds; "System agents" would have read as ours rather than the users'.
   - *No Agent*: the `LEDGER#VERSION` counters less every Agent's. It holds
-    API-key, voice and side calls too, so it gives no cost or waste per turn.
-- **A deleted Agent** shows its id under "Deleted Agent".
+    API-key, voice and side calls too, so it gives no cost or waste per turn. It does give its
+    waste in dollars, as every row does: on dev most of a month's waste was here.
+- **Waste** is the ledger's `wastedUsd`, which includes expected re-writes (a
+  model or Agent switch), and the tab says so. The Agent rows don't carry the
+  subsets that would split those out.
 - **Names unreadable:** the rows show ids and the tab says so. Nothing is then
   called deleted, and hidden Agents cannot be grouped, so they show as ids.
 - **Opening a row** shows its daily cost and turns. The days travel with the
