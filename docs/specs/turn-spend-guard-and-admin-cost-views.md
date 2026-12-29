@@ -310,9 +310,12 @@ PRs 5 and 6 do not depend on 1 to 4.
 
 ## 10. Found while writing this, not part of it
 
-- **Daily quota tiers may never enforce.** `QuotaChecker._get_current_period`
-  reads `PERIOD#YYYY-MM-DD` for a daily tier, and the only writer of that
-  summary (`sessions/metadata.py`) keys by `YYYY-MM`. From reading the code,
-  not reproduced. Worth its own issue.
+- **Daily quota tiers never enforced.** `QuotaChecker._get_current_period`
+  read `PERIOD#YYYY-MM-DD` for a daily tier, and the only writer of that
+  summary (`sessions/metadata.py`) keys by `YYYY-MM`, so the check always saw
+  $0. Reproduced with a test over real storage and filed as #2947. The fix
+  removes the daily period: every tier is monthly, and a tier stored as daily
+  is read as monthly. The ceilings in this spec therefore sit beside one
+  period, the UTC month.
 - The framework's quota hook fails closed on a store error; ours fails open.
   That is a deliberate choice here and this spec does not change it.
