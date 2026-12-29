@@ -1,13 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { endOfPeriod, endsMidMonth, formatAmount, formatQuotaDate, nextOccurrence, perPeriod } from './quota-format';
+import { endOfMonth, endsMidMonth, formatAmount, formatQuotaDate, nextOccurrence } from './quota-format';
 
 describe('quota-format', () => {
   const today = new Date('2026-10-31T23:30:00Z');
 
-  it('ends a monthly period on the last UTC day of the month, a daily one today', () => {
-    expect(endOfPeriod(today, 'monthly')).toBe('2026-10-31');
-    expect(endOfPeriod(new Date('2026-02-03T00:00:00Z'), 'monthly')).toBe('2026-02-28');
-    expect(endOfPeriod(today, 'daily')).toBe('2026-10-31');
+  it('ends the period on the last UTC day of the month', () => {
+    expect(endOfMonth(today)).toBe('2026-10-31');
+    expect(endOfMonth(new Date('2026-02-03T00:00:00Z'))).toBe('2026-02-28');
   });
 
   it('finds the next fiscal year end on or after today', () => {
@@ -25,7 +24,5 @@ describe('quota-format', () => {
     expect(formatQuotaDate('2026-11-30T23:59:59+00:00')).toBe('Nov 30, 2026');
     expect(formatAmount(25)).toBe('$25');
     expect(formatAmount(12.5)).toBe('$12.50');
-    expect(perPeriod('daily')).toBe('per day');
-    expect(perPeriod('monthly')).toBe('per month');
   });
 });

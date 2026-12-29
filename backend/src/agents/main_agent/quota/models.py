@@ -1,9 +1,13 @@
 """Core domain models for quota management system."""
 
+import logging
+
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 from typing import Optional, Literal, Dict, Any, List
 from enum import Enum
 from decimal import Decimal
+
+logger = logging.getLogger(__name__)
 
 
 class QuotaAssignmentType(str, Enum):
@@ -33,8 +37,10 @@ class QuotaTier(BaseModel):
 
     # Quota limits - stored as Decimal for DynamoDB compatibility
     monthly_cost_limit: Decimal = Field(..., alias="monthlyCostLimit", gt=0)
-    daily_cost_limit: Optional[Decimal] = Field(None, alias="dailyCostLimit", gt=0)
-    period_type: Literal["daily", "monthly"] = Field(default="monthly", alias="periodType")
+    # Monthly is the only period. A "daily" tier never enforced (its usage row
+    # was never written, #2947), so a row stored as daily is read as monthly
+    # and counts against ``monthly_cost_limit``.
+    period_type: Literal["monthly"] = Field(default="monthly", alias="periodType")
 
     # Soft limit configuration
     soft_limit_percentage: Decimal = Field(
@@ -79,7 +85,6 @@ class QuotaTier(BaseModel):
 
     @field_validator(
         'monthly_cost_limit',
-        'daily_cost_limit',
         'soft_limit_percentage',
         'session_notice_percentage',
         mode='before',
@@ -94,6 +99,14 @@ class QuotaTier(BaseModel):
         if isinstance(v, str):
             return Decimal(v)
         return v
+
+    @field_validator('period_type', mode='before')
+    @classmethod
+    def read_every_period_as_monthly(cls, v):
+        """A row written before the daily period was removed may still say "daily"."""
+        if v != "monthly":
+            logger.warning("Quota tier period %r is no longer supported; reading it as monthly", v)
+        return "monthly"
 
     @field_validator('early_warning_percentages', mode='before')
     @classmethod
@@ -302,7 +315,6 @@ class QuotaOverride(BaseModel):
 
     # Custom limits (required if override_type == "custom_limit") - using Decimal for DynamoDB
     monthly_cost_limit: Optional[Decimal] = Field(None, alias="monthlyCostLimit", gt=0)
-    daily_cost_limit: Optional[Decimal] = Field(None, alias="dailyCostLimit", gt=0)
 
     # Temporal bounds
     valid_from: str = Field(..., alias="validFrom")
@@ -314,7 +326,7 @@ class QuotaOverride(BaseModel):
     created_at: str = Field(..., alias="createdAt")
     enabled: bool = Field(default=True)
 
-    @field_validator('monthly_cost_limit', 'daily_cost_limit', mode='before')
+    @field_validator('monthly_cost_limit', mode='before')
     @classmethod
     def convert_to_decimal(cls, v):
         """Convert float/int to Decimal for DynamoDB compatibility"""

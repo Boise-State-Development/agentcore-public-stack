@@ -106,7 +106,7 @@ class QuotaExceededResponse(BaseModel):
     current_usage: float = Field(..., alias="currentUsage", description="Current usage in dollars")
     quota_limit: float = Field(..., alias="quotaLimit", description="Quota limit in dollars")
     percentage_used: float = Field(..., alias="percentageUsed", description="Percentage of quota used")
-    period_type: str = Field(..., alias="periodType", description="Quota period (monthly/daily)")
+    period_type: str = Field(..., alias="periodType", description="Quota period (always monthly)")
     tier_name: Optional[str] = Field(None, alias="tierName", description="Name of the quota tier")
     reset_info: Optional[str] = Field(None, alias="resetInfo", description="When quota resets")
 
@@ -199,7 +199,7 @@ class QuotaExceededEvent(BaseModel):
     current_usage: float = Field(..., alias="currentUsage", description="Current usage in dollars")
     quota_limit: float = Field(..., alias="quotaLimit", description="Quota limit in dollars")
     percentage_used: float = Field(..., alias="percentageUsed", description="Percentage of quota used")
-    period_type: str = Field(..., alias="periodType", description="Quota period (monthly/daily)")
+    period_type: str = Field(..., alias="periodType", description="Quota period (always monthly)")
     tier_name: Optional[str] = Field(None, alias="tierName", description="Name of the quota tier")
     reset_info: str = Field(..., alias="resetInfo", description="When quota resets")
     message: str = Field(..., description="User-friendly message to display as assistant response")
@@ -218,16 +218,12 @@ def build_quota_exceeded_response(result: QuotaCheckResult) -> QuotaExceededResp
     now = datetime.now(timezone.utc)
     period_type = result.tier.period_type if result.tier else "monthly"
 
-    if period_type == "daily":
-        reset_info = "Quota resets at midnight UTC"
+    if now.month == 12:
+        next_month = datetime(now.year + 1, 1, 1, tzinfo=timezone.utc)
     else:
-        # Monthly - calculate days until end of month
-        if now.month == 12:
-            next_month = datetime(now.year + 1, 1, 1, tzinfo=timezone.utc)
-        else:
-            next_month = datetime(now.year, now.month + 1, 1, tzinfo=timezone.utc)
-        days_remaining = (next_month - now).days
-        reset_info = f"Quota resets in {days_remaining} day(s)"
+        next_month = datetime(now.year, now.month + 1, 1, tzinfo=timezone.utc)
+    days_remaining = (next_month - now).days
+    reset_info = f"Quota resets in {days_remaining} day(s)"
 
     return QuotaExceededResponse(
         message=result.message,
@@ -275,9 +271,6 @@ def build_quota_session_notice_event(
     session_cost = float(result.session_cost)
     limit = float(denominator)
     share = float(result.session_percentage_of_limit or 0.0)
-    # Almost every tier is monthly (and the incident's was), but a daily tier
-    # must not be told its budget is a month's.
-    period_word = "daily" if result.tier and result.tier.period_type == "daily" else "monthly"
 
     return QuotaSessionNoticeEvent(
         sessionId=result.session_id,
@@ -287,7 +280,7 @@ def build_quota_session_notice_event(
         thresholdPercentage=float(result.session_notice_threshold or 0.0),
         message=(
             f"This conversation has used ${session_cost:.2f} of your "
-            f"${limit:.2f} {period_word} quota."
+            f"${limit:.2f} monthly quota."
         ),
     )
 
@@ -300,12 +293,11 @@ def build_quota_funding_notice_event(
     if notice is None:
         return None
     charged = float(notice.charged_this_period)
-    period_word = "today" if result.tier and result.tier.period_type == "daily" else "this month"
     if notice.cap is not None:
         cap = float(notice.cap)
-        message = f"Included quota used · charging {notice.label} · ${charged:.2f} {period_word} of ${cap:.2f}"
+        message = f"Included quota used · charging {notice.label} · ${charged:.2f} this month of ${cap:.2f}"
     else:
-        message = f"Included quota used · charging {notice.label} · ${charged:.2f} {period_word}"
+        message = f"Included quota used · charging {notice.label} · ${charged:.2f} this month"
     return QuotaFundingNoticeEvent(
         label=notice.label,
         chargedThisPeriod=charged,
@@ -330,16 +322,12 @@ def build_quota_exceeded_event(result: QuotaCheckResult) -> QuotaExceededEvent:
     now = datetime.now(timezone.utc)
     period_type = result.tier.period_type if result.tier else "monthly"
 
-    if period_type == "daily":
-        reset_info = "Your quota resets at midnight UTC."
+    if now.month == 12:
+        next_month = datetime(now.year + 1, 1, 1, tzinfo=timezone.utc)
     else:
-        # Monthly - calculate days until end of month
-        if now.month == 12:
-            next_month = datetime(now.year + 1, 1, 1, tzinfo=timezone.utc)
-        else:
-            next_month = datetime(now.year, now.month + 1, 1, tzinfo=timezone.utc)
-        days_remaining = (next_month - now).days
-        reset_info = f"Your quota resets in {days_remaining} day(s)."
+        next_month = datetime(now.year, now.month + 1, 1, tzinfo=timezone.utc)
+    days_remaining = (next_month - now).days
+    reset_info = f"Your quota resets in {days_remaining} day(s)."
 
     # Build user-friendly message with markdown styling
     current = float(result.current_usage)

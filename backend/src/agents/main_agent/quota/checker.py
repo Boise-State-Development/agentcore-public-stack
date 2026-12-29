@@ -271,7 +271,7 @@ class QuotaChecker:
                 warning_level="none"
             )
 
-        period = self._get_current_period(tier.period_type)
+        period = self._get_current_period()
         if period in usage_by_period:
             current_usage = usage_by_period[period]
         else:
@@ -444,14 +444,6 @@ class QuotaChecker:
             "session_notice_threshold": resolve_session_notice_percentage(tier),
         }
 
-    def _get_current_period(self, period_type: str) -> str:
-        """Get current period string for cost aggregation"""
-        now = datetime.now(timezone.utc)
-
-        if period_type == "monthly":
-            return now.strftime("%Y-%m")
-        elif period_type == "daily":
-            return now.strftime("%Y-%m-%d")
-        else:
-            # Default to monthly
-            return now.strftime("%Y-%m")
+    def _get_current_period(self) -> str:
+        """The current month, the key the user cost summary is written under."""
+        return datetime.now(timezone.utc).strftime("%Y-%m")

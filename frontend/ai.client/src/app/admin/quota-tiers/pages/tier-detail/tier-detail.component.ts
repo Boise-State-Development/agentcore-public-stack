@@ -2,7 +2,7 @@ import { Component, ChangeDetectionStrategy, inject, signal, computed, OnInit } 
 import { Router, ActivatedRoute } from '@angular/router';
 import { FormBuilder, FormGroup, FormControl, Validators, ReactiveFormsModule } from '@angular/forms';
 import { QuotaStateService } from '../../services/quota-state.service';
-import { QuotaTierCreate, ActionOnLimit, PeriodType } from '../../models/quota.models';
+import { QuotaTierCreate, ActionOnLimit } from '../../models/quota.models';
 import { SpinnerComponent } from '../../../../components/spinner/spinner.component';
 
 interface TierFormGroup {
@@ -10,8 +10,6 @@ interface TierFormGroup {
   tierName: FormControl<string>;
   description: FormControl<string>;
   monthlyCostLimit: FormControl<number>;
-  dailyCostLimit: FormControl<number | null>;
-  periodType: FormControl<PeriodType>;
   softLimitPercentage: FormControl<number>;
   sessionNoticePercentage: FormControl<number>;
   actionOnLimit: FormControl<ActionOnLimit>;
@@ -43,8 +41,6 @@ export class TierDetailComponent implements OnInit {
     tierName: this.fb.control('', { nonNullable: true, validators: [Validators.required] }),
     description: this.fb.control('', { nonNullable: true }),
     monthlyCostLimit: this.fb.control(0, { nonNullable: true, validators: [Validators.required, Validators.min(0)] }),
-    dailyCostLimit: this.fb.control<number | null>(null, { validators: [Validators.min(0)] }),
-    periodType: this.fb.control<PeriodType>('monthly', { nonNullable: true, validators: [Validators.required] }),
     softLimitPercentage: this.fb.control(80, { nonNullable: true, validators: [Validators.required, Validators.min(0), Validators.max(100)] }),
     sessionNoticePercentage: this.fb.control(25, { nonNullable: true, validators: [Validators.required, Validators.min(0), Validators.max(100)] }),
     actionOnLimit: this.fb.control<ActionOnLimit>('block', { nonNullable: true, validators: [Validators.required] }),
@@ -84,8 +80,6 @@ export class TierDetailComponent implements OnInit {
         tierName: tier.tierName,
         description: tier.description || '',
         monthlyCostLimit: tier.monthlyCostLimit,
-        dailyCostLimit: tier.dailyCostLimit || null,
-        periodType: tier.periodType,
         softLimitPercentage: tier.softLimitPercentage,
         sessionNoticePercentage: tier.sessionNoticePercentage ?? 25,
         actionOnLimit: tier.actionOnLimit,
@@ -120,8 +114,6 @@ export class TierDetailComponent implements OnInit {
         tierName: rawFormData.tierName!,
         description: rawFormData.description || undefined,
         monthlyCostLimit: rawFormData.monthlyCostLimit!,
-        dailyCostLimit: rawFormData.dailyCostLimit || undefined,
-        periodType: rawFormData.periodType!,
         softLimitPercentage: rawFormData.softLimitPercentage!,
         sessionNoticePercentage: rawFormData.sessionNoticePercentage!,
         actionOnLimit: rawFormData.actionOnLimit!,
@@ -134,8 +126,6 @@ export class TierDetailComponent implements OnInit {
           tierName: tierData.tierName,
           description: tierData.description,
           monthlyCostLimit: tierData.monthlyCostLimit,
-          dailyCostLimit: tierData.dailyCostLimit,
-          periodType: tierData.periodType,
           softLimitPercentage: tierData.softLimitPercentage,
           sessionNoticePercentage: tierData.sessionNoticePercentage,
           actionOnLimit: tierData.actionOnLimit,

@@ -15,7 +15,6 @@ import { AppNotification } from '../../services/notifications/notification.model
 import { SidenavService } from '../../services/sidenav/sidenav.service';
 import { FEATURES } from '../../services/features';
 import { QuotaRequestService } from '../../services/quota/quota-request.service';
-import { QuotaStatusService } from '../../services/quota/quota-status.service';
 import { environment } from '../../../environments/environment';
 import { HandoffNotificationService } from '../../session/services/handoff/handoff-notification.service';
 import { InboxAnswerService } from '../../schedules/services/inbox-answer.service';
@@ -121,9 +120,9 @@ describe('describeNotification', () => {
     expect(describeNotification(n)).toBe(text);
   });
 
-  it('words a quota amount in the tier’s period', () => {
+  it('words a quota amount per month', () => {
     const n = notif({ kind: 'quota_extension_granted', payload: { amount: '5.00', through: '2026-11-30' } });
-    expect(describeNotification(n, 'daily')).toBe('Your quota was increased by $5 per day through Nov 30, 2026.');
+    expect(describeNotification(n)).toBe('Your quota was increased by $5 per month through Nov 30, 2026.');
   });
 
   it('formats relative times', () => {
@@ -576,7 +575,6 @@ describe('NotificationBellComponent', () => {
     const onQuotaNotification = vi.fn();
     TestBed.overrideProvider(FEATURES, { useValue: { ...environment.features, quotaRequests: true } });
     TestBed.overrideProvider(QuotaRequestService, { useValue: { onQuotaNotification } });
-    TestBed.overrideProvider(QuotaStatusService, { useValue: { status: { value: () => undefined } } });
     // A full first page, 14 unread: what the inbox already held is the baseline.
     const page = Array.from({ length: 20 }, (_, i) =>
       notif({ notificationId: `old-${i}`, kind: i % 2 ? 'quota_request_info_requested' : 'project_invited' }),

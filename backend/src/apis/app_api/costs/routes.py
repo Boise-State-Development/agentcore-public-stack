@@ -34,11 +34,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/costs", tags=["costs"])
 
 
-def _reset_info(period_type: str) -> str:
+def _reset_info() -> str:
     """Human-readable note about when the quota resets (mirrors the SSE path)."""
     now = datetime.now(timezone.utc)
-    if period_type == "daily":
-        return "Quota resets at midnight UTC"
     if now.month == 12:
         next_month = datetime(now.year + 1, 1, 1, tzinfo=timezone.utc)
     else:
@@ -102,7 +100,7 @@ async def get_quota_status(
 
     # Determine the base limit + the period to aggregate spend over.
     now = datetime.now(timezone.utc)
-    period = now.strftime("%Y-%m-%d") if period_type == "daily" else now.strftime("%Y-%m")
+    period = now.strftime("%Y-%m")
     base_limit = period_base_limit(tier)
     extensions = active_extensions(resolved.extensions, utc_now_iso())
     limit = effective_limit(base_limit, extensions)
@@ -133,7 +131,7 @@ async def get_quota_status(
         remaining=max(0.0, limit - current_usage) if limit is not None else None,
         usage_percentage=round(usage_pct, 1),
         period_type=period_type,
-        reset_info=_reset_info(period_type),
+        reset_info=_reset_info(),
         has_active_override=has_override,
         base_limit=base_limit,
         effective_limit=limit,

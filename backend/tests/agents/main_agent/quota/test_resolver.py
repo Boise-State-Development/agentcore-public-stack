@@ -60,7 +60,6 @@ def sample_tier():
         tier_name="Premium Tier",
         description="Premium users",
         monthly_cost_limit=500.0,
-        daily_cost_limit=20.0,
         period_type="monthly",
         action_on_limit="block",
         enabled=True,

@@ -65,7 +65,7 @@ export interface QuotaExceeded {
   currentUsage: number;
   quotaLimit: number;
   percentageUsed: number;
-  periodType: string;  // 'monthly' or 'daily'
+  periodType: string;  // always 'monthly'
   tierName?: string;
   resetInfo: string;
   message: string;

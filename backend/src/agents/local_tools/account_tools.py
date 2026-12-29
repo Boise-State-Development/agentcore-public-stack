@@ -47,16 +47,13 @@ logger = logging.getLogger(__name__)
 _UNLIMITED_LIMIT_SENTINEL = 999999
 
 
-def _current_period(period_type: str) -> str:
-    """The cost-aggregation period string for ``period_type``.
+def _current_period() -> str:
+    """The cost-aggregation period string, the current month.
 
     Mirrors ``QuotaChecker._get_current_period`` so a read here lines up with
     what enforcement counts against.
     """
-    now = datetime.now(timezone.utc)
-    if period_type == "daily":
-        return now.strftime("%Y-%m-%d")
-    return now.strftime("%Y-%m")
+    return datetime.now(timezone.utc).strftime("%Y-%m")
 
 
 async def _read_quota_snapshot(user: User) -> Dict[str, Any]:
@@ -91,12 +88,8 @@ async def _read_quota_snapshot(user: User) -> Dict[str, Any]:
                 "message": "Your plan has no usage limit (unlimited quota).",
             }
 
-        period_type = getattr(tier, "period_type", "monthly") or "monthly"
-        daily_limit = getattr(tier, "daily_cost_limit", None)
-        if period_type == "daily" and daily_limit is not None:
-            limit = float(daily_limit)
-        else:
-            limit = float(monthly_limit)
+        period_type = "monthly"
+        limit = float(monthly_limit)
         # Quota extensions stack on the tier (quota-requests spec §4.1). An
         # uncapped standing one has no limit to report, so the tier's stands.
         from agents.main_agent.quota.extensions import active_extensions, effective_limit
@@ -108,7 +101,7 @@ async def _read_quota_snapshot(user: User) -> Dict[str, Any]:
         if extended is not None:
             limit = extended
 
-        period = _current_period(period_type)
+        period = _current_period()
         summary = await get_cost_aggregator().get_user_cost_summary(
             user_id=user.user_id, period=period
         )

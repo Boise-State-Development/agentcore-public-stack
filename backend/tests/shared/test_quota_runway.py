@@ -151,21 +151,6 @@ class TestSessionNoticeEvent:
         assert "event: quota_session_notice" in sse
         assert '"sessionPercentageOfLimit"' in sse
 
-    def test_a_daily_tier_is_not_told_its_budget_is_a_month(self):
-        from apis.shared.quota import build_quota_session_notice_event
-
-        event = build_quota_session_notice_event(self._result(
-            tier=_tier(period_type="daily", daily_cost_limit=Decimal("5.0")),
-            quota_limit=Decimal("5.0"),
-            session_id="s1",
-            session_cost=Decimal("1.5"),
-            session_percentage_of_limit=Decimal("30.0"),
-            session_notice_threshold=Decimal("25.0"),
-        ))
-
-        assert event is not None
-        assert "daily quota" in event.message
-
 
 class TestIncidentReplay:
     """§3 PR-5 acceptance: replay the incident's cost curve.
