@@ -541,7 +541,8 @@ Answers that differ only by a leading "the" or "Room", or a trailing "pages", co
 | Haiku 5.5, 18/22/25 turns, 3 answers each | 324/324 | 320/324 | 322/324 | 318/324 |
 | Sonnet 5.5, 70/90/110 turns, 1 answer each | not run | 52/54 | 53/54 | 50/54 |
 
-No level differs from `standard` beyond chance (paired exact McNemar, p at least 0.29). The strict grade, exact
+No level differs from `standard` beyond chance (paired exact McNemar, p at least 0.28). Against no
+compaction, `later` on Haiku is the only one that does: 6 losses, 0 wins, p = 0.03. The strict grade, exact
 wording required, is lower on every arm (Haiku: 301, 297, 302, 292; Sonnet: 50, 50, 47) and there `later` trails
 `standard` on Haiku at p = 0.04, uncorrected for the number of comparisons.
 
