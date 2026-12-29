@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, replace
-from typing import Any, Dict, Generic, Optional, Tuple, TypeVar
+from typing import Any, Dict, Generic, Mapping, Optional, Tuple, TypeVar
 
 from apis.shared.feature_flags import compaction_settings_enabled
 
@@ -21,7 +21,7 @@ from .models import (
     level_numbers,
     settings_problem,
 )
-from .repository import load_settings
+from .repository import load_settings, peek_settings
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +35,8 @@ class ResolvedCompaction(Generic[ConfigT]):
     level: CompactionLevel
     #: ``builtin``, ``admin`` or ``user``: whose choice the level is.
     level_source: str
+    #: The same turn's config at ``standard``: what the long-context clamp compares against.
+    standard: ConfigT
 
 
 def effective_level(
@@ -75,6 +77,23 @@ def apply_level(base: ConfigT, settings: Optional[CompactionSettings], level: Co
     return replace(config, **changes)
 
 
+def _builtin(base: ConfigT) -> ResolvedCompaction[ConfigT]:
+    return ResolvedCompaction(base, CompactionLevel.STANDARD, SOURCE_BUILTIN, base)
+
+
+def _under_settings(
+    base: ConfigT, settings: Optional[CompactionSettings], user_level: Optional[str]
+) -> ResolvedCompaction[ConfigT]:
+    problem = settings_problem(settings, base) if settings else None  # type: ignore[arg-type]
+    if problem:
+        logger.warning("Compaction settings are not usable; using the deployment's own: %s", problem)
+        return _builtin(base)
+    level, source = effective_level(settings, user_level)
+    return ResolvedCompaction(
+        apply_level(base, settings, level), level, source, apply_level(base, settings, CompactionLevel.STANDARD)
+    )
+
+
 async def resolve_compaction_config(
     base: ConfigT, *, user_level: Optional[str] = None
 ) -> ResolvedCompaction[ConfigT]:
@@ -83,19 +102,34 @@ async def resolve_compaction_config(
     ``user_level`` is the saved level of the user whose turn it is; pass ``None`` for an
     unattended run, which always uses the admin's default. While ``COMPACTION_SETTINGS_ENABLED``
     is off this returns ``base`` without a read. The one read goes through ``config_cache``, so
-    do not await this before the first token.
+    do not await this before the first token (:func:`peek_compaction_config` is for that).
     """
-    builtin = ResolvedCompaction(base, CompactionLevel.STANDARD, SOURCE_BUILTIN)
     if not compaction_settings_enabled():
-        return builtin
+        return _builtin(base)
     try:
-        settings = await load_settings()
-        problem = settings_problem(settings, base) if settings else None  # type: ignore[arg-type]
-        if problem:
-            logger.warning("Compaction settings are not usable; using the deployment's own: %s", problem)
-            return builtin
-        level, source = effective_level(settings, user_level)
-        return ResolvedCompaction(apply_level(base, settings, level), level, source)
+        return _under_settings(base, await load_settings(), user_level)
     except Exception:
         logger.warning("Compaction settings unavailable; using the deployment's own", exc_info=True)
-        return builtin
+        return _builtin(base)
+
+
+def peek_compaction_config(base: ConfigT, last_policy: Optional[Mapping[str, Any]]) -> ResolvedCompaction[ConfigT]:
+    """The config for a decision made before the first token: no I/O and no wait. Never raises.
+
+    ``last_policy`` is the conversation's stored ``compaction.policy``, whose ``level`` and
+    ``levelSource`` the previous turn wrote. With the admin's item in this process's cache, a level
+    the user chose is checked against it again and any other follows its default. Without it, the
+    last turn's level runs on the deployment's own numbers.
+    """
+    if not compaction_settings_enabled():
+        return _builtin(base)
+    try:
+        last = last_policy if isinstance(last_policy, Mapping) else {}
+        known, settings = peek_settings()
+        if known:
+            chosen = last.get("level") if last.get("levelSource") == SOURCE_USER else None
+            return _under_settings(base, settings, chosen)
+        return _under_settings(base, None, last.get("level"))
+    except Exception:
+        logger.warning("Compaction settings unavailable; using the deployment's own", exc_info=True)
+        return _builtin(base)

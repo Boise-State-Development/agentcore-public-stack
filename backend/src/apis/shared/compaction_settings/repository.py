@@ -14,7 +14,7 @@ import asyncio
 import os
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Tuple
 
 from apis.shared.caching import config_cache
 
@@ -70,6 +70,20 @@ async def load_settings(*, fresh: bool = False) -> Optional[CompactionSettings]:
         COMPACTION_SETTINGS_CACHE_KEY, lambda: asyncio.to_thread(_read_item, table_name)
     )
     return CompactionSettings.model_validate(items[0]) if items else None
+
+
+def peek_settings() -> Tuple[bool, Optional[CompactionSettings]]:
+    """``(known, settings)`` from this process's cache alone: never a read, never a wait.
+
+    ``known`` is False on a cold or expired cache. Raises on an item that does not parse, as
+    :func:`load_settings` does.
+    """
+    if not _table_name():
+        return True, None
+    items = config_cache.peek(COMPACTION_SETTINGS_CACHE_KEY)
+    if items is None:
+        return False, None
+    return True, CompactionSettings.model_validate(items[0]) if items else None
 
 
 async def load_version() -> int:

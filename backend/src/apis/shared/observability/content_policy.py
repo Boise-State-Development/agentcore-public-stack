@@ -211,6 +211,8 @@ CALL_ROW_PROJECTION: Tuple[str, ...] = (
     "prefixTokens",
     "windowRemovedMessages",
     "compactionEvents",
+    # The compaction level the turn ran on: sooner / standard / later.
+    "compactionLevel",
     # Document context, optional: the attachment footprint of the live
     # context at this call (counts, estimated tokens, a format→count map keyed
     # by Bedrock's format enum) and the document_read retrievals the call

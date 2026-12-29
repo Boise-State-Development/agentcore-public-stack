@@ -1343,7 +1343,9 @@ class StreamCoordinator:
                                 # catalog is cached) and the measured size of
                                 # the conversation portion of the prompt.
                                 # See docs/specs/compaction-model-relative-thresholds.md.
-                                turn_context_window = await self._resolve_context_window(main_agent_wrapper)
+                                turn_context_window, long_context_threshold = await self._resolve_window_and_line(
+                                    main_agent_wrapper
+                                )
                                 history_tokens = self._history_tokens_from_breakdown(agent)
                                 # Without a measured split, the policy needs
                                 # some figure for the system + tools prefix
@@ -1362,6 +1364,7 @@ class StreamCoordinator:
                                     ),
                                     available_skill_names=_disclosed_skill_names(main_agent_wrapper),
                                     prefix_tokens=prefix_tokens,
+                                    long_context_threshold=long_context_threshold,
                                 )
                                 # The cut (and its forced / floor_unreachable
                                 # flags) belongs on the call that triggered it,
@@ -1389,6 +1392,9 @@ class StreamCoordinator:
                                         "forced": compaction_result.forced,
                                         "retainedTokensEstimate": compaction_result.retained_tokens_estimate,
                                     }
+                                    if compaction_result.level:
+                                        compaction_payload["level"] = compaction_result.level
+                                        compaction_payload["levelSource"] = compaction_result.level_source
                                     yield f"event: compaction\ndata: {json.dumps(compaction_payload)}\n\n"
                             except Exception as e:
                                 logger.warning(f"Failed to update compaction state: {e}")
@@ -4257,8 +4263,11 @@ class StreamCoordinator:
             return f"event: error\ndata: {json.dumps({'error': f'Serialization error: {str(e)}'})}\n\n"
 
     @staticmethod
-    async def _resolve_context_window(main_agent_wrapper: Any) -> Optional[int]:
-        """The serving model's context window, or ``None``.
+    async def _resolve_window_and_line(main_agent_wrapper: Any) -> Tuple[Optional[int], Optional[int]]:
+        """The serving model's context window and its long-context price line.
+
+        Each is ``None`` when unknown; the line is the catalog's
+        ``longContextThresholdTokens``, which most models do not have.
 
         Feeds the model-relative compaction policy, which cuts at
         ``window * COMPACTION_CEILING_RATIO`` — so a wrong value here does not
@@ -4274,7 +4283,7 @@ class StreamCoordinator:
         model_config = getattr(main_agent_wrapper, "model_config", None)
         model_id = getattr(model_config, "model_id", None)
         if not model_id:
-            return None
+            return None, None
         try:
             from apis.shared.costs.pricing_config import get_model_by_model_id
             from apis.shared.models.context_window import resolve_context_window
@@ -4282,10 +4291,11 @@ class StreamCoordinator:
             record = await get_model_by_model_id(model_id)
             value = getattr(record, "max_input_tokens", None) if record is not None else None
             window, _source = resolve_context_window(model_id, value)
-            return window
+            line = getattr(record, "long_context_threshold_tokens", None)
+            return window, line if isinstance(line, int) and line > 0 else None
         except Exception as e:  # noqa: BLE001 - never let a lookup break the turn
             logger.debug(f"Skipping contextWindow lookup for compaction: {e}")
-            return None
+            return None, None
 
     @staticmethod
     def _history_tokens_from_breakdown(agent: Any) -> Optional[int]:
@@ -5140,6 +5150,12 @@ class StreamCoordinator:
                 rewind_epoch = getattr(turn_session_manager, "_rewind_epoch", 0)
                 if isinstance(rewind_epoch, int) and rewind_epoch > 0:
                     metadata_kwargs["rewindEpoch"] = rewind_epoch
+                # The compaction level the turn ran on (compaction-threshold-
+                # settings.md §3.8). Absent while the settings are off, and on
+                # a call that is not a turn.
+                compaction_level = None if call_kind else getattr(turn_session_manager, "compaction_level", None)
+                if isinstance(compaction_level, str):
+                    metadata_kwargs["compactionLevel"] = compaction_level
                 # A fork's first call says where it came from and whether its
                 # history was seeded from the parent's live list (a cache hit is
                 # possible) or restored from the stored copy (it is not), so the

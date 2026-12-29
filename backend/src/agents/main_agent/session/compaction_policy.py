@@ -180,6 +180,29 @@ class CompactionPolicy:
         return replace(self, ceiling=ceiling, floor=max(floor, standard.floor or 0), hard_ceiling=hard)
 
     @classmethod
+    def for_turn(
+        cls,
+        config: "CompactionConfig",
+        standard: "CompactionConfig",
+        context_window: Optional[int],
+        *,
+        long_context_threshold: Optional[int] = None,
+        prefix_tokens: Optional[int] = None,
+    ) -> "CompactionPolicy":
+        """The policy a turn runs under at its compaction level.
+
+        ``config`` is the level's and ``standard`` the same turn's at the
+        ``standard`` level; with the compaction settings off both are the
+        deployment's own and this is ``resolve`` + ``over_fixed_prefix``. The
+        order matters: ``under_long_context`` goes last, on both policies.
+        """
+        policy = cls.resolve(config, context_window).over_fixed_prefix(prefix_tokens)
+        if config is standard:
+            return policy
+        baseline = cls.resolve(standard, context_window).over_fixed_prefix(prefix_tokens)
+        return policy.under_long_context(long_context_threshold, baseline, config)
+
+    @classmethod
     def resolve(
         cls,
         config: "CompactionConfig",
