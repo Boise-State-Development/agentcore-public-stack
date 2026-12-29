@@ -70,14 +70,15 @@ describe('AdminCostsPage: Releases tab', () => {
     const { fixture, ledger } = setup(false);
     const el: HTMLElement = fixture.nativeElement;
     expect(tabLabels(el)).not.toContain('Releases');
+    expect(tabLabels(el)).not.toContain('Agents');
     expect([...el.querySelectorAll('select option')].map(o => o.textContent?.trim())).not.toContain('Releases');
     expect(ledger.getVersions).not.toHaveBeenCalled();
   });
 
-  it('is the sixth tab while the flag is on, and loads the ledger only when opened', async () => {
+  it('is the last tab while the flag is on, and loads the ledger only when opened', async () => {
     const { fixture, ledger } = setup(true);
     const el: HTMLElement = fixture.nativeElement;
-    expect(tabLabels(el)).toEqual(['Model Usage', 'Cost Trends', 'Platform', 'Top Users', 'Conversations', 'Releases']);
+    expect(tabLabels(el)).toEqual(['Model Usage', 'Cost Trends', 'Platform', 'Top Users', 'Conversations', 'Agents', 'Releases']);
     expect(ledger.getVersions).not.toHaveBeenCalled();
 
     (el.querySelector('#cost-tab-releases') as HTMLButtonElement).click();
