@@ -1124,6 +1124,11 @@ from .costs.ledger_routes import router as costs_ledger_router
 
 router.include_router(costs_ledger_router)
 
+# Spend per Agent, read from the same ledger rows and behind the same flag.
+from .costs.agent_spend_routes import router as costs_agent_spend_router
+
+router.include_router(costs_agent_spend_router)
+
 # ========== Include Feedback Eval-Sampling Subrouter ==========
 from .feedback.routes import router as feedback_admin_router
 

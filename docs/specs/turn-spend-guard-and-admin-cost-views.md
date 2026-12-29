@@ -1,6 +1,6 @@
 # Turn spend guard + admin cost views
 
-> Status: DRAFT (spec only, nothing built). Written 2026-12-28 after a review of
+> Status: DRAFT. Only the Agents tab (§5.2) is built, 2026-12-29. Written 2026-12-28 after a review of
 > the AWS Agent Tokenomics Framework
 > ([awslabs/agent-tokenomics-framework](https://github.com/awslabs/agent-tokenomics-framework),
 > Apache-2.0, published 2026-12-07). That review found this stack ahead on
@@ -230,22 +230,39 @@ tier in Quota Tiers.
 
 ### 5.2 Agents tab
 
-Data exists: `LEDGER#AGENT` rollups and `GET /admin/costs/ledger/agents`,
-`/ledger/series?by=agent`. This needs `RELEASE_LEDGER_ENABLED`; with it off
-the tab is not offered.
+Built 2026-12-29. A top-level "Agents" tab on the admin Costs page, before
+Releases, on the month selector the other tabs use, with no baseline/candidate
+pair. It reads `LEDGER#AGENT`, so it needs `RELEASE_LEDGER_ENABLED` and
+`features.releaseLedger`; with them off the tab is not offered and the route
+404s (auth first). It has no flag of its own.
 
-- A top-level "Agents" tab on the admin Costs page with the month selector the
-  other tabs use, not a baseline/candidate pair.
-- Columns: Agent name, owner, turns, cost, cost per turn, waste per turn, tool
-  error rate, share of fleet spend. Row click opens the daily series.
-- Names: resolve agent ids to names server-side in app-api. A deleted Agent
-  shows its id and "deleted".
-- Hidden Agents: CLAUDE.md requires every surface listing Agents to filter
-  `is_hidden_agent`. Dropping their spend would make the tab's total disagree
-  with the fleet total, so group them in one "System agents" row. Confirm in
-  review.
-- Turns with no Agent bound are one "No Agent" row, so the column sums to the
-  fleet figure.
+`GET /admin/costs/agents?period=YYYY-MM&limit=100`, scope `admin.costs`
+(`app_api/admin/costs/agent_spend_routes.py`, table in `agent_spend.py`). It is
+not one of the `/costs/ledger` routes because those carry ids and numbers only
+(release-ledger D7), and this one returns Agent and owner names. The names
+include private Agents': an admin with `admin.costs` can already see each user's
+spend by email on the same page.
+
+- **Columns:** Agent (owner under it), turns, cost, cost per turn, waste per
+  turn, tool error rate, share of the month's cost. The per-turn figures are
+  `ledger_kpis.group_kpis`'s, so a tool error rate under 20 calls is "—".
+- **The rows add up to the ledger's total for the month.** Grouped rows make that
+  true, and stay under the Agents whatever the sort:
+  - *Smaller Agents*: everything past the `limit` largest.
+  - *Projects and personal assistants*: hidden Agents (`is_hidden_agent`),
+    counted but never named and sent without ids. The label says what the row
+    holds; "System agents" would have read as ours rather than the users'.
+  - *No Agent*: the `LEDGER#VERSION` counters less every Agent's. It holds
+    API-key, voice and side calls too, so it gives no cost or waste per turn.
+- **A deleted Agent** shows its id under "Deleted Agent".
+- **Names unreadable:** the rows show ids and the tab says so. Nothing is then
+  called deleted, and hidden Agents cannot be grouped, so they show as ids.
+- **Opening a row** shows its daily cost and turns. The days travel with the
+  row, so grouped rows open too and no second request is made.
+
+The total is model usage recorded by the ledger, so it starts when the ledger
+(or its backfill) does, and it can differ from the page's Total Cost card, which
+adds platform cost where that sync is on.
 
 ### 5.3 Later, not in this spec
 
@@ -293,7 +310,7 @@ the tab is not offered.
 | 3 | Enforce the turn ceiling: stop, `spend_limit`, `spendStop`, quota event, three clients, CLAUDE.md row | Only for a tier with a value |
 | 4 | Conversation ceiling, pre-turn and in-turn, with the §4.5 decision | Only for a tier with a value |
 | 5 | `tierId` on the monthly row, `/by-tier`, Tiers tab | Admin UI |
-| 6 | Agents tab | Admin UI |
+| 6 | Agents tab (built) | Admin UI |
 
 PRs 5 and 6 do not depend on 1 to 4.
 
@@ -304,7 +321,8 @@ PRs 5 and 6 do not depend on 1 to 4.
    gated by something a deployment already chose. The case for a flag is that
    Part A lands over three PRs. Recommendation: no flag; shadow first.
 2. §4.5: (a), (b) or (c) for a conversation at its ceiling?
-3. §5.2: one "System agents" row for hidden Agents?
+3. ~~§5.2: one row for hidden Agents?~~ Built as one row, "Projects and personal
+   assistants".
 4. Should a stop count toward `outcome` quality KPIs on the release ledger, or
    be split out as the deliberate re-writes are?
 

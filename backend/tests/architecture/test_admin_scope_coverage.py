@@ -58,6 +58,7 @@ EXPECTED_MODULE_SCOPES = {
     "personal_assistants/routes.py": "admin.personal_assistants",
     "costs/routes.py": "admin.costs",
     "costs/ledger_routes.py": "admin.costs",  # the release ledger reads the cost rollups
+    "costs/agent_spend_routes.py": "admin.costs",  # spend per Agent, from the ledger rollups
     "feedback/routes.py": "admin.costs",  # eval-sampling queue sits beside the cost rows
     "users/routes.py": "admin.users",
     "tools/routes.py": "admin.tools",

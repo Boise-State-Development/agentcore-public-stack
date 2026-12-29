@@ -321,6 +321,42 @@ async def batch_get_agents(agent_ids: List[str]) -> Dict[str, dict]:
     return found
 
 
+def batch_get_agent_labels(agent_ids: List[str]) -> Dict[str, dict]:
+    """``{id: {name, ownerName, kind}}`` for the Agents that still exist; a deleted one is absent.
+
+    For the admin spend table, which names every Agent that ran in a month: a projected
+    read, so it doesn't pull each Agent's instructions, and synchronous, so the caller
+    keeps it off the event loop with ``asyncio.to_thread``.
+    """
+    if not agent_ids:
+        return {}
+
+    import boto3
+
+    table_name = os.environ.get("DYNAMODB_ASSISTANTS_TABLE_NAME")
+    if not table_name:
+        raise RuntimeError("DYNAMODB_ASSISTANTS_TABLE_NAME environment variable is required")
+
+    resource = boto3.resource("dynamodb")
+    found: Dict[str, dict] = {}
+    unique_ids = list(dict.fromkeys(agent_ids))
+    for start in range(0, len(unique_ids), 100):  # BatchGetItem caps at 100 keys
+        request = {table_name: {
+            "Keys": [_key(agent_id) for agent_id in unique_ids[start : start + 100]],
+            "ProjectionExpression": "assistantId, #name, ownerName, #kind",
+            "ExpressionAttributeNames": {"#name": "name", "#kind": "kind"},
+        }}
+        while request:
+            response = resource.batch_get_item(RequestItems=request)
+            for item in response.get("Responses", {}).get(table_name, []):
+                if item.get("assistantId"):
+                    found[str(item["assistantId"])] = {
+                        key: item[key] for key in ("name", "ownerName", "kind") if item.get(key)
+                    }
+            request = response.get("UnprocessedKeys") or None
+    return found
+
+
 async def list_by_state(state: Optional[str] = None) -> list:
     """Every agent carrying a listing block, optionally filtered to one state.
 
