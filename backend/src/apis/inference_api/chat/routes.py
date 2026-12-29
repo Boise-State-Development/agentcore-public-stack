@@ -3607,6 +3607,8 @@ class TurnAttachments:
     session_files_task: Optional["asyncio.Task[list]"] = None
     # The turn model's facts, kept by ``_plan_for_model`` for the conversation plan.
     model_facts: Optional[ModelFacts] = None
+    # The session row's ``compaction.policy``: the level the last turn ran on.
+    compaction_policy: Optional[dict] = None
 
     @property
     def max_files_per_message(self) -> int:
@@ -4158,7 +4160,11 @@ def _plan_for_model(attachments: TurnAttachments, turn_model: "TurnModel") -> No
             converse=_is_converse_model(turn_model),
             context_window=turn_model.context_window,
             model_id=turn_model.model_id,
-            chat_ceiling=_chat_ceiling(turn_model.context_window) if budgeted else None,
+            chat_ceiling=_chat_ceiling(
+                turn_model.context_window, attachments.compaction_policy, turn_model.long_context_threshold
+            )
+            if budgeted
+            else None,
             native_pdf=reads_native_pdf(turn_model.model_id),
         )
     attachments.plan = refine_for_model(
@@ -4169,18 +4175,41 @@ def _plan_for_model(attachments: TurnAttachments, turn_model: "TurnModel") -> No
     )
 
 
-def _chat_ceiling(context_window: Optional[int]) -> Optional[int]:
+def _stored_compaction_policy(session_row: Optional[dict]) -> Optional[dict]:
+    """``compaction.policy`` off the session row this request already read."""
+    compaction = (session_row or {}).get("compaction")
+    policy = compaction.get("policy") if isinstance(compaction, dict) else None
+    return policy if isinstance(policy, dict) else None
+
+
+def _chat_ceiling(
+    context_window: Optional[int],
+    last_policy: Optional[dict] = None,
+    long_context_threshold: Optional[int] = None,
+) -> Optional[int]:
     """The compaction ceiling this turn's model runs under: what the token
-    profile's ``document_budget`` is a share of (spec §5.2). Environment reads
-    and arithmetic only. ``None`` when compaction is off."""
+    profile's ``document_budget`` is a share of (spec §5.2). ``None`` when
+    compaction is off.
+
+    Environment reads, a cache peek and arithmetic only: this runs before the
+    first token. ``last_policy`` gives the conversation's compaction **level**;
+    its ceiling is never reused, because it is the previous turn's model's and
+    may include the raise over a large tool prefix."""
     from agents.main_agent.session.compaction_models import CompactionConfig
     from agents.main_agent.session.compaction_policy import CompactionPolicy
+    from apis.shared.compaction_settings.resolve import peek_compaction_config
 
     try:
         config = CompactionConfig.from_env()
         if not config.enabled:
             return None
-        return CompactionPolicy.resolve(config, context_window).ceiling
+        resolved = peek_compaction_config(config, last_policy)
+        return CompactionPolicy.for_turn(
+            resolved.config,
+            resolved.standard,
+            context_window,
+            long_context_threshold=long_context_threshold,
+        ).ceiling
     except Exception:  # noqa: BLE001 - no budget is the legacy behaviour, never a failed turn
         logger.warning("Compaction ceiling unavailable; planning without a document budget", exc_info=True)
         return None
@@ -4777,6 +4806,8 @@ class TurnModel:
     # ``maxInputTokens``, else Strands' table): the attachment planner's token
     # profile sizes its document budget from it.
     context_window: Optional[int] = None
+    # The prompt size past which the model bills on its long-context rates.
+    long_context_threshold: Optional[int] = None
 
     @property
     def text_only(self) -> bool:
@@ -4894,6 +4925,7 @@ async def _resolve_turn_model(
         mantle_region=mantle_region,
         input_modalities=input_modalities,
         context_window=context_window,
+        long_context_threshold=getattr(managed_model, "long_context_threshold_tokens", None),
     )
 
 
@@ -6942,6 +6974,7 @@ async def _run_invocation(
         is_continuation=is_continuation,
     )
     attachments.session_files_task = session_files_task
+    attachments.compaction_policy = _stored_compaction_policy(session_meta.row)
 
     # Covers the unconsumed-attachment recovery read (answered from the
     # snapshot), the S3 fetch behind `resolve_files`, and the partitioning.

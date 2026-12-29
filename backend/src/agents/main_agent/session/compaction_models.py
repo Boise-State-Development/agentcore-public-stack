@@ -153,6 +153,10 @@ class CompactionResult:
     # True when the cut was parked as pending (applied pre-call later under
     # the paid-when-free rule) rather than promoted to the checkpoint now.
     deferred: bool = False
+    # The compaction level the turn ran on and whose choice it was; ``None``
+    # while the compaction settings are off (compaction-threshold-settings.md).
+    level: Optional[str] = None
+    level_source: Optional[str] = None
 
 
 def _env_flag_default_on(name: str) -> bool:

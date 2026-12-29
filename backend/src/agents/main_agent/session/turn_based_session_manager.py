@@ -39,7 +39,9 @@ from datetime import datetime, timezone
 from typing import Optional, Collection, Dict, Any, List, Set, Tuple, TYPE_CHECKING
 
 from agents.main_agent.config.constants import Defaults, EnvVars
+from apis.shared.compaction_settings.resolve import resolve_compaction_config
 from apis.shared.costs.side_call_metering import COMPACTION_SUMMARY, schedule_side_call_cost
+from apis.shared.feature_flags import compaction_settings_enabled
 from apis.shared.models.task_models import TaskModelSlot, resolve_task_model
 from apis.shared.observability.build_stages import mark_stage
 from apis.shared.sessions.fork import ForkOrigin, ancestor_session_ids
@@ -63,6 +65,10 @@ if TYPE_CHECKING:
     from strands.agent.agent import Agent
 
 logger = logging.getLogger(__name__)
+
+#: ``compaction.policy`` keys the compaction settings add. Dropped from the merged
+#: snapshot whenever a turn does not set them, so a flag turned off leaves none behind.
+_LEVEL_POLICY_KEYS = frozenset({"level", "levelSource", "protectedTurns"})
 
 # Bound on a single RetrieveMemoryRecords attempt from the per-message
 # long-term memory retrieval hook (see `_get_retrieval_client`). Seconds.
@@ -1188,15 +1194,15 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         the same predicate the head of turn's parked cut and offload read.
         """
         state = self.compaction_state
-        config = self.compaction_config
         if not self._cache_window_expired(state.updated_at, self._cache_ttl_seconds()):
             return
 
         cutoffs = self._valid_cutoff_indices
-        if len(cutoffs) <= config.protected_turns:
+        protected_turns = self._restore_protected_turns()
+        if len(cutoffs) <= protected_turns:
             return
 
-        sliding_anchor = cutoffs[-config.protected_turns]
+        sliding_anchor = cutoffs[-protected_turns]
         if sliding_anchor <= max(state.truncation_anchor, state.checkpoint):
             return
 
@@ -1232,6 +1238,31 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             {"anchorFrom": previous_anchor, "anchorTo": sliding_anchor},
             {"TruncationAnchorCacheGapSeconds": "Seconds"},
         )
+
+    def _restore_protected_turns(self) -> int:
+        """The protected turns a restore may not truncate into.
+
+        The last turn's, from its ``policy`` snapshot, when the admin's
+        compaction settings changed them: a restore runs before the first
+        token, so it cannot read the settings itself.
+        """
+        policy = self.compaction_state.policy if self.compaction_state else None
+        stored = policy.get("protectedTurns") if isinstance(policy, dict) else None
+        if stored and compaction_settings_enabled():
+            return int(stored)
+        return self.compaction_config.protected_turns
+
+    @property
+    def compaction_level(self) -> Optional[str]:
+        """The level the last decided turn ran on, for the turn's ``C#`` rows.
+
+        ``None`` while the compaction settings are off, or before the first
+        decision.
+        """
+        policy = self.compaction_state.policy if self.compaction_state else None
+        if not isinstance(policy, dict) or not compaction_settings_enabled():
+            return None
+        return policy.get("level")
 
     def _set_turn_cache_ttl(self, model_id: Optional[str], model_provider: Optional[str]) -> None:
         """Record the model's prompt-cache window for the restore and this turn's head-of-turn decisions.
@@ -1724,6 +1755,7 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         model_id: Optional[str] = None,
         available_skill_names: Optional[Collection[str]] = None,
         prefix_tokens: Optional[int] = None,
+        long_context_threshold: Optional[int] = None,
     ) -> Optional[CompactionResult]:
         """
         Update compaction state after a turn completes.
@@ -1765,6 +1797,9 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
                 when it leaves a cut no room to pay off
                 (``CompactionPolicy.over_fixed_prefix``). ``None`` with no
                 ``history_tokens`` keeps the window-only policy.
+            long_context_threshold: the catalog's prompt size past which the
+                model bills on its long-context rates. A compaction level that
+                triggers later than ``standard`` is held under it.
         """
         # In-process "when did the last turn end" for the document-offload
         # cache-gap decision when compaction (whose state stamps updated_at
@@ -1776,6 +1811,13 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
 
         if not self.compaction_config or not self.compaction_config.enabled:
             return None
+
+        # The level this turn runs on, resolved every turn and never stored on
+        # the manager: another agent may serve this session's next one. A
+        # cached read, after the turn's last model call. No user has a saved
+        # level yet, so every turn takes the admin's default.
+        resolved = await resolve_compaction_config(self.compaction_config)
+        config = resolved.config
 
         # Re-read persisted state before touching it — on EVERY turn, not just
         # the first. See ``_adopt_persisted_compaction_state`` (#751).
@@ -1789,12 +1831,23 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             state.reasoning_live_from = max(state.reasoning_live_from or 0, rewritten_at)
             self._prefix_rewritten_at = None
 
-        policy = CompactionPolicy.resolve(self.compaction_config, context_window)
         documents = self.document_index(model_id)
         fixed_prefix = self._fixed_prefix_tokens(
             input_tokens, history_tokens, prefix_tokens, current_messages, documents,
         )
-        policy = policy.over_fixed_prefix(fixed_prefix)
+        policy = CompactionPolicy.for_turn(
+            config,
+            resolved.standard,
+            context_window,
+            long_context_threshold=long_context_threshold,
+            prefix_tokens=fixed_prefix,
+        )
+        # Written only while the settings are on and levels have an effect.
+        level_fields: Dict[str, Any] = {}
+        if compaction_settings_enabled() and policy.source != "legacy":
+            level_fields = {"level": resolved.level.value, "levelSource": resolved.level_source}
+            if config.protected_turns != self.compaction_config.protected_turns:
+                level_fields["protectedTurns"] = config.protected_turns
         if policy.prefix_tokens is not None:
             logger.info(
                 "compaction_prefix_bound: prefix≈%d leaves no room under ceiling=%s; "
@@ -1813,7 +1866,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         # cap. Merged, so a cut's own keys (``forced``,
         # ``retainedTokensEstimate``, ``tailBounded``, ``keptTurns``) survive
         # the turns that do not cut.
-        state.policy = {**(state.policy or {}), **policy.to_dict()}
+        kept = {k: v for k, v in (state.policy or {}).items() if k not in _LEVEL_POLICY_KEYS}
+        state.policy = {**kept, **policy.to_dict(), **level_fields}
         if policy.prefix_tokens is None:
             for key in ("prefixTokens", "baseCeiling", "baseHardCeiling"):
                 state.policy.pop(key, None)
@@ -1887,7 +1941,7 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
 
         cutoffs = self._valid_cutoff_indices
         total_turns = len(cutoffs)
-        protected_turns = self.compaction_config.protected_turns
+        protected_turns = config.protected_turns
         # Token bound on the protected tail (spec §3.2): the ceiling. Only
         # under the model-relative policy, and only while the rollout switch
         # is on; ``None`` keeps the tail whole whatever its size.
@@ -2059,6 +2113,7 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             state.armed = False
         state.policy = {
             **policy.to_dict(),
+            **level_fields,
             "forced": forced,
             "inputTokens": input_tokens,
             "retainedTokensEstimate": retained_estimate,
@@ -2111,6 +2166,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             forced=forced,
             retained_tokens_estimate=retained_estimate,
             deferred=deferred,
+            level=level_fields.get("level"),
+            level_source=level_fields.get("levelSource"),
         )
 
     # =========================================================================

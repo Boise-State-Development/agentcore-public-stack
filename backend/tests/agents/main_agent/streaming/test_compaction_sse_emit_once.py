@@ -26,6 +26,7 @@ abstraction. The third test drives the ``metadata_summary``/accumulated-usage
 surface explicitly and asserts the emit count stays at one.
 """
 
+import json
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 import pytest
@@ -100,6 +101,7 @@ class _RecordingSessionManager:
         model_id: Optional[str] = None,
         available_skill_names: Optional[Tuple[str, ...]] = None,
         prefix_tokens: Optional[int] = None,
+        long_context_threshold: Optional[int] = None,
     ) -> Optional[CompactionResult]:
         # Same seam as TurnBasedSessionManager.update_after_turn — the policy
         # inputs (context_window / history_tokens / model_id / prefix_tokens)
@@ -275,3 +277,20 @@ async def test_post_turn_compaction_events_are_handed_to_the_ledger_after_the_de
 
     assert order == ["update_after_turn", "record_post_turn_events"]
     assert hook.managers == [sm]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("level", [None, "later"])
+async def test_the_level_rides_the_event_only_when_the_turn_had_one(level):
+    result = CompactionResult(
+        previous_checkpoint=0,
+        new_checkpoint=4,
+        summarized_turns=2,
+        input_tokens=120_000,
+        level=level,
+        level_source="admin" if level else None,
+    )
+    frames = await _collect_sse(_FakeAgent([_raw_metadata_event(_TURN_USAGE)]), _RecordingSessionManager(result))
+    payload = json.loads(_compaction_frames(frames)[0].split("data: ", 1)[1])
+    assert (payload.get("level"), payload.get("levelSource")) == (level, "admin" if level else None)
+    assert ("level" in payload) is bool(level)

@@ -1,6 +1,6 @@
 # Compaction threshold settings: a user picks how soon, an admin sets the default
 
-**Status:** PR-1 built 2026-12-28 (settings, resolver, flag, admin routes). Nothing on the turn path reads a level yet; that is PR-2. The long-context opt-in (§3.11) is specified, not built.
+**Status:** PR-1 built 2026-12-28 (settings, resolver, flag, admin routes). PR-2 built 2026-12-29 (Runtime wiring): conversations follow the admin's default level. No user has a saved level until PR-4. The long-context opt-in (§3.11) is specified, not built.
 **Owner:** Phil Merrell
 **Flag:** `COMPACTION_SETTINGS_ENABLED` (in development, default off) · SPA `features.compactionSettings`
 **Related:** `compaction-model-relative-thresholds.md` (the policy this spec makes configurable: ceiling, floor, hard ceiling, hysteresis, paid-when-free apply) · `compaction-over-threshold-cache-spiral.md` · `unified-attachment-delivery.md` §5.2 (`document_budget = 0.5 × chat_ceiling`) · `admin-model-assignments.md` (the `SYSTEM#TASK_MODELS` item this copies) · `proactive-trust.md` §6.1 (the `NOTIFY_PREFS` item this copies) · `turn-path-ttft.md` (C3, I5) · `release-ledger.md`
@@ -271,9 +271,11 @@ can't hold a stale copy (I5). Reading here adds **zero to the first token**: it 
 turn's last model call, on a warm cache it's an in-memory lookup, and a cold read is one
 `GetItem` before the `compaction` frame.
 
-The resolved `protected_turns` and the shared numbers flow through the same object. Nothing
-else in the manager reads the config's thresholds directly except `_offload_ceiling`, which
-already prefers the persisted snapshot.
+The resolved `protected_turns` and the shared numbers flow through the same object. Two other
+places in the manager need them, both before the first token, so both read the persisted snapshot:
+`_offload_ceiling` already did, and `_maybe_advance_truncation_anchor` (at a restore) takes
+`protectedTurns` from it. The snapshot carries `protectedTurns` only when the admin changed it.
+In legacy mode the snapshot has no `level`, because levels have no effect there.
 
 **The document budget (the one reader before the first token).** `routes._chat_ceiling`
 sizes the attachment `document_budget` before the first token. It must not gain an awaited
@@ -287,10 +289,12 @@ read: `test_turn_path_io_inventory.py` would fail, and rightly so. The plan:
    the snapshot's `ceiling`: that number is the previous turn's model's, so it is wrong after a
    model switch, and it may include the raise over a large tool prefix, which today's document
    budget does not.
-3. The admin item is taken from `config_cache` **only if it is already there**. On a cold cache the
-   turn budgets with the deployment's own numbers and never waits; `update_after_turn` fills the
-   cache after the turn. This needs a peek on `config_cache` that doesn't load.
-4. A new conversation's first turn has no snapshot, so it budgets documents at the admin default.
+3. The admin item is taken from `config_cache` **only if it is already there** (`config_cache.peek`,
+   through `peek_compaction_config`). With it, a level the user chose is checked against it again and
+   any other conversation follows its default. On a cold cache the turn takes the snapshot's level at
+   the deployment's own numbers and never waits; `update_after_turn` fills the cache after the turn.
+   The §3.4 clamp applies here too, from the catalog row the turn already resolved.
+4. A new conversation's first turn has no snapshot, so it budgets documents at the admin default, or at `standard` when the item isn't cached yet.
    From the second turn on it budgets at the user's level. A user on `sooner` with a large
    document on turn one gets the document inline at the default budget and then a cut at
    the next turn's end. That's the same behaviour a 100k document gets today.
@@ -504,12 +508,13 @@ current one, and the `C#` rows are unchanged.
    the flag on app-api and the Runtime plus CDK and `platform.yml`, `CompactionPolicy.under_long_context`, `GET/PUT/DELETE /admin/compaction`,
    the audit entries, the CLAUDE.md flag line and the docs-site row. The Runtime doesn't read anything
    yet. Tests S1, S2, S5, S6, S8.
-2. **PR-2 — Runtime wiring.** `update_after_turn` resolves per turn, the snapshot gains `level` and
+2. **PR-2 (built) — Runtime wiring.** `update_after_turn` resolves per turn, the snapshot gains `level` and
    `levelSource`, the `compaction` SSE gets its optional fields, `_chat_ceiling` follows §3.6
-   (with the non-loading `config_cache` peek), headless turns pass no user level, and `C#` rows get `compactionLevel`. Tests S3, S4, S7. Run the
+   (with the non-loading `config_cache` peek), and `C#` rows get `compactionLevel`. Tests S3, S4, S7. Run the
    `/smoke-regression` pass, because this touches the turn path tail.
 3. **PR-3 — admin UI.** The Compaction tab with the preview table.
-4. **PR-4 — user setting.** `COMPACTION_PREFS`, `/compaction-preferences`, and the Chat preferences
+4. **PR-4 — user setting.** `COMPACTION_PREFS`, read in `update_after_turn` (never for a headless
+   session, §3.3; until then every turn passes no user level), `/compaction-preferences`, and the Chat preferences
    control with the per-model preview.
 5. **PR-5 — observability and tuning.** The ledger split by level, diagnoses reading the snapshot,
    the EMF metric, and an eval run of `sooner` and `later` on the delivery and idle-return cases
