@@ -20,6 +20,9 @@ const awsLimitsEnabled = () => inject(FEATURES).awsLimits;
 /** Matches only in a build with personal assistants on (compile-time; see environments/feature-flags.ts). */
 const personalAssistantsEnabled = () => inject(FEATURES).personalAssistants;
 
+/** Matches only in a build with compaction settings on (compile-time; see environments/feature-flags.ts). */
+const compactionSettingsEnabled = () => inject(FEATURES).compactionSettings;
+
 /**
  * Admin console routes.
  *
@@ -123,6 +126,13 @@ export const adminRoutes: Routes = [
     canActivate: [adminScopeGuard],
     data: { scope: 'admin.models' } satisfies AdminScopeRouteData,
     loadComponent: () => import('./manage-models/task-models.page').then(m => m.TaskModelsPage),
+  },
+  {
+    path: 'manage-models/compaction',
+    canMatch: [compactionSettingsEnabled],
+    canActivate: [adminScopeGuard],
+    data: { scope: 'admin.models' } satisfies AdminScopeRouteData,
+    loadComponent: () => import('./manage-models/compaction-settings.page').then(m => m.CompactionSettingsPage),
   },
   {
     path: 'manage-models/catalog',

@@ -1,6 +1,6 @@
 # Compaction threshold settings: a user picks how soon, an admin sets the default
 
-**Status:** PR-1 built 2026-12-28 (settings, resolver, flag, admin routes). PR-2 built 2026-12-29 (Runtime wiring): conversations follow the admin's default level. No user has a saved level until PR-4. The long-context opt-in (§3.11) is specified, not built.
+**Status:** PR-1 built 2026-12-28 (settings, resolver, flag, admin routes). PR-2 built 2026-12-29 (Runtime wiring): conversations follow the admin's default level. PR-3 built 2026-12-29 (the admin tab). No user has a saved level until PR-4. The long-context opt-in (§3.11) is specified, not built.
 **Owner:** Phil Merrell
 **Flag:** `COMPACTION_SETTINGS_ENABLED` (in development, default off) · SPA `features.compactionSettings`
 **Related:** `compaction-model-relative-thresholds.md` (the policy this spec makes configurable: ceiling, floor, hard ceiling, hysteresis, paid-when-free apply) · `compaction-over-threshold-cache-spiral.md` · `unified-attachment-delivery.md` §5.2 (`document_budget = 0.5 × chat_ceiling`) · `admin-model-assignments.md` (the `SYSTEM#TASK_MODELS` item this copies) · `proactive-trust.md` §6.1 (the `NOTIFY_PREFS` item this copies) · `turn-path-ttft.md` (C3, I5) · `release-ledger.md`
@@ -356,9 +356,10 @@ unknown.
   that reads "Set by your organization" when users can't choose. The page injects `FEATURES`
   and checks `compactionSettings`.
 - **Admin → Models → Compaction tab:** default level, the user-choice toggle, the allowed
-  levels, and a collapsed Advanced section with the numbers and a preview table (rows are
-  enabled catalog models, columns are levels, cells show ceiling / floor / hard ceiling, with
-  a clamped cell marked "long-context cap").
+  levels, and a collapsed Advanced section with the numbers (an empty field runs the deployment's own, shown as
+  its placeholder), and a preview table (rows are enabled catalog models, columns are levels, cells
+  show ceiling / floor / hard ceiling, with a clamped cell marked "Kept under the long-prompt price").
+  The preview is the saved settings, not the draft: the numbers are resolved on the server only.
 - The conversation's compaction divider ("Earlier messages summarized") doesn't change.
 
 ### 3.11 Going past the line, one conversation at a time (decided 2026-12-28)
@@ -476,7 +477,7 @@ finished it stays a **feature switch**, not a rollout switch.
 | Backend | `compaction_settings_enabled()` in `apis/shared/feature_flags.py` reads `COMPACTION_SETTINGS_ENABLED`; only `"true"` enables (and `""` is off) |
 | app-api | env from CDK `config.ts`, from GitHub variable `CDK_COMPACTION_SETTINGS_ENABLED` via `platform.yml` |
 | Runtime | written **only while on** (2,560-byte budget); while off, `resolve_compaction_config` returns `base` without a read |
-| SPA | `features.compactionSettings`: `false` in `environment.ts` and `environment.production.ts`, `true` in `environment.development.ts` once dev turns the backend on |
+| SPA | `features.compactionSettings`: `false` in `environment.ts` and `environment.production.ts`, `true` in `environment.development.ts` (dev's backend is on since 2026-12-29) |
 
 PR-1 adds the one-line entry to CLAUDE.md's flag list and a row to the docs-site page. At
 promotion, follow the "keep writing `true` for one release" rule (#2569).
@@ -512,7 +513,7 @@ current one, and the `C#` rows are unchanged.
    `levelSource`, the `compaction` SSE gets its optional fields, `_chat_ceiling` follows §3.6
    (with the non-loading `config_cache` peek), and `C#` rows get `compactionLevel`. Tests S3, S4, S7. Run the
    `/smoke-regression` pass, because this touches the turn path tail.
-3. **PR-3 — admin UI.** The Compaction tab with the preview table.
+3. **PR-3 (built) — admin UI.** The Compaction tab with the preview table.
 4. **PR-4 — user setting.** `COMPACTION_PREFS`, read in `update_after_turn` (never for a headless
    session, §3.3; until then every turn passes no user level), `/compaction-preferences`, and the Chat preferences
    control with the per-model preview.

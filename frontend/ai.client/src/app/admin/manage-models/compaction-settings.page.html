@@ -1,0 +1,315 @@
+<div class="min-h-dvh">
+  <div class="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
+    <div class="mb-6">
+      <h1 class="text-2xl/8 font-bold text-gray-900 dark:text-white">Manage Models</h1>
+      <p class="mt-1 text-sm/6 text-gray-600 dark:text-gray-400">
+        When a conversation gets long, its earlier messages are summarized so each reply costs less.
+        Choose how soon that happens. Conversations follow a change within about a minute.
+      </p>
+    </div>
+
+    <app-models-tabs />
+
+    @if (data(); as page) {
+      @if (page.problem; as problem) {
+        <div
+          class="mb-4 flex gap-2 rounded-2xl border border-state-danger-200 bg-state-danger-50 p-3 text-sm/6 text-state-danger-800 dark:border-state-danger-800 dark:bg-state-danger-900/20 dark:text-state-danger-200"
+          role="status"
+        >
+          <ng-icon name="heroExclamationTriangle" class="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+          <p>The saved settings can't be used, so conversations run on this deployment's own numbers. {{ problem }}</p>
+        </div>
+      }
+      @if (!page.levelsApply) {
+        <div
+          class="mb-4 flex gap-2 rounded-2xl border border-state-warning-200 bg-state-warning-50 p-3 text-sm/6 text-state-warning-800 dark:border-state-warning-800 dark:bg-state-warning-900/20 dark:text-state-warning-200"
+          role="status"
+        >
+          <ng-icon name="heroExclamationTriangle" class="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+          <p>Levels have no effect here: this deployment has turned summarizing off, or uses one fixed limit for every model.</p>
+        </div>
+      }
+
+      <section
+        class="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-800"
+        aria-label="When to summarize"
+      >
+        <fieldset [disabled]="saving()">
+          <legend class="text-base/7 font-semibold text-gray-900 dark:text-white">When to summarize earlier messages</legend>
+          <p class="mt-1 text-sm/6 text-gray-600 dark:text-gray-400">
+            The default for every conversation. Scheduled and other unattended runs always use it.
+          </p>
+          <div class="mt-3 grid gap-3 sm:grid-cols-3">
+            @for (level of levels; track level) {
+              <label
+                class="flex cursor-pointer gap-3 rounded-2xl border border-gray-300 p-3 has-checked:border-primary-500 has-checked:ring-1 has-checked:ring-primary-500 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-primary-500 dark:border-gray-600"
+              >
+                <input
+                  type="radio"
+                  name="compaction-default"
+                  [value]="level"
+                  [checked]="defaultLevel() === level"
+                  (change)="selectDefault(level)"
+                  class="mt-1 size-4 shrink-0 accent-primary-500 focus:outline-none"
+                />
+                <span class="min-w-0">
+                  <span class="block text-sm/6 font-medium text-gray-900 dark:text-white">{{ copy[level].label }}{{ level === 'standard' ? ' (recommended)' : '' }}</span>
+                  <span class="block text-sm/6 text-gray-600 dark:text-gray-400">{{ copy[level].description }}</span>
+                </span>
+              </label>
+            }
+          </div>
+        </fieldset>
+
+        <fieldset class="mt-6 border-t border-gray-200 pt-5 dark:border-gray-700" [disabled]="saving()">
+          <legend class="sr-only">User choice</legend>
+          <label class="flex cursor-pointer items-start gap-3">
+            <input
+              type="checkbox"
+              id="compaction-user-choice"
+              [checked]="userChoice()"
+              (change)="toggleUserChoice()"
+              class="mt-1 size-4 shrink-0 accent-primary-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
+            />
+            <span>
+              <span class="block text-sm/6 font-medium text-gray-900 dark:text-white">Let users choose their own level</span>
+              <span class="block text-sm/6 text-gray-600 dark:text-gray-400">When off, every conversation uses the default.</span>
+            </span>
+          </label>
+
+          @if (userChoice()) {
+            <div class="mt-3 pl-7" role="group" aria-labelledby="compaction-allowed-label">
+              <p id="compaction-allowed-label" class="text-sm/6 text-gray-700 dark:text-gray-300">Levels users may pick</p>
+              <div class="mt-1 flex flex-wrap gap-x-6 gap-y-2">
+                @for (level of levels; track level) {
+                  <label class="flex items-center gap-2 text-sm/6 text-gray-900 dark:text-white">
+                    <input
+                      type="checkbox"
+                      [id]="'compaction-allow-' + level"
+                      [checked]="allowed().has(level)"
+                      [disabled]="level === defaultLevel()"
+                      (change)="toggleAllowed(level)"
+                      class="size-4 accent-primary-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:opacity-60"
+                    />
+                    {{ copy[level].label }}
+                    @if (level === defaultLevel()) {
+                      <span class="text-gray-500 dark:text-gray-400">· the default</span>
+                    }
+                  </label>
+                }
+              </div>
+            </div>
+          }
+        </fieldset>
+
+        <div class="mt-6 border-t border-gray-200 pt-4 dark:border-gray-700">
+          <button
+            type="button"
+            (click)="advancedOpen.set(!advancedOpen())"
+            [attr.aria-expanded]="advancedOpen()"
+            aria-controls="compaction-advanced"
+            class="flex items-center gap-2 rounded-2xl text-sm/6 font-medium text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-white"
+          >
+            <ng-icon name="heroChevronRight" class="size-4 transition-transform" [class.rotate-90]="advancedOpen()" aria-hidden="true" />
+            Advanced numbers
+            @if (hasOverrides()) {
+              <span class="rounded-full bg-gray-100 px-2 py-0.5 text-xs/5 font-medium text-gray-700 dark:bg-white/10 dark:text-gray-300">Changed</span>
+            }
+          </button>
+
+          <div id="compaction-advanced" [hidden]="!advancedOpen()">
+            <p class="mt-2 text-sm/6 text-gray-600 dark:text-gray-400">
+              Leave a field empty to use this deployment's own number.
+            </p>
+
+            @for (level of levels; track level) {
+              <fieldset class="mt-4" [disabled]="saving()">
+                <legend class="text-sm/6 font-semibold text-gray-900 dark:text-white">{{ copy[level].label }}: when to summarize</legend>
+                <div class="mt-2 grid gap-3 sm:grid-cols-2">
+                  @for (field of levelFields; track field.key) {
+                    <ng-container [ngTemplateOutlet]="number" [ngTemplateOutletContext]="{ field, id: level + '.' + field.key }" />
+                  }
+                </div>
+              </fieldset>
+            }
+
+            <fieldset class="mt-6" [disabled]="saving()">
+              <legend class="text-sm/6 font-semibold text-gray-900 dark:text-white">Every level: how much is kept</legend>
+              <div class="mt-2 grid gap-3 sm:grid-cols-2">
+                @for (field of sharedFields; track field.key) {
+                  <ng-container [ngTemplateOutlet]="number" [ngTemplateOutletContext]="{ field, id: 'shared.' + field.key }" />
+                }
+              </div>
+            </fieldset>
+
+            @if (hasOverrides()) {
+              <button
+                type="button"
+                (click)="resetNumbers()"
+                [disabled]="saving() || dirty()"
+                class="mt-4 rounded-2xl border border-gray-300 px-3 py-2 text-sm/6 font-medium text-gray-700 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
+              >
+                Reset to this deployment's numbers
+              </button>
+            }
+          </div>
+        </div>
+
+        <div class="mt-5 flex flex-col gap-3 border-t border-gray-200 pt-4 sm:flex-row sm:items-center sm:justify-between dark:border-gray-700">
+          <p class="text-xs/5 text-gray-500 dark:text-gray-400">
+            @if (page.settings.updatedAt; as updatedAt) {
+              Changed
+              @if (page.settings.updatedBy) {
+                by {{ page.settings.updatedBy }}
+              }
+              on {{ updatedAt | date: 'mediumDate' }}
+            } @else {
+              Never changed
+            }
+          </p>
+          <div class="flex items-center gap-2">
+            <span class="text-sm/6 text-gray-600 dark:text-gray-400" aria-live="polite">{{ savedNotice() ? 'Saved' : '' }}</span>
+            @if (dirty()) {
+              <button
+                type="button"
+                (click)="discard()"
+                [disabled]="saving()"
+                class="rounded-2xl px-3 py-2 text-sm/6 font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 disabled:opacity-60 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-white"
+              >
+                Discard
+              </button>
+            }
+            <button
+              type="button"
+              (click)="save()"
+              [disabled]="saving() || !dirty() || invalid()"
+              class="rounded-2xl bg-primary-accessible px-4 py-2 text-sm/6 font-medium text-white hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:brightness-110"
+            >
+              {{ saving() ? 'Saving…' : 'Save' }}
+            </button>
+          </div>
+        </div>
+
+        @if (error(); as message) {
+          <p class="mt-2 text-sm/6 text-state-danger-700 dark:text-state-danger-300" role="alert">
+            {{ message }}
+            @if (conflict()) {
+              <button
+                type="button"
+                (click)="reload()"
+                class="font-medium underline hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-state-danger-500"
+              >
+                Reload
+              </button>
+            }
+          </p>
+        }
+      </section>
+
+      <section class="mt-6" aria-labelledby="compaction-preview-title">
+        <h2 id="compaction-preview-title" class="text-base/7 font-semibold text-gray-900 dark:text-white">What each level means on your models</h2>
+        <p class="mt-1 text-sm/6 text-gray-600 dark:text-gray-400">
+          In tokens, for the enabled chat models. A conversation is summarized once it passes the first number.
+          "Keeps" is how much recent history stays word for word, and "by" is the latest point the summary takes effect.
+          A conversation with many tools turned on may start later.
+          @if (dirty()) {
+            <span class="font-medium text-gray-900 dark:text-white">Save to see your changes here.</span>
+          }
+        </p>
+        <div class="mt-3 overflow-x-auto rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
+          <table class="min-w-full divide-y divide-gray-200 text-left text-sm/6 dark:divide-gray-700">
+            <thead>
+              <tr class="text-gray-700 dark:text-gray-300">
+                <th scope="col" class="px-4 py-3 font-medium">Model</th>
+                <th scope="col" class="px-4 py-3 text-right font-medium">Context window</th>
+                @for (level of levels; track level) {
+                  <th scope="col" class="px-4 py-3 font-medium">
+                    {{ copy[level].label }}
+                    @if (level === page.settings.defaultLevel) {
+                      <span class="font-normal text-gray-500 dark:text-gray-400">· default</span>
+                    }
+                  </th>
+                }
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+              @for (model of page.models; track model.modelId) {
+                <tr>
+                  <th scope="row" class="whitespace-nowrap px-4 py-3 align-top font-medium text-gray-900 dark:text-white">{{ model.modelName }}</th>
+                  <td class="px-4 py-3 text-right align-top tabular-nums text-gray-700 dark:text-gray-300">
+                    {{ model.contextWindow ? (model.contextWindow | number) : 'Unknown' }}
+                  </td>
+                  @for (level of levels; track level) {
+                    @let at = model.levels[level];
+                    <td class="px-4 py-3 align-top tabular-nums">
+                      <span class="block font-medium text-gray-900 dark:text-white">{{ at.ceiling | number }}</span>
+                      @if (at.floor !== null && at.hardCeiling !== null) {
+                        <span class="block whitespace-nowrap text-xs/5 text-gray-600 dark:text-gray-400">
+                          keeps {{ at.floor | number }} · by {{ at.hardCeiling | number }}
+                        </span>
+                      }
+                      @if (at.longContextCapped) {
+                        <span class="mt-1 inline-block whitespace-nowrap rounded-full bg-gray-100 px-2 py-0.5 text-xs/5 font-medium text-gray-700 dark:bg-white/10 dark:text-gray-300">
+                          Kept under the long-prompt price
+                        </span>
+                      }
+                    </td>
+                  }
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="5" class="px-4 py-6 text-center text-gray-600 dark:text-gray-400">No chat models are enabled.</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    } @else if (resource.error()) {
+      <div class="rounded-2xl border border-state-danger-200 bg-state-danger-50 p-4 text-state-danger-800 dark:border-state-danger-800 dark:bg-state-danger-900/20 dark:text-state-danger-200">
+        <p class="font-medium">Failed to load compaction settings</p>
+        <p class="mt-1 text-sm/6">Please check your connection and try again.</p>
+        <button
+          type="button"
+          (click)="reload()"
+          class="mt-3 text-sm/6 font-medium underline hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-state-danger-500"
+        >
+          Retry
+        </button>
+      </div>
+    } @else {
+      <div class="flex h-64 items-center justify-center rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
+        <app-spinner size="xl" label="Loading compaction settings" />
+      </div>
+    }
+  </div>
+</div>
+
+<ng-template #number let-field="field" let-id="id">
+  <div>
+    <label [for]="'compaction-' + id" class="block text-sm/6 font-medium text-gray-700 dark:text-gray-300">{{ field.label }}</label>
+    <div class="mt-1 flex items-center gap-2">
+      <input
+        type="number"
+        [id]="'compaction-' + id"
+        [value]="numbers()[id] ?? ''"
+        [placeholder]="placeholder(id)"
+        [min]="field.min"
+        [max]="field.max"
+        [step]="field.step"
+        (input)="setNumber(id, $event)"
+        [attr.aria-invalid]="fieldErrors()[id] ? 'true' : null"
+        [attr.aria-describedby]="'compaction-' + id + '-help'"
+        class="block w-40 rounded-2xl border border-gray-300 bg-white px-3 py-2 text-sm/6 text-gray-900 placeholder:text-gray-500 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:opacity-60 aria-invalid:border-state-danger-500 dark:border-gray-600 dark:bg-gray-900 dark:text-white dark:placeholder:text-gray-400"
+      />
+      <span class="text-sm/6 text-gray-600 dark:text-gray-400">{{ field.unit }}</span>
+    </div>
+    <p [id]="'compaction-' + id + '-help'" class="mt-1 text-xs/5">
+      @if (fieldErrors()[id]; as message) {
+        <span class="text-state-danger-700 dark:text-state-danger-300">{{ message }}</span>
+      } @else if (field.help) {
+        <span class="text-gray-600 dark:text-gray-400">{{ field.help }}</span>
+      }
+    </p>
+  </div>
+</ng-template>

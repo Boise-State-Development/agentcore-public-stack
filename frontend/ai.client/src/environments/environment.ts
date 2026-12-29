@@ -51,5 +51,6 @@ export const environment = {
         standingThreads: false,
         pushNotifications: false,
         apiKeyGateway: false,
+        compactionSettings: false,
     } satisfies FeatureFlags,
 };

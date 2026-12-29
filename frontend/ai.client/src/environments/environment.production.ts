@@ -71,5 +71,6 @@ export const environment = {
         pushNotifications: false,
         // On in our prod (in development, off by default; #1798, #2695).
         apiKeyGateway: true,
+        compactionSettings: false,
     } satisfies FeatureFlags,
 };

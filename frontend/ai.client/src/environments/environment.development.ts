@@ -76,5 +76,7 @@ export const environment = {
         pushNotifications: true,
         // CDK_API_KEY_GATEWAY_ENABLED is on in the `development` GitHub environment.
         apiKeyGateway: true,
+        // CDK_COMPACTION_SETTINGS_ENABLED is on in the `development` GitHub environment (set 2026-12-29).
+        compactionSettings: true,
     } satisfies FeatureFlags,
 };
