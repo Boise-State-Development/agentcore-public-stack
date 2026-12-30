@@ -2,7 +2,7 @@
 
 Pinned here: auth before the flag; the rows add up to the ledger's total; a
 project harness and a personal assistant's copy never appear by name or id; a
-deleted Agent keeps its id; a failed name lookup degrades to ids; and names come
+deleted Agents are one row and never crowd out existing ones; a failed name lookup degrades to ids; and names come
 back through the real batched read.
 """
 
@@ -42,7 +42,8 @@ AGENT_ROWS = [
     _row("2026-11-01", "a-big", calls=60, turns=30, cost="3.00", wastedUsd="0.30", toolCalls=40, toolErrors=4),
     _row("2026-11-02", "a-big", calls=20, turns=10, cost="1.00", toolCalls=0),
     _row("2026-11-01", "a-small", calls=4, turns=2, cost="0.50", toolCalls=2, toolErrors=1),
-    _row("2026-11-02", "a-gone", calls=2, turns=1, cost="0.25"),
+    _row("2026-11-02", "a-gone", calls=2, turns=1, cost="0.15"),
+    _row("2026-11-01", "a-gone-too", calls=1, turns=1, cost="0.10"),
     _row("2026-11-01", "a-harness", calls=5, turns=5, cost="1.00"),
     _row("2026-11-02", "a-personal", calls=5, turns=5, cost="0.75"),
 ]
@@ -126,6 +127,7 @@ def test_the_rows_add_up_to_the_ledger_total(limit):
     assert body["totalCost"] == pytest.approx(10.0)
     assert sum(r["cost"] for r in body["rows"]) == pytest.approx(10.0)
     assert sum(r["costShare"] for r in body["rows"]) == pytest.approx(1.0)
+    assert sum(r["wastedUsd"] for r in body["rows"]) == pytest.approx(0.40)
     assert sum(r["turns"] for r in body["rows"]) == 70
     for row in body["rows"]:
         assert sum(d["cost"] for d in row["daily"]) == pytest.approx(row["cost"])
@@ -144,7 +146,19 @@ def test_agents_are_named_and_ranked_by_cost():
     assert big["kpis"]["toolErrorRate"]["value"] == pytest.approx(0.1)
     # Two tool calls is under the floor: no rate, never 50%.
     assert body["rows"][1]["kpis"]["toolErrorRate"] == {"value": None, "n": 2}
-    assert _by_kind(body, "deleted")["agentId"] == "a-gone"
+
+
+def test_deleted_agents_are_one_row_and_take_no_place_under_the_limit(monkeypatch):
+    # The deleted Agent outspends every other one, and still doesn't take the only place.
+    monkeypatch.setattr(
+        agent_spend_routes, "batch_get_agent_labels",
+        lambda ids: {i: LABELS[i] for i in ids if i in LABELS and i != "a-big"},
+    )
+    body = _get(limit=1)
+    assert [r["kind"] for r in body["rows"]] == ["agent", "deleted", "hidden", "no_agent"]
+    assert body["rows"][0]["name"] == "Course Planner"
+    deleted = _by_kind(body, "deleted")
+    assert (deleted["agents"], deleted["agentId"], deleted["cost"]) == (3, None, pytest.approx(4.25))
 
 
 def test_hidden_agents_are_one_row_with_no_name_or_id():
@@ -155,15 +169,16 @@ def test_hidden_agents_are_one_row_with_no_name_or_id():
     assert (hidden["agents"], hidden["turns"], hidden["cost"]) == (2, 10, 1.75)
 
 
-def test_no_agent_is_the_remainder_and_gives_no_cost_per_turn():
+def test_no_agent_is_the_remainder_with_its_waste_but_nothing_per_turn():
     row = _by_kind(_get(), "no_agent")
-    assert row["cost"] == pytest.approx(3.5) and row["turns"] == 17
+    assert row["cost"] == pytest.approx(3.5) and row["turns"] == 16
     assert row["kpis"]["costPerTurn"]["value"] is None and row["kpis"]["wastePerTurn"]["value"] is None
+    assert row["wastedUsd"] == pytest.approx(0.10)
 
 
 def test_agents_past_the_limit_are_one_row():
     other = _by_kind(_get(limit=1), "other")
-    assert other["agents"] == 2 and other["cost"] == pytest.approx(0.75)
+    assert other["agents"] == 1 and other["cost"] == pytest.approx(0.5)
 
 
 def test_a_failed_name_lookup_shows_ids_and_says_so(monkeypatch):

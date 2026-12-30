@@ -1,7 +1,7 @@
 import { TrendChartPoint } from '../components/cost-trends-chart.component';
 import { AgentSpendResponse, AgentSpendRow } from '../models';
 
-export type AgentSortColumn = 'cost' | 'turns' | 'costPerTurn' | 'wastePerTurn' | 'toolErrorRate';
+export type AgentSortColumn = 'cost' | 'turns' | 'costPerTurn' | 'wastedUsd' | 'wastePerTurn' | 'toolErrorRate';
 
 export interface AgentSort {
   column: AgentSortColumn;
@@ -10,7 +10,7 @@ export interface AgentSort {
 
 /** Grouped rows sit under the Agents whatever the sort: they are remainders, not competitors. */
 export function isSingleAgent(row: AgentSpendRow): boolean {
-  return row.kind === 'agent' || row.kind === 'deleted' || row.kind === 'unresolved';
+  return row.kind === 'agent' || row.kind === 'unresolved';
 }
 
 export function rowKey(row: AgentSpendRow): string {
@@ -22,7 +22,7 @@ export function rowName(row: AgentSpendRow): string {
     case 'agent':
       return row.name || 'Untitled Agent';
     case 'deleted':
-      return 'Deleted Agent';
+      return 'Deleted Agents';
     case 'unresolved':
       return row.agentId ?? 'Unknown Agent';
     case 'other':
@@ -39,12 +39,12 @@ export function rowDetail(row: AgentSpendRow): string {
   switch (row.kind) {
     case 'agent':
       return row.ownerName ?? '';
-    case 'deleted':
-      return row.agentId ?? '';
     case 'unresolved':
       return '';
     case 'other':
       return 'Past the largest Agents listed above';
+    case 'deleted':
+      return `${row.agents.toLocaleString('en-US')} in total`;
     case 'hidden':
       return `${row.agents.toLocaleString('en-US')} in total, not listed by name`;
     case 'no_agent':
@@ -55,6 +55,7 @@ export function rowDetail(row: AgentSpendRow): string {
 function sortValue(row: AgentSpendRow, column: AgentSortColumn): number | null {
   if (column === 'cost') return row.cost;
   if (column === 'turns') return row.turns;
+  if (column === 'wastedUsd') return row.wastedUsd;
   return row.kpis[column]?.value ?? null;
 }
 

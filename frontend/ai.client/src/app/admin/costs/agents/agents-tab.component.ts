@@ -12,6 +12,7 @@ const COLUMNS: ReadonlyArray<{ id: AgentSortColumn; label: string }> = [
   { id: 'turns', label: 'Turns' },
   { id: 'cost', label: 'Cost' },
   { id: 'costPerTurn', label: 'Cost / turn' },
+  { id: 'wastedUsd', label: 'Waste' },
   { id: 'wastePerTurn', label: 'Waste / turn' },
   { id: 'toolErrorRate', label: 'Tool errors' },
 ];
@@ -36,7 +37,7 @@ const COLUMNS: ReadonlyArray<{ id: AgentSortColumn; label: string }> = [
         <h3 id="agent-spend-heading" class="text-lg/7 font-semibold text-gray-900 dark:text-white">Cost by Agent</h3>
         <p class="mt-1 text-sm/6 text-gray-600 dark:text-gray-400">
           @if (spend(); as data) {
-            {{ usd(data.totalCost) }} of model usage. Waste is the cost of prompt-cache misses that could have been avoided.
+            {{ usd(data.totalCost) }} of model usage. Waste is the extra cost of writing context to the prompt cache again before it expired. It includes expected cases, such as switching models.
           } @else {
             Model usage split by the Agent that ran it.
           }
@@ -61,7 +62,7 @@ const COLUMNS: ReadonlyArray<{ id: AgentSortColumn; label: string }> = [
                 <tr class="text-xs/5 font-medium text-gray-600 dark:text-gray-300">
                   <th scope="col" class="px-6 py-2 text-left font-medium">Agent</th>
                   @for (column of columns; track column.id) {
-                    <th scope="col" class="px-3 py-2 text-right font-medium" [attr.aria-sort]="ariaSort(column.id)">
+                    <th scope="col" class="px-2 py-2 text-right font-medium" [attr.aria-sort]="ariaSort(column.id)">
                       <button
                         type="button"
                         (click)="sortBy(column.id)"
@@ -86,7 +87,7 @@ const COLUMNS: ReadonlyArray<{ id: AgentSortColumn; label: string }> = [
                         (click)="toggle(row.key)"
                         [attr.aria-expanded]="openKey() === row.key"
                         [attr.aria-controls]="openKey() === row.key ? 'agent-spend-daily' : null"
-                        class="flex max-w-[12rem] items-start sm:max-w-[22rem] gap-2 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
+                        class="flex max-w-[12rem] items-start gap-2 sm:max-w-[17rem] @6xl:max-w-[22rem] rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
                       >
                         <ng-icon
                           [name]="openKey() === row.key ? 'heroChevronDown' : 'heroChevronRight'"
@@ -101,16 +102,17 @@ const COLUMNS: ReadonlyArray<{ id: AgentSortColumn; label: string }> = [
                         </span>
                       </button>
                     </th>
-                    <td class="px-3 py-2 text-right whitespace-nowrap text-gray-900 tabular-nums dark:text-white">{{ row.turns }}</td>
-                    <td class="px-3 py-2 text-right font-medium whitespace-nowrap text-gray-900 tabular-nums dark:text-white">{{ row.cost }}</td>
-                    <td class="px-3 py-2 text-right whitespace-nowrap text-gray-900 tabular-nums dark:text-white">{{ row.costPerTurn }}</td>
-                    <td class="px-3 py-2 text-right whitespace-nowrap text-gray-900 tabular-nums dark:text-white">{{ row.wastePerTurn }}</td>
-                    <td class="px-3 py-2 text-right whitespace-nowrap text-gray-900 tabular-nums dark:text-white">{{ row.toolErrorRate }}</td>
+                    <td class="px-2 py-2 text-right whitespace-nowrap text-gray-900 tabular-nums dark:text-white">{{ row.turns }}</td>
+                    <td class="px-2 py-2 text-right font-medium whitespace-nowrap text-gray-900 tabular-nums dark:text-white">{{ row.cost }}</td>
+                    <td class="px-2 py-2 text-right whitespace-nowrap text-gray-900 tabular-nums dark:text-white">{{ row.costPerTurn }}</td>
+                    <td class="px-2 py-2 text-right whitespace-nowrap text-gray-900 tabular-nums dark:text-white">{{ row.waste }}</td>
+                    <td class="px-2 py-2 text-right whitespace-nowrap text-gray-900 tabular-nums dark:text-white">{{ row.wastePerTurn }}</td>
+                    <td class="px-2 py-2 text-right whitespace-nowrap text-gray-900 tabular-nums dark:text-white">{{ row.toolErrorRate }}</td>
                     <td class="px-6 py-2 text-right whitespace-nowrap text-gray-900 tabular-nums dark:text-white">{{ row.share }}</td>
                   </tr>
                   @if (openKey() === row.key) {
                     <tr id="agent-spend-daily">
-                      <td colspan="7" class="p-0">
+                      <td colspan="8" class="p-0">
                         <!-- As wide as the visible area, not the scrolling table, so a phone shows the whole chart. -->
                         <div class="sticky left-0 w-[100cqw] p-4">
                           <app-cost-trends-chart
@@ -225,6 +227,7 @@ function toView(row: AgentSpendRow) {
     turns: row.turns.toLocaleString('en-US'),
     cost: formatUsd(row.cost),
     costPerTurn: formatKpiValue(row.kpis['costPerTurn']?.value, 'usd'),
+    waste: formatUsd(row.wastedUsd),
     wastePerTurn: formatKpiValue(row.kpis['wastePerTurn']?.value, 'usd'),
     toolErrorRate: formatKpiValue(row.kpis['toolErrorRate']?.value, 'percent'),
     share: formatKpiValue(row.costShare, 'percent'),

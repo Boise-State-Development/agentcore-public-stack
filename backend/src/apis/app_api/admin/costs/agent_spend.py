@@ -5,19 +5,24 @@ from ``ledger_kpis.group_kpis``, the one place a ledger KPI is computed.
 
 The rows always add up to the ledger's total for the month:
 
-* every Agent a user can see is a row of its own, the largest ``limit`` of them;
+* every Agent that still exists and a user can see is a row of its own, the
+  largest ``limit`` of them;
 * the Agents past ``limit`` are one ``other`` row;
+* deleted Agents are one ``deleted`` row. They have no name left to show, and
+  one row each would push Agents that still exist past ``limit``. A deleted
+  hidden Agent is in it too, since the record that said it was hidden is gone;
 * hidden Agents (a project's harness, a personal assistant's copy) are one
   ``hidden`` row, because no surface lists them by name;
 * what ran under no Agent is the ``no_agent`` row: the fleet's counters less
   every Agent's. It holds API-key, voice and side calls as well as plain chat
-  turns, so a cost per turn over it would be wrong and is not given.
+  turns, so a figure per turn over it would be wrong and is not given. Its waste
+  in dollars is, on every row, because that is where most of it can be.
 """
 
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Tuple
 
 from apis.shared.assistants.service import is_hidden_agent
 from apis.shared.costs import ledger_kpis
@@ -77,6 +82,7 @@ def _table_row(
         "turns": int(counters["turns"]),
         "calls": int(counters["calls"]),
         "cost": counters["cost"],
+        "wastedUsd": counters["wastedUsd"],
         "costShare": counters["cost"] / total_cost if total_cost > 0 else None,
         "kpis": kpis,
         "daily": daily,
@@ -94,18 +100,22 @@ def agent_spend_table(
     """``{"totalCost", "rows"}``: Agents by cost, then the grouped rows.
 
     ``labels`` is the Agent records by id. An id missing from it is a deleted
-    Agent. ``None`` means the lookup failed: every Agent is then ``unresolved``
+    Agent, counted in the ``deleted`` row. ``None`` means the lookup failed: every Agent is then ``unresolved``
     and shows its id, because nothing can say which were deleted or hidden.
     """
     by_agent = group_rows(agent_rows, lambda r: str(r.get("agentId") or "unknown"))
     hidden: List[Row] = []
+    deleted: List[Row] = []
     visible: List[Dict[str, Any]] = []
     for agent_id, rows in by_agent.items():
         label = labels.get(agent_id) if labels is not None else None
         if label and is_hidden_agent(SimpleNamespace(kind=label.get("kind"))):
             hidden.extend(rows)
             continue
-        kind: RowKind = "unresolved" if labels is None else ("agent" if label else "deleted")
+        if labels is not None and not label:
+            deleted.extend(rows)
+            continue
+        kind: RowKind = "unresolved" if labels is None else "agent"
         visible.append({
             "kind": kind,
             "id": agent_id,
@@ -130,9 +140,11 @@ def agent_spend_table(
     if rest:
         rest_rows = [r for a in rest for r in a["rows"]]
         table.append(_table_row("other", _counters(rest_rows), _daily(rest_rows), total_cost, agents=len(rest)))
-    if hidden:
-        count = len({str(r.get("agentId")) for r in hidden})
-        table.append(_table_row("hidden", _counters(hidden), _daily(hidden), total_cost, agents=count))
+    groups: List[Tuple[RowKind, List[Row]]] = [("deleted", deleted), ("hidden", hidden)]
+    for group, rows in groups:
+        if rows:
+            count = len({str(r.get("agentId")) for r in rows})
+            table.append(_table_row(group, _counters(rows), _daily(rows), total_cost, agents=count))
     if no_agent["calls"] > 0 or no_agent["cost"] > 0:
         table.append(_table_row("no_agent", no_agent, _daily_less(version_rows, agent_rows), total_cost, agents=0))
     return {"totalCost": total_cost, "rows": table}
