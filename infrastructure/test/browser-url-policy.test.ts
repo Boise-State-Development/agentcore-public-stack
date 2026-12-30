@@ -16,6 +16,7 @@ import {
   BROWSER_MANAGED_POLICY_KEY,
 } from '../lib/constructs/agentcore/browser-policy-construct';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 describe('buildBrowserManagedPolicy', () => {
   it('renders a Chromium URLBlocklist document', () => {
@@ -73,7 +74,7 @@ describe('browser policy in the stack', () => {
       env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
     });
     stack.wireCompute();
-    template = Template.fromStack(stack);
+    template = withPoliciesListed(Template.fromStack(stack));
   });
 
   it('versions the policy bucket so past states are auditable', () => {

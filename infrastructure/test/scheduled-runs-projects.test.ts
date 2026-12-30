@@ -11,6 +11,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { PlatformStack } from '../lib/platform-stack';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 function synth(projectsEnabled: boolean): Template {
   const app = new cdk.App();
@@ -24,7 +25,7 @@ function synth(projectsEnabled: boolean): Template {
     env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
   });
   stack.wireCompute();
-  return Template.fromStack(stack);
+  return withPoliciesListed(Template.fromStack(stack));
 }
 
 function lambdaEnvironment(template: Template, idFragment: string): Record<string, unknown> {

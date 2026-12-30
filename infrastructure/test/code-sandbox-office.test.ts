@@ -27,6 +27,7 @@ import {
 } from '../lib/constructs/agentcore/code-sandbox-office-construct';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_PREFIX, MOCK_REGION } from './helpers/mock-config';
 import { runtimeEnvironment } from './helpers/runtime-worst-case';
+import { withPoliciesListed } from './helpers/role-policies';
 
 const PREFIX = 'AgentCoreCodeInterpreter';
 const RUNTIME_INTERPRETER_ROLE = 'AgentCoreCodeInterpreterCodeInterpreterExecutionRole5A00171B';
@@ -40,7 +41,7 @@ function synth(overrides: Partial<AppConfig>): Template {
     env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
   });
   stack.wireCompute();
-  return Template.fromStack(stack);
+  return withPoliciesListed(Template.fromStack(stack));
 }
 
 function resources(template: Template, type: string): [string, any][] {

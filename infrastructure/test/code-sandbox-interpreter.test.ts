@@ -23,6 +23,7 @@ import {
 } from '../lib/constructs/agentcore/code-interpreter-construct';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_PREFIX, MOCK_REGION } from './helpers/mock-config';
 import { runtimeEnvironment, synthWorstCasePlatformStack } from './helpers/runtime-worst-case';
+import { withPoliciesListed } from './helpers/role-policies';
 
 interface Statement {
   Sid?: string;
@@ -54,7 +55,7 @@ function synthWired(prefix?: string): Template {
     env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
   });
   stack.wireCompute();
-  return Template.fromStack(stack);
+  return withPoliciesListed(Template.fromStack(stack));
 }
 
 function oneResource(template: Template, type: string, idPrefix: string): [string, any] {

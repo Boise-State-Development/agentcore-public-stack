@@ -17,6 +17,7 @@ import { Template } from 'aws-cdk-lib/assertions';
 import { PlatformStack } from '../lib/platform-stack';
 import { MEMORY_STATS_ATTRIBUTES } from '../lib/constructs/inference-api/inference-api-iam-roles';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 interface Statement {
   Sid?: string;
@@ -45,7 +46,7 @@ describe('Runtime memory stats grant', () => {
       env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
     });
     stack.wireCompute();
-    template = Template.fromStack(stack);
+    template = withPoliciesListed(Template.fromStack(stack));
   });
 
   it('is a managed policy on the Runtime role whose one memory-table statement is pinned to the stats attributes', () => {

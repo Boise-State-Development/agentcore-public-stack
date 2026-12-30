@@ -19,6 +19,7 @@ import {
 } from '../lib/constructs/data/deployment-table-grants';
 import { createMockConfig } from './helpers/mock-config';
 import { synthWorstCasePlatformStack } from './helpers/runtime-worst-case';
+import { withPoliciesListed } from './helpers/role-policies';
 
 interface Statement {
   Sid?: string;
@@ -70,7 +71,7 @@ describe('DynamoDB table grants', () => {
 
   beforeAll(() => {
     ({ config, template } = synthWorstCasePlatformStack());
-    const resources = template.toJSON().Resources as Record<string, any>;
+    const resources = withPoliciesListed(template).toJSON().Resources as Record<string, any>;
     const arnOf = (name: string): string =>
       `arn:aws:dynamodb:${config.awsRegion}:${config.awsAccount}:table/${name}`;
 

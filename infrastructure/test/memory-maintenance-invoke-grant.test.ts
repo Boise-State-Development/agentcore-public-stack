@@ -14,6 +14,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { PlatformStack } from '../lib/platform-stack';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 interface PolicyDocument {
   Statement?: Array<{ Action?: string | string[] }>;
@@ -41,7 +42,7 @@ describe('Memory maintenance invoke grant', () => {
       env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
     });
     stack.wireCompute();
-    template = Template.fromStack(stack);
+    template = withPoliciesListed(Template.fromStack(stack));
   });
 
   it('is an invoke-only managed policy on the app-api task role', () => {

@@ -95,6 +95,7 @@ import { DynamoDbAlarmsConstruct } from './constructs/observability/dynamodb-ala
 import { AiPathAlarmsConstruct } from './constructs/observability/ai-path-alarms-construct';
 import { collectAlarms } from './constructs/observability/alarm-factory';
 import { LogRetentionAspect } from './constructs/observability/log-retention';
+import { InlineRolePolicies } from './constructs/security/inline-role-policies';
 import { PlatformDashboardConstruct } from './constructs/observability/platform-dashboard-construct';
 import { LambdaAlarmsConstruct } from './constructs/observability/lambda-alarms-construct';
 import { EcsServiceAlarmsConstruct } from './constructs/observability/ecs-service-alarms-construct';
@@ -310,6 +311,9 @@ export class PlatformStack extends cdk.Stack {
     // Covers log groups CDK creates for its own machinery, which default to
     // 731 days and are declared nowhere in this codebase.
     cdk.Aspects.of(this).add(new LogRetentionAspect(config));
+
+    // One resource per role back, out of CloudFormation's 500.
+    InlineRolePolicies.applyTo(this);
 
     // ============================================================
     // Observability routing
