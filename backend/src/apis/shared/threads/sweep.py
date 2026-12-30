@@ -433,8 +433,9 @@ def landing_signals(
     zone = _zone(timezone_name)
     out: List[LandingSignal] = []
     for post in posts:
-        if post.get("kind") == "task_started":
-            # Not something the user was shown to act on: the card's own signal says they ran it.
+        if post.get("kind") in ("task_started", "hello"):
+            # Not something the user was shown to act on: a started card's own signal says they ran
+            # it, and an assistant's hello says nothing to land.
             continue
         rows = by_run.get(str(post.get("runId") or ""), [])
         said: List[str] = []

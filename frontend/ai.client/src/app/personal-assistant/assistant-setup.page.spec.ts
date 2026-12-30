@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { ConfigService } from '../services/config.service';
 import { FEATURES } from '../services/features';
 import { OAuthConsentService } from '../services/oauth-consent/oauth-consent.service';
@@ -175,10 +175,10 @@ describe('AssistantSetupPage', () => {
     await settle(fixture);
 
     expect(root.querySelector('h1')?.textContent).toContain('Chief of staff is ready');
-    expect(root.textContent).toContain('Your first brief arrives at 8:00 AM.');
+    expect(root.textContent).toContain('Say hello now, or wait for your first brief, which arrives at 8:00 AM.');
     expect(root.textContent).toContain('example-calendar');
     expect(root.textContent).not.toContain('On your phone');
-    expect(root.querySelector('a[href="/assistant"]')?.textContent).toContain('Open your assistant');
+    expect(root.querySelector('a[href="/assistant"]')?.textContent).toContain('Settings');
     expect(refresh).toHaveBeenCalled();
 
     press(root, 'Turn on scheduled runs');
@@ -186,6 +186,16 @@ describe('AssistantSetupPage', () => {
     await settle(fixture);
     expect(root.textContent).toContain('Scheduled runs are on.');
     expect(root.textContent).not.toContain('Turn on scheduled runs');
+
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    press(root, 'Chat with Chief of staff');
+    http.expectOne(`${URL}/thread`).flush({ detail: 'Not right now.' }, { status: 503, statusText: 'Unavailable' });
+    await settle(fixture);
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain('Not right now.');
+    press(root, 'Chat with Chief of staff');
+    http.expectOne(`${URL}/thread`).flush({ assistantId: 'pa-1', sessionId: 'day-1', created: false });
+    await settle(fixture);
+    expect(navigate).toHaveBeenCalledWith(['/s', 'day-1'], { queryParams: { assistantId: 'pa-1' } });
   });
 
   it('goes back a step without losing what was typed', async () => {

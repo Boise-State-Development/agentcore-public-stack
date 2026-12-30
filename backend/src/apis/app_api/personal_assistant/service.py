@@ -62,6 +62,7 @@ from apis.shared.personal_assistants.adoption import (
 )
 from apis.shared.personal_assistants.assignment import resolve_blueprint_for_user
 from apis.shared.personal_assistants import schedules as copy_schedules
+from apis.shared.personal_assistants.hello import hello_text
 from apis.shared.personal_assistants.materialize import (
     SOURCES_RULE,
     connects,
@@ -81,12 +82,14 @@ from apis.shared.personal_assistants.models import (
     AssistantSetupRequest,
     AssistantSourcesResponse,
     AssistantStateResponse,
+    AssistantThreadResponse,
     AssistantUpdateRequest,
     BlueprintScheduleSummary,
     PersonalAssistantView,
     SourceOption,
     SourceServerTool,
     SourceSignIn,
+    StartThreadRequest,
 )
 from apis.shared.personal_assistants.repository import get_blueprint_repository
 from apis.shared.scheduled_prompts.models import ScheduledPrompt, exemption_granted
@@ -498,6 +501,11 @@ class PersonalAssistantService:
         if with_schedules:
             schedules = await self._create_schedules(user, item, version_item, body)
             runs_enabled = await _enable_scheduled_runs(user, request)
+        try:
+            await _start_thread(user, item, body.timezone, schedules, runs_enabled)
+        except Exception:
+            # The assistant stands; opening its thread starts it (``POST /assistant/thread``).
+            logger.warning("Couldn't start a personal assistant's thread at setup", exc_info=True)
         logger.info(
             "Personal assistant set up",
             extra={
@@ -514,6 +522,23 @@ class PersonalAssistantService:
         return await self._state(
             user, item, show_notice=False, schedules=schedules, scheduled_runs_enabled=runs_enabled
         )
+
+    async def start_thread(self, user: User, body: StartThreadRequest) -> AssistantThreadResponse:
+        """The copy's thread, started with its hello when nothing has posted to it yet (§8.2)."""
+        _pointer, item = await self._copy(user)
+        if item is None:
+            raise PersonalAssistantError(404, "You haven't set up an assistant.")
+        schedules: List[ScheduledPrompt] = []
+        runs_enabled: Optional[bool] = None
+        if _scheduled_runs_enabled():
+            try:
+                schedules = await _copy_schedule_list(user.user_id, str(item["assistantId"]))
+            except Exception:
+                # The hello then promises no brief; the thread still starts.
+                logger.warning("Couldn't read a personal assistant's schedules for its hello", exc_info=True)
+        if schedules:
+            runs_enabled = await _scheduled_runs_on(user)
+        return await _start_thread(user, item, body.timezone, schedules, runs_enabled)
 
     @staticmethod
     def _new_copy_item(
@@ -1103,6 +1128,56 @@ async def _delete_thread_pointer(user_id: str, assistant_id: str) -> None:
             await repo.delete(user_id, thread_scope(assistant_id))
     except Exception:
         logger.warning("Couldn't remove a personal assistant's thread pointer", exc_info=True)
+
+
+async def _start_thread(
+    user: User,
+    item: Dict[str, Any],
+    timezone_name: Optional[str],
+    schedules: List[ScheduledPrompt],
+    runs_enabled: Optional[bool],
+) -> AssistantThreadResponse:
+    """The copy's standing thread, created with its hello if it has none. No model call.
+
+    The day session carries the copy's binding, as the worker's posts give it, so a reply
+    from any client runs on the assistant.
+    """
+    from apis.shared.threads.models import thread_scope
+    from apis.shared.threads.posting import ThreadPost, ThreadPoster
+    from apis.shared.threads.repository import ThreadRepository
+
+    repo = ThreadRepository()
+    if not repo.enabled:
+        raise PersonalAssistantError(503, "Your assistant's thread can't be opened right now. Try again.")
+    assistant_id = str(item["assistantId"])
+    name = str(item.get("name") or "Assistant")
+    zone = next((s.timezone for s in schedules if s.timezone), None) or timezone_name
+    post = ThreadPost(
+        schedule_id="",
+        run_id="",
+        run_session_id="",
+        label="",
+        kind="hello",
+        # Schedules that can't run yet are not promised.
+        text=hello_text(name, user.name, [] if runs_enabled is False else schedules),
+    )
+    started = await asyncio.to_thread(
+        ThreadPoster(repo).start,
+        user_id=user.user_id,
+        scope=thread_scope(assistant_id),
+        timezone_name=zone,
+        title=name,
+        preferences={"assistantId": assistant_id},
+        post=post,
+    )
+    if started.created:
+        logger.info(
+            "Personal assistant thread started",
+            extra={"event": "personal_assistant_thread_started", "assistant_id": assistant_id},
+        )
+    return AssistantThreadResponse(
+        assistant_id=assistant_id, session_id=started.thread_session_id, created=started.created
+    )
 
 
 _service: Optional[PersonalAssistantService] = None

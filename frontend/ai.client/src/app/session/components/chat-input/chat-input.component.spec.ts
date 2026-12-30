@@ -3398,6 +3398,8 @@ describe('ChatInputComponent — the per-message file limit', () => {
     expect(submitted).toHaveLength(1);
     expect(submitted[0].content).toBe('Help me draft a budget justification.');
     expect(submitted[0].fileUploadIds).toEqual(['u1', 'u2']);
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelector('textarea')?.value).toBe('');
     expect(TestBed.inject(ComposerDraftStorageService).read(NEW_CONVERSATION_DRAFT_KEY).attachments).toBeUndefined();
   });
 

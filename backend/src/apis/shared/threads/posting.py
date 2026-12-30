@@ -64,7 +64,9 @@ SEED_TAIL_TEXT_MAX_CHARS = 600
 _RETRIES = 4
 _ROW_WAIT_SECONDS = 0.25
 
-PostKind = Literal["finding", "brief", "waiting", "task_started", "task_result"]
+#: ``hello`` is a personal assistant's opening message (personal-assistants.md §8.2), written by
+#: app-api from a fixed text: no run made it, so it has no schedule, run or items.
+PostKind = Literal["finding", "brief", "waiting", "task_started", "task_result", "hello"]
 
 #: What a ``task_started`` post says (§9.10). Its label is the card's title.
 TASK_STARTED_TEXT = "I've started."
@@ -447,14 +449,7 @@ class ThreadPoster:
         thread = self.threads._get(user_id, scope)
         created = rotated = False
         if thread is None:
-            day = local_day(now, timezone_name)
-            session_id = str(uuid.uuid4())
-            name = _title()
-            thread, created = self.threads._create(
-                user_id, scope, session_id=session_id, day=day, timezone=timezone_name, title=name
-            )
-            if created:
-                self._create_day_session(user_id, thread, name, preferences, now, seed=None, pending=[])
+            thread, created = self._open(user_id, scope, timezone_name, _title(), preferences, now, pending=[])
         else:
             today = local_day(now, thread.timezone or timezone_name)
             if rotate and today > thread.day:
@@ -474,7 +469,69 @@ class ThreadPoster:
             posted_at=post.posted_at,
         )
 
+    def start(
+        self,
+        *,
+        user_id: str,
+        scope: str,
+        timezone_name: Optional[str],
+        title: str,
+        preferences: Dict[str, Any],
+        post: ThreadPost,
+    ) -> PostResult:
+        """Create the thread for ``scope`` with ``post`` as its first message, or return the one there is.
+
+        For a thread a user opens before anything posted to it (personal-assistants.md §8.2). An
+        existing thread is returned as it stands, with nothing posted and no rotation, and of two
+        racing starts only the one whose pointer was written posts, so there is one hello. A
+        display row or ``recent`` line that can't be written is logged: the thread exists by
+        then, and the model still has the post from the session's row.
+        """
+        thread = self.threads._get(user_id, scope)
+        created = False
+        if thread is None:
+            thread, created = self._open(
+                user_id, scope, timezone_name, title, preferences, self._now(), pending=[post.pending_entry()]
+            )
+        if created:
+            try:
+                self.table.put_item(Item=post.row(user_id, thread.current_session_id))
+                self._append_recent(user_id, scope, post)
+            except Exception:
+                logger.warning("Thread %s: its first message was not written", scope, exc_info=True)
+        return PostResult(
+            scope=scope,
+            thread_session_id=thread.current_session_id,
+            post_id=post.post_id if created else "",
+            created=created,
+            posted_at=post.posted_at if created else "",
+        )
+
     # ── the thread session's row ────────────────────────────────────────
+
+    def _open(
+        self,
+        user_id: str,
+        scope: str,
+        timezone_name: Optional[str],
+        title: str,
+        preferences: Dict[str, Any],
+        now: datetime,
+        *,
+        pending: List[Dict[str, Any]],
+    ) -> tuple:
+        """Create the pointer and its first day session. ``(thread, created)``; a lost race creates neither."""
+        thread, created = self.threads._create(
+            user_id,
+            scope,
+            session_id=str(uuid.uuid4()),
+            day=local_day(now, timezone_name),
+            timezone=timezone_name,
+            title=title,
+        )
+        if created:
+            self._create_day_session(user_id, thread, title, preferences, now, seed=None, pending=pending)
+        return thread, created
 
     def _row_key(self, user_id: str, session_id: str) -> Dict[str, str]:
         return {"PK": f"USER#{user_id}", "SK": f"S#{session_id}"}

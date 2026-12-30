@@ -33,7 +33,9 @@ from apis.shared.personal_assistants.models import (
     AssistantUpdateRequest,
     BlueprintContent,
     BlueprintSchedule,
+    StartThreadRequest,
 )
+from apis.shared.personal_assistants.hello import first_name
 from apis.shared.personal_assistants.repository import BlueprintRepository, reset_blueprint_repository
 from apis.shared.personal_assistants.schedules import (
     apply_sync,
@@ -50,6 +52,8 @@ from apis.shared.scheduled_prompts.service import (
     read_scheduled_prompt,
     update_scheduled_prompt,
 )
+from apis.shared.threads import ThreadRepository
+from apis.shared.threads.posting import ThreadPostStore
 
 AWS_REGION = "us-east-1"
 TEMPLATES = "test-agent-templates"
@@ -923,3 +927,61 @@ class TestAddBack:
     async def test_an_unknown_time_zone_is_refused_by_the_body(self):
         with pytest.raises(ValueError):
             AddScheduleRequest(blueprint_schedule_id="s-0000000b", timezone="Mars/Olympus")
+
+
+@pytest.mark.asyncio
+class TestHello:
+    """Setup starts the thread with a hello, and opening it starts one that is missing (§8.2)."""
+
+    @staticmethod
+    def _posts(session_id: str):
+        return ThreadPostStore().list_for_session(session_id=session_id, user_id=USER.user_id)
+
+    async def test_setup_starts_the_thread_with_a_hello(self, svc):
+        svc.publish(_content())
+        state = await svc.service.set_up(USER, _setup(name="Robin"), REQUEST)
+        thread = await ThreadRepository().get(USER.user_id, state.assistant.assistant_id)
+        assert thread.title == "Robin" and thread.timezone == "America/Boise"
+        (post,) = self._posts(thread.current_session_id)
+        assert post["kind"] == "hello"
+        assert post["text"] == (
+            "Hi Member, I'm Robin, your personal assistant. Your brief arrives daily at 6:00 AM, and "
+            "I'll check in when something needs you. What's on your plate today?"
+        )
+        opened = await svc.service.start_thread(USER, StartThreadRequest())
+        assert not opened.created and opened.session_id == thread.current_session_id
+
+    async def test_a_hello_promises_nothing_that_cant_run(self, svc):
+        svc.grant = None
+        svc.publish(_content())
+        state = await svc.service.set_up(USER, _setup(), REQUEST)
+        thread = await ThreadRepository().get(USER.user_id, state.assistant.assistant_id)
+        assert "brief" not in self._posts(thread.current_session_id)[0]["text"]
+
+    async def test_a_thread_that_cant_start_doesnt_stop_setup_and_opening_it_starts_it(self, svc, monkeypatch):
+        async def fail(*_a, **_kw):
+            raise RuntimeError("table unreachable")
+
+        svc.publish(_content())
+        with monkeypatch.context() as patched:
+            patched.setattr(pa_service, "_start_thread", fail)
+            state = await svc.service.set_up(USER, _setup(), REQUEST)
+        assert await ThreadRepository().get(USER.user_id, state.assistant.assistant_id) is None
+        opened = await svc.service.start_thread(USER, StartThreadRequest(timezone="UTC"))
+        assert opened.created and self._posts(opened.session_id)[0]["kind"] == "hello"
+        # The schedules' zone, not the caller's guess, so days turn over when the brief does.
+        thread = await ThreadRepository().get(USER.user_id, state.assistant.assistant_id)
+        assert thread.timezone == "America/Boise"
+
+    async def test_without_an_assistant_there_is_no_thread_to_open(self, svc):
+        with pytest.raises(PersonalAssistantError) as refused:
+            await svc.service.start_thread(USER, StartThreadRequest())
+        assert refused.value.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "name,expected",
+    [("Ada Lovelace", "Ada"), ("Lovelace, Ada M.", "Ada"), ("ada@example.edu", ""), ("user-1", ""), ("", ""), (None, "")],
+)
+def test_the_hello_greets_by_name_only_when_it_is_one(name, expected):
+    assert first_name(name) == expected

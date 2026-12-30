@@ -69,7 +69,7 @@ import { ComposerDraftService } from '../../services/session/composer-draft.serv
 import { ThreadPostComponent } from '../../../threads/components/thread-post.component';
 import { TaskCardComponent } from '../../../threads/components/task-card.component';
 import { ThreadPostsStateService } from '../../../threads/thread-posts-state.service';
-import { ThreadPost, ThreadView } from '../../../threads/thread.models';
+import { HELLO_STARTERS, ThreadPost, ThreadView } from '../../../threads/thread.models';
 import { TimelineMark, burstLabels, dayLabel, placePosts, placeTaskCards, quoteLine } from '../../../threads/thread-timeline';
 
 /**
@@ -342,6 +342,11 @@ export class MessageListComponent {
     return this.taskCardsByPost().get(postId) ?? [];
   }
 
+  /** What to say first, under the assistant's hello, until the user has written (§8.2 there). */
+  protected startersFor(post: ThreadPost): readonly string[] {
+    return post.kind === 'hello' && this.messages().length === 0 && !this.isChatLoading() ? HELLO_STARTERS : [];
+  }
+
   protected postsAfter(turnKey: string): readonly ThreadPost[] {
     return this.placedPosts().after.get(turnKey) ?? [];
   }
@@ -359,6 +364,8 @@ export class MessageListComponent {
    *  assistant message. The page reuses the normal submit path with a
    *  canned prompt. */
   continueRequested = output<void>();
+  /** A starter under an assistant's hello was pressed: the page sends it as the user's message. */
+  starterSelected = output<string>();
   /** Bubbled up when the user clicks "Try again" after a provider outage. */
   outageRetryRequested = output<void>();
   modelNoticeReviewRequested = output<void>();

@@ -82,7 +82,7 @@ version              conditional writes; every writer checks it
 createdAt, updatedAt
 ```
 
-- **Created lazily** by the first post, with a new session row (a plain UUID id, owned by the user, carrying the scope's `assistantId` and, for a harness, its project, as a reply from the Conversations tab does today). Two racing first posts converge through a conditional `PutItem`: the loser reads the winner's session id.
+- **Created lazily** by the first post (a personal assistant's thread is started at setup, by a `hello`: `personal-assistants.md` §8.2), with a new session row (a plain UUID id, owned by the user, carrying the scope's `assistantId` and, for a harness, its project, as a reply from the Conversations tab does today). Two racing first posts converge through a conditional `PutItem`: the loser reads the winner's session id.
 - **A session id alone does not name a conversation.** Every read and write is under `USER#{userId}`, so a pointer can never lead to another user's session.
 - **Deleting the thread** (a route in §5.4) deletes the pointer only. Its daily sessions stay ordinary conversations, deletable one by one.
 
@@ -96,7 +96,7 @@ When `_finish_watch_run` decides **notify** for a schedule with `postToThread` (
    ```
    PK = USER#{userId}   SK = TPOST#{postedAt}#{postId}     GSI: SESSION#{threadSessionId} / TPOST#{postedAt}
    postId, postedAt, scheduleId, runId, runSessionId, label
-   kind: "finding" | "brief" | "waiting" | "task_result"
+   kind: "finding" | "brief" | "waiting" | "task_started" | "task_result" | "hello"
    taskIds?      the suggested tasks this post carries (§9.3), ≤ 2
    text          the run's final assistant text, ≤ 4,000 characters
    parts?        the same text split into ≤ 4 bubbles on its paragraphs, for a brief (§5.5)
