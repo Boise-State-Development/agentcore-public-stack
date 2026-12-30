@@ -39,7 +39,9 @@ from datetime import datetime, timezone
 from typing import Optional, Collection, Dict, Any, List, Set, Tuple, TYPE_CHECKING
 
 from agents.main_agent.config.constants import Defaults, EnvVars
+from apis.shared.compaction_settings.models import SOURCE_USER
 from apis.shared.compaction_settings.resolve import resolve_compaction_config
+from apis.shared.compaction_settings.user_prefs import load_user_level
 from apis.shared.costs.side_call_metering import COMPACTION_SUMMARY, schedule_side_call_cost
 from apis.shared.feature_flags import compaction_settings_enabled
 from apis.shared.models.task_models import TaskModelSlot, resolve_task_model
@@ -1264,6 +1266,29 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             return None
         return policy.get("level")
 
+    async def _user_compaction_level(self) -> Optional[str]:
+        """The level the user saved, or ``None`` to follow the admin's default.
+
+        ``None`` on an unattended run: nobody is watching the conversation to
+        judge the trade-off. When the read fails, the level the user's last turn
+        ran on: falling back to the default could park a cut that ``later`` was
+        chosen to avoid.
+        """
+        if not compaction_settings_enabled():
+            return None
+        from apis.shared.scheduled_prompts.models import is_headless_session
+
+        if is_headless_session(self.config.session_id):
+            return None
+        try:
+            return await load_user_level(self.user_id)
+        except Exception:
+            logger.warning("Saved compaction level unavailable; keeping the last turn's", exc_info=True)
+            policy = self.compaction_state.policy if self.compaction_state else None
+            if isinstance(policy, dict) and policy.get("levelSource") == SOURCE_USER:
+                return policy.get("level")
+            return None
+
     def _set_turn_cache_ttl(self, model_id: Optional[str], model_provider: Optional[str]) -> None:
         """Record the model's prompt-cache window for the restore and this turn's head-of-turn decisions.
 
@@ -1813,10 +1838,11 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             return None
 
         # The level this turn runs on, resolved every turn and never stored on
-        # the manager: another agent may serve this session's next one. A
-        # cached read, after the turn's last model call. No user has a saved
-        # level yet, so every turn takes the admin's default.
-        resolved = await resolve_compaction_config(self.compaction_config)
+        # the manager: another agent may serve this session's next one. Both
+        # reads are cached, and run after the turn's last model call.
+        resolved = await resolve_compaction_config(
+            self.compaction_config, user_level=await self._user_compaction_level()
+        )
         config = resolved.config
 
         # Re-read persisted state before touching it — on EVERY turn, not just

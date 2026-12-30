@@ -51,7 +51,8 @@ def _to_dynamo(value: Any) -> Any:
 
 def _read_item(table_name: str) -> List[dict]:
     key = {"PK": COMPACTION_SETTINGS_KEY, "SK": COMPACTION_SETTINGS_KEY}
-    item = _table(table_name).get_item(Key=key).get("Item")
+    # Consistent: a page opened right after a save must see it, version included.
+    item = _table(table_name).get_item(Key=key, ConsistentRead=True).get("Item")
     return [item] if item else []
 
 

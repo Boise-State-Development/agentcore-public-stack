@@ -16,13 +16,14 @@ import { LocalSettingsService } from '../../../services/local-settings.service';
 import { SpinnerComponent } from '../../../components/spinner/spinner.component';
 import { isRetiring } from '../../../shared/utils/retirement';
 import { ManagedModel, keepsConversationsForReview } from '../../../admin/manage-models/models/managed-model.model';
+import { CompactionPreferenceComponent } from './compaction-preference.component';
 import { FEATURES } from '../../../services/features';
 import { HandoffNotificationService } from '../../../session/services/handoff/handoff-notification.service';
 
 @Component({
   selector: 'app-chat-preferences-settings',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NgIcon, RouterLink, SpinnerComponent],
+  imports: [NgIcon, RouterLink, SpinnerComponent, CompactionPreferenceComponent],
   providers: [
     provideIcons({ heroSparkles, heroChatBubbleLeftRight, heroChevronRight, heroBugAnt, heroBellAlert }),
   ],
@@ -138,6 +139,10 @@ import { HandoffNotificationService } from '../../../session/services/handoff/ha
           </div>
         </form>
       </div>
+
+      @if (features.compactionSettings) {
+        <app-compaction-preference [modelId]="previewModelId()" />
+      }
 
       <!-- Show Token Count toggle -->
       <div class="rounded-lg border border-gray-200 bg-white dark:border-white/10 dark:bg-gray-800">
@@ -332,6 +337,11 @@ export class ChatPreferencesSettingsPage {
     if (!settings || models.length === 0) return '';
     return settings.defaultModelId ?? '';
   });
+
+  /** The model a new conversation starts on: the saved default, else the organization's. */
+  protected readonly previewModelId = computed(
+    () => this.currentDefaultModelId() || (this.modelService.availableModels().find((m) => m.isDefault)?.modelId ?? null),
+  );
 
   async onModelChange(event: Event): Promise<void> {
     const select = event.target as HTMLSelectElement;
