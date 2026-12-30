@@ -53,6 +53,8 @@ from apis.shared.errors import (
     is_model_read_timeout_error,
     is_service_unavailable_error,
     model_read_timeout_message,
+    is_model_end_of_life_error,
+    model_end_of_life_message,
     provider_unavailable_message,
     unsupported_attachment_message,
 )
@@ -317,11 +319,7 @@ def _handle_completion_events(event: RawEvent) -> Tuple[List[ProcessedEvent], bo
         error_message, recoverable = _format_force_stop_message(reason)
         # A provider outage gets its own code so the client can label it and
         # offer "Try again", and so the coordinator can name the model.
-        code = (
-            ErrorCode.PROVIDER_UNAVAILABLE
-            if error_message == _PROVIDER_UNAVAILABLE_MESSAGE
-            else ErrorCode.AGENT_ERROR
-        )
+        code = _FORCE_STOP_CODES.get(error_message, ErrorCode.AGENT_ERROR)
 
         error_event = StreamErrorEvent(
             error=error_message,
@@ -391,6 +389,13 @@ def _handle_retry_events(event: RawEvent, retry_state: Dict[str, int]) -> List[P
 # The outage copy before the coordinator knows the model: it names neither the
 # model nor the provider. Also how the force-stop handler recognizes the case.
 _PROVIDER_UNAVAILABLE_MESSAGE = provider_unavailable_message()
+_MODEL_END_OF_LIFE_MESSAGE = model_end_of_life_message()
+
+#: Force-stop replies that carry their own error code. Everything else is AGENT_ERROR.
+_FORCE_STOP_CODES: Dict[str, ErrorCode] = {
+    _PROVIDER_UNAVAILABLE_MESSAGE: ErrorCode.PROVIDER_UNAVAILABLE,
+    _MODEL_END_OF_LIFE_MESSAGE: ErrorCode.MODEL_END_OF_LIFE,
+}
 
 
 def _format_force_stop_message(reason: Any) -> tuple[str, bool]:
@@ -404,6 +409,11 @@ def _format_force_stop_message(reason: Any) -> tuple[str, bool]:
     """
     reason_str = str(reason or "")
     reason_lower = reason_str.lower()
+
+    # First: one of its wordings opens with "Access denied", which a branch
+    # below would answer with advice about permissions.
+    if is_model_end_of_life_error(reason_lower):
+        return _MODEL_END_OF_LIFE_MESSAGE, False
 
     # Bedrock rejects requests where two document blocks in the conversation
     # share the same name. This can happen when the same file (or two files

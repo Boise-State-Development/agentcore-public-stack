@@ -27,6 +27,9 @@ class ErrorCode(str, Enum):
     # is this platform's own outage: the SPA labels the fault as the
     # provider's on this code and offers "Try again".
     PROVIDER_UNAVAILABLE = "provider_unavailable"
+    # The provider has withdrawn the model (Bedrock end of life, or Legacy access
+    # that lapsed). Permanent for this model, so never offered as "Try again".
+    MODEL_END_OF_LIFE = "model_end_of_life"
 
     # Agent-specific errors
     AGENT_ERROR = "agent_error"
@@ -207,6 +210,41 @@ def is_service_unavailable_error(error_lower: str) -> bool:
         error_lower: The error text, ALREADY lowercased by the caller.
     """
     return any(marker in error_lower for marker in _SERVICE_UNAVAILABLE_MARKERS)
+
+
+# A model its provider has withdrawn. The first wording was captured from Converse
+# on dev (2026-12-30, Claude 3 Haiku and Sonnet 4): `ResourceNotFoundException`,
+# "This model version has reached the end of its life. Please refer to the AWS
+# documentation for more details." The second is Bedrock's refusal of a Legacy
+# model an account left idle; it opens with "Access denied", so callers must ask
+# this before their access-denied branch. The exception name alone is not enough:
+# a mistyped id raises it too.
+_MODEL_END_OF_LIFE_MARKERS = (
+    "reached the end of its life",
+    "marked by provider as legacy",
+)
+
+
+def is_model_end_of_life_error(error_lower: str) -> bool:
+    """Whether a lowercased error string says the provider has withdrawn the model."""
+    return any(marker in error_lower for marker in _MODEL_END_OF_LIFE_MARKERS)
+
+
+def model_end_of_life_message(model_name: Optional[str] = None) -> str:
+    """The reply when the turn's model no longer exists at its provider.
+
+    One copy for the force-stop classifier and the raised-error path; the stream
+    coordinator rebuilds it with the model's name. It never says "try again":
+    the same model fails the same way for good. Keeps the leading "⚠️", which
+    the coordinator passes through unwrapped.
+    """
+    subject = model_name.strip() if model_name and model_name.strip() else "This model"
+    return (
+        f"⚠️ **{subject} is no longer available**\n\n"
+        "The provider has retired this model, so sending your message again won't "
+        "help. Choose another model to continue this conversation.\n\n"
+        "If an agent chose this model, ask the agent's owner to pick a different one."
+    )
 
 
 # Who runs a model, by `ModelProvider` value: (service the user can name, the
@@ -576,6 +614,12 @@ Please try again."""
     if message == provider_unavailable_message():
         code = ErrorCode.PROVIDER_UNAVAILABLE
 
+    # Permanent, unlike an outage: the same model fails the same way for good.
+    if is_model_end_of_life_error(error_lower):
+        code = ErrorCode.MODEL_END_OF_LIFE
+        message = model_end_of_life_message()
+        recoverable = False
+
     # By type, and last: the reason names an AWS error code that the text
     # matches above would read as a model provider outage.
     if isinstance(error, MemoryReadFailed):
@@ -592,6 +636,8 @@ Please try again."""
         metadata["error_kind"] = "max_tokens"
     if code == ErrorCode.PROVIDER_UNAVAILABLE:
         metadata["error_kind"] = "provider_unavailable"
+    if code == ErrorCode.MODEL_END_OF_LIFE:
+        metadata["error_kind"] = "model_end_of_life"
 
     return ConversationalErrorEvent(
         code=code,

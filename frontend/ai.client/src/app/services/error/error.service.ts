@@ -19,6 +19,8 @@ export enum ErrorCode {
   TIMEOUT = 'timeout',
   /** The model provider (Bedrock, OpenAI, Gemini) failed on its side. */
   PROVIDER_UNAVAILABLE = 'provider_unavailable',
+  /** The provider has withdrawn the model for good. Never a "Try again". */
+  MODEL_END_OF_LIFE = 'model_end_of_life',
 
   // Agent-specific errors
   AGENT_ERROR = 'agent_error',
@@ -304,6 +306,7 @@ export class ErrorService {
       [ErrorCode.SERVICE_UNAVAILABLE]: 'Service Unavailable',
       [ErrorCode.TIMEOUT]: 'Request Timeout',
       [ErrorCode.PROVIDER_UNAVAILABLE]: 'Model Provider Unavailable',
+      [ErrorCode.MODEL_END_OF_LIFE]: 'Model No Longer Available',
       [ErrorCode.AGENT_ERROR]: 'Agent Error',
       [ErrorCode.TOOL_ERROR]: 'Tool Error',
       [ErrorCode.MODEL_ERROR]: 'Model Error',

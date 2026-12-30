@@ -52,4 +52,21 @@ For each task you pick a model and, when the model has one, an **Effort** level 
 - **When it applies:** within a minute, with no deploy. A compaction change applies from each conversation's next compaction, so existing summaries are not rewritten.
 - **Fallback:** a task never fails because of this setting. If the assigned model is turned off, deleted or retired with no replacement, the task runs its default and the tab says why. A retired model with a replacement runs the replacement.
 - **Cost:** every task is metered. Each model call writes a cost record priced from the model's catalog row, and it counts against the quota of the user whose conversation it ran for, so a larger model costs that user, not the platform. The calls show under their own kinds in the release ledger (`session_title`, `tool_summary`, `compaction_summary`, `document_extract`), never as chat turns. A default with no catalog row (Nova Micro and Nova 2 Lite, unless you add them) is recorded with its tokens but no cost. Add the model to the catalog to price those calls.
-- **Retirement watch:** the built-in defaults are not in the curated catalog, so the tab notes when a default has no catalog row. Watch AWS model lifecycle notices for those ids (`backend/src/apis/shared/models/task_model_defaults.py`), or add the model to the catalog so its retirement and replacement are tracked there.
+- **Retirement watch:** the built-in defaults are not in the curated catalog, so the tab notes when a default has no catalog row. The daily [AWS retirement check](#aws-retirement-dates) still covers those ids. Adding the model to the catalog also lets you set its replacement.
+
+## AWS retirement dates
+
+Once a day the platform compares the models it uses with the retirement dates Amazon Bedrock publishes. **Manage Models** then shows:
+
+- **A badge** on the model's row: *AWS Legacy* when AWS has scheduled its end, *Ended by AWS* once requests to it fail.
+- **A notice above the list** when a model needs you to act, with the date and what to do. It covers models the platform's code uses that have no row, such as the one behind knowledge base search.
+
+A model needs action when AWS has scheduled its end and you haven't marked it deprecated, when your own retirement date is not before AWS's, when AWS's date is within 30 days, or when AWS may be raising its price. Marking a model deprecated clears the first of those right away.
+
+The `models-needing-retirement` CloudWatch alarm sends the same signal to the platform's alarm topic. It notifies once, when the first model needs action, so check the page for others.
+
+Below the list, the page says when the check last ran, and warns if that was more than two days ago.
+
+The check never changes a model. The **Retires on** date you enter is only shown to people: on that day, set the status to *retired* yourself.
+
+AWS publishes nothing for some models, and models called directly from OpenAI or Google aren't AWS's to list. The page names those, so check with the provider.

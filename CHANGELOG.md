@@ -8,12 +8,14 @@ For narrative release notes written for operators and product owners, see [RELEA
 
 ### 🚀 Added
 - **Move every classic knowledge base in one go:** `backend/scripts/migrate_classic_knowledge_bases.py` reports which agents still use the classic (S3 Vectors) pipeline and, with `--apply`, queues them for the existing upgrade worker. It writes nothing by default and refuses to queue while `CDK_MANAGED_KB_MIGRATION_ENABLED` is off in the deployment
+- **A daily check of the models in use against AWS's retirement dates.** Manage Models badges a model AWS is retiring and says what to do, including for models named only in code. A new `models-needing-retirement` alarm sends the same signal to the alarm topic. One new CDK resource, no flag; nothing is retired automatically
 
 ### ⚠️ Changed
 - **`CDK_MANAGED_KB_NEW_DEFAULT` now defaults to off in AWS regions without Bedrock Managed Knowledge Bases** (for example `us-east-2`, `ca-central-1`, `ap-southeast-1`), and synth prints a warning. An explicit value still wins. Deployments in the supported regions are unaffected
 
 ### 🐛 Fixed
 - **A project file is no longer refused with "try again" when trying again can't help.** Where managed knowledge bases are off, the message now says so
+- **A model AWS has ended now says so.** The reply names the model and asks the user to choose another, instead of "Something went wrong … Please try again"
 
 ## [1.46.0] - 2026-12-22
 

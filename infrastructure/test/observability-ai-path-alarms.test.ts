@@ -136,6 +136,19 @@ describe('AI-path alarms (Bedrock, Memory, Gateway, Code Interpreter)', () => {
     });
   });
 
+  it('alarms while any model AWS is retiring still needs an admin', () => {
+    // Our own EMF gauge (`emit_models_needing_retirement`): the names must match.
+    const alarm = byName('models-needing-retirement');
+    expect(alarm.Properties.Namespace).toBe('AgentCoreStack/ModelLifecycle');
+    expect(alarm.Properties.MetricName).toBe('ModelsNeedingRetirement');
+    // Every task sends the same gauge, so Sum would multiply it.
+    expect(alarm.Properties.Statistic).toBe('Maximum');
+    expect(alarm.Properties.Threshold).toBe(0);
+    // Longer than the hourly tick plus jitter, and steady across a gap.
+    expect(alarm.Properties.Period).toBeGreaterThan(3720);
+    expect(alarm.Properties.TreatMissingData).toBe('ignore');
+  });
+
   describe('AgentCore Memory', () => {
     it('alarms on hot-path system errors and throttles', () => {
       for (const name of [
@@ -240,7 +253,7 @@ describe('AI-path alarms (Bedrock, Memory, Gateway, Code Interpreter)', () => {
   it('all AI-path alarms are routed to the alarm topic', () => {
     for (const name of [
       'bedrock-invocation-throttles', 'bedrock-invocation-server-errors',
-      'model-read-timeouts', 'chat-stream-upstream-drops',
+      'model-read-timeouts', 'chat-stream-upstream-drops', 'models-needing-retirement',
       'bedrock-tpm-quota-usage-global-anthropic-claude-sonnet-5',
       'bedrock-tpm-quota-usage-us-anthropic-claude-sonnet-4-20250514-v1-0',
       'agentcore-memory-system-errors',

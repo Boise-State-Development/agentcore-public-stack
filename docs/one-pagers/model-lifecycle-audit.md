@@ -11,6 +11,11 @@ the question of what *else* about our model ids is on a clock we aren't reading.
 dates; an Anthropic deprecation notice is evidence about the API, not about the
 Bedrock model id we actually invoke. The two have diverged before and will again.
 
+> **Out of date since 2026-12-30.** The API now returns dates as well
+> (`legacyTime`, `publicExtendedAccessTime`, `endOfLifeTime`), and app-api checks
+> them daily: `docs/specs/model-retirement.md` §11. The section below is what was
+> true when this ran.
+
 ## What Bedrock actually publishes
 
 A **status, not a date**: `modelLifecycle.status` is `ACTIVE` or `LEGACY`. There

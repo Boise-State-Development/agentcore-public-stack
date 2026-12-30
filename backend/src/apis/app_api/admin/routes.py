@@ -1227,6 +1227,11 @@ from .task_models.routes import router as task_models_admin_router
 
 router.include_router(task_models_admin_router)
 
+# ========== Include Model Lifecycle Admin Subrouter ==========
+from .model_lifecycle.routes import router as model_lifecycle_admin_router
+
+router.include_router(model_lifecycle_admin_router)
+
 # ========== Include Compaction Settings Admin Subrouter ==========
 # Mounted always; every handler 404s while COMPACTION_SETTINGS_ENABLED is off
 # (checked after the scope dependency).
