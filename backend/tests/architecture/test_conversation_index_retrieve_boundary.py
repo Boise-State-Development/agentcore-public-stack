@@ -44,6 +44,7 @@ _KNOWN_REFERENCES = {
     "src/apis/app_api/conversation_index/consumer.py": "ingests and deletes documents (no retrieval)",
     "src/apis/app_api/conversation_index/reconciler.py": "lists and deletes documents (no retrieval)",
     "scripts/cleanup_orphaned_agent_rows.py": "does not count the partition as an orphan",
+    "scripts/migrate_classic_knowledge_bases.py": "skips the partition; it is not an agent's knowledge base",
 }
 
 _RESERVED_NAMES = {"CONVERSATIONS_KB_ID", "RESERVED_KB_IDS", "is_reserved_kb_id"}

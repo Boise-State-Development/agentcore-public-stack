@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
-import { loadConfig, buildCorsOrigins, AppConfig, MEMORY_SENSITIVE_PATTERNS_MAX_CHARS,
+import { loadConfig, buildCorsOrigins, AppConfig, MANAGED_KB_REGIONS, managedKbRegionWarning,
+  MEMORY_SENSITIVE_PATTERNS_MAX_CHARS,
   OBSERVABILITY_DEFAULT_AGENTCORE_ACTIVE_SESSION_THRESHOLD,
   OBSERVABILITY_DEFAULT_AGENTCORE_ERROR_THRESHOLD,
   OBSERVABILITY_DEFAULT_CHAT_STREAM_DROP_THRESHOLD,
@@ -1917,6 +1918,61 @@ describe('RAG Ingestion Configuration', () => {
       delete process.env.CDK_MANAGED_KB_NEW_DEFAULT;
 
       expect(loadConfig(app).managedKb.newDefault).toBe(true);
+    });
+
+    // --- the default follows the region ---
+
+    describe('in a region without Bedrock Managed Knowledge Bases', () => {
+      let warn: jest.SpyInstance;
+
+      beforeEach(() => {
+        app.node.setContext('awsRegion', 'us-east-2');
+        warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => warn.mockRestore());
+
+      const warnings = () => warn.mock.calls.map(([line]) => String(line)).join('\n');
+
+      test.each([undefined, ''])('newDefault defaults to false when the variable is %p', (value) => {
+        if (value === undefined) {
+          delete process.env.CDK_MANAGED_KB_NEW_DEFAULT;
+        } else {
+          process.env.CDK_MANAGED_KB_NEW_DEFAULT = value;
+        }
+
+        expect(loadConfig(app).managedKb.newDefault).toBe(false);
+        expect(warnings()).toMatch(/us-east-2 .*classic \(S3 Vectors\)/);
+      });
+
+      test('an explicit "true" wins, because the list can lag AWS', () => {
+        process.env.CDK_MANAGED_KB_NEW_DEFAULT = 'true';
+
+        expect(loadConfig(app).managedKb.newDefault).toBe(true);
+        expect(warnings()).toMatch(/CDK_MANAGED_KB_NEW_DEFAULT is on\..*never become searchable/);
+      });
+
+      test('context can turn it on too', () => {
+        app.node.setContext('managedKb', { newDefault: true });
+
+        expect(loadConfig(app).managedKb.newDefault).toBe(true);
+      });
+
+      test('turning migration on is warned about', () => {
+        process.env.CDK_MANAGED_KB_MIGRATION_ENABLED = 'true';
+
+        expect(loadConfig(app).managedKb.migrationEnabled).toBe(true);
+        expect(warnings()).toMatch(/CDK_MANAGED_KB_MIGRATION_ENABLED is on too: .*every upgrade will fail/);
+      });
+    });
+
+    test.each([...MANAGED_KB_REGIONS])('newDefault stays on in %s, with no warning', (region) => {
+      app.node.setContext('awsRegion', region);
+
+      const { managedKb } = loadConfig(app);
+
+      expect(managedKb.newDefault).toBe(true);
+      expect(managedKbRegionWarning(region, managedKb)).toBeUndefined();
     });
 
     test('migrationEnabled defaults to false when CDK_MANAGED_KB_MIGRATION_ENABLED is unset', () => {

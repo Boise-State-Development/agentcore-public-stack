@@ -43,6 +43,7 @@ from apis.app_api.documents.models import (
 )
 from apis.app_api.documents.services.document_service import get_document, list_assistant_documents
 from apis.app_api.kb_upgrade.born_managed import begin_born_managed
+from apis.app_api.kb_upgrade.service import new_default_enabled
 from apis.app_api.documents.services.storage_service import generate_download_url
 from apis.app_api.sync_policies import routes as sync_routes
 from apis.app_api.sync_policies.models import (
@@ -132,6 +133,16 @@ async def _require_managed_knowledge(harness: Assistant) -> None:
     if resolve_engine(record) == ENGINE_MANAGED:
         return
     logger.warning("project harness %s: no managed knowledge base; refusing the file", harness.assistant_id)
+    if not new_default_enabled():
+        # Off by choice, or because the region has no Bedrock Managed Knowledge
+        # Bases. Trying again won't help, so don't suggest it.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Project files aren't available on this deployment, because managed "
+                "knowledge bases are turned off or not offered in its AWS region."
+            ),
+        )
     raise HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         detail="The project's knowledge base can't be set up right now. Try again in a few minutes.",

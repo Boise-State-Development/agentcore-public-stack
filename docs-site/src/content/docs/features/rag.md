@@ -84,6 +84,49 @@ cost. See
 [Feature Flags](/agentcore-public-stack/configuration/feature-flags/) for the
 managed reconcilers, caps and cost alarms.
 
+### Regions
+
+Amazon Bedrock Managed Knowledge Bases aren't offered in every AWS region. As
+of 2026-12-22 they are sold in `us-east-1`, `us-west-2`, `eu-central-1`,
+`eu-west-1`, `eu-west-2`, `ap-northeast-1` and `ap-southeast-2`.
+
+In any other region `CDK_MANAGED_KB_NEW_DEFAULT` defaults to off: new agents
+use a classic knowledge base, projects can't hold files, and `cdk synth` prints
+a warning. If AWS has added your region since, set the variable to `true`; an
+explicit value always wins over the list.
+
+A deployment in one of those regions that ran 1.44.0 or later without setting
+the variable may hold knowledge bases that were declared managed and never
+built. The report below counts them as `managed_not_built`.
+
+### Moving every classic knowledge base
+
+The Upgrade button moves one knowledge base at a time and needs its owner. To
+move all of them, set `CDK_MANAGED_KB_MIGRATION_ENABLED` to `true`, deploy
+`platform.yml`, and use the bulk script. It only reports until you pass
+`--apply`:
+
+```bash
+cd backend
+uv run python scripts/migrate_classic_knowledge_bases.py \
+  --project-prefix my-prefix --region us-west-2
+```
+
+The report counts what is ready, what is already managed, and what needs a
+person: a knowledge base over its byte cap, or one whose last attempt failed.
+Try a few of the smallest first, then the rest:
+
+```bash
+uv run python scripts/migrate_classic_knowledge_bases.py \
+  --project-prefix my-prefix --region us-west-2 \
+  --apply --confirm-prefix my-prefix --limit 5
+```
+
+Replace `--limit 5` with `--all` to queue everything. The background worker
+takes up to 20 every 15 minutes. Each knowledge base keeps answering from the
+classic index until its managed copy has been checked, and one that fails stays
+classic. Run the report again to follow progress; it is safe to re-run.
+
 ## The rag-ingestion Lambda
 
 Classic ingestion runs in the `rag-ingestion` Lambda, a container image built
