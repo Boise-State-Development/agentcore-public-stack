@@ -15,6 +15,10 @@ WHAT THE REPORT SAYS, per agent that has documents
 * ``ready``             classic, with documents to carry across. ``--apply`` queues these.
 * ``over_cap``          classic, but larger than the owner's byte cap, so the worker would
                         refuse it. Raise ``CDK_MANAGED_KB_PER_OWNER_BYTES`` first.
+* ``missing_files``     classic, but the original file of at least one processed document
+                        is not in S3, so the worker would refuse it. The report lists the
+                        document ids. Remove those documents, then upload them again if
+                        possible; a new upload alone leaves the old one. Never queued.
 * ``no_ready_documents`` classic, and no document ever finished processing. Nothing to
                         carry across.
 * ``running``           queued, or part-way through.
@@ -33,11 +37,14 @@ SAFETY
   ``--project-prefix``, and a size: ``--limit N``, ``--agent ID`` or ``--all``.
 * ``--apply`` first reads the deployed migration Lambdas and refuses if
   ``CDK_MANAGED_KB_MIGRATION_ENABLED`` isn't on there, because nothing would ever pick up
-  the queued work. The byte caps come from the same place, so they are the real ones.
+  the queued work. The byte caps and the documents bucket come from the same place, so
+  they are the real ones.
+* ``--apply`` also refuses if it can't read that bucket, because it could not tell which
+  knowledge bases have files missing. Your credentials need to list it.
 * Smallest knowledge bases go first, so a small ``--limit`` is a cheap trial.
 * Safe to re-run: a knowledge base that is running or done is not queued twice.
 * Managed storage bills about $5.00/GB-month; the report prints the estimate.
-* The output holds agent ids, counts and byte totals. No names, file names or user ids.
+* The output holds agent and document ids, counts and byte totals. No names, file names or user ids.
 
 Run it (a person, not CI), then run the report again to follow progress. The worker's
 schedule takes up to 20 knowledge bases every 15 minutes::
@@ -56,7 +63,7 @@ import collections
 import json
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, List, Optional, Sequence
 
@@ -64,6 +71,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 READY = "ready"
 OVER_CAP = "over_cap"
+MISSING_FILES = "missing_files"
 NO_READY_DOCUMENTS = "no_ready_documents"
 RUNNING = "running"
 FAILED = "failed"
@@ -73,17 +81,20 @@ MANAGED_NOT_BUILT = "managed_not_built"
 NO_AGENT = "no_agent"
 
 #: Outcomes that still depend on the classic pipeline, in report order.
-CLASSIC_OUTCOMES = (READY, OVER_CAP, NO_READY_DOCUMENTS, RUNNING, FAILED, ROLLED_BACK, NO_AGENT)
+CLASSIC_OUTCOMES = (
+    READY, OVER_CAP, MISSING_FILES, NO_READY_DOCUMENTS, RUNNING, FAILED, ROLLED_BACK, NO_AGENT,
+)
 ALL_OUTCOMES = CLASSIC_OUTCOMES + (MANAGED, MANAGED_NOT_BUILT)
 
 MANAGED_USD_PER_GB_MONTH = 5.00
 
 FLAG_MIGRATION_ENABLED = "MANAGED_KB_MIGRATION_ENABLED"
 CAP_VARIABLES = ("MANAGED_KB_PER_OWNER_DEFAULT_BYTES", "MANAGED_KB_PER_OWNER_ELEVATED_BYTES")
+BUCKET_VARIABLE = "S3_ASSISTANTS_DOCUMENTS_BUCKET_NAME"
 
 
 class PreflightError(Exception):
-    """The deployment can't run migrations, or can't be read to find out."""
+    """The deployment can't run these migrations, or can't be read to find out."""
 
 
 @dataclass
@@ -96,6 +107,7 @@ class KbPlan:
     owner_id: str = ""
     visibility: str = "PRIVATE"
     detail: str = ""
+    missing_document_ids: List[str] = field(default_factory=list)
 
     def summary(self) -> Dict[str, Any]:
         """What is printed. Never the owner id."""
@@ -108,6 +120,8 @@ class KbPlan:
         }
         if self.detail:
             out["detail"] = self.detail
+        if self.missing_document_ids:
+            out["missingDocumentIds"] = self.missing_document_ids
         return out
 
 
@@ -167,8 +181,12 @@ def _pages(table, **kwargs: Any) -> Iterator[Dict[str, Any]]:
         kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
 
-def read_fleet(table) -> List[KbPlan]:
-    """A plan for every agent that has documents, smallest knowledge base first."""
+def read_fleet(table, s3=None, bucket: str = "") -> List[KbPlan]:
+    """A plan for every agent that has documents, smallest knowledge base first.
+
+    With ``bucket``, the ones ``--apply`` could queue are also checked for original
+    files that are gone, which the rows alone can't show.
+    """
     from apis.shared.kb_backend.reserved import is_reserved_kb_id
 
     metadata: Dict[str, Dict[str, Any]] = {}
@@ -197,11 +215,31 @@ def read_fleet(table) -> List[KbPlan]:
         plan_kb(agent_id, metadata.get(agent_id), records.get(agent_id), items)
         for agent_id, items in documents.items()
     ]
+    if bucket:
+        for plan in plans:
+            if plan.outcome in (READY, FAILED):
+                check_files(plan, documents[plan.agent_id], s3, bucket)
     return sorted(plans, key=lambda p: (p.bytes, p.documents, p.agent_id))
 
 
+def check_files(plan: KbPlan, documents: Sequence[Dict[str, Any]], s3, bucket: str) -> None:
+    """Mark ``plan`` ``missing_files`` if the worker would refuse it for that."""
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    from apis.app_api.kb_migration import worker
+
+    complete = [item for item in documents if worker.is_complete(item)]
+    try:
+        missing = worker.missing_source_files(plan.agent_id, complete, bucket, s3)
+    except (BotoCoreError, ClientError) as exc:
+        raise PreflightError(f"could not check the original files in {bucket}: {exc}") from exc
+    if missing:
+        plan.outcome = MISSING_FILES
+        plan.missing_document_ids = sorted(worker.document_id_of(item) for item in missing)
+
+
 def deployed_settings(session, project_prefix: str) -> Dict[str, str]:
-    """The migration Lambdas' own environment: the flag and the byte caps in force."""
+    """The migration Lambdas' own environment: the flag, the byte caps and the bucket."""
     from botocore.exceptions import BotoCoreError, ClientError
 
     ssm, lambda_client = session.client("ssm"), session.client("lambda")
@@ -218,7 +256,7 @@ def deployed_settings(session, project_prefix: str) -> Dict[str, str]:
     # The dispatcher decides whether queued work is picked up; the worker enforces the caps.
     worker = environment("worker")
     settings = {FLAG_MIGRATION_ENABLED: environment("dispatcher").get(FLAG_MIGRATION_ENABLED, "")}
-    settings.update({name: worker[name] for name in CAP_VARIABLES if worker.get(name)})
+    settings.update({name: worker[name] for name in (*CAP_VARIABLES, BUCKET_VARIABLE) if worker.get(name)})
     return settings
 
 
@@ -277,7 +315,7 @@ def print_report(plans: Sequence[KbPlan], verbose: bool) -> None:
     print(f"managed storage for the ready ones: about ${cost:.2f}/month")
     for plan in plans:
         # The ones a person has to look at are always listed.
-        if verbose or plan.outcome in (OVER_CAP, FAILED, ROLLED_BACK, MANAGED_NOT_BUILT, NO_AGENT):
+        if verbose or plan.outcome in (OVER_CAP, MISSING_FILES, FAILED, ROLLED_BACK, MANAGED_NOT_BUILT, NO_AGENT):
             print(json.dumps(plan.summary()))
 
 
@@ -356,7 +394,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         return 1
 
-    plans = read_fleet(session.resource("dynamodb").Table(table_name))
+    table = session.resource("dynamodb").Table(table_name)
+    try:
+        bucket = settings.get(BUCKET_VARIABLE, "")
+        if not bucket:
+            raise PreflightError("the documents bucket is unknown, so missing files can't be checked for")
+        plans = read_fleet(table, session.client("s3"), bucket)
+    except PreflightError as exc:
+        if args.apply:
+            print(f"refusing to queue anything: {exc}", file=sys.stderr)
+            return 1
+        print(f"warning: {exc}\nwarning: files not checked; some 'ready' ones may fail", file=sys.stderr)
+        plans = read_fleet(table)
     if args.agent:
         found = {p.agent_id for p in plans}
         for agent_id in sorted(set(args.agent) - found):

@@ -90,6 +90,14 @@ def _no_documents_table():
 
 
 @pytest.fixture(autouse=True)
+def _source_files_present():
+    """``run_shadow`` checks S3 for every original file. No bucket here, so by
+    default they are all there; ``TestMissingSourceFiles`` covers the check."""
+    with patch.object(worker, "missing_source_files", return_value=[]):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def lease_release():
     """``run_step`` releases its lease through the real table once a step ends.
     Tests that stub ``take_lease`` have no table, so unpatched the release would
@@ -467,6 +475,119 @@ class TestTheLeaseIsReleased:
 
 
 # ── Worker: shadow and catch-up ──────────────────────────────────────────────
+#: The real function; the autouse fixture above replaces the module attribute.
+_missing_source_files = worker.missing_source_files
+
+
+class TestMissingSourceFiles:
+    """A ``complete`` row with no S3 object. Bedrock accepts the ingest and then has
+    no record of the document, which used to cost three re-sends and two hours."""
+
+    @pytest.fixture()
+    def s3(self, monkeypatch):
+        from moto import mock_aws
+
+        for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
+            monkeypatch.setenv(name, "testing")
+        with mock_aws():
+            import boto3
+
+            client = boto3.client("s3", region_name="us-east-1")
+            client.create_bucket(Bucket=BUCKET)
+            yield client
+
+    def test_only_documents_without_an_object_are_missing(self, s3):
+        legacy = {**_doc("d2"), "filename": "my notes (1).pdf"}
+        del legacy["s3Key"]  # key rebuilt from the filename
+        elsewhere = {**_doc("d3"), "s3Key": "other/place.pdf"}
+        unresolvable = {**_doc("d4"), "filename": ""}
+        del unresolvable["s3Key"]
+        docs = [_doc("d1"), legacy, elsewhere, unresolvable, _doc("d5")]
+        for item in docs[:3]:
+            s3.put_object(Bucket=BUCKET, Key=worker.s3_key_for(ASSISTANT_ID, item), Body=b"x")
+
+        missing = _missing_source_files(ASSISTANT_ID, docs, BUCKET, s3)
+
+        assert [worker.document_id_of(item) for item in missing] == ["d4", "d5"]
+
+    def test_an_unreadable_bucket_raises_rather_than_reading_as_missing(self, s3):
+        from botocore.exceptions import ClientError
+
+        with pytest.raises(ClientError):
+            _missing_source_files(ASSISTANT_ID, [_doc("d1")], "no-such-bucket", s3)
+
+    async def _step(self, missing, current=None, **record):
+        """One ``run_step`` in ``shadow`` over d1 and d2. Returns (result, stored
+        error, backend, reserve mock, provision mock)."""
+        docs = {"d1": _doc("d1"), "d2": _doc("d2")}
+        current = docs if current is None else current
+        backend = StubBackend()
+        check = {"side_effect": missing} if callable(missing) or isinstance(missing, Exception) else {
+            "return_value": missing
+        }
+        with patch.dict("os.environ", BASE_ENV, clear=True), patch.object(
+            worker, "list_document_items", return_value=list(docs.values())
+        ), patch.object(
+            worker, "get_document_item", side_effect=lambda a, d: current.get(d)
+        ), patch.object(
+            worker, "missing_source_files", **check
+        ), patch.object(
+            worker, "take_lease", side_effect=lambda *a: _async_value("lease")
+        ), patch.object(
+            worker, "_record_progress", side_effect=_async_noop
+        ), patch(
+            "apis.shared.kb_backend.byte_cap.reserve_snapshot"
+        ) as reserve, patch(
+            "apis.shared.kb_backend.provisioning.provision_managed_kb", side_effect=_async_noop
+        ) as provision, patch(
+            "apis.shared.kb_backend.metrics.emit_count"
+        ), patch(
+            "apis.shared.kb_backend.records.get_kb_record",
+            return_value=_kb_record(r.SHADOW, totalBytes=None, **record),
+        ), patch(
+            "apis.shared.kb_backend.records.set_migration_state"
+        ) as set_state:
+            result = await worker.run_step(ASSISTANT_ID, ASSISTANT_ID, backend)
+        error = next((a for a in set_state.call_args.args if "Missing" in str(a)), "")
+        return result, error, backend, reserve, provision
+
+    @pytest.mark.asyncio
+    async def test_it_fails_before_anything_is_spent(self):
+        result, error, backend, reserve, provision = await self._step([_doc("d2")])
+
+        assert result.to_state == r.MIGRATION_FAILED
+        assert error.startswith("SourceFilesMissing: ") and "1 document(s): d2.pdf. Remove" in error
+        assert backend.ingested == []
+        reserve.assert_not_called()
+        provision.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_document_deleted_meanwhile_does_not_fail_the_migration(self):
+        result, _, backend, *_ = await self._step([_doc("d2")], current={"d1": _doc("d1")})
+
+        assert result.to_state == r.VERIFY
+        assert backend.ingested == ["d1"]
+
+    @pytest.mark.asyncio
+    async def test_a_check_that_could_not_run_does_not_fail_the_migration(self):
+        result, _, backend, *_ = await self._step(RuntimeError("throttled"))
+
+        assert result.to_state == r.VERIFY
+        assert sorted(backend.ingested) == ["d1", "d2"]
+
+    @pytest.mark.asyncio
+    async def test_a_resume_checks_only_what_is_still_to_send(self):
+        asked = []
+
+        def check(assistant_id, items, bucket):
+            asked.extend(worker.document_id_of(item) for item in items)
+            return []
+
+        await self._step(check, migratedDocIds={"d1"})
+
+        assert asked == ["d2"]
+
+
 class TestShadowAndCatchUp:
     @pytest.mark.asyncio
     async def test_documents_are_ingested_from_their_existing_s3_keys(self):

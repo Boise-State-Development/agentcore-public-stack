@@ -240,6 +240,23 @@ class TestStatus:
         assert "DocumentsNotIndexed" not in status.reason
 
     @pytest.mark.asyncio
+    async def test_documents_with_no_original_file_are_named_for_the_owner(self, table):
+        table.item = _kb_record(
+            migrationState=r.MIGRATION_FAILED,
+            migrationError=(
+                "SourceFilesMissing: the original file is missing from storage for 2 "
+                "document(s): plan (1).pdf, notes.docx. Remove them, upload them again if "
+                "possible, and retry; the knowledge base stays on classic."
+            ),
+        )
+        status = await s.get_upgrade_status(ASSISTANT_ID, can_edit=True)
+        assert status.phase == "failed" and status.can_upgrade is True
+        assert "missing for plan (1).pdf, notes.docx, so" in status.reason
+        # A new upload leaves the broken document in place, so removing comes first.
+        assert "Remove those documents, upload them again" in status.reason
+        assert "SourceFilesMissing" not in status.reason
+
+    @pytest.mark.asyncio
     async def test_an_unrecognised_failure_does_not_leak_the_operator_string(
         self, table
     ):
