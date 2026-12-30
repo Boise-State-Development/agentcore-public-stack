@@ -10,6 +10,8 @@ fails, the run is delivered exactly as before.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from apis.shared.harness.models import ToolTraceEntry  # noqa: F401  (helpers build it)
@@ -907,3 +909,17 @@ async def test_a_resume_that_ran_nothing_posts_nothing(inbox, sessions_metadata_
 
     assert summary["row"] == "retry"
     assert len(_posts(thread)) == before
+
+
+async def test_a_new_thread_goes_by_its_assistants_name(monkeypatch):
+    schedule = SimpleNamespace(schedule_id="s1", assistant_id="pa-1", user_id=USER_ID, label="Robin: brief")
+    monkeypatch.setattr(worker, "assistant_name", lambda scope, user_id: "Robin")
+    assert worker._thread_title(schedule, {"assistantId": "pa-1"}) == "Robin"
+    monkeypatch.setattr(worker, "assistant_name", lambda scope, user_id: None)
+    assert worker._thread_title(schedule, {"assistantId": "pa-1"}) == "Robin: brief"
+
+    def fail(*_a):
+        raise RuntimeError("table unreachable")
+
+    monkeypatch.setattr(worker, "assistant_name", fail)
+    assert worker._thread_title(schedule, {"assistantId": "pa-1"}) == "Robin: brief"

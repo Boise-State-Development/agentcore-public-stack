@@ -133,7 +133,12 @@ from apis.shared.feature_flags import (
     standing_threads_enabled,
     watch_triage_enabled,
 )
-from apis.shared.personal_assistants.adoption import adopt_before_run, has_memory_space, scope_has_memory_space
+from apis.shared.personal_assistants.adoption import (
+    adopt_before_run,
+    assistant_name,
+    has_memory_space,
+    scope_has_memory_space,
+)
 from apis.shared.personal_assistants.schedules import sync_before_run
 from apis.shared.projects.schedule_delivery import ScheduleDelivery
 from apis.shared.projects.schedules import ProjectSchedules
@@ -421,9 +426,10 @@ def render_loop_check(thread, *, brief: bool) -> str:
 
 
 def _thread_title(schedule: ScheduledPrompt, binding: Dict[str, Any]) -> str:
-    """The thread's display name: its project's name, else the schedule's label (§4.2).
+    """The thread's display name: its project's or personal assistant's name, else the schedule's
+    label (§4.2).
 
-    Called by the poster only when it creates a thread, so a post costs no project read.
+    Called by the poster only when it creates a thread, so a post costs no extra read.
     Never raises.
     """
     project_id = binding.get("projectId")
@@ -436,6 +442,13 @@ def _thread_title(schedule: ScheduledPrompt, binding: Dict[str, Any]) -> str:
                 return project.name
         except Exception:
             logger.warning(f"Schedule {schedule.schedule_id}: could not read the thread's project name", exc_info=True)
+    else:
+        try:
+            name = assistant_name(schedule.assistant_id, schedule.user_id)
+            if name:
+                return name
+        except Exception:
+            logger.warning(f"Schedule {schedule.schedule_id}: could not read the thread's assistant name", exc_info=True)
     return schedule.label
 
 
