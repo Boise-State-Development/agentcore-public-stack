@@ -281,6 +281,11 @@ def test_a_turn_adds_itself_to_its_compaction_level_per_model():
     assert _level_row() == []  # the settings are off
 
 
+def test_a_conversation_opted_in_to_long_context_is_a_group_of_its_own():
+    [level] = _level_row(compactionLevel="standard", longContextOptIn=True)
+    assert level.set["levelModel"] == "long_context/us.anthropic.claude-haiku-4-5"
+
+
 def test_a_cuts_summary_call_is_charged_to_the_level_and_the_conversations_model():
     summary = _row(compactionLevel="sooner", turnModelId="us.anthropic.claude-sonnet-5-5", callKind="compaction_summary")
     summary.pop("turnDurationMs")
@@ -293,7 +298,7 @@ def test_a_cuts_summary_call_is_charged_to_the_level_and_the_conversations_model
 
 def test_the_mapping_reads_nothing_outside_the_ledger_projection():
     """The live item and a backfill row read through the projection add up the same."""
-    row = _row(compactionLevel="later", turnModelId="m", emptyAnswer=True, usageEstimated={"inputTokens": "projected"})
+    row = _row(compactionLevel="later", longContextOptIn=True, turnModelId="m", emptyAnswer=True, usageEstimated={"inputTokens": "projected"})
 
     def project(node: Any, paths) -> Dict[str, Any]:
         out: Dict[str, Any] = {}

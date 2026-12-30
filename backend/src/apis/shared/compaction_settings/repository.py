@@ -141,6 +141,8 @@ async def save_settings(settings: CompactionSettings, *, updated_by: str) -> Com
         "updatedBy": saved.updated_by,
         **_to_dynamo(saved.overrides()),
     }
+    if long_context := saved.long_context.stored():
+        item["longContext"] = long_context
     try:
         await asyncio.to_thread(_write_item, table_name, item, settings.version)
     finally:

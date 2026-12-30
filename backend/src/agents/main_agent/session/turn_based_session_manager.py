@@ -39,6 +39,7 @@ from datetime import datetime, timezone
 from typing import Optional, Collection, Dict, Any, List, Set, Tuple, TYPE_CHECKING
 
 from agents.main_agent.config.constants import Defaults, EnvVars
+from apis.shared.compaction_settings.long_context import opted_in_model_ids, passes_line
 from apis.shared.compaction_settings.models import SOURCE_USER
 from apis.shared.compaction_settings.resolve import resolve_compaction_config
 from apis.shared.compaction_settings.user_prefs import load_user_level
@@ -54,7 +55,7 @@ from apis.shared.threads.turn import split_thread_blocks
 from bedrock_agentcore.memory.integrations.strands.session_manager import AgentCoreMemorySessionManager
 from bedrock_agentcore.memory.integrations.strands.config import AgentCoreMemoryConfig
 
-from .compaction_models import CompactionState, CompactionConfig, CompactionResult
+from .compaction_models import CompactionState, CompactionConfig, CompactionResult, LongContextTurn
 from .compaction_policy import CompactionPolicy, choose_checkpoint, estimate_message_tokens
 from .compaction_summary import bound_summary
 from .skill_activations import cut_skills_reminder, with_skills_reminder
@@ -70,7 +71,7 @@ logger = logging.getLogger(__name__)
 
 #: ``compaction.policy`` keys the compaction settings add. Dropped from the merged
 #: snapshot whenever a turn does not set them, so a flag turned off leaves none behind.
-_LEVEL_POLICY_KEYS = frozenset({"level", "levelSource", "protectedTurns"})
+_LEVEL_POLICY_KEYS = frozenset({"level", "levelSource", "protectedTurns", "longContextOptIn"})
 
 # Bound on a single RetrieveMemoryRecords attempt from the per-message
 # long-term memory retrieval hook (see `_get_retrieval_client`). Seconds.
@@ -1266,6 +1267,63 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             return None
         return policy.get("level")
 
+    @property
+    def long_context_window(self) -> Optional[int]:
+        """The window the last decided turn compacted to, when the long-context opt-in was in force."""
+        policy = self.compaction_state.policy if self.compaction_state else None
+        if not isinstance(policy, dict) or not compaction_settings_enabled() or not policy.get("longContextOptIn"):
+            return None
+        window = policy.get("contextWindow")
+        return int(window) if window else None
+
+    async def resolve_long_context(
+        self,
+        model_id: Optional[str],
+        window: Optional[int],
+        line: Optional[int],
+        *,
+        catalog_read: bool = True,
+    ) -> Optional[LongContextTurn]:
+        """Whether this turn's conversation is opted in to long context on ``model_id``.
+
+        ``window`` is the model's long-context window and ``line`` its price line, ``None`` on a
+        model without one; ``catalog_read`` is False when the catalog could not say. ``None``
+        when the opt-in cannot apply, which costs no read. Call it after the turn's last model
+        call and pass the result to ``update_after_turn``, which reuses the row read here.
+        """
+        config = self.compaction_config
+        if not config or not config.enabled or not config.model_relative_enabled:
+            return None
+        if not compaction_settings_enabled() or not model_id or (catalog_read and window is None):
+            return None
+        from apis.shared.scheduled_prompts.models import is_headless_session
+
+        # Nobody is there to accept the price of an unattended run.
+        if is_headless_session(self.config.session_id):
+            return None
+
+        row: Optional[Dict[str, Any]] = None
+        row_read = True
+        try:
+            table = self._get_dynamodb_table() if self.user_id else None
+            row = self._get_session_via_gsi(table, raise_on_error=True) if table else None
+        except Exception:  # noqa: BLE001 - an unread row is an answer here, not a failed turn
+            logger.warning("Session row unavailable; long-context opt-in unknown this turn", exc_info=True)
+            row_read = False
+        if row_read and model_id not in opted_in_model_ids(row):
+            return LongContextTurn(row=row, row_read=True)
+        if not catalog_read:
+            return LongContextTurn(undecided=True, row=row, row_read=row_read)
+
+        resolved = await resolve_compaction_config(config, user_level=await self._user_compaction_level())
+        if resolved.settings_read:
+            allowed = resolved.long_context
+            if allowed is None or window is None or not passes_line(allowed, window, line):
+                return LongContextTurn(row=row, row_read=row_read)
+            if row_read:
+                return LongContextTurn(config=allowed, window=window, row=row, row_read=True)
+        return LongContextTurn(undecided=True, row=row, row_read=row_read)
+
     async def _user_compaction_level(self) -> Optional[str]:
         """The level the user saved, or ``None`` to follow the admin's default.
 
@@ -1405,8 +1463,11 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             logger.debug(f"Initialized DynamoDB table for compaction: {table_name}")
         return TurnBasedSessionManager._dynamodb_table
 
-    def _get_session_via_gsi(self, table) -> Optional[Dict]:
-        """Look up session record using GSI (SessionLookupIndex)."""
+    def _get_session_via_gsi(self, table, *, raise_on_error: bool = False) -> Optional[Dict]:
+        """This session's record through SessionLookupIndex, or ``None`` when there is none.
+
+        A failed read is ``None`` too, unless the caller asks to be told the two apart.
+        """
         try:
             from boto3.dynamodb.conditions import Key
 
@@ -1430,6 +1491,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             return item
 
         except Exception as e:
+            if raise_on_error:
+                raise
             logger.debug(f"GSI lookup failed: {e}")
             return None
 
@@ -1781,6 +1844,7 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         available_skill_names: Optional[Collection[str]] = None,
         prefix_tokens: Optional[int] = None,
         long_context_threshold: Optional[int] = None,
+        long_context: Optional[LongContextTurn] = None,
     ) -> Optional[CompactionResult]:
         """
         Update compaction state after a turn completes.
@@ -1825,6 +1889,10 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             long_context_threshold: the catalog's prompt size past which the
                 model bills on its long-context rates. A compaction level that
                 triggers later than ``standard`` is held under it.
+            long_context: this turn's ``resolve_long_context``. In force, the
+                conversation compacts to the model's long-context window
+                instead of its level's trigger; undecided, this turn decides
+                no cut.
         """
         # In-process "when did the last turn end" for the document-offload
         # cache-gap decision when compaction (whose state stamps updated_at
@@ -1847,6 +1915,13 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
 
         # Re-read persisted state before touching it — on EVERY turn, not just
         # the first. See ``_adopt_persisted_compaction_state`` (#751).
+        undecided = long_context is not None and long_context.undecided
+        if undecided and not long_context.row_read:
+            # The state cannot be re-read either, so writing ours could undo another agent's.
+            logger.warning("compaction_undecided: session row unread; no cut decision this turn")
+            return None
+        if long_context is not None and long_context.row_read:
+            self._stashed_session_row = long_context.row
         self._adopt_persisted_compaction_state()
         state = self.compaction_state
         state.last_input_tokens = input_tokens
@@ -1856,24 +1931,36 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         if rewritten_at is not None:
             state.reasoning_live_from = max(state.reasoning_live_from or 0, rewritten_at)
             self._prefix_rewritten_at = None
+        if undecided:
+            logger.warning("compaction_undecided: long-context opt-in unknown; no cut decision this turn")
+            self._save_compaction_state(state)
+            return None
 
         documents = self.document_index(model_id)
         fixed_prefix = self._fixed_prefix_tokens(
             input_tokens, history_tokens, prefix_tokens, current_messages, documents,
         )
-        policy = CompactionPolicy.for_turn(
-            config,
-            resolved.standard,
-            context_window,
-            long_context_threshold=long_context_threshold,
-            prefix_tokens=fixed_prefix,
-        )
+        opted_in = long_context is not None and long_context.in_force
+        if opted_in:
+            # Its own trigger, so there is no line to hold it under.
+            config = long_context.config
+            policy = CompactionPolicy.for_turn(config, config, long_context.window, prefix_tokens=fixed_prefix)
+        else:
+            policy = CompactionPolicy.for_turn(
+                config,
+                resolved.standard,
+                context_window,
+                long_context_threshold=long_context_threshold,
+                prefix_tokens=fixed_prefix,
+            )
         # Written only while the settings are on and levels have an effect.
         level_fields: Dict[str, Any] = {}
         if compaction_settings_enabled() and policy.source != "legacy":
             level_fields = {"level": resolved.level.value, "levelSource": resolved.level_source}
             if config.protected_turns != self.compaction_config.protected_turns:
                 level_fields["protectedTurns"] = config.protected_turns
+            if opted_in:
+                level_fields["longContextOptIn"] = True
         if policy.prefix_tokens is not None:
             logger.info(
                 "compaction_prefix_bound: prefix≈%d leaves no room under ceiling=%s; "
@@ -2103,7 +2190,13 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
                 response=response,
                 # Which level's cut this paid for, on which conversation model.
                 attributes=(
-                    {"compactionLevel": level_fields["level"], "turnModelId": model_id} if level_fields else None
+                    {
+                        "compactionLevel": level_fields["level"],
+                        "turnModelId": model_id,
+                        **({"longContextOptIn": True} if opted_in else {}),
+                    }
+                    if level_fields
+                    else None
                 ),
             ),
         )

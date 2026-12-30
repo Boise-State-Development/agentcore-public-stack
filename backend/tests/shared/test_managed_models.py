@@ -420,3 +420,25 @@ class TestSpeechPricing:
         )
         assert updated.speech_input_price_per_million_tokens == pytest.approx(3.0)
         assert updated.speech_output_price_per_million_tokens == pytest.approx(12.0)
+
+    @pytest.mark.asyncio
+    async def test_the_long_context_window_is_checked_against_the_row_and_can_be_cleared(self):
+        from apis.shared.models.long_context import long_context_window
+        from apis.shared.models.managed_models import create_managed_model, get_managed_model, update_managed_model
+        from apis.shared.models.models import ManagedModelUpdate
+
+        priced = dict(maxInputTokens=100_000, longContextThresholdTokens=100_000)
+        with pytest.raises(ValueError, match="needs a long-context threshold"):
+            await create_managed_model(_make_model_data(maxInputTokens=100_000, longContextMaxInputTokens=1_000_000))
+        with pytest.raises(ValueError, match="must be above both"):
+            await create_managed_model(_make_model_data(**priced, longContextMaxInputTokens=100_000))
+
+        model = await create_managed_model(_make_model_data(**priced, longContextMaxInputTokens=1_000_000))
+        assert long_context_window(await get_managed_model(model.id)) == 1_000_000
+        # An update names one field; the rule still sees the whole row.
+        with pytest.raises(ValueError, match="must be above both"):
+            await update_managed_model(model.id, ManagedModelUpdate(maxInputTokens=1_000_000))
+        await update_managed_model(model.id, ManagedModelUpdate(modelName="Renamed"))
+        assert (await get_managed_model(model.id)).long_context_max_input_tokens == 1_000_000
+        await update_managed_model(model.id, ManagedModelUpdate(longContextMaxInputTokens=0))
+        assert (await get_managed_model(model.id)).long_context_max_input_tokens is None

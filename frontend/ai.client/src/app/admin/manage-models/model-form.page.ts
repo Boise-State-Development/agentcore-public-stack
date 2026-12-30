@@ -132,6 +132,18 @@ function paramRowBoundsValidator(group: AbstractControl): ValidationErrors | nul
 }
 
 /**
+ * The long-context window must be above the price line and the everyday window.
+ * Mirrors `long_context_window_problem` on the backend.
+ */
+function longContextWindowValidator(group: AbstractControl): ValidationErrors | null {
+  const window = group.get('longContextMaxInputTokens')?.value;
+  if (!window) return null;
+  const line = group.get('longContextThresholdTokens')?.value;
+  const maxInput = group.get('maxInputTokens')?.value ?? 0;
+  return line && window > line && window > maxInput ? null : { longContextWindow: true };
+}
+
+/**
  * FormArray-level validator that catches the two thinking-budget invariants
  * Anthropic enforces (and that `SupportedParams._check_thinking_invariants`
  * also enforces on the backend):
@@ -275,6 +287,7 @@ interface ModelFormGroup {
   longContextThresholdTokens: FormControl<number | null>;
   longContextInputMultiplier: FormControl<number | null>;
   longContextOutputMultiplier: FormControl<number | null>;
+  longContextMaxInputTokens: FormControl<number | null>;
   knowledgeCutoffDate: FormControl<string | null>;
   supportsCaching: FormControl<boolean>;
   mantleApiMode: FormControl<MantleApiMode>;
@@ -420,6 +433,7 @@ export class ModelFormPage implements OnInit {
     longContextThresholdTokens: this.fb.control<number | null>(null, { validators: [Validators.min(1)] }),
     longContextInputMultiplier: this.fb.control<number | null>(null, { validators: [Validators.min(1)] }),
     longContextOutputMultiplier: this.fb.control<number | null>(null, { validators: [Validators.min(1)] }),
+    longContextMaxInputTokens: this.fb.control<number | null>(null, { validators: [Validators.min(1)] }),
     knowledgeCutoffDate: this.fb.control<string | null>(null),
     // Seeded for the form's initial provider ('bedrock') and re-derived on
     // every provider switch. A hardcoded `false` here disagreed with the
@@ -433,7 +447,7 @@ export class ModelFormPage implements OnInit {
       validators: [thinkingInvariantsValidator, maxTokensCeilingValidator],
     }),
     customInferenceParams: this.fb.array<FormGroup<CustomParamRowGroup>>([]),
-  });
+  }, { validators: [longContextWindowValidator] });
 
   // Bound to the "Add custom parameter" input. Cleared after a successful add.
   readonly newCustomParamKey = signal<string>('');
@@ -981,6 +995,7 @@ export class ModelFormPage implements OnInit {
         longContextThresholdTokens: model.longContextThresholdTokens ?? null,
         longContextInputMultiplier: model.longContextInputMultiplier ?? null,
         longContextOutputMultiplier: model.longContextOutputMultiplier ?? null,
+        longContextMaxInputTokens: model.longContextMaxInputTokens ?? null,
         knowledgeCutoffDate: model.knowledgeCutoffDate,
         supportsCaching: model.supportsCaching ?? true,
         mantleApiMode: this.coerceMantleApiMode(model.apiMode),
@@ -1032,6 +1047,7 @@ export class ModelFormPage implements OnInit {
       longContextThresholdTokens: template.longContextThresholdTokens ?? null,
       longContextInputMultiplier: template.longContextInputMultiplier ?? null,
       longContextOutputMultiplier: template.longContextOutputMultiplier ?? null,
+      longContextMaxInputTokens: template.longContextMaxInputTokens ?? null,
       knowledgeCutoffDate: template.knowledgeCutoffDate ?? null,
       supportsCaching: template.supportsCaching ?? true,
       mantleApiMode: this.coerceMantleApiMode(template.apiMode),
@@ -1340,6 +1356,8 @@ export class ModelFormPage implements OnInit {
         longContextThresholdTokens: v.longContextThresholdTokens,
         longContextInputMultiplier: v.longContextInputMultiplier,
         longContextOutputMultiplier: v.longContextOutputMultiplier,
+        // 0 clears a stored window: the update path drops nulls.
+        longContextMaxInputTokens: v.longContextMaxInputTokens ?? 0,
         knowledgeCutoffDate: v.knowledgeCutoffDate,
         supportsCaching: supportsCachingForProvider(v.provider, v.supportsCaching),
         // Only meaningful on an OpenAI-compatible Bedrock surface; null

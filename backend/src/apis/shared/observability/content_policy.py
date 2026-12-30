@@ -131,6 +131,7 @@ SESSION_ROW_PROJECTION: Tuple[str, ...] = (
     "compaction.policy.ceiling",
     "compaction.policy.level",
     "compaction.policy.levelSource",
+    "compaction.policy.longContextOptIn",
     "compaction.summary",   # MEASURED_ONLY — length reported as summaryChars, string dropped
     # Behavioral counters (optional; absent on rows written before they shipped)
     "toolCallCount",
@@ -215,8 +216,10 @@ CALL_ROW_PROJECTION: Tuple[str, ...] = (
     "prefixTokens",
     "windowRemovedMessages",
     "compactionEvents",
-    # The compaction level the turn ran on: sooner / standard / later.
+    # The compaction level the turn ran on: sooner / standard / later, and
+    # whether the user had let the conversation past the model's price line.
     "compactionLevel",
+    "longContextOptIn",
     # Document context, optional: the attachment footprint of the live
     # context at this call (counts, estimated tokens, a format→count map keyed
     # by Bedrock's format enum) and the document_read retrievals the call
@@ -278,6 +281,7 @@ LEDGER_ROW_PROJECTION: Tuple[str, ...] = (
     # The compaction level the turn ran on, and on a cut's summary call the
     # model of the turn it cut for.
     "compactionLevel",
+    "longContextOptIn",
     "turnModelId",
     "ledgered",
 )
