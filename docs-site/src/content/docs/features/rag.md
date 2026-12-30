@@ -113,7 +113,11 @@ uv run python scripts/migrate_classic_knowledge_bases.py \
 ```
 
 The report counts what is ready, what is already managed, and what needs a
-person: a knowledge base over its byte cap, or one whose last attempt failed.
+person: a knowledge base over its byte cap, one whose last attempt failed, or one
+with `missing_files`. That last kind has a document marked as processed whose
+original file is no longer in S3, so there is nothing to carry across. The
+report lists the document ids; remove those documents, then upload them
+again if you can. Uploading alone leaves the broken document in place.
 Try a few of the smallest first, then the rest:
 
 ```bash
