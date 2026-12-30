@@ -134,6 +134,23 @@ def has_memory_space(item: Optional[Dict[str, Any]]) -> bool:
     return bool(item) and item.get("kind") == PERSONAL_KIND and bool(item.get("personalSpaceId"))
 
 
+def assistant_name(scope: Optional[str], user_id: str) -> Optional[str]:
+    """The current name of the user's personal assistant a standing thread belongs to, or ``None``.
+
+    ``None`` for the default scope, any other Agent's thread, another user's copy, and while
+    personal assistants are off. One read of the Agent record. Blocking.
+    """
+    from apis.shared.feature_flags import personal_assistants_enabled
+    from apis.shared.threads.models import DEFAULT_SCOPE
+
+    if not scope or scope == DEFAULT_SCOPE or not personal_assistants_enabled():
+        return None
+    item = read_copy_item(scope)
+    if not item or item.get("kind") != PERSONAL_KIND or item.get("ownerId") != user_id:
+        return None
+    return str(item.get("name") or "").strip() or None
+
+
 def scope_has_memory_space(scope: Optional[str]) -> bool:
     """Whether a standing thread's scope (an Agent id) is a copy with a Memory Space. Blocking.
 

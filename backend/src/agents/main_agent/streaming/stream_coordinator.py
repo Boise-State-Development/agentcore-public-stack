@@ -655,6 +655,9 @@ class StreamCoordinator:
         # this turn — the only turns that need the post-turn artifacts
         # query + `artifact` SSE emit. Normal turns pay nothing.
         artifact_tool_invoked = False
+        # This turn's long-context opt-in, read once after its last model call:
+        # the window the meter shows and the one the cut uses must agree.
+        long_context_turn: Any = None
 
         # MCP Apps (PR #3): toolUseId -> tool name, learned from tool_use /
         # content_block_start events so a later tool_result can be matched
@@ -1298,6 +1301,11 @@ class StreamCoordinator:
                                 # badge and the cut can never disagree about the
                                 # window (#267).
                                 window, _source = resolve_context_window(model_id, max_input_tokens)
+                                long_context_turn = await self._resolve_long_context(
+                                    main_agent_wrapper, session_manager
+                                )
+                                if long_context_turn is not None and long_context_turn.in_force:
+                                    window = long_context_turn.window
                                 if window:
                                     final_metadata["contextWindow"] = window
                                 # The prompt size past which the model bills on its
@@ -1371,6 +1379,10 @@ class StreamCoordinator:
                                 turn_context_window, long_context_threshold = await self._resolve_window_and_line(
                                     main_agent_wrapper
                                 )
+                                if long_context_turn is None:
+                                    long_context_turn = await self._resolve_long_context(
+                                        main_agent_wrapper, session_manager
+                                    )
                                 history_tokens = self._history_tokens_from_breakdown(agent)
                                 # Without a measured split, the policy needs
                                 # some figure for the system + tools prefix
@@ -1390,6 +1402,7 @@ class StreamCoordinator:
                                     available_skill_names=_disclosed_skill_names(main_agent_wrapper),
                                     prefix_tokens=prefix_tokens,
                                     long_context_threshold=long_context_threshold,
+                                    **({"long_context": long_context_turn} if long_context_turn is not None else {}),
                                 )
                                 # The cut (and its forced / floor_unreachable
                                 # flags) belongs on the call that triggered it,
@@ -4333,6 +4346,34 @@ class StreamCoordinator:
             return None, None
 
     @staticmethod
+    async def _resolve_long_context(main_agent_wrapper: Any, session_manager: Any) -> Any:
+        """This turn's long-context opt-in, or ``None`` when it cannot apply.
+
+        For the model that served the turn (docs/specs/compaction-threshold-settings.md
+        §3.11). Never before a first token: it can read the session row and the settings.
+        """
+        from apis.shared.feature_flags import compaction_settings_enabled
+
+        model_id = getattr(getattr(main_agent_wrapper, "model_config", None), "model_id", None)
+        if not model_id or not compaction_settings_enabled() or not hasattr(session_manager, "resolve_long_context"):
+            return None
+        from apis.shared.costs.pricing_config import get_model_by_model_id
+        from apis.shared.models.long_context import long_context_window
+
+        record, catalog_read = None, True
+        try:
+            record = await get_model_by_model_id(model_id)
+        except Exception:  # noqa: BLE001 - an unread catalog is an answer here
+            logger.warning("Model catalog unavailable; long-context opt-in unknown this turn")
+            catalog_read = False
+        return await session_manager.resolve_long_context(
+            model_id,
+            long_context_window(record),
+            getattr(record, "long_context_threshold_tokens", None),
+            catalog_read=catalog_read,
+        )
+
+    @staticmethod
     def _history_tokens_from_breakdown(agent: Any) -> Optional[int]:
         """The ``messages`` partition of this turn's context breakdown, or ``None``.
 
@@ -5033,6 +5074,7 @@ class StreamCoordinator:
             context_window: Optional[int] = None
             long_context_threshold: Optional[int] = None
             long_context = False
+            long_context_opt_in = False
 
             if agent and hasattr(agent, "model_config"):
                 model_id = agent.model_config.model_id
@@ -5054,6 +5096,16 @@ class StreamCoordinator:
                         threshold = getattr(model_record, "long_context_threshold_tokens", None)
                         if isinstance(threshold, int) and threshold > 0:
                             long_context_threshold = threshold
+                        # Matched against this row's window, so a turn that never
+                        # reached its own decision can't take another model's.
+                        from apis.shared.models.long_context import long_context_window
+
+                        opted_window = None if call_kind else getattr(
+                            getattr(agent, "session_manager", None), "long_context_window", None
+                        )
+                        if isinstance(opted_window, int) and opted_window == long_context_window(model_record):
+                            context_window = opted_window
+                            long_context_opt_in = True
                 except Exception as ctx_err:
                     logger.debug(f"Skipping contextWindow capture for storage: {ctx_err}")
 
@@ -5191,6 +5243,10 @@ class StreamCoordinator:
                 compaction_level = None if call_kind else getattr(turn_session_manager, "compaction_level", None)
                 if isinstance(compaction_level, str):
                     metadata_kwargs["compactionLevel"] = compaction_level
+                # The user let this conversation past the model's price line, so
+                # its long-context spend was chosen. Present only when true.
+                if long_context_opt_in:
+                    metadata_kwargs["longContextOptIn"] = True
                 # A fork's first call says where it came from and whether its
                 # history was seeded from the parent's live list (a cache hit is
                 # possible) or restored from the stored copy (it is not), so the

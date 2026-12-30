@@ -8,6 +8,7 @@ import { PlatformStack } from '../lib/platform-stack';
 import { AppConfig } from '../lib/config';
 import { AWS_LIMITS_REQUESTABLE_SERVICES } from '../lib/constructs/app-api/app-api-iam-grants';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 const SIDS = [
   'AwsLimitsRead',
@@ -27,7 +28,7 @@ function synth(overrides: Partial<AppConfig> = {}): Template {
     env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
   });
   stack.wireCompute();
-  return Template.fromStack(stack);
+  return withPoliciesListed(Template.fromStack(stack));
 }
 
 interface Statement {

@@ -6,6 +6,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as route53resolver from 'aws-cdk-lib/aws-route53resolver';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
+import { keepPolicyStandalone } from '../security/inline-role-policies';
 
 import { AppConfig, getResourceName } from '../../config';
 
@@ -168,6 +169,9 @@ export class CodeSandboxOfficeMount extends Construct {
       assumedBy: new iam.ServicePrincipal('bedrock-agentcore.amazonaws.com'),
       description: 'Execution role for the code sandbox seeding interpreter: the only writer of the office file system',
     });
+    // The office file system's policy names this role, and this role's policy
+    // names the file system.
+    keepPolicyStandalone(this.seederRole);
     this.seederRole.addToPolicy(new iam.PolicyStatement({
       effect: iam.Effect.ALLOW,
       actions: ['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents'],

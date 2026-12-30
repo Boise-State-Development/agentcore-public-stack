@@ -43,7 +43,7 @@ from typing import Any, Dict, Iterable, List, Literal, Mapping, Optional, Tuple
 from decimal import Decimal
 
 # Relative imports from shared sessions module
-from .models import ExportReceipt, MessageMetadata, PausedTurnSnapshot, PendingInterrupt, SessionMetadata, SessionPreferences
+from .models import LONG_CONTEXT_ATTRIBUTE, ExportReceipt, MessageMetadata, PausedTurnSnapshot, PendingInterrupt, SessionMetadata, SessionPreferences
 
 # Preview-session helper — a dependency-free leaf in apis.shared so this
 # module stays importable in the lean scheduled-runs Lambda image, which
@@ -1282,6 +1282,9 @@ async def _store_session_metadata_cloud(
         # writes them, so a stale model can't resurrect a pin the user removed.
         for gsi_key in (*_RECENCY_KEY_ATTRS, *_PIN_KEY_ATTRS):
             item.pop(gsi_key, None)
+        # The same for the long-context opt-in, a price the user accepted: only
+        # its own route writes it, so a stale model can't undo an opt-out.
+        item.pop(LONG_CONTEXT_ATTRIBUTE, None)
         # The lexical search attribute follows the title on every full-row write
         # (the rename route, the first-turn create), never a stale copy of it.
         if isinstance(item.get('title'), str):

@@ -11,6 +11,7 @@ import { AppConfig } from '../lib/config';
 import { PlatformStack } from '../lib/platform-stack';
 import { TTFT_PROBE_COMMAND, TTFT_PROBE_SCHEDULE } from '../lib/constructs/observability/ttft-probe-construct';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_PREFIX, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 function synth(overrides: Partial<AppConfig> = {}): Template {
   const config = createMockConfig(overrides);
@@ -18,7 +19,7 @@ function synth(overrides: Partial<AppConfig> = {}): Template {
   mockSsmContext(app, config);
   const stack = new PlatformStack(app, 'TestPlatformStack', { config, env: { account: MOCK_ACCOUNT, region: MOCK_REGION } });
   stack.wireCompute();
-  return Template.fromStack(stack);
+  return withPoliciesListed(Template.fromStack(stack));
 }
 
 function probeRule(t: Template): any {

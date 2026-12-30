@@ -17,6 +17,7 @@ from botocore.exceptions import ClientError
 
 from apis.shared.caching import config_cache
 from .data_handling import DataHandling, requires_provider_review, resolve_data_handling
+from .long_context import long_context_window_problem
 from .models import ManagedModel, ManagedModelCreate, ManagedModelUpdate, ModelStatus
 
 logger = logging.getLogger(__name__)
@@ -249,6 +250,14 @@ async def _create_managed_model_cloud(model_data: ManagedModelCreate, table_name
     Raises:
         ValueError: If a model with the same modelId already exists
     """
+    problem = long_context_window_problem(
+        model_data.long_context_max_input_tokens,
+        model_data.long_context_threshold_tokens,
+        model_data.max_input_tokens,
+    )
+    if problem:
+        raise ValueError(problem)
+
     table = dynamodb.Table(table_name)
 
     # Check if model with same modelId already exists using GSI
@@ -305,6 +314,7 @@ async def _create_managed_model_cloud(model_data: ManagedModelCreate, table_name
         long_context_threshold_tokens=model_data.long_context_threshold_tokens,
         long_context_input_multiplier=model_data.long_context_input_multiplier,
         long_context_output_multiplier=model_data.long_context_output_multiplier,
+        long_context_max_input_tokens=model_data.long_context_max_input_tokens or None,
         knowledge_cutoff_date=model_data.knowledge_cutoff_date,
         supports_caching=_resolve_supports_caching(model_data.supports_caching, model_data.provider),
         is_default=model_data.is_default,
@@ -366,6 +376,8 @@ async def _create_managed_model_cloud(model_data: ManagedModelCreate, table_name
         item['longContextInputMultiplier'] = model_data.long_context_input_multiplier
     if model_data.long_context_output_multiplier is not None:
         item['longContextOutputMultiplier'] = model_data.long_context_output_multiplier
+    if model_data.long_context_max_input_tokens:
+        item['longContextMaxInputTokens'] = model_data.long_context_max_input_tokens
     if model_data.knowledge_cutoff_date is not None:
         item['knowledgeCutoffDate'] = model_data.knowledge_cutoff_date
     if model_data.short_description:
@@ -746,6 +758,15 @@ async def _update_managed_model_cloud(model_id: str, updates: ManagedModelUpdate
     if not update_data:
         return existing_model  # No updates to apply
 
+    # Judged on the row as it will be: an update carries only some of the three fields.
+    problem = long_context_window_problem(
+        update_data.get('longContextMaxInputTokens', existing_model.long_context_max_input_tokens),
+        update_data.get('longContextThresholdTokens', existing_model.long_context_threshold_tokens),
+        update_data.get('maxInputTokens', existing_model.max_input_tokens),
+    )
+    if problem:
+        raise ValueError(problem)
+
     # Check if modelId is being updated and if it conflicts with another model
     if 'modelId' in update_data:
         new_model_id = update_data['modelId']
@@ -792,6 +813,12 @@ async def _update_managed_model_cloud(model_id: str, updates: ManagedModelUpdate
             update_data.pop(clearable)
             remove_expression_parts.append(f'#{clearable}')
             expression_attribute_names[f'#{clearable}'] = clearable
+
+    # 0 is the same "clear it" for the long-context window.
+    if update_data.get('longContextMaxInputTokens') == 0:
+        update_data.pop('longContextMaxInputTokens')
+        remove_expression_parts.append('#longContextMaxInputTokens')
+        expression_attribute_names['#longContextMaxInputTokens'] = 'longContextMaxInputTokens'
 
     # A str-Enum member must reach DynamoDB as its plain value.
     if 'status' in update_data:

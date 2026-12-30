@@ -307,6 +307,12 @@ class ManagedModelCreate(BaseModel):
         ge=1,
         description="Multiplier on the output rate above the threshold"
     )
+    long_context_max_input_tokens: Optional[int] = Field(
+        None,
+        alias="longContextMaxInputTokens",
+        ge=0,
+        description="The window a conversation opted in to long context compacts to; above the threshold and maxInputTokens. 0 is unset"
+    )
     knowledge_cutoff_date: Optional[str] = Field(None, alias="knowledgeCutoffDate")
     supports_caching: Optional[bool] = Field(
         None,
@@ -525,6 +531,12 @@ class ManagedModelUpdate(BaseModel):
         ge=1,
         description="Multiplier on the output rate above the threshold"
     )
+    long_context_max_input_tokens: Optional[int] = Field(
+        None,
+        alias="longContextMaxInputTokens",
+        ge=0,
+        description="The window a conversation opted in to long context compacts to; above the threshold and maxInputTokens. 0 removes it"
+    )
     knowledge_cutoff_date: Optional[str] = Field(None, alias="knowledgeCutoffDate")
     supports_caching: Optional[bool] = Field(
         None,
@@ -710,6 +722,11 @@ class ManagedModel(BaseModel):
         None,
         alias="longContextOutputMultiplier",
         description="Multiplier on the output rate above the threshold"
+    )
+    long_context_max_input_tokens: Optional[int] = Field(
+        None,
+        alias="longContextMaxInputTokens",
+        description="The window a conversation opted in to long context compacts to; above the threshold and maxInputTokens"
     )
     knowledge_cutoff_date: Optional[str] = Field(None, alias="knowledgeCutoffDate")
     supports_caching: bool = Field(

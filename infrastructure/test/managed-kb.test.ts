@@ -19,6 +19,7 @@ import {
 import { RagDataConstruct } from '../lib/constructs/rag/rag-data-construct';
 import { PlatformStack } from '../lib/platform-stack';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 interface PolicyStatement {
   Sid?: string;
@@ -79,7 +80,7 @@ function synthConstruct(): Template {
   grantManagedKbRetrieval(config, retriever);
   grantManagedKbDocumentDeletion(config, deleter);
 
-  return Template.fromStack(stack);
+  return withPoliciesListed(Template.fromStack(stack));
 }
 
 /**
@@ -563,7 +564,7 @@ describe('Managed_KB retrieval wiring on PlatformStack', () => {
       env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
     });
     stack.wireCompute();
-    t = Template.fromStack(stack);
+    t = withPoliciesListed(Template.fromStack(stack));
   });
 
   it('creates exactly one shared service role', () => {

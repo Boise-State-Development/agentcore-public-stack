@@ -14,6 +14,7 @@ from agents.main_agent.session.compaction_models import CompactionConfig
 from agents.main_agent.session.compaction_policy import CompactionPolicy
 from apis.shared.caching import config_cache
 from apis.shared.compaction_settings import repository, resolve
+from apis.shared.compaction_settings.long_context import passes_line
 from apis.shared.compaction_settings.models import (
     LEVEL_ORDER,
     CompactionSettings,
@@ -314,15 +315,15 @@ class TestRoutes:
 
         now = datetime(2026, 12, 28, tzinfo=timezone.utc)
 
-        def row(model_id, window, enabled=True, line=None):
+        def row(model_id, window, enabled=True, line=None, long_window=None):
             return ManagedModel(
                 id=model_id, modelId=model_id, modelName=model_id, provider="bedrock", providerName="p",
                 inputModalities=["TEXT"], outputModalities=["TEXT"], maxInputTokens=window, enabled=enabled,
                 inputPricePerMillionTokens=1.0, outputPricePerMillionTokens=5.0,
-                longContextThresholdTokens=line, createdAt=now, updatedAt=now,
+                longContextThresholdTokens=line, longContextMaxInputTokens=long_window, createdAt=now, updatedAt=now,
             )
 
-        rows = [row("wide", 1_000_000, line=272_000), row("haiku", 100_000, line=100_000), row("off", 200_000, False)]
+        rows = [row("wide", 1_000_000, line=272_000), row("haiku", 100_000, line=100_000, long_window=1_000_000), row("off", 200_000, False)]
         app = FastAPI()
         app.include_router(router)
         override_admin_auth(
@@ -373,6 +374,30 @@ class TestRoutes:
         assert body["settings"]["defaultLevel"] == "sooner" and body["settings"]["version"] == 2
         assert body["sharedValues"]["protectedTurns"] == 3
 
+    def test_the_long_context_switch_is_off_until_set_and_a_page_without_it_leaves_it(self, client):
+        body = client.get("/admin/compaction").json()
+        assert body["settings"]["longContext"] == {"userOptInEnabled": False, "ceilingCapTokens": None}
+        assert body["longContextCapTokens"] == 300_000
+        haiku, wide = body["models"]
+        assert haiku["longContext"] == {
+            "contextWindow": 1_000_000, "ceiling": 300_000, "floor": 75_000, "hardCeiling": 450_000, "passesLine": True,
+        }
+        assert wide["longContext"] is None
+
+        choice = {"userOptInEnabled": True, "ceilingCapTokens": 100_000}
+        body = client.put("/admin/compaction", json={**self.PLAIN, "longContext": choice}).json()
+        assert body["settings"]["longContext"] == choice and body["longContextCapTokens"] == 100_000
+        assert body["models"][0]["longContext"]["passesLine"] is False
+        assert self.audit.call_args.kwargs["after"]["longContext"] == choice
+
+        kept = client.put("/admin/compaction", json={**self.PLAIN, "version": 1}).json()
+        assert kept["settings"]["longContext"] == choice
+        reset = client.delete("/admin/compaction/overrides?version=2").json()
+        assert reset["settings"]["longContext"] == choice
+        for bad in (99_999, 500_001):
+            wrong = {**self.PLAIN, "version": 3, "longContext": {"ceilingCapTokens": bad}}
+            assert client.put("/admin/compaction", json=wrong).status_code == 422
+
     def test_an_unparsable_item_can_be_seen_and_repaired(self, client, table):
         table.put_item(
             Item={"PK": "SYSTEM#COMPACTION", "SK": "SYSTEM#COMPACTION", "version": 4, "defaultLevel": "whenever"}
@@ -388,3 +413,70 @@ class TestRoutes:
         assert client.delete("/admin/compaction/overrides?version=1").status_code == 404
         client.app.dependency_overrides.clear()
         assert client.get("/admin/compaction").status_code == 401
+
+
+class TestLongContext:
+    """S9 and the numbers of S10 (§3.11)."""
+
+    HAIKU = (100_000, 100_000)
+    OPENAI = (272_000, 272_000)
+
+    @staticmethod
+    def _allowing(level="standard", **extra):
+        return CompactionSettings(defaultLevel=level, version=1, longContext={"userOptInEnabled": True, **extra})
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("window,line", [HAIKU, OPENAI])
+    @pytest.mark.parametrize("level", ["sooner", "standard", "later"])
+    async def test_allowing_it_changes_no_level(self, monkeypatch, window, line, level):
+        """S9: the levels read `maxInputTokens` alone, and the admin's switch moves none of them."""
+        base = _base(monkeypatch)
+        policies = []
+        for item in (CompactionSettings(defaultLevel=level, version=1), self._allowing(level)):
+            monkeypatch.setattr(resolve, "load_settings", AsyncMock(return_value=item))
+            got = await resolve_compaction_config(base)
+            policies.append(CompactionPolicy.for_turn(got.config, got.standard, window, long_context_threshold=line))
+        assert policies[0] == policies[1]
+        assert policies[0].hard_ceiling < line or level != "later"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("level", ["sooner", "standard", "later"])
+    async def test_an_opted_in_conversation_gets_its_own_trigger(self, monkeypatch, level):
+        monkeypatch.setattr(resolve, "load_settings", AsyncMock(return_value=self._allowing(level)))
+        got = await resolve_compaction_config(_base(monkeypatch))
+        policy = CompactionPolicy.for_turn(got.long_context, got.long_context, 1_000_000)
+        assert (policy.ceiling, policy.floor, policy.hard_ceiling) == (300_000, 75_000, 450_000)
+        assert passes_line(got.long_context, 1_000_000, 100_000) and passes_line(got.long_context, 1_000_000, 272_000)
+
+    @pytest.mark.asyncio
+    async def test_a_low_admin_cap_leaves_a_line_out_of_reach(self, monkeypatch):
+        item = self._allowing(ceilingCapTokens=200_000)
+        monkeypatch.setattr(resolve, "load_settings", AsyncMock(return_value=item))
+        config = (await resolve_compaction_config(_base(monkeypatch))).long_context
+        assert passes_line(config, 1_000_000, 100_000) and not passes_line(config, 1_000_000, 272_000)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("item", [None, CompactionSettings(version=1)])
+    async def test_it_is_off_until_the_admin_allows_it(self, monkeypatch, item):
+        monkeypatch.setattr(resolve, "load_settings", AsyncMock(return_value=item))
+        assert (await resolve_compaction_config(_base(monkeypatch))).long_context is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("env", [{"MODEL_RELATIVE_ENABLED": "false"}, {"ENABLED": "false"}])
+    async def test_no_opt_in_where_levels_have_no_effect(self, monkeypatch, env):
+        monkeypatch.setattr(resolve, "load_settings", AsyncMock(return_value=self._allowing()))
+        assert (await resolve_compaction_config(_base(monkeypatch, env))).long_context is None
+
+    @pytest.mark.asyncio
+    async def test_an_unread_item_is_told_apart_from_an_invalid_one(self, monkeypatch):
+        base = _base(monkeypatch)
+        monkeypatch.setattr(resolve, "load_settings", AsyncMock(side_effect=RuntimeError("down")))
+        assert (await resolve_compaction_config(base)).settings_read is False
+        monkeypatch.setattr(resolve, "load_settings", AsyncMock(side_effect=ValueError("bad item")))
+        assert (await resolve_compaction_config(base)).settings_read is True
+
+    @pytest.mark.asyncio
+    async def test_the_choice_round_trips(self, table):
+        await save_settings(self._allowing(ceilingCapTokens=400_000).model_copy(update={"version": 0}), updated_by="a")
+        stored = (await load_settings(fresh=True)).long_context
+        assert (stored.user_opt_in_enabled, stored.ceiling_cap_tokens) == (True, 400_000)

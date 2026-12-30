@@ -496,7 +496,7 @@ function makeResolver(
 
 interface SizedPolicy {
   logicalId: string;
-  type: 'AWS::IAM::Policy' | 'AWS::IAM::ManagedPolicy';
+  type: 'AWS::IAM::Role' | 'AWS::IAM::ManagedPolicy';
   bytes: number;
   limit: number;
 }
@@ -508,18 +508,36 @@ function policySizes(template: Template, config: AppConfig): SizedPolicy[] {
   >;
   const resolve = makeResolver(resources, config.awsRegion, config.awsAccount);
   const sized: SizedPolicy[] = [];
+  const size = (document: unknown): number => JSON.stringify(resolve(document)).length;
+
+  // IAM adds a role's inline policies together, whether they are stored on the
+  // role or in an `AWS::IAM::Policy` attached to it.
+  const inlineByRole = new Map<string, number>();
+  const addInline = (roleId: string, document: unknown): void => {
+    inlineByRole.set(roleId, (inlineByRole.get(roleId) ?? 0) + size(document));
+  };
+
   for (const [logicalId, resource] of Object.entries(resources)) {
-    if (resource.Type !== 'AWS::IAM::Policy' && resource.Type !== 'AWS::IAM::ManagedPolicy') {
-      continue;
+    const properties = resource.Properties ?? {};
+    if (resource.Type === 'AWS::IAM::ManagedPolicy') {
+      sized.push({
+        logicalId,
+        type: resource.Type,
+        bytes: size(properties.PolicyDocument),
+        limit: IAM_MANAGED_POLICY_LIMIT,
+      });
+    } else if (resource.Type === 'AWS::IAM::Policy') {
+      for (const role of (properties.Roles ?? []) as { Ref?: string }[]) {
+        addInline(role.Ref ?? JSON.stringify(role), properties.PolicyDocument);
+      }
+    } else if (resource.Type === 'AWS::IAM::Role') {
+      for (const policy of (properties.Policies ?? []) as { PolicyDocument: unknown }[]) {
+        addInline(logicalId, policy.PolicyDocument);
+      }
     }
-    sized.push({
-      logicalId,
-      type: resource.Type,
-      bytes: JSON.stringify(resolve(resource.Properties?.PolicyDocument)).length,
-      limit: resource.Type === 'AWS::IAM::ManagedPolicy'
-        ? IAM_MANAGED_POLICY_LIMIT
-        : IAM_ROLE_INLINE_POLICY_LIMIT,
-    });
+  }
+  for (const [logicalId, bytes] of inlineByRole) {
+    sized.push({ logicalId, type: 'AWS::IAM::Role', bytes, limit: IAM_ROLE_INLINE_POLICY_LIMIT });
   }
   // Tightest headroom first: that is the order a reader of the output wants.
   return sized.sort((a, b) => (a.limit - a.bytes) - (b.limit - b.bytes));
@@ -633,6 +651,21 @@ describe('platform ceilings', () => {
         expect(policy.bytes).toBeLessThanOrEqual(policy.limit);
       }
     }
+  });
+
+  it('stores policies on their roles, except where that cannot deploy', () => {
+    // A separate policy is a resource. Each of these has a reason in the code:
+    // too large to hold twice mid-deploy, or in a reference loop.
+    const roles = Object.values(allOnTemplate.findResources('AWS::IAM::Policy')).flatMap(
+      (policy) => policy.Properties.Roles.map((role: { Ref: string }) => role.Ref),
+    );
+    const expected = [
+      /^AppApiAppApiTaskDefinitionTaskRole/,
+      /^InferenceApiAgentCoreRuntimeExecutionRole/,
+      /CodeInterpreterExecutionRole/,
+      /SeederRole/,
+    ];
+    expect(roles.filter((role) => !expected.some((pattern) => pattern.test(role)))).toEqual([]);
   });
 
   it('reports both counts and the tightest policies, so the next PR knows what it has', () => {

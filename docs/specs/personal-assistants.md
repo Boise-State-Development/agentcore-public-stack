@@ -418,6 +418,7 @@ Setup used to end with no way to talk to the assistant. The thread was made by t
 - **`POST /assistant/thread`** `{timezone?}` answers `{assistantId, sessionId, created}`: the thread as it stands, or started with its hello when there is none. Safe to repeat; two racing starts leave one hello (the pointer's conditional put). 404 with no assistant, 503 while thread storage is unavailable. It covers assistants set up before this and a thread the user deleted. The day turns over in the schedules' time zone, else the caller's.
 - **No turn starts by itself.** The sources' sign-ins come after setup, so an automatic first turn would run without them, and it would bill every setup. The user's first message carries the hello to the model as a check-in, like any post.
 - **Editing the settings never posts a hello.**
+- **The thread goes by the assistant's name.** `GET /threads` answers with the copy's current name and stores it on the pointer when that is stale, which covers a rename and a thread first made under its schedule's label ("*{name}*: brief"). A thread the worker makes takes the name too. Days already past keep their titles.
 - The nightly sweep ignores a `hello`, so one nobody answered never costs a model call.
 - With no schedules, nothing rotates the thread: it stays one conversation, and compaction handles its growth.
 

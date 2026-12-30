@@ -814,6 +814,37 @@ class SessionSpawnedFromLink(BaseModel):
     )
 
 
+#: The session row's string set of model ids whose long-prompt price the user accepted
+#: (docs/specs/compaction-threshold-settings.md §3.11). Top-level: ``preferences`` is copied into
+#: forks, and the Runtime rewrites the ``compaction`` map whole.
+LONG_CONTEXT_ATTRIBUTE = "longContextModelIds"
+
+
+class SessionLongContext(BaseModel):
+    """The conversation's long-context opt-in (docs/specs/compaction-threshold-settings.md §3.11)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    model_ids: List[str] = Field(
+        default_factory=list, alias="modelIds", description="Models whose long-prompt price the user accepted here"
+    )
+    model_id: Optional[str] = Field(None, alias="modelId", description="The model the fields below describe")
+    offered: bool = Field(False, description="Whether the user may opt this conversation in on that model now")
+    threshold_tokens: Optional[int] = Field(
+        None, alias="thresholdTokens", description="Prompt tokens past which the model bills at the multipliers"
+    )
+    input_multiplier: Optional[float] = Field(None, alias="inputMultiplier")
+    output_multiplier: Optional[float] = Field(None, alias="outputMultiplier")
+
+
+class SessionLongContextRequest(BaseModel):
+    """Body of ``PUT`` and ``DELETE /sessions/{id}/long-context``."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    model_id: str = Field(..., alias="modelId", min_length=1, max_length=256)
+
+
 class SessionMetadataResponse(BaseModel):
     """Response containing session metadata"""
 
@@ -858,6 +889,11 @@ class SessionMetadataResponse(BaseModel):
         default=None,
         alias="longContextThreshold",
         description="Prompt tokens past which the most recent turn's model bills on its long-context row",
+    )
+    long_context: Optional[SessionLongContext] = Field(
+        default=None,
+        alias="longContext",
+        description="The long-context opt-in for the session's last model; absent while the compaction settings are off",
     )
     total_summarized_turns: Optional[int] = Field(
         default=None,

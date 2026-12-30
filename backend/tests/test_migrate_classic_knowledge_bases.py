@@ -19,6 +19,7 @@ import migrate_classic_knowledge_bases as migrate  # noqa: E402
 REGION = "us-west-2"
 PREFIX = "test-migrate"
 TABLE = f"{PREFIX}-rag-assistants"
+BUCKET = f"{PREFIX}-rag-documents"
 CAP = 1000
 OWNER = "user-owner-private"
 APPLY = ["--apply", "--confirm-prefix", PREFIX]
@@ -37,6 +38,7 @@ def table(monkeypatch):
         "AWS_SESSION_TOKEN": "testing",
         "DYNAMODB_ASSISTANTS_TABLE_NAME": TABLE,
         migrate.FLAG_MIGRATION_ENABLED: "",
+        migrate.BUCKET_VARIABLE: BUCKET,
         "MANAGED_KB_PER_OWNER_DEFAULT_BYTES": str(CAP),
         "MANAGED_KB_PER_OWNER_ELEVATED_BYTES": str(CAP * 10),
     }.items():
@@ -56,6 +58,9 @@ def table(monkeypatch):
             BillingMode="PAY_PER_REQUEST",
         )
         handle = boto3.resource("dynamodb", region_name=REGION).Table(TABLE)
+        boto3.client("s3", region_name=REGION).create_bucket(
+            Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION}
+        )
         monkeypatch.setattr(aws_clients, "get_dynamodb_table", lambda *_args, **_kwargs: handle)
         yield handle
 
@@ -65,6 +70,7 @@ def deployed(monkeypatch):
     """The deployed Lambdas' settings, with migration on."""
     settings = {
         migrate.FLAG_MIGRATION_ENABLED: "true",
+        migrate.BUCKET_VARIABLE: BUCKET,
         "MANAGED_KB_PER_OWNER_DEFAULT_BYTES": str(CAP),
         "MANAGED_KB_PER_OWNER_ELEVATED_BYTES": str(CAP * 10),
     }
@@ -72,7 +78,7 @@ def deployed(monkeypatch):
     return settings
 
 
-def _agent(table, agent_id, sizes=(10,), status="complete", owner=OWNER, kb=None):
+def _agent(table, agent_id, sizes=(10,), status="complete", owner=OWNER, kb=None, files=True):
     if owner:
         table.put_item(Item={"PK": f"AST#{agent_id}", "SK": "METADATA", "ownerId": owner, "visibility": "SHARED"})
     for index, size in enumerate(sizes):
@@ -80,6 +86,10 @@ def _agent(table, agent_id, sizes=(10,), status="complete", owner=OWNER, kb=None
             "PK": f"AST#{agent_id}", "SK": f"DOC#d{index}", "status": status,
             "sizeBytes": Decimal(size), "filename": "secret-name.pdf",
         })
+        if files:
+            boto3.client("s3", region_name=REGION).put_object(
+                Bucket=BUCKET, Key=f"assistants/{agent_id}/documents/d{index}/secret-name.pdf", Body=b"x"
+            )
     if kb is not None:
         table.put_item(Item={
             "PK": f"AST#{agent_id}", "SK": f"KB#{agent_id}", "migrationGeneration": Decimal(0), **kb,
@@ -194,6 +204,34 @@ def test_only_eligible_ones_are_ever_queued(table, deployed):
     assert table.scan()["Items"] == before
 
 
+def test_one_with_a_missing_file_is_reported_and_never_queued(table, deployed, capsys):
+    failed = {"migrationState": "failed", "migrationError": "VerificationFailed: no record of secret-name.pdf"}
+    _agent(table, "gone", sizes=(1, 2), files=False)
+    _agent(table, "gone-failed", files=False, kb=failed)
+    _agent(table, "fine", sizes=(50,))
+    _agent(table, "done", files=False, kb={"retrievalEngine": "managed", "awsKbId": "k", "awsDataSourceId": "d"})
+
+    assert _run(*APPLY, "--all", "--retry-failed") == 0
+
+    assert _record(table, "fine")["migrationState"] == "shadow"
+    assert _record(table, "gone") is None
+    assert _record(table, "gone-failed")["migrationState"] == "failed"
+    output = capsys.readouterr().out
+    assert '"outcome": "missing_files"' in output and '"missingDocumentIds": ["d0", "d1"]' in output
+    assert "secret-name" not in output
+
+
+@pytest.mark.parametrize("bucket", ["", "not-there"])
+def test_unreadable_files_refuse_apply_but_still_report(table, deployed, capsys, bucket):
+    deployed[migrate.BUCKET_VARIABLE] = bucket
+    _agent(table, "classic")
+
+    assert _run() == 0
+    assert "files not checked" in capsys.readouterr().err
+    assert _run(*APPLY, "--all") == 1
+    assert _record(table, "classic") is None
+
+
 def test_a_failed_one_is_retried_only_when_asked(table, deployed):
     _agent(table, "broken", kb={"migrationState": "failed", "migrationError": "X: y"})
 
@@ -280,10 +318,12 @@ class _Session:
 def test_settings_come_from_the_lambdas_that_act_on_them():
     session = _Session({
         "dispatcher": {migrate.FLAG_MIGRATION_ENABLED: "true"},
-        "worker": {migrate.FLAG_MIGRATION_ENABLED: "false", "MANAGED_KB_PER_OWNER_DEFAULT_BYTES": "7", "OTHER": "x"},
+        "worker": {migrate.FLAG_MIGRATION_ENABLED: "false", "MANAGED_KB_PER_OWNER_DEFAULT_BYTES": "7",
+                   migrate.BUCKET_VARIABLE: "docs", "OTHER": "x"},
     })
     assert migrate.deployed_settings(session, PREFIX) == {
         migrate.FLAG_MIGRATION_ENABLED: "true", "MANAGED_KB_PER_OWNER_DEFAULT_BYTES": "7",
+        migrate.BUCKET_VARIABLE: "docs",
     }
     with pytest.raises(migrate.PreflightError):
         migrate.deployed_settings(_Session({"worker": {}}), PREFIX)

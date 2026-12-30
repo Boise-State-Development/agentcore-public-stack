@@ -29,6 +29,7 @@ import {
   MOCK_REGION,
   MOCK_PREFIX,
 } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 type Statement = {
   Sid?: string;
@@ -45,7 +46,7 @@ function taskRoleStatements(): Statement[] {
     env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
   });
   stack.wireCompute();
-  const template = Template.fromStack(stack);
+  const template = withPoliciesListed(Template.fromStack(stack));
 
   const statements: Statement[] = [];
   for (const resource of Object.values(template.findResources('AWS::IAM::Policy'))) {

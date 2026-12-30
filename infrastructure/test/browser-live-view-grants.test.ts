@@ -16,6 +16,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { PlatformStack } from '../lib/platform-stack';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 interface PolicyStatement {
   Effect?: string;
@@ -41,7 +42,7 @@ describe('app-api browser Live View grant', () => {
       env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
     });
     stack.wireCompute();
-    const template = Template.fromStack(stack);
+    const template = withPoliciesListed(Template.fromStack(stack));
 
     // CDK splits an oversized inline policy into managed overflow policies
     // attached to the same role, so both resource types must be scanned.

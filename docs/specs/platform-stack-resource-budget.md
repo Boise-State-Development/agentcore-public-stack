@@ -1,6 +1,6 @@
 # PlatformStack resource budget: the reduction plan
 
-**Status:** Phase 0 shipped with this document. Phase 2 (§5) shipped in #1808. The IAM change (§4) is in progress. Phase 1 (§3) is proposed.
+**Status:** Phase 0 shipped with this document. Phase 2 (§5) shipped in #1808. The IAM change (§4) is in progress. Policies stored on their roles (§5a) shipped in 2026-12. Phase 1 (§3) is proposed.
 **Guard:** `infrastructure/test/platform-ceilings.test.ts` prints the live numbers on every run. Read the guard, not the figures here.
 
 ## 1. Where we are
@@ -130,6 +130,24 @@ The change:
 **Fork pain:** someone who tears down with a bare `cdk destroy` or the console now gets "bucket not empty" and has to empty the buckets by hand. Teardown is rare and the failure message says what to do. Even so, this is a `Changed` CHANGELOG entry, and the docs-site teardown page should be checked first so it already points at the script.
 
 **Net (measured):** exactly 15 fewer in both columns, 434 → 419 with shipped defaults and 447 → 432 with every flag on, in the release it ships in. A `production: true` synth now has the same count. A production deployment is unchanged, because it never had these resources.
+
+## 5a. Store each role's policy on the role (−34 with every flag on, −30 with shipped defaults)
+
+CDK gives nearly every role a separate `AWS::IAM::Policy`, and each one is a resource. `InlineRolePolicies` (`infrastructure/lib/constructs/security/inline-role-policies.ts`), an aspect on `PlatformStack`, moves them into the role's own `Policies` property at synth. Constructs still call `addToRolePolicy` and `grant*` as before. The permissions are the same, and so is IAM's limit of 10,240 characters across a role's inline policies.
+
+A policy stays a separate resource in three cases:
+
+- **Two copies would not fit on the role.** A deploy that moves a policy adds the inline copy, then deletes the separate one during cleanup, so the role briefly holds both. The aspect estimates the size on the high side and leaves anything over about 5,000 characters alone. Today that is the app-api task role and the Runtime execution role. A fork's own large policies are covered by the same rule.
+- **The role is in a reference loop with something its policy names.** `keepPolicyStandalone(role)` says so in the construct. Today that is the code interpreter's role and the office file system's seeder role. A loop nobody declared fails CI, because `Template.fromStack` refuses a circular dependency.
+- **It is attached to more than one role**, or to a user or group.
+
+The inline copy has a name of its own (`…-inline`), because CloudFormation deletes the separate policy by name.
+
+**Known limit:** a policy that later grows past the size rule moves back out to a separate resource. CloudFormation updates the role before it creates that policy, so the role is without those permissions for a few seconds during that one deploy. Rolling this change back by deploying an older version does the same for every moved policy.
+
+**In tests**, wrap a template with `withPoliciesListed` (`infrastructure/test/helpers/role-policies.ts`) before looking for `AWS::IAM::Policy`. Without it, a "never grants X" test passes without seeing most grants.
+
+**Fork pain:** none.
 
 ## 6. The Runtime environment needs no refactor
 

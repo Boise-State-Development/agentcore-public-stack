@@ -316,6 +316,8 @@ class SessionCallRow(BaseModel):
     )
     # The compaction level the turn ran on; absent while the compaction settings are off.
     compaction_level: Optional[str] = Field(None, alias="compactionLevel")
+    # The user had let the conversation past the model's long-prompt price line.
+    long_context_opt_in: bool = Field(False, alias="longContextOptIn")
     # The same for the model: a mid-conversation switch continues the
     # conversation in place, and each model has its own cache.
     model_switched: bool = Field(
@@ -733,6 +735,8 @@ class SessionProfile(BaseModel):
     # (builtin / admin / user). Absent while the compaction settings are off.
     compaction_level: Optional[str] = Field(None, alias="compactionLevel")
     compaction_level_source: Optional[str] = Field(None, alias="compactionLevelSource")
+    # The last turn compacted at the long-context opt-in's trigger instead of the level's.
+    long_context_opt_in: bool = Field(False, alias="longContextOptIn")
     write_read_ratio: Optional[float] = Field(None, alias="writeReadRatio")
 
     attachments: AttachmentProfile

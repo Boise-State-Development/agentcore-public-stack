@@ -25,6 +25,7 @@ import {
 } from '../lib/constructs/large-document/large-document-prepare-construct';
 import { PlatformStack } from '../lib/platform-stack';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_PREFIX, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 const FLAG_ENV = 'CDK_LARGE_DOCUMENT_ATTACHMENTS_ENABLED';
 const BOOTSTRAP_DIR = path.resolve(__dirname, '..', 'bootstrap-assets', 'large-document-prepare');
@@ -68,7 +69,7 @@ function synth(overrides: Partial<AppConfig> = {}): Template {
     env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
   });
   stack.wireCompute();
-  return Template.fromStack(stack);
+  return withPoliciesListed(Template.fromStack(stack));
 }
 
 interface PolicyStatement {

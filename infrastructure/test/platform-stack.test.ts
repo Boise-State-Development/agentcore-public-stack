@@ -9,6 +9,7 @@ import { Match, Template } from 'aws-cdk-lib/assertions';
 import { PlatformStack } from '../lib/platform-stack';
 import { McpIdentityConfig } from '../lib/config';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 describe('PlatformStack', () => {
   let stack: PlatformStack;
@@ -37,7 +38,7 @@ describe('PlatformStack', () => {
       env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
     });
     // Wire the SPA distribution (requires ALB URL)
-    template = Template.fromStack(stack);
+    template = withPoliciesListed(Template.fromStack(stack));
   });
 
   describe('Network resources', () => {
@@ -118,7 +119,7 @@ describe('PlatformStack', () => {
         // deploy passes env (see bin/infrastructure.ts); this matches.
         env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
       });
-      const optIn = Template.fromStack(optInStack);
+      const optIn = withPoliciesListed(Template.fromStack(optInStack));
 
       optIn.resourceCountIs('AWS::SecretsManager::Secret', 8);
       optIn.hasResourceProperties('AWS::SecretsManager::Secret', {
@@ -359,7 +360,7 @@ describe('PlatformStack', () => {
         config,
         env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
       });
-      return Template.fromStack(s);
+      return withPoliciesListed(Template.fromStack(s));
     }
 
     it('default (disabled): pool has no Pre-Token-Generation trigger', () => {

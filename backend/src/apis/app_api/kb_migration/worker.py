@@ -164,6 +164,13 @@ class DocumentsNotIndexed(VerificationFailed):
     """
 
 
+class SourceFilesMissing(VerificationFailed):
+    """A ``complete`` document's original file is not in S3, so there is nothing to
+    re-ingest. Raised before anything is reserved, provisioned or sent. Its own type
+    so the upgrade card can name the files.
+    """
+
+
 @dataclass
 class StepResult:
     """What one invocation did. Returned so the handler can log and test on it."""
@@ -315,6 +322,75 @@ def s3_key_for(assistant_id: str, item: Dict[str, Any]) -> Optional[str]:
     return f"assistants/{assistant_id}/documents/{document_id}/{filename}"
 
 
+def missing_source_files(
+    assistant_id: str, items: Sequence[Dict[str, Any]], bucket: str, s3_client=None
+) -> List[Dict[str, Any]]:
+    """The documents in ``items`` whose original file is not in S3.
+
+    Bedrock accepts an ingest for a key that does not exist and then has no record
+    of the document, so ``verify`` re-sent it three times over about two hours and
+    failed without saying why.
+
+    One listing covers the knowledge base; only a key it did not return is asked
+    about by itself, for a ``s3Key`` stored outside the usual prefix or a file that
+    landed after the listing. Only a 404 counts as missing. Any other error raises:
+    not being able to ask is not "missing", and the caller decides what that means.
+    """
+    import boto3
+    from botocore.exceptions import ClientError
+
+    s3 = s3_client or boto3.client("s3")
+    present: Set[str] = set()
+    pages = s3.get_paginator("list_objects_v2").paginate(
+        Bucket=bucket, Prefix=f"assistants/{assistant_id}/documents/"
+    )
+    for page in pages:
+        present.update(entry["Key"] for entry in page.get("Contents") or [])
+
+    missing = []
+    for item in items:
+        key = s3_key_for(assistant_id, item)
+        if key in present:
+            continue
+        if key:
+            try:
+                s3.head_object(Bucket=bucket, Key=key)
+                continue
+            except ClientError as exc:
+                if str(exc.response.get("Error", {}).get("Code")) not in ("404", "NoSuchKey", "NotFound"):
+                    raise
+        missing.append(item)
+    return missing
+
+
+async def _require_source_files(
+    assistant_id: str, app_kb_id: str, items: Sequence[Dict[str, Any]]
+) -> None:
+    """Raise :class:`SourceFilesMissing` if any of ``items`` has no file to re-ingest."""
+    if not items:
+        return
+    try:
+        missing = await asyncio.to_thread(
+            missing_source_files, assistant_id, items, _documents_bucket()
+        )
+    except Exception as exc:  # noqa: BLE001 — could not ask is not "not there"
+        logger.warning(f"kb {app_kb_id}: could not check the original files exist: {exc}")
+        return
+
+    # A document its owner deleted since the listing is gone, not broken.
+    names = []
+    for item in missing:
+        document_id = document_id_of(item)
+        if is_complete(await asyncio.to_thread(get_document_item, assistant_id, document_id)):
+            names.append(str(item.get("filename") or document_id))
+    if names:
+        shown = ", ".join(names[:10]) + (f" and {len(names) - 10} more" if len(names) > 10 else "")
+        raise SourceFilesMissing(
+            f"the original file is missing from storage for {len(names)} document(s): {shown}"
+            ". Remove them, upload them again if possible, and retry; the knowledge base stays on classic."
+        )
+
+
 def document_bytes(item: Dict[str, Any]) -> int:
     for key in ("sizeBytes", "fileSize", "size"):
         value = item.get(key)
@@ -455,6 +531,9 @@ async def run_shadow(
 
     Order matters and is not arbitrary:
 
+    0. **Check every original file is there**, before anything is spent. A resume
+       checks only the documents still to send, which includes one ``verify`` sent
+       back because Bedrock has no record of it.
     1. **Reserve the whole snapshot first** (12.9). Migration is the largest
        byte-adding operation in the system and the only one that runs unattended.
        Reserving per document would let a migration run for an hour and stop
@@ -481,6 +560,10 @@ async def run_shadow(
         for item in complete
         if document_id_of(item) and document_id_of(item) not in done
     ]
+
+    await _require_source_files(
+        assistant_id, app_kb_id, [item for item in complete if document_id_of(item) not in done]
+    )
 
     total_bytes = sum(document_bytes(item) for item in complete)
     if total_bytes and record.get("totalBytes") in (None, 0):
