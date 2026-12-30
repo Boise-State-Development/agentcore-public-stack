@@ -8,6 +8,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { PlatformStack } from '../lib/platform-stack';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 describe('Single-stack integration', () => {
   let template: Template;
@@ -36,7 +37,7 @@ describe('Single-stack integration', () => {
     });
     platform.wireCompute();
 
-    template = Template.fromStack(platform);
+    template = withPoliciesListed(Template.fromStack(platform));
   });
 
   describe('Stack contents', () => {

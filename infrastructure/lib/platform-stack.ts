@@ -48,6 +48,7 @@ import { SharedConversationsConstruct } from './constructs/data/shared-conversat
 import { ConversationArchiveConstruct } from './constructs/data/conversation-archive-construct';
 
 // RAG (data half lives in Platform)
+import { InlineRolePolicies } from './constructs/security/inline-role-policies';
 import { RagDataConstruct } from './constructs/rag/rag-data-construct';
 import { RagIngestionLambdaConstruct } from './constructs/rag-ingestion/rag-ingestion-lambda-construct';
 import { KbSyncConstruct } from './constructs/kb-sync/kb-sync-construct';
@@ -311,6 +312,9 @@ export class PlatformStack extends cdk.Stack {
     // Covers log groups CDK creates for its own machinery, which default to
     // 731 days and are declared nowhere in this codebase.
     cdk.Aspects.of(this).add(new LogRetentionAspect(config));
+
+    // One resource per role back, out of CloudFormation's 500.
+    InlineRolePolicies.applyTo(this);
 
     // ============================================================
     // Observability routing

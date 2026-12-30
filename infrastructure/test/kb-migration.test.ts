@@ -37,6 +37,7 @@ import { ManagedKbRoleConstruct } from '../lib/constructs/managed-kb/managed-kb-
 import { RagDataConstruct } from '../lib/constructs/rag/rag-data-construct';
 import { PlatformStack } from '../lib/platform-stack';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 const BOOTSTRAP_DIR = path.resolve(__dirname, '..', 'bootstrap-assets', 'kb-migration');
 
@@ -94,7 +95,7 @@ function synth(overrides: Partial<ManagedKbConfig> = {}): Template {
     documentsBucket: ragData.documentsBucket,
     managedKbRole,
   });
-  return Template.fromStack(stack);
+  return withPoliciesListed(Template.fromStack(stack));
 }
 
 /** Every Lambda in the template, as its raw properties. */
@@ -1156,7 +1157,7 @@ describe('KbMigration wiring on PlatformStack', () => {
       env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
     });
     stack.wireCompute();
-    t = Template.fromStack(stack);
+    t = withPoliciesListed(Template.fromStack(stack));
   });
 
   it('creates all five migration Lambdas in the platform stack', () => {

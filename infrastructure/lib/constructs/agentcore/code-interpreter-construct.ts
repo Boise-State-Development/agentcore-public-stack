@@ -4,6 +4,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
+import { keepPolicyStandalone } from '../security/inline-role-policies';
 
 import { AppConfig, getResourceName } from '../../config';
 import { CodeSandboxDnsFirewall, CodeSandboxOfficeMount } from './code-sandbox-office-construct';
@@ -95,6 +96,9 @@ export class AgentCoreCodeInterpreterConstruct extends Construct {
       assumedBy: new iam.ServicePrincipal('bedrock-agentcore.amazonaws.com'),
       description: 'Execution role for AgentCore Code Interpreter',
     });
+    // The office file system's policy names this role, and this role's policy
+    // names the file system.
+    keepPolicyStandalone(this.executionRole);
     this.executionRole.addToPolicy(new iam.PolicyStatement({
       effect: iam.Effect.ALLOW,
       actions: ['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents'],
