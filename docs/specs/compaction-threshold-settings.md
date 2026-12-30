@@ -1,6 +1,6 @@
 # Compaction threshold settings: a user picks how soon, an admin sets the default
 
-**Status:** PR-1 built 2026-12-28 (settings, resolver, flag, admin routes). PR-2 built 2026-12-29 (Runtime wiring): conversations follow the admin's default level. PR-3 built 2026-12-29 (the admin tab). PR-4 built 2026-12-29 (the user setting). PR-5 built 2026-12-30 (costs by level, settled numbers). PR-6 built 2026-12-30 (the long-context opt-in's backend, §3.11); its control in the SPA is PR-7.
+**Status:** PR-1 built 2026-12-28 (settings, resolver, flag, admin routes). PR-2 built 2026-12-29 (Runtime wiring): conversations follow the admin's default level. PR-3 built 2026-12-29 (the admin tab). PR-4 built 2026-12-29 (the user setting). PR-5 built 2026-12-30 (costs by level, settled numbers). PR-6 built 2026-12-30 (the long-context opt-in's backend, §3.11); PR-7 built 2026-12-30 (its control in the context meter, and the admin switch).
 **Owner:** Phil Merrell
 **Flag:** `COMPACTION_SETTINGS_ENABLED` (in development, default off) · SPA `features.compactionSettings`
 **Related:** `compaction-model-relative-thresholds.md` (the policy this spec makes configurable: ceiling, floor, hard ceiling, hysteresis, paid-when-free apply) · `compaction-over-threshold-cache-spiral.md` · `unified-attachment-delivery.md` §5.2 (`document_budget = 0.5 × chat_ceiling`) · `admin-model-assignments.md` (the `SYSTEM#TASK_MODELS` item this copies) · `proactive-trust.md` §6.1 (the `NOTIFY_PREFS` item this copies) · `turn-path-ttft.md` (C3, I5) · `release-ledger.md`
@@ -458,15 +458,31 @@ read; waiting a turn costs one turn. Every other conversation keeps the §3.3 fa
 **Opting out** takes effect after the next turn: that turn runs at full length, a cut is parked at
 its end, and the hard ceiling applies it at the head of the turn after. The control says so.
 
+> **Known bug (dev, 2026-12-30).** A cut parked *while opted in* (past 300k) keeps the opt-in's 450k
+> `pendingHardCeiling` after opting out, or after an admin turns the switch off. The conversation then
+> stays long, at the higher price, until a cold gap of about five minutes. The pending ceiling should
+> be lowered to the policy in force each turn.
+
 **The control** lives in the context meter, which already names the line ("Prompts over 100K tokens
 are billed at this model's higher long-context rates"). It adds **Keep more of this conversation**,
 which opens a confirmation:
 
-> On Claude Haiku 5.5, messages cost 5 times as much while this conversation is over 100K tokens.
+> On Claude Haiku 5.5, messages cost 5 times as much while this conversation is over 100k tokens.
 > This counts toward your monthly limit. It applies only to this conversation and this model.
 
 The multipliers come from the catalog row, never from copy. When input and output differ, both are
 shown. Once on, the meter says so for as long as it lasts, with **Turn off** beside it.
+
+**The control as built (PR-7).** `app-long-context-control`, inside the meter's open panel:
+
+- It reads `GET /sessions/{id}/metadata` when the panel opens and when a response finishes, only on a
+  model with a price line, so a user who never opens the meter costs no request.
+- It shows nothing when the choice isn't `offered` (a stored choice the admin no longer allows isn't
+  in force, so it isn't shown as on), when the catalog row lacks the line or a multiplier, or on a
+  pinned meter (a preview session).
+- It names the model of the latest response, which may not be the one now picked for the next message.
+- "This counts toward your monthly limit" is left out for a user known to have none.
+- The admin switch shows the cap beside it, not among the advanced numbers, and "Reset" leaves it alone.
 
 **Observability.** `compaction.policy` and the `C#` row carry `longContextOptIn: true` when it was in
 force, only then. The ledger can then tell chosen long-context spend from a conversation that crossed
@@ -550,7 +566,7 @@ current one, and the `C#` rows are unchanged.
 6. **PR-6 (built) — long-context opt-in, backend.** Needs PR-2. The catalog field and its admin form input,
    the curated rows, the admin switch and cap, the session attribute and routes, and the Runtime read.
    Tests S9–S13, S4 again, and a `/smoke-regression` pass.
-7. **PR-7 — long-context opt-in, SPA.** The meter control and confirmation, and the switch on the
+7. **PR-7 (built) — long-context opt-in, SPA.** The meter control and confirmation, and the switch on the
    Compaction tab from PR-3.
 
 PR-1 to PR-5 can be promoted without PR-6 and PR-7: the admin switch is off until someone turns it on.

@@ -51,6 +51,12 @@ const SHARED_FIELDS: NumberField<SharedKey>[] = [
   { key: 'hardCeilingRatio', label: 'Limit on that point', help: "As a share of the model's context window.", unit: '%', scale: 100, min: 11, max: 90, step: 1 },
 ];
 
+/** Shown beside the long-context switch, and kept with the advanced numbers. */
+const LONG_CONTEXT_CAP: NumberField<'ceilingCapTokens'> = {
+  key: 'ceilingCapTokens', label: 'Summarize these conversations at', help: 'Sooner on a model whose long-context window is smaller.', unit: 'tokens', scale: 1, min: 100_000, max: 500_000, step: 10_000,
+};
+const LONG_CONTEXT_CAP_ID = `longContext.${LONG_CONTEXT_CAP.key}`;
+
 /** The advanced fields as typed, keyed `sooner.ceilingRatio` or `shared.floorRatio`. Empty: the deployment's own. */
 type NumberDraft = Record<string, string>;
 
@@ -80,10 +86,13 @@ export class CompactionSettingsPage {
   protected readonly copy = LEVEL_COPY;
   protected readonly levelFields = LEVEL_FIELDS;
   protected readonly sharedFields = SHARED_FIELDS;
+  protected readonly longContextCap = LONG_CONTEXT_CAP;
+  protected readonly longContextCapId = LONG_CONTEXT_CAP_ID;
 
   protected readonly defaultLevel = signal<CompactionLevel>('standard');
   protected readonly userChoice = signal(true);
   protected readonly allowed = signal<ReadonlySet<CompactionLevel>>(new Set(COMPACTION_LEVELS));
+  protected readonly longContext = signal(false);
   protected readonly numbers = signal<NumberDraft>({});
   protected readonly advancedOpen = signal(false);
 
@@ -108,6 +117,7 @@ export class CompactionSettingsPage {
       LEVEL_FIELDS.map(field => ({ id: `${level}.${field.key}`, field })),
     ),
     ...SHARED_FIELDS.map(field => ({ id: `shared.${field.key}`, field })),
+    { id: LONG_CONTEXT_CAP_ID, field: LONG_CONTEXT_CAP },
   ];
 
   protected readonly fieldErrors = computed<Record<string, string>>(() => {
@@ -156,6 +166,10 @@ export class CompactionSettingsPage {
       allowedLevels: COMPACTION_LEVELS.filter(level => this.allowed().has(level)),
       levels,
       shared: read('shared', SHARED_FIELDS),
+      longContext: {
+        userOptInEnabled: this.longContext(),
+        ceilingCapTokens: read('longContext', [LONG_CONTEXT_CAP]).ceilingCapTokens ?? null,
+      },
       version: this.data()?.settings.version ?? 0,
     };
   });
@@ -169,6 +183,7 @@ export class CompactionSettingsPage {
     return (
       draft.defaultLevel !== stored.defaultLevel ||
       draft.userChoiceEnabled !== stored.userChoiceEnabled ||
+      draft.longContext.userOptInEnabled !== stored.longContext.userOptInEnabled ||
       draft.allowedLevels.join() !== stored.allowedLevels.join() ||
       JSON.stringify(this.numbers()) !== JSON.stringify(this.numbersOf(stored))
     );
@@ -177,7 +192,10 @@ export class CompactionSettingsPage {
   /** Whether any advanced number is stored, so there is something to reset. */
   protected readonly hasOverrides = computed(() => {
     const stored = this.data()?.settings;
-    return !!stored && Object.values(this.numbersOf(stored)).some(value => value !== '');
+    return (
+      !!stored &&
+      Object.entries(this.numbersOf(stored)).some(([id, value]) => id !== LONG_CONTEXT_CAP_ID && value !== '')
+    );
   });
 
   /**
@@ -188,6 +206,9 @@ export class CompactionSettingsPage {
     const data = this.data();
     if (!data || this.numbersOf(data.settings)[id]) {
       return 'Default';
+    }
+    if (id === LONG_CONTEXT_CAP_ID) {
+      return String(data.longContextCapTokens);
     }
     const [group, key] = id.split('.');
     if (group === 'shared') {
@@ -223,6 +244,24 @@ export class CompactionSettingsPage {
     });
     this.touched();
   }
+
+  protected toggleLongContext(): void {
+    this.longContext.update(on => !on);
+    // The number is hidden while the switch is off, so an unsaved one can't block Save unseen.
+    const stored = this.data()?.settings;
+    if (!this.longContext() && stored) {
+      this.numbers.update(numbers => ({
+        ...numbers,
+        [LONG_CONTEXT_CAP_ID]: this.numbersOf(stored)[LONG_CONTEXT_CAP_ID],
+      }));
+    }
+    this.touched();
+  }
+
+  /** Models a user could turn it on for, by the last saved settings. */
+  protected readonly longContextModels = computed(() =>
+    (this.data()?.models ?? []).filter(model => model.longContext?.passesLine).map(model => model.modelName),
+  );
 
   protected setNumber(id: string, event: Event): void {
     const value = (event.target as HTMLInputElement).value;
@@ -286,6 +325,7 @@ export class CompactionSettingsPage {
     this.defaultLevel.set(settings.defaultLevel);
     this.userChoice.set(settings.userChoiceEnabled);
     this.allowed.set(new Set(settings.allowedLevels));
+    this.longContext.set(settings.longContext.userOptInEnabled);
     this.numbers.set(this.numbersOf(settings));
   }
 
@@ -302,6 +342,7 @@ export class CompactionSettingsPage {
     for (const field of SHARED_FIELDS) {
       draft[`shared.${field.key}`] = show(settings.shared[field.key], field.scale);
     }
+    draft[LONG_CONTEXT_CAP_ID] = show(settings.longContext.ceilingCapTokens, LONG_CONTEXT_CAP.scale);
     return draft;
   }
 }
