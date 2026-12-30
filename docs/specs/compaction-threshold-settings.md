@@ -1,6 +1,6 @@
 # Compaction threshold settings: a user picks how soon, an admin sets the default
 
-**Status:** PR-1 built 2026-12-28 (settings, resolver, flag, admin routes). PR-2 built 2026-12-29 (Runtime wiring): conversations follow the admin's default level. PR-3 built 2026-12-29 (the admin tab). No user has a saved level until PR-4. The long-context opt-in (§3.11) is specified, not built.
+**Status:** PR-1 built 2026-12-28 (settings, resolver, flag, admin routes). PR-2 built 2026-12-29 (Runtime wiring): conversations follow the admin's default level. PR-3 built 2026-12-29 (the admin tab). PR-4 built 2026-12-29 (the user setting). The long-context opt-in (§3.11) is specified, not built.
 **Owner:** Phil Merrell
 **Flag:** `COMPACTION_SETTINGS_ENABLED` (in development, default off) · SPA `features.compactionSettings`
 **Related:** `compaction-model-relative-thresholds.md` (the policy this spec makes configurable: ceiling, floor, hard ceiling, hysteresis, paid-when-free apply) · `compaction-over-threshold-cache-spiral.md` · `unified-attachment-delivery.md` §5.2 (`document_budget = 0.5 × chat_ceiling`) · `admin-model-assignments.md` (the `SYSTEM#TASK_MODELS` item this copies) · `proactive-trust.md` §6.1 (the `NOTIFY_PREFS` item this copies) · `turn-path-ttft.md` (C3, I5) · `release-ledger.md`
@@ -77,9 +77,12 @@ Users see one choice, **When to summarize earlier messages**, with three levels:
 
 | Level | User copy | Ceiling ratio | Ceiling cap | 200k window → ceiling / floor / hard | 1M window → ceiling / floor / hard |
 |---|---|---|---|---|---|
-| `sooner` | "Sooner: lower cost, summarizes earlier" | 0.25 | 50,000 | 50k / 12.5k / 75k | 50k / 12.5k / 75k |
-| `standard` | "Standard (recommended)" | **0.5** | **100,000** | 100k / 25k / 140k | 100k / 25k / 150k |
-| `later` | "Later: keeps more word for word, costs more per message" | 0.6 | 200,000 | 120k / 30k / 140k | 200k / 50k / 300k |
+| `sooner` | "Sooner: summarizes earlier, so replies work from a shorter conversation" | 0.25 | 50,000 | 50k / 12.5k / 75k | 50k / 12.5k / 75k |
+| `standard` | "Standard: a balance that suits most conversations" | **0.5** | **100,000** | 100k / 25k / 140k | 100k / 25k / 150k |
+| `later` | "Later: keeps more word for word, can cost more per message" | 0.6 | 200,000 | 120k / 30k / 140k | 200k / 50k / 300k |
+
+The user copy makes no cost claim for `sooner`, because §6.1 shows it can cost more on a 100k window. The
+admin tab still says "Lower cost" until PR-5 settles it.
 
 `standard` is today's policy exactly. Its numbers come from the environment and `Defaults`,
 never from a copy in the new code, so a deployment that overrode an env var still gets that
@@ -252,7 +255,8 @@ call it, and `agents/` must not import from `app_api`. It contains:
   returns `base` itself or a **new** `CompactionConfig` (never a mutation of `base`) plus the
   effective `level` and `level_source` (`builtin` | `admin` | `user`). It never raises: any read
   failure resolves to `base`. The caller passes the user's saved level, and `None` for an
-  unattended run. The user item's repository lands with it in PR-4.
+  unattended run.
+- `user_prefs.py` (PR-4): the user item's reads and writes, and the cached read the Runtime uses.
 
 Caching:
 
@@ -260,7 +264,8 @@ Caching:
 - The user item goes through a per-process LRU keyed by user id, with a 60 s TTL. An app-api
   write invalidates its own process. The Runtime picks up the change within the TTL. A level
   change in the middle of a conversation takes effect within a minute, which is fine for a
-  setting like this.
+  setting like this. When the read fails, the turn keeps the level the user's last turn ran on
+  (from the `policy` snapshot): the default could park a cut that `later` was chosen to avoid.
 
 **Where the Runtime reads it.** `TurnBasedSessionManager.update_after_turn` calls
 `resolve_compaction_config(self.compaction_config, user_level=…)` at the top of every turn's
@@ -340,8 +345,8 @@ No awaited call is added before the first token.
 | `GET /admin/compaction` | `require_admin` + `admin.models` | the item, defaults filled in, plus each level's numbers per catalog model (preview) |
 | `PUT /admin/compaction` | same | full replace with `version` (409 on conflict), validated per §3.2 |
 | `DELETE /admin/compaction/overrides?version=` | same | reset the advanced numbers |
-| `GET /compaction-preferences` | `get_current_user_from_session` | effective level, its source, allowed levels, and a preview of the ceiling for the user's default model |
-| `PUT /compaction-preferences` | same | `{level, version}`; picking the admin default deletes the item |
+| `GET /compaction-preferences` | `get_current_user_from_session` | effective level, its source, the saved level, allowed levels, and each level's numbers per model the user may chat with |
+| `PUT /compaction-preferences` | same | `{level, version}`; picking the admin default deletes the item. 403 when users can't choose or the level isn't offered, 409 on a stale `version` |
 
 While the flag is off, all of these return 404 **after** authentication (feedback: flag-gated
 routes check auth first). The TUI and iOS app need nothing: the settings follow the user, so
@@ -514,8 +519,8 @@ current one, and the `C#` rows are unchanged.
    (with the non-loading `config_cache` peek), and `C#` rows get `compactionLevel`. Tests S3, S4, S7. Run the
    `/smoke-regression` pass, because this touches the turn path tail.
 3. **PR-3 (built) — admin UI.** The Compaction tab with the preview table.
-4. **PR-4 — user setting.** `COMPACTION_PREFS`, read in `update_after_turn` (never for a headless
-   session, §3.3; until then every turn passes no user level), `/compaction-preferences`, and the Chat preferences
+4. **PR-4 (built) — user setting.** `COMPACTION_PREFS`, read in `update_after_turn` (never for a headless
+   session, §3.3), `/compaction-preferences`, and the Chat preferences
    control with the per-model preview.
 5. **PR-5 — observability and tuning.** The ledger split by level, diagnoses reading the snapshot,
    the EMF metric, and an eval run of `sooner` and `later` on the delivery and idle-return cases

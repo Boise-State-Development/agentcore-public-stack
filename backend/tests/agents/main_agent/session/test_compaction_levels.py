@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from agents.main_agent.session import turn_based_session_manager
 from agents.main_agent.session.compaction_models import CompactionConfig, CompactionState
 from agents.main_agent.session.compaction_policy import CompactionPolicy
 from agents.main_agent.streaming.stream_coordinator import StreamCoordinator
@@ -13,6 +14,7 @@ from apis.shared.compaction_settings import resolve
 from apis.shared.compaction_settings.models import CompactionSettings
 from apis.shared.observability.content_policy import CALL_ROW_PROJECTION
 from apis.shared.observability.prompt_cache import deliberate_rewrite_cause
+from apis.shared.scheduled_prompts.models import HEADLESS_SESSION_PREFIX
 
 from .conftest import make_conversation
 from .test_compaction_deferred_apply import _age, _agent, _manager
@@ -23,14 +25,21 @@ CONFIG = dict(token_threshold=100_000, ceiling_cap_tokens=100_000)
 
 @pytest.fixture(autouse=True)
 def settings(monkeypatch):
-    """The stored admin item, as a holder a test can change between turns."""
+    """The stored admin item and user level, as a holder a test can change between turns."""
     monkeypatch.setenv("COMPACTION_SETTINGS_ENABLED", "true")
-    holder = SimpleNamespace(item=None)
+    holder = SimpleNamespace(item=None, user_level=None)
 
     async def load():
         return holder.item
 
+    async def load_level(user_id):
+        assert user_id
+        if isinstance(holder.user_level, Exception):
+            raise holder.user_level
+        return holder.user_level
+
     monkeypatch.setattr(resolve, "load_settings", load)
+    monkeypatch.setattr(turn_based_session_manager, "load_user_level", load_level)
     return holder
 
 
@@ -118,6 +127,45 @@ async def test_a_failed_settings_read_keeps_the_deployments_numbers(make_session
     mgr = _mgr(make_session_manager, {})
     await _turn(mgr, 10_000)
     assert mgr.compaction_state.policy["ceiling"] == 100_000
+
+
+def _in_force(mgr):
+    policy = mgr.compaction_state.policy
+    return policy["level"], policy["levelSource"], policy["ceiling"]
+
+
+@pytest.mark.asyncio
+async def test_a_users_level_applies_and_changes_between_turns(make_session_manager, settings):
+    settings.item = _default("sooner")
+    mgr = _mgr(make_session_manager, {})
+    settings.user_level = "later"
+    await _turn(mgr, 10_000)
+    assert _in_force(mgr) == ("later", "user", 200_000)
+    settings.user_level = None
+    await _turn(mgr, 10_000)
+    assert _in_force(mgr) == ("sooner", "admin", 50_000)
+
+
+@pytest.mark.asyncio
+async def test_an_unattended_run_ignores_the_users_level(make_session_manager, settings):
+    settings.user_level = "later"
+    mgr = _mgr(make_session_manager, {})
+    mgr.config.session_id = f"{HEADLESS_SESSION_PREFIX}abc"
+    await _turn(mgr, 10_000)
+    assert _in_force(mgr) == ("standard", "builtin", 100_000)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_keeps_the_users_last_level(make_session_manager, settings):
+    mgr = _mgr(make_session_manager, {})
+    settings.user_level = RuntimeError("down")
+    await _turn(mgr, 10_000)
+    assert _in_force(mgr) == ("standard", "builtin", 100_000)
+    settings.user_level = "later"
+    await _turn(mgr, 10_000)
+    settings.user_level = RuntimeError("down")
+    assert await _turn(mgr, 150_000) is None
+    assert _in_force(mgr) == ("later", "user", 200_000)
 
 
 @pytest.mark.asyncio

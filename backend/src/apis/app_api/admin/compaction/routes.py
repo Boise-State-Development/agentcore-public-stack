@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from agents.main_agent.session.compaction_models import CompactionConfig
-from agents.main_agent.session.compaction_policy import CompactionPolicy
+from apis.app_api.compaction_preferences.preview import ModelPreview, preview_model
 from apis.shared.audit.models import TARGET_COMPACTION_SETTINGS, AuditAction
 from apis.shared.audit.service import get_audit_service
 from apis.shared.auth import User, require_admin_scope
@@ -32,7 +32,6 @@ from apis.shared.compaction_settings.repository import SettingsConflict, load_se
 from apis.shared.compaction_settings.resolve import apply_level
 from apis.shared.feature_flags import compaction_settings_enabled
 from apis.shared.models.managed_models import list_all_managed_models
-from apis.shared.models.models import ManagedModel
 
 logger = logging.getLogger(__name__)
 
@@ -79,20 +78,6 @@ class SharedValues(_Camel):
     protected_turns: int = Field(..., alias="protectedTurns")
 
 
-class PreviewThresholds(_Camel):
-    ceiling: int
-    floor: Optional[int] = None
-    hard_ceiling: Optional[int] = Field(None, alias="hardCeiling")
-    long_context_capped: bool = Field(False, alias="longContextCapped")
-
-
-class ModelPreview(_Camel):
-    model_id: str = Field(..., alias="modelId")
-    model_name: str = Field(..., alias="modelName")
-    context_window: Optional[int] = Field(None, alias="contextWindow")
-    levels: Dict[CompactionLevel, PreviewThresholds]
-
-
 class CompactionSettingsResponse(_Camel):
     settings: CompactionSettings
     #: Why the stored item is being ignored (the deployment's own numbers run), or null.
@@ -108,24 +93,6 @@ class CompactionSettingsResponse(_Camel):
 def _ensure_enabled() -> None:
     if not compaction_settings_enabled():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-
-
-def _preview(record: ManagedModel, configs: Dict[CompactionLevel, CompactionConfig]) -> ModelPreview:
-    window = record.max_input_tokens
-    standard = CompactionPolicy.resolve(configs[CompactionLevel.STANDARD], window)
-    levels: Dict[CompactionLevel, PreviewThresholds] = {}
-    for level, config in configs.items():
-        policy = CompactionPolicy.resolve(config, window)
-        held = policy.under_long_context(record.long_context_threshold_tokens, standard, config)
-        levels[level] = PreviewThresholds(
-            ceiling=held.ceiling,
-            floor=held.floor,
-            hardCeiling=held.hard_ceiling,
-            longContextCapped=held != policy,
-        )
-    return ModelPreview(
-        modelId=record.model_id, modelName=record.model_name, contextWindow=window, levels=levels
-    )
 
 
 async def _stored() -> Tuple[Optional[CompactionSettings], Optional[str]]:
@@ -167,7 +134,7 @@ async def _response(
             hardCeilingMultiplier=standard.hard_ceiling_multiplier,
             protectedTurns=standard.protected_turns,
         ),
-        models=[_preview(m, configs) for m in sorted(models, key=lambda m: (m.model_name, m.model_id))],
+        models=[preview_model(m, configs) for m in sorted(models, key=lambda m: (m.model_name, m.model_id))],
     )
 
 
