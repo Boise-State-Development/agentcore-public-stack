@@ -21,18 +21,19 @@ import { LocalSettingsService } from '../../../services/local-settings.service';
  * future refactor can't quietly undo it.
  */
 describe('ChatPreferencesSettingsPage — currentDefaultModelId', () => {
-  let availableModels: ReturnType<typeof signal<{ id: string; modelId: string; modelName: string; providerName: string }[]>>;
+  let availableModels: ReturnType<typeof signal<{ id: string; modelId: string; modelName: string; providerName: string; isDefault?: boolean }[]>>;
   let settingsValue: ReturnType<typeof signal<{ defaultModelId: string | null } | undefined>>;
   let modelsLoading: ReturnType<typeof signal<boolean>>;
 
   beforeEach(() => {
-    availableModels = signal<{ id: string; modelId: string; modelName: string; providerName: string }[]>([]);
+    availableModels = signal<{ id: string; modelId: string; modelName: string; providerName: string; isDefault?: boolean }[]>([]);
     settingsValue = signal<{ defaultModelId: string | null } | undefined>(undefined);
     modelsLoading = signal<boolean>(false);
 
     const mockModelService = {
       availableModels,
       modelsLoading,
+      successorFor: () => null,
     };
 
     const mockUserSettingsService = {
@@ -89,6 +90,18 @@ describe('ChatPreferencesSettingsPage — currentDefaultModelId', () => {
     ]);
     const page = TestBed.inject(ChatPreferencesSettingsPage);
     expect(page.currentDefaultModelId()).toBe('claude-haiku');
+  });
+
+  it('previews the organization default when the saved model is no longer offered', () => {
+    settingsValue.set({ defaultModelId: 'gone' });
+    availableModels.set([
+      { id: '1', modelId: 'claude-haiku', modelName: 'Claude Haiku', providerName: 'Anthropic' },
+      { id: '2', modelId: 'claude-sonnet', modelName: 'Claude Sonnet', providerName: 'Anthropic', isDefault: true },
+    ]);
+    const preview = () => (TestBed.inject(ChatPreferencesSettingsPage) as unknown as { previewModelId: () => string | null }).previewModelId();
+    expect(preview()).toBe('claude-sonnet');
+    settingsValue.set({ defaultModelId: 'claude-haiku' });
+    expect(preview()).toBe('claude-haiku');
   });
 
   it("returns '' when the user has explicitly cleared their default", () => {

@@ -243,3 +243,33 @@ async def test_the_cost_row_carries_the_level():
     assert "compactionLevel" not in await _stored_row(None)
     assert "compactionLevel" not in await _stored_row("later", call_kind="handoff_brief")
     assert "compactionLevel" in CALL_ROW_PROJECTION
+
+
+@pytest.mark.asyncio
+async def test_each_cut_reports_its_level_once_and_a_turn_without_one_does_not(make_session_manager, settings):
+    settings.item, settings.user_level = _default("standard"), "later"
+    mgr = _mgr(make_session_manager, {})
+    with patch("apis.shared.observability.emf.emit_emf_metrics") as emit:
+        await _turn(mgr, 150_000)
+        assert not [c for c in emit.call_args_list if c.kwargs.get("dimensions")]
+        assert await _turn(mgr, 200_001)
+    [record] = [c for c in emit.call_args_list if c.kwargs.get("dimensions")]
+    assert record.kwargs["metrics"] == {"CompactionLevelResolved": 1}
+    assert record.kwargs["dimensions"] == {"level": "later", "source": "user"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", ["true", "false"])
+async def test_a_summary_call_is_charged_to_the_level_that_cut(make_session_manager, settings, monkeypatch, enabled):
+    monkeypatch.setenv("COMPACTION_SETTINGS_ENABLED", enabled)
+    mgr = _mgr(make_session_manager, {})
+    seen = []
+
+    async def bound(records, budget, on_call=None, **_):
+        on_call({"usage": {}})
+        return SimpleNamespace(text="s", outcome="model", tokens_before=1, tokens_after=1)
+
+    monkeypatch.setattr(turn_based_session_manager, "bound_summary", bound)
+    monkeypatch.setattr(turn_based_session_manager, "schedule_side_call_cost", lambda **kw: seen.append(kw["attributes"]))
+    assert await _turn(mgr, 100_001, model_id="us.model")
+    assert seen == [{"compactionLevel": "standard", "turnModelId": "us.model"} if enabled == "true" else None]

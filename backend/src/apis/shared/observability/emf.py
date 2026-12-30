@@ -140,6 +140,7 @@ def emit_emf_metrics(
     metrics: dict,
     properties: Optional[dict] = None,
     units: Optional[dict] = None,
+    dimensions: Optional[dict] = None,
 ) -> None:
     """Emit one EMF record into ``namespace``. Never raises.
 
@@ -155,8 +156,9 @@ def emit_emf_metrics(
     ``metrics`` maps metric name to numeric value; ``units`` optionally maps the
     same names to a CloudWatch unit, defaulting to ``None`` (a bare number).
     ``properties`` ride along as queryable log fields and are **not** dimensions —
-    dimensions multiply metric streams, and every caller here so far wants
-    fleet-wide aggregates with the detail available in Logs Insights.
+    dimensions multiply metric streams, and most callers want fleet-wide
+    aggregates with the detail available in Logs Insights. ``dimensions`` is for
+    the exception: a small closed vocabulary, never an id.
     """
     try:
         units = units or {}
@@ -166,7 +168,7 @@ def emit_emf_metrics(
                 "CloudWatchMetrics": [
                     {
                         "Namespace": namespace,
-                        "Dimensions": [[]],
+                        "Dimensions": [sorted(dimensions or {})],
                         "Metrics": [
                             {"Name": name, "Unit": units.get(name, "None")}
                             for name in metrics
@@ -183,6 +185,7 @@ def emit_emf_metrics(
         for key, value in (properties or {}).items():
             if value is not None:
                 record[key] = value
+        record.update({name: str(value) for name, value in (dimensions or {}).items()})
         _emf_logger.info(json.dumps(record, separators=(",", ":")))
     except Exception as e:  # noqa: BLE001 - metrics must never break a caller
         logger.debug("EMF emission skipped: %s", e)

@@ -82,11 +82,13 @@ def schedule_side_call_cost(
     user_id: Optional[str],
     choice: Any,
     response: Optional[Mapping[str, Any]],
+    attributes: Optional[Mapping[str, Any]] = None,
 ) -> None:
     """Record one side call's cost row in the background. Never raises, never blocks.
 
     ``choice`` is the ``TaskModelChoice`` the call ran on and ``response`` its Converse
     response. A call with no session, no user or no reported usage writes nothing.
+    ``attributes`` are extra content-free fields for the row; a ``None`` value is left out.
     """
     try:
         if not session_id or not user_id:
@@ -103,6 +105,7 @@ def schedule_side_call_cost(
                 choice=choice,
                 usage=usage,
                 latency_ms=metrics.get("latencyMs") if isinstance(metrics, Mapping) else None,
+                attributes=attributes,
             )
         )
         _pending.add(task)
@@ -145,6 +148,7 @@ async def record_side_call_cost(
     choice: Any,
     usage: Dict[str, int],
     latency_ms: Optional[Any] = None,
+    attributes: Optional[Mapping[str, Any]] = None,
 ) -> None:
     """Write one side call's ``C#`` row. Never raises."""
     try:
@@ -199,7 +203,8 @@ async def record_side_call_cost(
                 session_id=session_id,
             )
 
-        extra: Dict[str, Any] = {"callKind": call_kind}
+        extra: Dict[str, Any] = {k: v for k, v in (attributes or {}).items() if v is not None}
+        extra["callKind"] = call_kind
         if cost is None and not expects_price:
             # Known and accepted, like the missing alarm: the ledger leaves it out of
             # `unmeteredCalls`, whose readout caveat is for a gap nobody has seen.

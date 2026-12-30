@@ -19,7 +19,7 @@ const PREFS: CompactionPreferences = {
       modelId: 'haiku',
       modelName: 'Haiku',
       contextWindow: 100_000,
-      levels: { sooner: at(25_000), standard: at(50_000), later: at(60_000) },
+      levels: { sooner: at(40_000), standard: at(50_000), later: at(60_000) },
     },
   ],
 };

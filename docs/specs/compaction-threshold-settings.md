@@ -77,18 +77,17 @@ Users see one choice, **When to summarize earlier messages**, with three levels:
 
 | Level | User copy | Ceiling ratio | Ceiling cap | 200k window → ceiling / floor / hard | 1M window → ceiling / floor / hard |
 |---|---|---|---|---|---|
-| `sooner` | "Sooner: summarizes earlier, so replies work from a shorter conversation" | 0.25 | 50,000 | 50k / 12.5k / 75k | 50k / 12.5k / 75k |
+| `sooner` | "Sooner: summarizes earlier, so replies work from a shorter conversation" | 0.4 | 50,000 | 50k / 12.5k / 75k | 50k / 12.5k / 75k |
 | `standard` | "Standard: a balance that suits most conversations" | **0.5** | **100,000** | 100k / 25k / 140k | 100k / 25k / 150k |
 | `later` | "Later: keeps more word for word, can cost more per message" | 0.6 | 200,000 | 120k / 30k / 140k | 200k / 50k / 300k |
 
-The user copy makes no cost claim for `sooner`, because §6.1 shows it can cost more on a 100k window. The
-admin tab still says "Lower cost" until PR-5 settles it.
+On a 100k window (Haiku 5.5) `sooner` is 40k / 10k / 60k. Its ratio was 0.25 until PR-5: a 25k trigger cut every
+few turns and made fast conversations dearer than `standard` (§6.2). The user copy makes no cost claim for
+`sooner`, because the saving depends on the pauses. The admin tab says "usually costs less".
 
 `standard` is today's policy exactly. Its numbers come from the environment and `Defaults`,
 never from a copy in the new code, so a deployment that overrode an env var still gets that
-override as its `standard`. The `sooner` and `later` numbers are proposals. They get tuned
-against the eval harness before the flag is promoted (§6, PR-5): `shared/evals/cases.py`
-already has a `200k` ceiling case.
+override as its `standard`. The `sooner` and `later` numbers were settled by measurement (§6.1, §6.2).
 
 Most curated models have a 1M window, where `later` doubles the trigger. It is not a free choice:
 the 2026-09-15 replay of 20 heavy Sonnet 5 sessions priced a 200k/50k policy 43% above 100k/25k on
@@ -320,7 +319,7 @@ No awaited call is added before the first token.
   floor rewrites, but smaller reads on every turn. `later` means fewer cuts, but every warm
   turn re-reads a larger prefix at 0.1× input, and every cache miss re-writes it at 1.25×.
   The parent spec's measurements say deeper and rarer cuts win at a fixed floor ratio. The
-  user copy says "costs more per message", not "costs more".
+  user copy says "can cost more per message", not "costs more".
 - **Quota.** A user's level spends their own quota. The settings page links to Usage. No
   quota rules change.
 
@@ -329,7 +328,8 @@ No awaited call is added before the first token.
 - `compaction.policy` gains `level` and `levelSource`. The admin session profile already
   shows the snapshot, so a cut can be explained as "on `later`, set by the user".
 - `C#` rows carry `compactionLevel` (short string, only while the flag is on), so the
-  release ledger can split cost per turn by level. Read the mix shift before any delta
+  release ledger splits cost per turn by level and model (`LEDGER#LEVEL`, `release-ledger.md` §5.2). A summary
+  call carries the level and the conversation's model (`turnModelId`), so its cost lands on the level that caused it. Read the mix shift before any delta
   (CLAUDE.md, release ledger): a release where many users move to `later` will look like a
   cost regression.
 - `diagnoses.over_compaction_threshold` judges against the session's own persisted
@@ -398,12 +398,12 @@ stops at 100k whatever the window), so it has its own trigger:
 ```
 window  = longContextMaxInputTokens
 ratio   = max(level's ratio, 0.5)
-cap     = max(level's cap, admin's longContext.ceilingCapTokens, default 400,000)
+cap     = max(level's cap, admin's longContext.ceilingCapTokens, default 300,000)
 ```
 
-On a 1M window that is 400k / 100k / 600k (ceiling / floor / hard ceiling). `over_fixed_prefix`
-still applies and `under_long_context` is skipped. 400,000 is a proposal, settled with the level
-numbers by the PR-5 eval run. The preview marks a row where the result still never reaches the line,
+On a 1M window that is 300k / 75k / 450k (ceiling / floor / hard ceiling). `over_fixed_prefix`
+still applies and `under_long_context` is skipped. The cap clears both curated lines (100k and 272k);
+the 400,000 first proposed costs 16% to 61% more per turn than 300,000 (§6.2). The preview marks a row where the result still never reaches the line,
 and that model doesn't offer the opt-in.
 
 **What an admin sets**, on the same item and tab, separate from "Let users choose":
@@ -522,10 +522,8 @@ current one, and the `C#` rows are unchanged.
 4. **PR-4 (built) — user setting.** `COMPACTION_PREFS`, read in `update_after_turn` (never for a headless
    session, §3.3), `/compaction-preferences`, and the Chat preferences
    control with the per-model preview.
-5. **PR-5 — observability and tuning.** The ledger split by level, diagnoses reading the snapshot,
-   the EMF metric, and an eval run of `sooner` and `later` on the delivery and idle-return cases
-   (state the cost per model, per the eval-cost rule) to settle the §3.1 numbers before the flag
-   is promoted. The same run settles the §3.11 cap.
+5. **PR-5 (built) — observability and tuning.** The ledger split by level (`LEDGER#LEVEL`), diagnoses reading the
+   snapshot, the EMF metric, and the measurements that settled the §3.1 numbers and the §3.11 cap (§6.2).
 6. **PR-6 — long-context opt-in, backend.** Needs PR-2. The catalog field and its admin form input,
    the curated rows, the admin switch and cap, the session attribute and routes, and the Runtime read.
    Tests S9–S13, S4 again, and a `/smoke-regression` pass.
@@ -564,8 +562,49 @@ Input-side model cost per turn against `standard`, computed from the same replay
 | Sonnet 5.5, messages back to back | 26% to 29% less | 1% to 24% more |
 | Sonnet 5.5, long pauses | 37% to 39% less | 56% to 62% more |
 
-`sooner` on a 100k window cuts every four or so turns, and each cut re-writes the cached history, so its copy
-("lower cost") is wrong for a fast Haiku conversation. PR-5 settles whether `sooner` gets a minimum trigger.
+These figures are for `sooner` at its first ratio, 0.25. On a 100k window that cuts every four or so turns, and
+each cut re-writes the cached history. §6.2 is why the ratio is now 0.4.
+
+### 6.2 Settling the numbers (2026-12-30)
+
+The same replay, no model calls, varying only the trigger. Input-side cost per turn against today's `standard`,
+for one and three model calls per turn. Output and summary calls aren't priced.
+
+| Haiku 5.5, 100k window | Trigger 25k | **Trigger 40k** |
+|---|---|---|
+| 18 turns, back to back (4 conversations) | +14% / −4% | 0% / 0% |
+| 25 turns, back to back (10) | +5% / −12% | −1% / −3% |
+| 40 turns, back to back (3) | −9% / −23% | −2% / −8% |
+| Long pauses, all three lengths | −30% to −34% | −12% to −20% |
+
+- **`sooner` takes ratio 0.4.** It is the lowest trigger tried that never cost more than `standard` beyond noise.
+  30k and 35k were 14% to 19% dearer in the short fast conversations. It gives up about half of the saving on
+  long pauses. Wider windows still stop at the 50,000 cap, so nothing changes there.
+- **`later` stays at 0.6 / 200,000.** On a 1M window (Sonnet 5.5, 2 conversations of 70 turns) it costs 2% to 16%
+  more back to back and 61% more after long pauses. 150,000 costs 7% to 18% and 30% more. Someone who picks
+  `later` is asking for the longer history, and an admin can lower the cap.
+- **The §3.11 cap is 300,000.** One 260-turn conversation per model, long-prompt rates applied, against a 100k trigger:
+
+| Trigger | Haiku 5.5 (line 100k, 5×) | OpenAI rows (line 272k, 2×) |
+|---|---|---|
+| 200k | 2× back to back, 7× with pauses | 1.7× to 2×, 1.8× with pauses |
+| **300k** | 2.6× to 2.8×, 10× with pauses | 3.1× to 3.8×, 3× with pauses |
+| 400k | 3× to 3.3×, 13× with pauses | 3.9× to 4.8×, 4.8× with pauses |
+
+  200k never reaches the OpenAI line. Recall past 200k wasn't measured, so no quality claim rests on this.
+
+**Document questions on dev, Haiku 5.5.** The four `attachment_delivery` cases that ask about a PDF again after it
+has left the protected turns (30k and 80k tokens, back to back and after a 5.5-minute pause), three samples each,
+with the eval user's saved level set to each value in turn:
+
+| | Sooner (at the old 25k trigger) | Standard | Later |
+|---|---|---|---|
+| Right answer | 12/12 | 12/12 | 12/12 |
+| Cost | $1.65 | $1.69 | $1.64 |
+
+$4.98 in all, against the harness's $0.52 estimate: it doesn't price the document or Haiku's 5× long-prompt rate.
+Every sample compacted, and the model re-read the file with `document_read`. The `idle_return_recall` cases weren't
+run: at 7k to 9k tokens they never reach any level's trigger, so they can't tell the levels apart.
 
 ## 7. Dev validation recipes
 
@@ -615,5 +654,4 @@ Deferred, neither blocks a PR here:
    runs it. It would slot in between the user level and the admin default, bounded by the allowed
    levels.
 
-Still to settle: the `sooner` and `later` numbers and the opt-in's 400,000 cap, by the PR-5 eval run,
-before promotion.
+Settled in PR-5 (§6.2): `sooner` at 0.4 / 50,000, `later` unchanged at 0.6 / 200,000, the opt-in's cap at 300,000.

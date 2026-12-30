@@ -232,6 +232,8 @@ class ReadoutKpi(_Model):
 class ReadoutMixShift(_Model):
     warn: bool = False
     models: Dict[str, List[float]] = Field(default_factory=dict)
+    # Share of turns per compaction level; empty while the compaction settings are off.
+    levels: Dict[str, List[float]] = Field(default_factory=dict)
     active_users: List[Optional[float]] = Field(default_factory=lambda: [None, None], alias="activeUsers")
 
 
@@ -399,6 +401,8 @@ class LedgerReadout(_Model):
     tools: List[ReadoutTool] = Field(default_factory=list)
     agents: List[ReadoutGroup] = Field(default_factory=list)
     projects: List[ReadoutGroup] = Field(default_factory=list)
+    # Compaction levels, one per `<level>/<modelId>`.
+    levels: List[ReadoutGroup] = Field(default_factory=list)
     latency: ReadoutLatency = Field(default_factory=ReadoutLatency)
     prelude: ReadoutPrelude = Field(default_factory=ReadoutPrelude)
     quality: ReadoutQuality

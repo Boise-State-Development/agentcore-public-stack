@@ -16,11 +16,11 @@ import {
 import { CompactionSettingsService } from './services/compaction-settings.service';
 
 const LEVEL_COPY: Record<CompactionLevel, { label: string; description: string }> = {
-  sooner: { label: 'Sooner', description: 'Lower cost. Earlier messages are summarized earlier.' },
+  sooner: { label: 'Sooner', description: 'Summarizes earlier. Usually costs less, most of all when people come back after a break.' },
   standard: { label: 'Standard', description: "This deployment's own numbers." },
   later: {
     label: 'Later',
-    description: 'Keeps more of the conversation word for word. Costs more per message.',
+    description: 'Keeps more of the conversation word for word. Can cost much more per message after a break.',
   },
 };
 

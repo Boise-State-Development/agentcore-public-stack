@@ -278,6 +278,8 @@ export interface ReadoutKpi {
 export interface ReadoutMixShift {
   warn: boolean;
   models: Record<string, LedgerPair<number>>;
+  /** Share of turns per compaction level; absent from an older readout. */
+  levels?: Record<string, LedgerPair<number>>;
   activeUsers: LedgerPair<number | null>;
 }
 
@@ -424,6 +426,8 @@ export interface LedgerReadout {
   tools: ReadoutTool[];
   agents: ReadoutGroup[];
   projects: ReadoutGroup[];
+  /** Compaction levels, one per `<level>/<modelId>`; absent from an older readout. */
+  levels?: ReadoutGroup[];
   latency: ReadoutLatency;
   /** Absent from a readout saved before the prelude panel. */
   prelude?: ReadoutPrelude;

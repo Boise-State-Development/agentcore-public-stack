@@ -59,9 +59,11 @@ class LevelNumbers:
     ceiling_cap_tokens: int
 
 
-#: Proposals until the eval run in the spec's PR-5. ``standard`` is absent: see the docstring.
+#: Measured in the spec's §6.1. ``sooner`` takes 0.4 of the window, not less: at 0.25 a 100k-window
+#: model cut every few turns, and re-writing the cached history cost more than the shorter prompt
+#: saved in a fast conversation. ``standard`` is absent: see the docstring.
 BUILTIN_LEVELS: Dict[CompactionLevel, LevelNumbers] = {
-    CompactionLevel.SOONER: LevelNumbers(0.25, 50_000),
+    CompactionLevel.SOONER: LevelNumbers(0.4, 50_000),
     CompactionLevel.LATER: LevelNumbers(0.6, 200_000),
 }
 

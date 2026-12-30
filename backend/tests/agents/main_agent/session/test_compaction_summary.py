@@ -596,7 +596,7 @@ class TestCompactionMetrics:
     async def test_cut_emits_one_content_free_emf_record(self, make_session_manager, bedrock, monkeypatch):
         import apis.shared.observability.emf as emf
         emitted = []
-        monkeypatch.setattr(emf, "emit_emf_metrics", lambda ns, metrics, properties=None, units=None: emitted.append((ns, metrics, properties)))
+        monkeypatch.setattr(emf, "emit_emf_metrics", lambda ns, metrics, properties=None, units=None, dimensions=None: emitted.append((ns, metrics, properties)))
         monkeypatch.delenv("PROMPT_CACHE_OBSERVABILITY_ENABLED", raising=False)
         config = CompactionConfig(enabled=True, deferred_apply_enabled=False, token_threshold=1000, protected_turns=3, summary_token_budget=BUDGET)
         mgr = make_session_manager(compaction_config=config)
@@ -663,7 +663,7 @@ class TestCompactionMetrics:
         import apis.shared.observability.emf as emf
 
         emitted = []
-        monkeypatch.setattr(emf, "emit_emf_metrics", lambda ns, metrics, properties=None, units=None: emitted.append(properties))
+        monkeypatch.setattr(emf, "emit_emf_metrics", lambda ns, metrics, properties=None, units=None, dimensions=None: emitted.append(properties))
         monkeypatch.delenv("PROMPT_CACHE_OBSERVABILITY_ENABLED", raising=False)
         mgr = make_session_manager(compaction_config=CompactionConfig(enabled=True))
         mgr._emit_emf({"CompactionApplied": 1}, {"applyReason": "cache_expired"})
