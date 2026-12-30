@@ -12,6 +12,17 @@ import {
   getResourceName,
 } from '../../config';
 
+/** The documents bucket's CORS rule for the browser's presigned uploads. */
+export function documentsUploadCorsRule(allowedOrigins: string[]): s3.CorsRule {
+  return {
+    allowedOrigins,
+    allowedMethods: [s3.HttpMethods.GET, s3.HttpMethods.PUT, s3.HttpMethods.HEAD],
+    allowedHeaders: ['Content-Type', 'Content-Length', 'x-amz-*'],
+    exposedHeaders: ['ETag', 'Content-Length', 'Content-Type'],
+    maxAge: 3600,
+  };
+}
+
 export interface RagDataConstructProps {
   config: AppConfig;
 }
@@ -90,26 +101,7 @@ export class RagDataConstruct extends Construct {
         },
       ],
       removalPolicy: getRemovalPolicy(config),
-      cors:
-        ragCorsOrigins.length > 0
-          ? [
-              {
-                allowedOrigins: ragCorsOrigins,
-                allowedMethods: [
-                  s3.HttpMethods.GET,
-                  s3.HttpMethods.PUT,
-                  s3.HttpMethods.HEAD,
-                ],
-                allowedHeaders: [
-                  'Content-Type',
-                  'Content-Length',
-                  'x-amz-*',
-                ],
-                exposedHeaders: ['ETag', 'Content-Length', 'Content-Type'],
-                maxAge: 3600,
-              },
-            ]
-          : undefined,
+      cors: ragCorsOrigins.length > 0 ? [documentsUploadCorsRule(ragCorsOrigins)] : undefined,
     });
 
     this.vectorBucketName = getResourceName(
