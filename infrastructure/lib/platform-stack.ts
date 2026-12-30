@@ -48,7 +48,6 @@ import { SharedConversationsConstruct } from './constructs/data/shared-conversat
 import { ConversationArchiveConstruct } from './constructs/data/conversation-archive-construct';
 
 // RAG (data half lives in Platform)
-import { InlineRolePolicies } from './constructs/security/inline-role-policies';
 import { RagDataConstruct } from './constructs/rag/rag-data-construct';
 import { RagIngestionLambdaConstruct } from './constructs/rag-ingestion/rag-ingestion-lambda-construct';
 import { KbSyncConstruct } from './constructs/kb-sync/kb-sync-construct';
@@ -96,6 +95,7 @@ import { DynamoDbAlarmsConstruct } from './constructs/observability/dynamodb-ala
 import { AiPathAlarmsConstruct } from './constructs/observability/ai-path-alarms-construct';
 import { collectAlarms } from './constructs/observability/alarm-factory';
 import { LogRetentionAspect } from './constructs/observability/log-retention';
+import { InlineRolePolicies } from './constructs/security/inline-role-policies';
 import { PlatformDashboardConstruct } from './constructs/observability/platform-dashboard-construct';
 import { LambdaAlarmsConstruct } from './constructs/observability/lambda-alarms-construct';
 import { EcsServiceAlarmsConstruct } from './constructs/observability/ecs-service-alarms-construct';
