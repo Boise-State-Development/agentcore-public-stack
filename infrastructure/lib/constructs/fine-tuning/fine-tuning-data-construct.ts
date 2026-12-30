@@ -1,7 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as s3 from 'aws-cdk-lib/aws-s3';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 import {
@@ -10,6 +9,7 @@ import {
   getRemovalPolicy,
   getResourceName,
 } from '../../config';
+import { publishResourceName } from '../data/resource-names';
 
 export interface FineTuningDataConstructProps {
   config: AppConfig;
@@ -123,25 +123,25 @@ export class FineTuningDataConstruct extends Construct {
     });
 
     // ── SSM publications (consumed by restore tooling, app-api runtime) ──
-    new ssm.StringParameter(this, 'FineTuningJobsTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/fine-tuning/jobs-table-name`,
-      stringValue: this.jobsTable.tableName,
+    publishResourceName(this, 'FineTuningJobsTableNameParameter', config, {
+      manifest: 'data',
+      key: 'fine-tuning/jobs-table-name',
+      value: this.jobsTable.tableName,
       description: 'Fine-tuning jobs table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
-    new ssm.StringParameter(this, 'FineTuningAccessTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/fine-tuning/access-table-name`,
-      stringValue: this.accessTable.tableName,
+    publishResourceName(this, 'FineTuningAccessTableNameParameter', config, {
+      manifest: 'data',
+      key: 'fine-tuning/access-table-name',
+      value: this.accessTable.tableName,
       description: 'Fine-tuning access table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
-    new ssm.StringParameter(this, 'FineTuningDataBucketNameParameter', {
-      parameterName: `/${config.projectPrefix}/fine-tuning/data-bucket-name`,
-      stringValue: this.dataBucket.bucketName,
+    publishResourceName(this, 'FineTuningDataBucketNameParameter', config, {
+      manifest: 'data',
+      key: 'fine-tuning/data-bucket-name',
+      value: this.dataBucket.bucketName,
       description: 'Fine-tuning data S3 bucket name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
   }

@@ -10,13 +10,13 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as sns from 'aws-cdk-lib/aws-sns';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as path from 'path';
 import { Construct } from 'constructs';
 
 import { AppConfig, personalAssistantsOn, standingThreadsOn, watchTriageOn } from '../../config';
 import { AlarmFactory } from '../observability/alarm-factory';
 import { logRetentionFor } from '../observability/log-retention';
+import { publishResourceName } from '../data/resource-names';
 
 export interface ScheduledRunsConstructProps {
   config: AppConfig;
@@ -431,18 +431,18 @@ export class ScheduledRunsConstruct extends Construct {
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
 
-    new ssm.StringParameter(this, 'DispatcherFunctionNameParameter', {
-      parameterName: `/${config.projectPrefix}/scheduled-runs/dispatcher-function-name`,
-      stringValue: this.dispatcherLambda.functionName,
+    publishResourceName(this, 'DispatcherFunctionNameParameter', config, {
+      manifest: 'deploy',
+      key: 'scheduled-runs/dispatcher-function-name',
+      value: this.dispatcherLambda.functionName,
       description: 'Scheduled-runs dispatcher Lambda function name (consumed by backend workflow code-deploy step)',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
-    new ssm.StringParameter(this, 'WorkerFunctionNameParameter', {
-      parameterName: `/${config.projectPrefix}/scheduled-runs/worker-function-name`,
-      stringValue: this.workerLambda.functionName,
+    publishResourceName(this, 'WorkerFunctionNameParameter', config, {
+      manifest: 'deploy',
+      key: 'scheduled-runs/worker-function-name',
+      value: this.workerLambda.functionName,
       description: 'Scheduled-runs worker Lambda function name (consumed by backend workflow code-deploy step)',
-      tier: ssm.ParameterTier.STANDARD,
     });
   }
 }

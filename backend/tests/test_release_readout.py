@@ -250,8 +250,8 @@ def test_an_unavailable_prelude_says_so():
 def test_the_runtime_log_group_comes_from_the_runtime_id(monkeypatch):
     class FakeSsm:
         def get_parameter(self, Name):
-            assert Name == "/dev-x/inference-api/runtime-id"
-            return {"Parameter": {"Value": "dev_x_runtime-AbC123"}}
+            assert Name == "/dev-x/deploy/targets"
+            return {"Parameter": {"Value": json.dumps({"inference-api/runtime-id": "dev_x_runtime-AbC123"})}}
 
     import boto3
 

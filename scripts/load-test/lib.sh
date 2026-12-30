@@ -17,6 +17,9 @@
 # shellcheck disable=SC2034  # consumed by provision.sh / teardown.sh after sourcing
 USERNAME_PREFIX="loadtest-"
 
+# shellcheck source=../common/platform-resources.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../common/platform-resources.sh"
+
 # Non-routable by design (RFC 6761 reserves .invalid), so a misconfigured pool
 # can never deliver mail to a real inbox.
 LOAD_TEST_EMAIL_DOMAIN="${LOAD_TEST_EMAIL_DOMAIN:-load.invalid}"
@@ -144,11 +147,7 @@ _ssm_value() {
     local err
     err="$(_tmpdir)/ssm-err"
 
-    value="$(aws ssm get-parameter \
-        --name "${name}" \
-        --query "Parameter.Value" \
-        --output text \
-        --region "${CDK_AWS_REGION}" 2>"${err}" || echo "")"
+    value="$(read_resource_name "${name}" "${CDK_AWS_REGION}" 2>"${err}" || echo "")"
 
     if [ -z "${value}" ] || [ "${value}" = "None" ]; then
         log_error "Could not resolve SSM parameter: ${name}"

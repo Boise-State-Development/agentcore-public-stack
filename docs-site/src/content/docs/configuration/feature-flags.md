@@ -317,6 +317,7 @@ rule.
 | Cognito self-signup | `CDK_COGNITO_SELF_SIGNUP_ENABLED` | **OFF (closed)** | Opens the Hosted UI "Sign up" link to the public internet. Federated sign-in and first-boot admin are unaffected |
 | Gateway inbound auth | `CDK_GATEWAY_INBOUND_AUTH` | `iam` | `iam` or `jwt`. **Immutable after Gateway creation** — changing it needs a new Gateway |
 | Browser URL blocklist | `CDK_BROWSER_URL_BLOCKLIST` | **empty** | Hosts Chromium refuses during a browser takeover. Empty ⇒ RBAC on `browse_web`/`request_user_login` is the only control (the deploy log warns) |
+| Old SSM parameters | `CDK_LEGACY_SSM_PARAMETERS` | **ON** | 53 of the stack's 500 CloudFormation resources | Rollout switch. Publishes each table, bucket and function name in an SSM parameter of its own, as before, beside the two JSON manifests that replace them. `false` drops the old parameters: do that once none of your own scripts read them. Lists of paths and the replacement: [Upgrading](/agentcore-public-stack/deployment/upgrade/#scripts-that-read-our-ssm-parameters). Nothing at runtime reads it. **Retires** on a schedule, not on a readout: off by default in the release after the one that adds the manifests, removed in the release after that (#1422) |
 | Local-dev auth bypass | `SKIP_AUTH` | **OFF** | `SKIP_AUTH=true` returns a fake admin. **Local dev only** — a CI guard refuses any PR that puts it in deployable config, and app-api refuses to boot if it is paired with a non-localhost CORS origin |
 
 ## Non-boolean tuning knobs

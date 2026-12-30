@@ -2,11 +2,11 @@ import * as cdk from 'aws-cdk-lib';
 import * as bedrock from 'aws-cdk-lib/aws-bedrockagentcore';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 import { AGENTCORE_MEMORY_EVENT_EXPIRY_MAX_DAYS, AppConfig, getResourceName } from '../../config';
 import { logRetentionFor } from '../observability/log-retention';
+import { publishResourceName } from '../data/resource-names';
 
 export interface AgentCoreMemoryConstructProps {
   config: AppConfig;
@@ -160,11 +160,11 @@ export class AgentCoreMemoryConstruct extends Construct {
     memoryTracesDelivery.node.addDependency(memoryTracesDestination);
 
     // ── SSM publications (consumed by restore tooling, runtime container env) ──
-    new ssm.StringParameter(this, 'MemoryIdParameter', {
-      parameterName: `/${config.projectPrefix}/inference-api/memory-id`,
-      stringValue: this.memoryId,
+    publishResourceName(this, 'MemoryIdParameter', config, {
+      manifest: 'data',
+      key: 'inference-api/memory-id',
+      value: this.memoryId,
       description: 'AgentCore Memory ID',
-      tier: ssm.ParameterTier.STANDARD,
     });
   }
 }

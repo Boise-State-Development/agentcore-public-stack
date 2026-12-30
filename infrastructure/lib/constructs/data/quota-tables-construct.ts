@@ -1,8 +1,8 @@
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 import { AppConfig, getResourceName, getRemovalPolicy } from '../../config';
+import { publishResourceName } from './resource-names';
 
 export interface QuotaTablesConstructProps {
   config: AppConfig;
@@ -74,11 +74,11 @@ export class QuotaTablesConstruct extends Construct {
       projectionType: dynamodb.ProjectionType.ALL,
     });
 
-    new ssm.StringParameter(this, 'UserQuotasTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/quota/user-quotas-table-name`,
-      stringValue: this.userQuotasTable.tableName,
+    publishResourceName(this, 'UserQuotasTableNameParameter', config, {
+      manifest: 'data',
+      key: 'quota/user-quotas-table-name',
+      value: this.userQuotasTable.tableName,
       description: 'UserQuotas table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
 
@@ -99,11 +99,11 @@ export class QuotaTablesConstruct extends Construct {
       projectionType: dynamodb.ProjectionType.ALL,
     });
 
-    new ssm.StringParameter(this, 'QuotaEventsTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/quota/quota-events-table-name`,
-      stringValue: this.quotaEventsTable.tableName,
+    publishResourceName(this, 'QuotaEventsTableNameParameter', config, {
+      manifest: 'data',
+      key: 'quota/quota-events-table-name',
+      value: this.quotaEventsTable.tableName,
       description: 'Quota events table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
   }

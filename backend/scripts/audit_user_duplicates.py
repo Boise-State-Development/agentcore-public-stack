@@ -86,6 +86,9 @@ from botocore.config import Config as BotoConfig
 from botocore.exceptions import BotoCoreError, ClientError
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "common"))
+
+from platform_resources import read_resource_name  # noqa: E402
 
 from apis.shared.users.repository import item_to_profile, live_profile_rank  # noqa: E402
 
@@ -306,7 +309,7 @@ class Clients:
 # --------------------------------------------------------------------------- #
 def _ssm_param(clients: Clients, name: str) -> Optional[str]:
     try:
-        return clients.ssm.get_parameter(Name=name)["Parameter"]["Value"]
+        return read_resource_name(clients.ssm, name)
     except ClientError as exc:
         if exc.response.get("Error", {}).get("Code") == "ParameterNotFound":
             return None

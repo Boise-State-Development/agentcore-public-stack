@@ -16,6 +16,7 @@ import {
   getResourceName,
   getTruncatedResourceName,
 } from '../../config';
+import { publishResourceName } from '../data/resource-names';
 
 /**
  * How long SPA access logs are kept. Longer than the ALB's 30 days on
@@ -505,11 +506,11 @@ function handler(event) {
     }
 
     // SSM publications
-    new ssm.StringParameter(this, 'DistributionIdParameter', {
-      parameterName: `/${config.projectPrefix}/frontend/distribution-id`,
-      stringValue: this.distribution.distributionId,
+    publishResourceName(this, 'DistributionIdParameter', config, {
+      manifest: 'deploy',
+      key: 'frontend/distribution-id',
+      value: this.distribution.distributionId,
       description: 'CloudFront Distribution ID for frontend',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
     new ssm.StringParameter(this, 'FrontendUrlParameter', {

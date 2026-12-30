@@ -28,6 +28,8 @@
 #============================================================
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/../common/platform-resources.sh"
+
 SERVICE=""
 FUNCTION_NAME_SSM=""
 IMAGE_URI_SSM=""
@@ -96,11 +98,7 @@ fi
 log "Target image URI: $NEW_IMAGE_URI"
 
 # 2. Resolve the function name (CDK-auto-generated).
-FUNCTION_NAME="$(aws ssm get-parameter \
-    --region "$AWS_REGION" \
-    --name "$FUNCTION_NAME_SSM" \
-    --query 'Parameter.Value' \
-    --output text)"
+FUNCTION_NAME="$(read_resource_name "$FUNCTION_NAME_SSM" "$AWS_REGION")"
 log "Function name: $FUNCTION_NAME"
 
 # 3. Check what the Lambda is currently pointed at. If it's already

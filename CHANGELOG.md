@@ -14,6 +14,9 @@ For narrative release notes written for operators and product owners, see [RELEA
 - **`CDK_MANAGED_KB_NEW_DEFAULT` now defaults to off in AWS regions without Bedrock Managed Knowledge Bases** (for example `us-east-2`, `ca-central-1`, `ap-southeast-1`), and synth prints a warning. An explicit value still wins. Deployments in the supported regions are unaffected
 - **The knowledge-base documents bucket no longer allows `http://localhost:4200` on its own.** Every deploy used to add it, whatever the settings said. To upload documents from a local SPA against a deployed environment, list it in `CDK_CORS_ORIGINS`, as the other buckets already require. A deployment without a custom domain still gets its CloudFront address allowed
 
+### ⏳ Deprecated
+- **One SSM parameter per table, bucket and function name.** 53 parameters under `/{prefix}/` are replaced by two JSON ones, `/{prefix}/deploy/targets` and `/{prefix}/data/resources`, where the key is the old path without the prefix. Both are published in this release and the stack's own scripts read either, so nothing breaks. The next release stops publishing the old ones by default. If you have scripts of your own that read them, see [the upgrade guide](docs-site/src/content/docs/deployment/upgrade.md) for the list. `CDK_LEGACY_SSM_PARAMETERS=false` drops them now
+
 ### 🐛 Fixed
 - **A project file is no longer refused with "try again" when trying again can't help.** Where managed knowledge bases are off, the message now says so
 - **A knowledge base upgrade stops at once when an original file is missing from storage.** It names the documents and stays on classic. Before, it retried for about two hours and gave no useful reason. The bulk script reports these as `missing_files` and never queues them

@@ -20,6 +20,7 @@ import {
 } from './inference-api-iam-roles';
 import { RuntimeLogRetentionSweepConstruct } from './runtime-log-retention-sweep-construct';
 import { RuntimeEnvironmentPayloadGuard } from './runtime-environment-payload-guard';
+import { publishResourceName } from '../data/resource-names';
 
 export interface InferenceAgentCoreConstructProps {
   config: AppConfig;
@@ -1020,11 +1021,11 @@ export class InferenceAgentCoreConstruct extends Construct {
     // Export runtime execution role ARN for Lambda-created runtimes
 
 
-    new ssm.StringParameter(this, 'RuntimeIdParameter', {
-      parameterName: `/${config.projectPrefix}/inference-api/runtime-id`,
-      stringValue: this.runtime.attrAgentRuntimeId,
+    publishResourceName(this, 'RuntimeIdParameter', config, {
+      manifest: 'deploy',
+      key: 'inference-api/runtime-id',
+      value: this.runtime.attrAgentRuntimeId,
       description: 'AgentCore Runtime ID',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
     // The deployment's project-memory sensitive patterns (Shared Projects 2.7),

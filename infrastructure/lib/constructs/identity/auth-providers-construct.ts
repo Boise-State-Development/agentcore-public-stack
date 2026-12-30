@@ -1,9 +1,9 @@
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 import { AppConfig, getResourceName, getRemovalPolicy } from '../../config';
+import { publishResourceName } from '../data/resource-names';
 
 export interface AuthProvidersConstructProps {
   config: AppConfig;
@@ -67,11 +67,11 @@ export class AuthProvidersConstruct extends Construct {
       },
     );
 
-    new ssm.StringParameter(this, 'AuthProvidersTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/auth/auth-providers-table-name`,
-      stringValue: this.providersTable.tableName,
+    publishResourceName(this, 'AuthProvidersTableNameParameter', config, {
+      manifest: 'data',
+      key: 'auth/auth-providers-table-name',
+      value: this.providersTable.tableName,
       description: 'Auth providers table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
   }

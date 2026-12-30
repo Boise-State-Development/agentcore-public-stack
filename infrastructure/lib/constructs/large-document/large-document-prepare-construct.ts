@@ -10,7 +10,6 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as path from 'path';
 import { Construct } from 'constructs';
 
@@ -19,6 +18,7 @@ import { managedKbEnvironmentTagValue } from '../managed-kb/kb-migration-constru
 import { ManagedKbRoleConstruct, managedKbMetricNamespace } from '../managed-kb/managed-kb-role-construct';
 import { ALARM_PERIOD, AlarmFactory } from '../observability/alarm-factory';
 import { logRetentionFor } from '../observability/log-retention';
+import { publishResourceName } from '../data/resource-names';
 
 /** Key prefix of every upload in the user-files bucket. */
 export const USER_FILES_PREFIX = 'user-files/';
@@ -299,12 +299,11 @@ export class LargeDocumentPrepareConstruct extends Construct {
     });
 
     // ── SSM: generated function name for the code-deploy step ──
-    new ssm.StringParameter(this, 'FunctionNameParameter', {
-      parameterName: `/${config.projectPrefix}/large-document-prepare/function-name`,
-      stringValue: this.prepareLambda.functionName,
-      description:
-        'Large-document prepare Lambda function name (consumed by backend workflow code-deploy step)',
-      tier: ssm.ParameterTier.STANDARD,
+    publishResourceName(this, 'FunctionNameParameter', config, {
+      manifest: 'deploy',
+      key: 'large-document-prepare/function-name',
+      value: this.prepareLambda.functionName,
+      description: 'Large-document prepare Lambda function name (consumed by backend workflow code-deploy step)',
     });
   }
 

@@ -1,8 +1,8 @@
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 import { AppConfig, getResourceName, getRemovalPolicy } from '../../config';
+import { publishResourceName } from './resource-names';
 
 export interface AuthTablesConstructProps {
   config: AppConfig;
@@ -183,11 +183,11 @@ export class AuthTablesConstruct extends Construct {
       projectionType: dynamodb.ProjectionType.ALL,
     });
 
-    new ssm.StringParameter(this, 'AppRolesTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/rbac/app-roles-table-name`,
-      stringValue: this.appRolesTable.tableName,
+    publishResourceName(this, 'AppRolesTableNameParameter', config, {
+      manifest: 'data',
+      key: 'rbac/app-roles-table-name',
+      value: this.appRolesTable.tableName,
       description: 'AppRoles table name for RBAC',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
 
@@ -210,18 +210,18 @@ export class AuthTablesConstruct extends Construct {
     });
 
     // ── SSM publications (consumed by restore tooling, app-api/inference-api runtime) ──
-    new ssm.StringParameter(this, 'UsersTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/users/users-table-name`,
-      stringValue: this.usersTable.tableName,
+    publishResourceName(this, 'UsersTableNameParameter', config, {
+      manifest: 'data',
+      key: 'users/users-table-name',
+      value: this.usersTable.tableName,
       description: 'Users table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
-    new ssm.StringParameter(this, 'ApiKeysTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/auth/api-keys-table-name`,
-      stringValue: this.apiKeysTable.tableName,
+    publishResourceName(this, 'ApiKeysTableNameParameter', config, {
+      manifest: 'data',
+      key: 'auth/api-keys-table-name',
+      value: this.apiKeysTable.tableName,
       description: 'API keys table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
   }

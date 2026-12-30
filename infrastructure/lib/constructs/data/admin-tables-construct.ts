@@ -1,8 +1,8 @@
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 import { AppConfig, getResourceName, getRemovalPolicy } from '../../config';
+import { publishResourceName } from './resource-names';
 
 export interface AdminTablesConstructProps {
   config: AppConfig;
@@ -106,25 +106,25 @@ export class AdminTablesConstruct extends Construct {
     });
 
     // ── SSM publications (consumed by restore tooling, app-api runtime) ──
-    new ssm.StringParameter(this, 'UserSettingsTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/settings/user-settings-table-name`,
-      stringValue: this.userSettingsTable.tableName,
+    publishResourceName(this, 'UserSettingsTableNameParameter', config, {
+      manifest: 'data',
+      key: 'settings/user-settings-table-name',
+      value: this.userSettingsTable.tableName,
       description: 'User settings table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
-    new ssm.StringParameter(this, 'UserMenuLinksTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/admin/user-menu-links-table-name`,
-      stringValue: this.userMenuLinksTable.tableName,
+    publishResourceName(this, 'UserMenuLinksTableNameParameter', config, {
+      manifest: 'data',
+      key: 'admin/user-menu-links-table-name',
+      value: this.userMenuLinksTable.tableName,
       description: 'User menu links table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
-    new ssm.StringParameter(this, 'AnnouncementsTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/admin/announcements-table-name`,
-      stringValue: this.announcementsTable.tableName,
+    publishResourceName(this, 'AnnouncementsTableNameParameter', config, {
+      manifest: 'data',
+      key: 'admin/announcements-table-name',
+      value: this.announcementsTable.tableName,
       description: 'Announcements table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
     // System prompts and agent templates publish the table name only.
@@ -132,18 +132,18 @@ export class AdminTablesConstruct extends Construct {
     // PlatformComputeRefs; an ARN is derivable from the name, and the
     // ARN parameters these two once had were read by nothing while each
     // spent one of the stack's 500 resources.
-    new ssm.StringParameter(this, 'SystemPromptsTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/admin/system-prompts-table-name`,
-      stringValue: this.systemPromptsTable.tableName,
+    publishResourceName(this, 'SystemPromptsTableNameParameter', config, {
+      manifest: 'data',
+      key: 'admin/system-prompts-table-name',
+      value: this.systemPromptsTable.tableName,
       description: 'System prompts DynamoDB table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
-    new ssm.StringParameter(this, 'AgentTemplatesTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/admin/agent-templates-table-name`,
-      stringValue: this.agentTemplatesTable.tableName,
+    publishResourceName(this, 'AgentTemplatesTableNameParameter', config, {
+      manifest: 'data',
+      key: 'admin/agent-templates-table-name',
+      value: this.agentTemplatesTable.tableName,
       description: 'Agent templates DynamoDB table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
   }
 }

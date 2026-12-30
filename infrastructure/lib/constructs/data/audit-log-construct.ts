@@ -1,8 +1,8 @@
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 import { AppConfig, getResourceName, getRemovalPolicy } from '../../config';
+import { publishResourceName } from './resource-names';
 
 export interface AuditLogConstructProps {
   config: AppConfig;
@@ -63,9 +63,10 @@ export class AuditLogConstruct extends Construct {
       projectionType: dynamodb.ProjectionType.ALL,
     });
 
-    new ssm.StringParameter(this, 'AuditLogTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/audit/audit-log-table-name`,
-      stringValue: this.auditLogTable.tableName,
+    publishResourceName(this, 'AuditLogTableNameParameter', config, {
+      manifest: 'data',
+      key: 'audit/audit-log-table-name',
+      value: this.auditLogTable.tableName,
       description: 'Administrative audit log table name',
     });
   }

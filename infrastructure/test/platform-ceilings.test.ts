@@ -69,6 +69,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { AppConfig, loadConfig } from '../lib/config';
+import { RESOURCE_MANIFEST_PATHS } from '../lib/constructs/data/resource-names';
 import { PlatformStack } from '../lib/platform-stack';
 import { mockSsmContext } from './helpers/mock-config';
 
@@ -120,6 +121,33 @@ const IAM_ROLE_INLINE_POLICY_LIMIT = 10240;
  * three actions and a pair of ARNs renders to roughly this much.
  */
 const IAM_TREAT_AS_FULL_BYTES = 256;
+
+/** SSM: a Standard parameter holds 4,096 characters. */
+const SSM_STANDARD_PARAMETER_LIMIT = 4096;
+
+/** Lambda function names, the generated names the manifests hold, stop at 64. */
+const LONGEST_GENERATED_NAME = 64;
+
+/**
+ * The SSM parameters that stay parameters: a running service reads them, or
+ * people and the docs name them by path. (`memory/sensitive-patterns` is one
+ * more, published only where a deployment sets its own patterns.)
+ */
+const SSM_PARAMETERS_KEPT = [
+  'agentcore/code-sandbox-office-mount',
+  'agentcore/skill-script-interpreter-id',
+  'artifacts/bucket-name',
+  'artifacts/table-name',
+  'auth/cognito/bff-app-client-id',
+  'auth/cognito/user-pool-id',
+  'conversations/archive-bucket-name',
+  'frontend/url',
+  'gateway/id',
+  'observability/alarm-topic-arn',
+];
+
+/** Read by a script, published by nothing in this stack. */
+const NOT_PUBLISHED = new Set(['rag/vector-bucket-name', 'rag/vector-index-name']);
 
 /**
  * The longest prefix `validateConfig` accepts (`/^[a-z][a-z0-9-]{1,20}$/`).
@@ -543,6 +571,50 @@ function policySizes(template: Template, config: AppConfig): SizedPolicy[] {
   return sized.sort((a, b) => (a.limit - a.bytes) - (b.limit - b.bytes));
 }
 
+interface SsmParameterResource {
+  Properties: { Name: string; Value: unknown };
+}
+
+/** Paths of the stack's own SSM parameters, without the prefix. */
+function parameterPaths(template: Template): string[] {
+  return Object.values(template.findResources('AWS::SSM::Parameter'))
+    .map((parameter) => (parameter as SsmParameterResource).Properties.Name)
+    .map((name) => name.replace(`/${MAX_LENGTH_PREFIX}/`, ''))
+    .sort();
+}
+
+/** Each manifest's text with every generated name as long as AWS allows. */
+function manifestTexts(template: Template, config: AppConfig): Record<string, string> {
+  const resources = template.toJSON().Resources as Record<
+    string,
+    { Type: string; Properties?: Record<string, unknown> }
+  >;
+  const resolve = makeResolver(resources, config.awsRegion, config.awsAccount);
+  const texts: Record<string, string> = {};
+  for (const manifestPath of Object.values(RESOURCE_MANIFEST_PATHS)) {
+    const [parameter] = Object.values(template.findResources('AWS::SSM::Parameter', {
+      Properties: { Name: `/${MAX_LENGTH_PREFIX}/${manifestPath}` },
+    })) as SsmParameterResource[];
+    texts[manifestPath] = String(resolve(parameter.Properties.Value)).replace(
+      /[A-Za-z0-9]+-ABCD1234/g,
+      'x'.repeat(LONGEST_GENERATED_NAME),
+    );
+  }
+  return texts;
+}
+
+function manifestSizes(template: Template, config: AppConfig): Record<string, number> {
+  return Object.fromEntries(
+    Object.entries(manifestTexts(template, config)).map(([name, text]) => [name, text.length]),
+  );
+}
+
+function manifests(template: Template): Record<string, Record<string, unknown>> {
+  return Object.fromEntries(
+    Object.entries(manifestTexts(template, loadDefaults())).map(([name, text]) => [name, JSON.parse(text)]),
+  );
+}
+
 /** Resources this synth produced. */
 function resourceCount(template: Template): number {
   return Object.keys(template.toJSON().Resources).length;
@@ -668,6 +740,66 @@ describe('platform ceilings', () => {
     expect(roles.filter((role) => !expected.some((pattern) => pattern.test(role)))).toEqual([]);
   });
 
+  it('keeps each resource-name manifest inside one Standard parameter', () => {
+    for (const [name, size] of Object.entries(manifestSizes(allOnTemplate, allOn))) {
+      if (size > SSM_STANDARD_PARAMETER_LIMIT) {
+        throw new Error(
+          `The ${name} manifest can reach ${size} characters; a Standard SSM parameter holds `
+          + `${SSM_STANDARD_PARAMETER_LIMIT}, and the deploy fails past it. Split it: add a third `
+          + 'manifest in constructs/data/resource-names.ts and to both readers in scripts/common.',
+        );
+      }
+      expect(size).toBeGreaterThan(0);
+    }
+  });
+
+  it('publishes no resource name in a parameter of its own', () => {
+    // Each parameter is a resource. A name only scripts read belongs in a
+    // manifest: publishResourceName() in constructs/data/resource-names.ts.
+    const paths = parameterPaths(synth({ ...allOn, legacySsmParameters: { enabled: false } }));
+    expect(paths).toEqual([...SSM_PARAMETERS_KEPT, ...Object.values(RESOURCE_MANIFEST_PATHS)].sort());
+  });
+
+  it('keeps every old parameter beside the manifests while the switch is on', () => {
+    const paths = parameterPaths(allOnTemplate);
+    for (const names of Object.values(manifests(allOnTemplate))) {
+      const { schemaVersion, ...published } = names;
+      expect(schemaVersion).toBe(1);
+      expect(Object.keys(published).length).toBeGreaterThan(0);
+      for (const key of Object.keys(published)) expect(paths).toContain(key);
+    }
+  });
+
+  it('publishes every name the deploy, backup and audit scripts look up', () => {
+    const published = new Set([
+      ...Object.values(manifests(allOnTemplate)).flatMap((names) => Object.keys(names)),
+      ...SSM_PARAMETERS_KEPT,
+    ]);
+    const repo = path.resolve(__dirname, '..', '..');
+    const keys = new Map<string, string>();
+    for (const file of [
+      'scripts/build/deploy-image-lambda-one.sh',
+      'scripts/build/deploy-zip-lambda-one.sh',
+      'scripts/build/deploy-runtime-image-one.sh',
+      'scripts/frontend/deploy.sh',
+      'scripts/stack-bootstrap/seed.sh',
+      'scripts/load-test/lib.sh',
+      'scripts/load-test/app-data.sh',
+      'scripts/backup-data/backup.py',
+      'scripts/restore-data/restore.py',
+      'backend/scripts/audit_user_duplicates.py',
+    ]) {
+      const source = fs.readFileSync(path.join(repo, file), 'utf-8');
+      const found = [...source.matchAll(
+        /"\/(?:\$\{(?:CDK_PROJECT_PREFIX|prefix)\}\/)?([a-z0-9-]+(?:\/[a-z0-9-]+)+-(?:name|id)|[a-z0-9-]+\/(?:table|bucket|function)-name)"/g,
+      )].map((match) => match[1]);
+      expect(found.length).toBeGreaterThan(0);
+      for (const key of found) keys.set(key, file);
+    }
+    const missing = [...keys].filter(([key]) => !published.has(key) && !NOT_PUBLISHED.has(key));
+    expect(missing).toEqual([]);
+  });
+
   it('reports both counts and the tightest policies, so the next PR knows what it has', () => {
     // Not assertions — numbers in the test output. The ceilings above are the
     // gate; this is the early warning, and it is why both synths are printed:
@@ -681,6 +813,10 @@ describe('platform ceilings', () => {
       + `${ALL_ON_RESOURCE_CEILING}, ${CFN_RESOURCE_LIMIT - allOnCount} under CloudFormation's `
       + `${CFN_RESOURCE_LIMIT})`,
     );
+
+    for (const [name, size] of Object.entries(manifestSizes(allOnTemplate, allOn))) {
+      console.log(`[manifest headroom] ${name}: up to ${size}/${SSM_STANDARD_PARAMETER_LIMIT} characters`);
+    }
 
     const policies = policySizes(allOnTemplate, allOn);
     for (const policy of policies.slice(0, 5)) {

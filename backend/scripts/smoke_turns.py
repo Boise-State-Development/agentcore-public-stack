@@ -81,6 +81,9 @@ import httpx
 
 from apis.shared.harness.sse import iter_sse_events
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "common"))
+from platform_resources import read_resource_name  # noqa: E402
+
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger("smoke")
@@ -1811,7 +1814,7 @@ def resolve_runtime_env(prefix: str, region: str) -> None:
 
     def param(name: str, default: Optional[str] = None) -> str:
         try:
-            return ssm.get_parameter(Name=f"/{prefix}/{name}")["Parameter"]["Value"]
+            return read_resource_name(ssm, f"/{prefix}/{name}")
         except Exception:  # noqa: BLE001
             if default is None:
                 raise

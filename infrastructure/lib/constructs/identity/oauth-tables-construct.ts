@@ -1,10 +1,10 @@
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as kms from 'aws-cdk-lib/aws-kms';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 import { AppConfig, getResourceName, getRemovalPolicy } from '../../config';
+import { publishResourceName } from '../data/resource-names';
 
 export interface OAuthTablesConstructProps {
   config: AppConfig;
@@ -91,18 +91,18 @@ export class OAuthTablesConstruct extends Construct {
     );
 
     // ── SSM publications (consumed by restore tooling, app-api/inference-api runtime) ──
-    new ssm.StringParameter(this, 'OAuthProvidersTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/oauth/providers-table-name`,
-      stringValue: this.providersTable.tableName,
+    publishResourceName(this, 'OAuthProvidersTableNameParameter', config, {
+      manifest: 'data',
+      key: 'oauth/providers-table-name',
+      value: this.providersTable.tableName,
       description: 'OAuth providers table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
-    new ssm.StringParameter(this, 'OAuthUserTokensTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/oauth/user-tokens-table-name`,
-      stringValue: this.userTokensTable.tableName,
+    publishResourceName(this, 'OAuthUserTokensTableNameParameter', config, {
+      manifest: 'data',
+      key: 'oauth/user-tokens-table-name',
+      value: this.userTokensTable.tableName,
       description: 'OAuth user tokens table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
   }

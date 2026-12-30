@@ -65,6 +65,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -77,6 +78,9 @@ from typing import Any, Iterable
 import boto3
 from botocore.config import Config as BotoConfig
 from botocore.exceptions import ClientError
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
+from platform_resources import read_resource_name  # noqa: E402
 
 BOTO_CONFIG = BotoConfig(
     retries={"max_attempts": 10, "mode": "adaptive"},
@@ -404,7 +408,7 @@ class Audit:
     # ---- discovery (same SSM paths backup.py uses) ----------------------- #
     def _ssm(self, name: str) -> str | None:
         try:
-            return self.ssm.get_parameter(Name=f"/{self.args.prefix}/{name}")["Parameter"]["Value"]
+            return read_resource_name(self.ssm, f"/{self.args.prefix}/{name}")
         except ClientError:
             return None
 

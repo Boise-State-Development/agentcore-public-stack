@@ -34,6 +34,9 @@ import sys
 import urllib.parse
 import uuid
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "common"))
+from platform_resources import read_resource_name  # noqa: E402
+
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("spike")
 
@@ -46,9 +49,7 @@ def resolve_environment(prefix: str, region: str) -> dict:
     sts = boto3.client("sts", region_name=region)
     account = sts.get_caller_identity()["Account"]
 
-    runtime_id = ssm.get_parameter(Name=f"/{prefix}/inference-api/runtime-id")[
-        "Parameter"
-    ]["Value"]
+    runtime_id = read_resource_name(ssm, f"/{prefix}/inference-api/runtime-id")
     runtime_arn = f"arn:aws:bedrock-agentcore:{region}:{account}:runtime/{runtime_id}"
     client_id = ssm.get_parameter(Name=f"/{prefix}/auth/cognito/bff-app-client-id")[
         "Parameter"
