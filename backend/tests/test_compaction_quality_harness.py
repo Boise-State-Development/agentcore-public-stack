@@ -108,7 +108,7 @@ class TestArms:
         assert (policy.ceiling, policy.floor) == (ceiling, floor)
 
     @pytest.mark.parametrize("window, sooner, standard, later", [
-        (100_000, 25_000, 50_000, 60_000), (1_000_000, 50_000, 100_000, 200_000),
+        (100_000, 40_000, 50_000, 60_000), (1_000_000, 50_000, 100_000, 200_000),
     ])
     def test_level_arms_resolve_to_the_built_in_levels(self, arms, window, sooner, standard, later):
         ceilings = {

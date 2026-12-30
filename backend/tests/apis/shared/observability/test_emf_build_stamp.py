@@ -47,3 +47,11 @@ def test_a_caller_s_own_property_wins(records):
     caller that deliberately sets `appVersion` (a backfill replay) is believed."""
     emf.emit_emf_metrics("X", {"M": 1}, properties={"appVersion": "1.32.0"})
     assert records[0]["appVersion"] == "1.32.0"
+
+
+def test_dimensions_are_declared_and_carried(records):
+    emf.emit_emf_metrics("X", {"M": 1}, dimensions={"source": "user", "level": "later"})
+    emf.emit_emf_metrics("X", {"M": 1})
+    assert records[0]["_aws"]["CloudWatchMetrics"][0]["Dimensions"] == [["level", "source"]]
+    assert (records[0]["level"], records[0]["source"]) == ("later", "user")
+    assert records[1]["_aws"]["CloudWatchMetrics"][0]["Dimensions"] == [[]]

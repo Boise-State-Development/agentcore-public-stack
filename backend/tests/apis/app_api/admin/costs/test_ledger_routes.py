@@ -100,6 +100,7 @@ TOOL_ROWS = [
     _family("TOOL", "toolId", "2026-10-04", "1.33.0", "bbbb", "legacy_tool", calls=4),
 ]
 AGENT_ROWS = [_family("AGENT", "agentId", "2026-10-04", "1.33.0", "bbbb", "agent-1", calls=5, turns=4, cost="0.1")]
+LEVEL_ROWS = [_family("LEVEL", "levelModel", "2026-10-04", "1.33.0", "bbbb", "later/model-a", calls=3, turns=2, cost="0.05")]
 PROJECT_ROWS = [_family("PROJECT", "projectId", "2026-10-04", "1.33.0", "bbbb", "proj-1", calls=3, turns=2, cost="0.05")]
 DEPLOY = [{"PK": "LEDGER#DEPLOY", "SK": "app-api#bbbb", "service": "app-api", "appVersion": "1.33.0",
            "build": "bbbb", "firstSeenAt": "2026-10-03T12:00:00+00:00"}]
@@ -109,7 +110,8 @@ EVAL = [{"PK": "LEDGER#EVAL", "SK": "2026-10-04T02:00:00+00:00", "appVersion": "
 
 class FakeStore:
     def __init__(self) -> None:
-        self.families = {"MODEL": MODEL_ROWS, "TOOL": TOOL_ROWS, "AGENT": AGENT_ROWS, "PROJECT": PROJECT_ROWS}
+        self.families = {"MODEL": MODEL_ROWS, "TOOL": TOOL_ROWS, "AGENT": AGENT_ROWS, "PROJECT": PROJECT_ROWS,
+                         "LEVEL": LEVEL_ROWS}
 
     @staticmethod
     def _in(rows: List[Dict[str, Any]], start: str, end: str) -> List[Dict[str, Any]]:
@@ -173,7 +175,7 @@ def _app(*, authorize: bool = True, deny: bool = False) -> FastAPI:
 
 ROUTES = [
     "/costs/ledger/versions", "/costs/ledger/series", "/costs/ledger/tools", "/costs/ledger/agents",
-    "/costs/ledger/projects", "/costs/ledger/quality", "/costs/ledger/readout", "/costs/ledger/export",
+    "/costs/ledger/projects", "/costs/ledger/levels", "/costs/ledger/quality", "/costs/ledger/readout", "/costs/ledger/export",
     "/costs/ledger/evals",
 ]
 
@@ -269,6 +271,8 @@ def test_agents_and_projects_tables():
     agents = _get("/costs/ledger/agents", **{"from": "2026-10-01", "to": "2026-10-05"})
     assert agents["kind"] == "agents" and agents["rows"][0]["id"] == "agent-1"
     assert agents["rows"][0]["kpis"]["costPerTurn"]["value"] == pytest.approx(0.025)
+    levels = _get("/costs/ledger/levels", **{"from": "2026-10-01", "to": "2026-10-05"})
+    assert (levels["kind"], levels["rows"][0]["id"]) == ("levels", "later/model-a")
     projects = _get("/costs/ledger/projects", **{"from": "2026-10-01", "to": "2026-10-05"})
     assert projects["rows"][0]["id"] == "proj-1"
 
@@ -326,7 +330,7 @@ def test_export_round_trips_the_versions_totals():
     exported_cost = sum(Decimal(str(r["cost"])) for r in versions)
     listed = _get("/costs/ledger/versions", **{"from": "2026-10-01", "to": "2026-10-05"})
     assert float(exported_cost) == pytest.approx(sum(v["totals"]["cost"] for v in listed["versions"]))
-    assert {r["PK"].split("#")[1] for r in rows} == {"VERSION", "MODEL", "TOOL", "AGENT", "PROJECT", "EVAL", "DEPLOY", "BACKFILL"}
+    assert {r["PK"].split("#")[1] for r in rows} == {"VERSION", "MODEL", "TOOL", "AGENT", "PROJECT", "LEVEL", "EVAL", "DEPLOY", "BACKFILL"}
 
 
 # ---------------------------------------------------------------------------

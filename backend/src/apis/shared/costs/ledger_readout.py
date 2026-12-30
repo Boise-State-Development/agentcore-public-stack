@@ -244,6 +244,14 @@ def _model_shares(model_rows: Sequence[Row]) -> Dict[str, float]:
     return {m: calls / total for m, calls in by_model.items()} if total else {}
 
 
+def _level_shares(level_rows: Sequence[Row]) -> Dict[str, float]:
+    """Each compaction level's share of the turns that recorded one. Empty while none did."""
+    by_level = {name: ledger_kpis.sum_rows(rs).get("turns", 0.0) for name, rs in
+                group_rows(level_rows, lambda r: str(r.get("level") or "unknown")).items()}
+    total = sum(by_level.values())
+    return {name: turns / total for name, turns in by_level.items()} if total else {}
+
+
 def _mean_active_users(daily: Sequence[Row], side: Optional[Mapping[str, Any]]) -> Optional[float]:
     if not side:
         return None
@@ -444,6 +452,7 @@ def build_readout(
     tool_rows: Sequence[Row] = (),
     agent_rows: Sequence[Row] = (),
     project_rows: Sequence[Row] = (),
+    level_rows: Sequence[Row] = (),
     daily_rollups: Sequence[Row] = (),
     latency: Optional[Mapping[str, Any]] = None,
     prelude: Optional[Mapping[str, Any]] = None,
@@ -515,10 +524,19 @@ def build_readout(
         models[model_id] = _pair(b, c)
         if base and max(b, c) >= MIX_SHIFT_MIN_SHARE and _relative_shift(b, c):
             shifted.append(f"{model_id} {b:.2f} → {c:.2f} of calls")
+    l_c, l_b = _side_rows(level_rows, cand), _side_rows(level_rows, base)
+    level_b, level_c = _level_shares(l_b), _level_shares(l_c)
+    levels = {name: _pair(round(level_b.get(name, 0.0), 4), round(level_c.get(name, 0.0), 4))
+              for name in sorted(set(level_b) | set(level_c), key=lambda n: -level_c.get(n, 0.0))}
+    # A side with no levels ran with the compaction settings off: nothing shifted, nothing was recorded.
+    levels_shifted = [f"{name} {b:.2f} → {c:.2f} of turns" for name, (b, c) in levels.items()
+                      if level_b and level_c and max(b, c) >= MIX_SHIFT_MIN_SHARE and _relative_shift(b, c)]
     users = _pair(_mean_active_users(daily_rollups, base), _mean_active_users(daily_rollups, cand))
     users_shifted = bool(base) and _relative_shift(users[0], users[1])
     if shifted:
         caveats.append(caveat("mix_shift", "model mix shifted: " + "; ".join(shifted)))
+    if levels_shifted:
+        caveats.append(caveat("mix_shift", "compaction level mix shifted: " + "; ".join(levels_shifted)))
     if users_shifted:
         caveats.append(caveat("mix_shift", f"mean daily active users shifted: {users[0]} → {users[1]}"))
 
@@ -668,13 +686,15 @@ def build_readout(
         "baseline": _side_summary(base, v_b),
         "unit": "build" if selection["byBuild"] else "version",
         "requestedDays": requested,
-        "mixShift": {"warn": bool(shifted) or users_shifted, "models": models, "activeUsers": users},
+        "mixShift": {"warn": bool(shifted or levels_shifted) or users_shifted, "models": models,
+                     "levels": levels, "activeUsers": users},
         "kpis": kpis,
         "callKinds": _call_kinds(t_b, t_c),
         "waste": _waste(t_b if base else {}, t_c),
         "tools": tools[:TOP_TOOLS],
         "agents": _groups(_side_rows(agent_rows, base), _side_rows(agent_rows, cand), "agentId"),
         "projects": _groups(_side_rows(project_rows, base), _side_rows(project_rows, cand), "projectId"),
+        "levels": _groups(l_b, l_c, "levelModel"),
         "latency": latency_out,
         "prelude": prelude_out,
         "quality": quality,

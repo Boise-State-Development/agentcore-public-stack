@@ -1,10 +1,11 @@
 """Release-ledger admin API (docs/specs/release-ledger.md §6.1).
 
     GET /admin/costs/ledger/versions   the version/build timeline, totals and KPIs
-    GET /admin/costs/ledger/series     daily points per version/model/tool/agent/project
+    GET /admin/costs/ledger/series     daily points per version/model/tool/agent/project/level
     GET /admin/costs/ledger/tools      the tools table
     GET /admin/costs/ledger/agents     the agents table
     GET /admin/costs/ledger/projects   the projects table
+    GET /admin/costs/ledger/levels     cost by compaction level and model
     GET /admin/costs/ledger/quality    per-version quality panel
     GET /admin/costs/ledger/readout    candidate vs baseline (§6.3)
     GET /admin/costs/ledger/evals      LEDGER#EVAL rows for the Evaluations page (eval-harness §16)
@@ -205,7 +206,7 @@ def _family_rows(store: LedgerStore, by: str, start: str, end: str) -> List[Dict
 async def get_ledger_series(
     from_date: Optional[str] = FromQ,
     to_date: Optional[str] = ToQ,
-    by: Literal["version", "model", "tool", "agent", "project"] = Query("version"),
+    by: Literal["version", "model", "tool", "agent", "project", "level"] = Query("version"),
     unit: Literal["version", "build"] = UnitQ,
     limit: int = Query(12, ge=1, le=50, description="Series returned, largest first"),
     _: User = Depends(require_ledger_admin),
@@ -281,6 +282,22 @@ async def get_ledger_projects(
 ):
     """Projects by cost, in the agents table's shape."""
     return await _groups("project", from_date, to_date, version, limit, store)
+
+
+@router.get("/levels", response_model=LedgerGroupsResponse, response_model_by_alias=True)
+async def get_ledger_levels(
+    from_date: Optional[str] = FromQ,
+    to_date: Optional[str] = ToQ,
+    version: Optional[str] = Query(None, description="<appVersion> or <appVersion>#<build>"),
+    limit: int = Query(20, ge=1, le=200),
+    _: User = Depends(require_ledger_admin),
+    store: LedgerStore = Depends(get_ledger_store),
+):
+    """Compaction levels by cost, one row per ``<level>/<modelId>``, in the agents table's shape.
+
+    Summary calls count in the level's cost. Empty while the compaction settings are off.
+    """
+    return await _groups("level", from_date, to_date, version, limit, store)
 
 
 _QUALITY_KPIS = (
@@ -387,11 +404,12 @@ async def get_ledger_readout(
         raise HTTPException(status_code=400, detail=str(exc))
 
     start, end = ledger_readout.window_span(selection)
-    model_rows, tool_rows, agent_rows, project_rows, daily, eval_rows, smoke_rows = await asyncio.gather(
+    model_rows, tool_rows, agent_rows, project_rows, level_rows, daily, eval_rows, smoke_rows = await asyncio.gather(
         _read(store.family_rows, "MODEL", start, end),
         _read(store.family_rows, "TOOL", start, end),
         _read(store.family_rows, "AGENT", start, end),
         _read(store.family_rows, "PROJECT", start, end),
+        _read(store.family_rows, "LEVEL", start, end),
         _read(store.daily_rollups, start, end),
         _read(store.eval_rows, lookback, today.isoformat()),
         _read(store.smoke_rows, lookback, today.isoformat()),
@@ -409,7 +427,7 @@ async def get_ledger_readout(
     bundle = ledger_readout.build_readout(
         selection,
         version_rows=version_rows, model_rows=model_rows, tool_rows=tool_rows,
-        agent_rows=agent_rows, project_rows=project_rows, daily_rollups=daily,
+        agent_rows=agent_rows, project_rows=project_rows, level_rows=level_rows, daily_rollups=daily,
         latency={"candidate": latency_c, "baseline": latency_b},
         prelude={"candidate": prelude_c, "baseline": prelude_b},
         eval_rows=eval_rows, smoke_rows=smoke_rows, thumbs=thumbs, provenance=provenance, platform=platform,

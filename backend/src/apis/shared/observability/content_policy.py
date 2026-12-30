@@ -127,6 +127,10 @@ SESSION_ROW_PROJECTION: Tuple[str, ...] = (
     "compaction.totalSummarizedTurns",
     "compaction.lastInputTokens",
     "compaction.updatedAt",
+    # The trigger the last turn ran under, and the level it came from.
+    "compaction.policy.ceiling",
+    "compaction.policy.level",
+    "compaction.policy.levelSource",
     "compaction.summary",   # MEASURED_ONLY — length reported as summaryChars, string dropped
     # Behavioral counters (optional; absent on rows written before they shipped)
     "toolCallCount",
@@ -271,6 +275,10 @@ LEDGER_ROW_PROJECTION: Tuple[str, ...] = (
     "documentDigests",
     "documentTokens",
     "documentReads",
+    # The compaction level the turn ran on, and on a cut's summary call the
+    # model of the turn it cut for.
+    "compactionLevel",
+    "turnModelId",
     "ledgered",
 )
 

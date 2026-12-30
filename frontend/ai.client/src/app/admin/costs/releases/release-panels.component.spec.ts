@@ -7,7 +7,9 @@ import { ReleaseCompareHeaderComponent } from './release-compare-header.componen
 import { ReleaseQualityPanelComponent } from './release-quality-panel.component';
 import { ReleaseToolsTableComponent } from './release-tools-table.component';
 import { ReleaseCallKindsTableComponent } from './release-call-kinds-table.component';
+import { ReleaseGroupsTableComponent } from './release-groups-table.component';
 import { ReleaseVersionStripComponent } from './release-version-strip.component';
+import { ReadoutGroup, ReadoutKpi } from '../models';
 import { unitChips } from './release-ledger.util';
 import { readoutFixture, versionsFixture } from '../../../../testing/release-ledger.fixtures';
 
@@ -221,5 +223,29 @@ describe('ReleaseVersionStripComponent', () => {
     fixture.componentInstance.candidateChange.subscribe(k => emitted.push(k));
     (fixture.nativeElement.querySelector('button') as HTMLButtonElement).click();
     expect(emitted).toEqual(['1.33.0#git-0123456789ab']);
+  });
+});
+
+describe('ReleaseGroupsTableComponent', () => {
+  it('shows what a compaction level costs per turn on each model', () => {
+    const kpi = (baseline: number, candidate: number, delta: number): ReadoutKpi =>
+      ({ baseline, candidate, delta, n: [400, 380] }) as ReadoutKpi;
+    const groups: ReadoutGroup[] = [
+      {
+        id: 'sooner/us.anthropic.claude-haiku-5-5',
+        calls: [900, 850],
+        turns: [400, 380],
+        cost: [4, 3.8],
+        costPerTurn: kpi(0.01, 0.01, 0),
+        wastePerTurn: kpi(0, 0, 0),
+        toolErrorRate: [null, null],
+      },
+    ];
+    const fixture = render(ReleaseGroupsTableComponent, { heading: 'Compaction levels', idLabel: 'Level / model', groups });
+    const el: HTMLElement = fixture.nativeElement;
+    expect(text(el.querySelector('h3'))).toBe('Compaction levels');
+    expect(text(el.querySelector('thead th'))).toBe('Level / model');
+    expect(text(el.querySelector('tbody th'))).toBe('sooner/us.anthropic.claude-haiku-5-5');
+    expect(text(el.querySelector('tbody'))).toContain('400 → 380');
   });
 });

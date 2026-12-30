@@ -6,13 +6,14 @@ those facts by the build that wrote them so "did 1.34.0 cost more per turn than
 on cost rows, and a nightly scan would read the whole 365-day table. So, beside
 the ``ROLLUP#DAILY`` / ``#MONTHLY`` / ``#MODEL`` bumps and with their semantics
 (after the stream, fire-and-forget, failures logged and swallowed), each call
-``ADD``s itself into five row families of the ``system-cost-rollup`` table::
+``ADD``s itself into six row families of the ``system-cost-rollup`` table::
 
     LEDGER#VERSION          <date>#<v>#<b>
     LEDGER#MODEL#<month>    <date>#<v>#<b>#<modelId>
     LEDGER#TOOL#<month>     <date>#<v>#<b>#<toolName>     (one per tool the call ran)
     LEDGER#AGENT#<month>    <date>#<v>#<b>#<agentId>      (when the call ran under an Agent)
     LEDGER#PROJECT#<month>  <date>#<v>#<b>#<projectId>    (when it ran a project's harness)
+    LEDGER#LEVEL#<month>    <date>#<v>#<b>#<level>#<modelId>  (while the compaction settings are on)
 
 :func:`ledger_updates` is the **one** mapping from a cost row to those counters,
 and it reads the row exactly as it is stored (camelCase attributes, ``Decimal``
@@ -32,7 +33,7 @@ document offload, rehydrate or image restore), disjoint, so the unexplained
 remainder is ``wastedUsd`` less all four (``ledger_kpis``).
 
 **Content-free** (D7): a ledger row carries ids (version, build, model, tool,
-agent, project) and numbers. The cost row's ``sessionId`` and ``messageId`` are
+agent, project, compaction level) and numbers. The cost row's ``sessionId`` and ``messageId`` are
 read only to tell a voice or api-converse call from a chat one, and are never
 written.
 
@@ -466,6 +467,30 @@ def ledger_updates(row: Mapping[str, Any]) -> List[LedgerUpdate]:
         project_row.bump("toolCalls", tool_calls)
         project_row.bump("documentReads", document_reads)
         updates.append(project_row)
+
+    # -- LEDGER#LEVEL#<month> ---------------------------------------------
+    # Cost per turn by compaction level, per model: a level's price depends on
+    # the model more than on the level. A chat call lands on its own model. A
+    # cut's summary call lands on the model of the turn it cut for
+    # (`turnModelId`), so `cost / turns` is what the level cost that
+    # conversation, summaries included.
+    level = row.get("compactionLevel")
+    if level and kind in ("chat", "compaction_summary"):
+        level = _key_part(level)
+        turn_model = _key_part(row.get("turnModelId")) if row.get("turnModelId") else model_id
+        level_row = LedgerUpdate(
+            f"LEDGER#LEVEL#{month}",
+            f"{prefix}#{level}#{turn_model}",
+            set={**stamp, "level": level, "modelId": turn_model, "levelModel": f"{level}/{turn_model}"},
+        )
+        for name in ("calls", "turns", "cost", "inputTokens", "outputTokens", "cacheReadTokens",
+                     "cacheWriteTokens", "wastedUsd", "compactionRewriteUsd", "compactionEvents",
+                     "forcedCompactions", "toolCalls", "toolErrors"):
+            level_row.bump(name, version_row.add.get(name, 0))
+        if kind == "compaction_summary":
+            level_row.bump("summaryCalls", 1)
+            level_row.bump("summaryCost", cost)
+        updates.append(level_row)
 
     return updates
 

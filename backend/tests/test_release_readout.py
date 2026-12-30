@@ -80,6 +80,7 @@ def test_export_readout_is_the_shared_readout_over_the_same_rows():
         tool_rows=[r for r in rows if r["PK"].startswith("LEDGER#TOOL#")],
         agent_rows=[r for r in rows if r["PK"].startswith("LEDGER#AGENT#")],
         project_rows=[r for r in rows if r["PK"].startswith("LEDGER#PROJECT#")],
+        level_rows=[r for r in rows if r["PK"].startswith("LEDGER#LEVEL#")],
     )
     bundle = _bundle()
     assert bundle["kpis"]["costPerTurn"]["baseline"] == pytest.approx(expected["kpis"]["costPerTurn"]["baseline"])
@@ -113,6 +114,33 @@ def test_markdown_leaves_agent_and_project_ids_out_unless_asked():
     assert "agent 1" in md and "project 1" in md
     local = readout.render_markdown(bundle, source="test", show_ids=True)
     assert AGENT_ID in local and PROJECT_ID in local
+
+
+def _level(day, unit, level, turns, cost):
+    row = _family_row("LEVEL", "levelModel", f"{level}/model-a", day, unit, turns=turns, calls=turns, cost=cost)
+    return {**row, "level": level, "modelId": "model-a"}
+
+
+def _levels_bundle(*rows):
+    return readout.readout_from_export([*_rows(), *rows], version="1.1.0", baseline="1.0.0", days=7, today=TODAY)
+
+
+def test_a_compaction_level_shift_is_a_mix_shift():
+    """Users moving to `later` must not read as the release costing more."""
+    bundle = _levels_bundle(
+        _level("2026-10-02", OLD, "standard", 48, 0.48), _level("2026-10-02", OLD, "later", 2, 0.04),
+        _level("2026-10-05", NEW, "standard", 30, 0.30), _level("2026-10-05", NEW, "later", 20, 0.40),
+    )
+    assert bundle["mixShift"]["levels"] == {"standard": [0.96, 0.6], "later": [0.04, 0.4]}
+    assert any("compaction level mix shifted" in c["message"] for c in bundle["caveats"])
+    later = next(row for row in bundle["levels"] if row["id"] == "later/model-a")
+    assert later["costPerTurn"]["candidate"] == pytest.approx(0.02)
+    assert "| `later/model-a` | 2 → 20 |" in readout.render_markdown(bundle, source="test")
+
+
+def test_turning_the_level_settings_on_is_not_a_shift():
+    bundle = _levels_bundle(_level("2026-10-05", NEW, "standard", 50, 0.5))
+    assert not any("compaction level" in c["message"] for c in bundle["caveats"])
 
 
 def test_a_value_under_its_floor_prints_as_a_dash_never_zero():

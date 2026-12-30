@@ -2101,6 +2101,10 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
                 user_id=self.user_id,
                 choice=summary_model,
                 response=response,
+                # Which level's cut this paid for, on which conversation model.
+                attributes=(
+                    {"compactionLevel": level_fields["level"], "turnModelId": model_id} if level_fields else None
+                ),
             ),
         )
         # A skill activated in the retired messages leaves with them. One line
@@ -2159,6 +2163,14 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         # This save is the compaction event itself — count it.
         self._save_compaction_state(state, record_event=True)
         self._emit_compaction_metrics(state, policy, forced, retained_estimate, bounded, deferred)
+        if level_fields:
+            # Once per cut, not per turn: which levels cuts happen on, and whose choice they were.
+            self._emit_emf(
+                {"CompactionLevelResolved": 1},
+                {"ceiling": policy.ceiling, "contextWindow": policy.context_window},
+                {"CompactionLevelResolved": "Count"},
+                dimensions={"level": level_fields["level"], "source": level_fields["levelSource"]},
+            )
         # Routed through the defensive seam rather than calling the recorder
         # directly: same no-op-without-a-ledger contract as every other cut
         # decision. Queued when the cut is *decided* and attached to this
@@ -2785,7 +2797,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             last = last.replace(tzinfo=timezone.utc)
         return int((datetime.now(timezone.utc) - last).total_seconds())
 
-    def _emit_emf(self, metrics: Dict[str, Any], properties: Dict[str, Any], units: Optional[Dict[str, str]] = None) -> None:
+    def _emit_emf(self, metrics: Dict[str, Any], properties: Dict[str, Any],
+                  units: Optional[Dict[str, str]] = None, dimensions: Optional[Dict[str, str]] = None) -> None:
         """One content-free EMF record in ``AgentCoreStack/Compaction``. Never raises.
 
         Every record carries the conversation's ``sessionId`` as a log
@@ -2810,6 +2823,7 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
                 metrics=metrics,
                 properties={**properties, "sessionId": session_id},
                 units=units or {},
+                dimensions=dimensions,
             )
         except Exception as e:  # noqa: BLE001
             logger.debug("Compaction EMF skipped: %s", e)

@@ -208,7 +208,7 @@ class TestHeadOfTurnApply:
     async def test_apply_emits_metric_with_reason(self, make_session_manager, monkeypatch):
         import apis.shared.observability.emf as emf
         emitted = []
-        monkeypatch.setattr(emf, "emit_emf_metrics", lambda ns, metrics, properties=None, units=None: emitted.append((metrics, properties)))
+        monkeypatch.setattr(emf, "emit_emf_metrics", lambda ns, metrics, properties=None, units=None, dimensions=None: emitted.append((metrics, properties)))
         monkeypatch.delenv("PROMPT_CACHE_OBSERVABILITY_ENABLED", raising=False)
         store = {}
         mgr, live = await self._parked(make_session_manager, store)

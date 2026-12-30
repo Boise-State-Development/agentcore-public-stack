@@ -338,10 +338,16 @@ export class ChatPreferencesSettingsPage {
     return settings.defaultModelId ?? '';
   });
 
-  /** The model a new conversation starts on: the saved default, else the organization's. */
-  protected readonly previewModelId = computed(
-    () => this.currentDefaultModelId() || (this.modelService.availableModels().find((m) => m.isDefault)?.modelId ?? null),
-  );
+  /**
+   * The model a new conversation starts on: the saved default, or its successor once retired, else
+   * the organization's. A saved id can outlive its model, so it only counts while it is on offer.
+   */
+  protected readonly previewModelId = computed(() => {
+    const models = this.modelService.availableModels();
+    const saved = this.currentDefaultModelId();
+    if (models.some((m) => m.modelId === saved)) return saved;
+    return this.modelService.successorFor(saved)?.modelId ?? models.find((m) => m.isDefault)?.modelId ?? null;
+  });
 
   async onModelChange(event: Event): Promise<void> {
     const select = event.target as HTMLSelectElement;

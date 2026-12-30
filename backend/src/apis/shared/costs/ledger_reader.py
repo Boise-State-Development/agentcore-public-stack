@@ -13,7 +13,7 @@ Two halves, kept apart so the admin API and ``scripts/release_readout.py``
   computed.
 
 Content-free by construction (D7): a ledger row carries ids (version, build,
-model, tool, agent, project) and numbers. :func:`export_row` is the defensive
+model, tool, agent, project, compaction level) and numbers. :func:`export_row` is the defensive
 second line for the raw NDJSON export: it drops any string that does not look
 like an id, so a future writer that put prose on a ledger row could not leak it
 through the export.
@@ -49,6 +49,8 @@ FAMILY_LABELS: Dict[str, str] = {
     "TOOL": "toolId",
     "AGENT": "agentId",
     "PROJECT": "projectId",
+    # `<level>/<modelId>`: a compaction level is only comparable on one model.
+    "LEVEL": "levelModel",
 }
 
 #: A ``build`` the backfill attributed from the deploy-time map is a commit,
@@ -329,10 +331,11 @@ _FAMILY_KPIS: Dict[str, Callable[[Mapping[str, Any]], Dict[str, Any]]] = {
     "tool": ledger_kpis.tool_kpis,
     "agent": ledger_kpis.group_kpis,
     "project": ledger_kpis.group_kpis,
+    "level": ledger_kpis.group_kpis,
 }
 
 #: What a series is ranked by when only the top keys are returned.
-_SERIES_RANK = {"version": "cost", "model": "cost", "tool": "calls", "agent": "cost", "project": "cost"}
+_SERIES_RANK = {"version": "cost", "model": "cost", "tool": "calls", "agent": "cost", "project": "cost", "level": "cost"}
 
 
 def series(
@@ -422,7 +425,7 @@ def tool_table(rows: Sequence[Row]) -> List[Dict[str, Any]]:
 
 
 def group_table(rows: Sequence[Row], label: str, limit: int = 20) -> Tuple[List[Dict[str, Any]], int]:
-    """Agents or projects by cost: ``(top rows, omitted)``."""
+    """Agents, projects or compaction levels by cost: ``(top rows, omitted)``."""
     table = []
     for key, key_rows in group_rows(rows, lambda r: str(r.get(label) or "unknown")).items():
         summed = totals(key_rows)

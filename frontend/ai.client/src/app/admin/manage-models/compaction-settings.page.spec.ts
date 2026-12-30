@@ -7,6 +7,7 @@ import { provideRouter } from '@angular/router';
 import { environment } from '../../../environments/environment';
 import { ConfigService } from '../../services/config.service';
 import { FEATURES } from '../../services/features';
+import { SUPPRESS_ERROR_TOAST } from '../../auth/error.interceptor';
 import { CompactionSettingsPage } from './compaction-settings.page';
 import { CompactionSettings, CompactionSettingsResponse } from './models/compaction-settings.model';
 
@@ -31,7 +32,7 @@ function response(
     problem: null,
     levelsApply: true,
     levelValues: {
-      sooner: { ceilingRatio: 0.25, ceilingCapTokens: 50_000 },
+      sooner: { ceilingRatio: 0.4, ceilingCapTokens: 50_000 },
       standard: { ceilingRatio: 0.5, ceilingCapTokens: 100_000 },
       later: { ceilingRatio: 0.6, ceilingCapTokens: 200_000 },
     },
@@ -138,7 +139,7 @@ describe('CompactionSettingsPage', () => {
 
   it('sends a percentage as a ratio and shows the running number as the placeholder', async () => {
     await load(response());
-    expect(field('sooner.ceilingRatio').placeholder).toBe('25');
+    expect(field('sooner.ceilingRatio').placeholder).toBe('40');
     expect(field('shared.floorRatio').placeholder).toBe('25');
     await type('sooner.ceilingRatio', '29');
     await type('shared.protectedTurns', '4');
@@ -185,9 +186,9 @@ describe('CompactionSettingsPage', () => {
     radio('sooner').click();
     await settle();
     button('Save')!.click();
-    httpMock
-      .expectOne({ url: URL, method: 'PUT' })
-      .flush({ detail: 'Compaction settings changed since you opened them.' }, { status: 409, statusText: 'Conflict' });
+    const save = httpMock.expectOne({ url: URL, method: 'PUT' });
+    expect(save.request.context.get(SUPPRESS_ERROR_TOAST)).toBe(true);
+    save.flush({ detail: 'Compaction settings changed since you opened them.' }, { status: 409, statusText: 'Conflict' });
     await settle();
     expect(el.querySelector('[role=alert]')!.textContent).toContain('changed since you opened them');
     button('Reload')!.click();
