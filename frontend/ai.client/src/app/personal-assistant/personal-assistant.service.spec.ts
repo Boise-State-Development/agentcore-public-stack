@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
@@ -6,6 +6,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { SUPPRESS_ERROR_TOAST } from '../auth/error.interceptor';
 import { ConfigService } from '../services/config.service';
 import { FEATURES } from '../services/features';
+import { ThreadsService } from '../threads/threads.service';
 import { AssistantState } from './personal-assistant.models';
 import { PersonalAssistantError, PersonalAssistantService } from './personal-assistant.service';
 
@@ -114,6 +115,19 @@ describe('PersonalAssistantService', () => {
     const setUp = service.setUp({ blueprintId: 'bp-1', aboutUser: '', sources: ['mail'], timezone: 'UTC' });
     http.expectOne(URL).flush({ detail: 'Your assistant can’t use mail.' }, { status: 400, statusText: 'Bad Request' });
     await expect(setUp).rejects.toEqual(new PersonalAssistantError(400, 'Your assistant can’t use mail.'));
+  });
+
+  it('refreshes the threads after a rename, since the thread goes by its name', async () => {
+    const service = setup();
+    const refresh = vi.spyOn(TestBed.inject(ThreadsService), 'refresh').mockImplementation(() => undefined);
+    const about = service.update({ aboutUser: 'Staff' });
+    http.expectOne(URL).flush(MINE);
+    await about;
+    expect(refresh).not.toHaveBeenCalled();
+    const renamed = service.update({ name: 'Robin' });
+    http.expectOne(URL).flush(MINE);
+    await renamed;
+    expect(refresh).toHaveBeenCalledOnce();
   });
 
   it('carries the open loops a sources change would leave unchecked', async () => {

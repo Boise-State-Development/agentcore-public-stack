@@ -477,3 +477,55 @@ def test_mark_loop_done_drops_the_brief_line_about_the_same_item():
         notes, notes.open_loops[0].id, at=datetime(2026, 12, 4, 18, tzinfo=timezone.utc), timezone_name=None
     )
     assert closed.for_the_brief == ["Mon Dec 1: Raise the room booking for Tuesday"]
+
+
+# ── a personal assistant's thread goes by its name (personal-assistants.md §8.2) ──
+
+
+@pytest.fixture()
+def assistants(repo, monkeypatch):
+    monkeypatch.setenv("PERSONAL_ASSISTANTS_ENABLED", "true")
+    monkeypatch.setenv("DYNAMODB_ASSISTANTS_TABLE_NAME", TABLE)
+    monkeypatch.setenv("AWS_REGION", REGION)
+
+    def put(name: str, *, owner: str = USER.user_id, kind: str = "personal") -> None:
+        repo.table.put_item(
+            Item={"PK": "AST#ast-1", "SK": "METADATA", "ownerId": owner, "kind": kind, "name": name}
+        )
+
+    return put
+
+
+@pytest.mark.asyncio
+async def test_a_stale_title_is_listed_and_stored_as_the_assistants_name(repo, assistants):
+    await _thread(repo, title="Robin: brief")
+    assistants("Robin")
+    before = await repo.get(USER.user_id, "ast-1")
+    assert [t["title"] for t in _client(repo).get("/threads").json()] == ["Robin"]
+    stored = await repo.get(USER.user_id, "ast-1")
+    assert stored == before.model_copy(update={"title": "Robin"})
+    assistants("Sam")
+    assert [t["title"] for t in _client(repo).get("/threads").json()] == ["Sam"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("record", [{"owner": "u-2"}, {"kind": "agent"}])
+async def test_only_the_callers_own_assistant_names_a_thread(repo, assistants, record):
+    await _thread(repo)
+    assistants("Robin", **record)
+    assert [t["title"] for t in _client(repo).get("/threads").json()] == ["Chief of Staff"]
+
+
+@pytest.mark.asyncio
+async def test_a_name_that_cant_be_read_or_stored_still_lists(repo, assistants, monkeypatch):
+    await _thread(repo)
+
+    def fail(*_a):
+        raise RuntimeError("table unreachable")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(thread_routes, "assistant_name", fail)
+        assert [t["title"] for t in _client(repo).get("/threads").json()] == ["Chief of Staff"]
+    assistants("Robin")
+    monkeypatch.setattr(repo, "_put_title", fail)
+    assert [t["title"] for t in _client(repo).get("/threads").json()] == ["Robin"]

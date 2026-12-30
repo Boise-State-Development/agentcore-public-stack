@@ -7,6 +7,7 @@ the caller's own ``USER#`` partition.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import List
@@ -17,12 +18,14 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Response, status
 from apis.shared.auth.dependencies import get_current_user_from_session
 from apis.shared.auth.models import User
 from apis.shared.feature_flags import standing_threads_enabled
+from apis.shared.personal_assistants.adoption import assistant_name
 from apis.shared.threads import (
     SCOPE_PATTERN,
     ThreadConflict,
     ThreadNotesUpdate,
     ThreadNotesView,
     ThreadNotFound,
+    StandingThread,
     ThreadRepository,
     ThreadsUnavailable,
     ThreadSummary,
@@ -59,6 +62,24 @@ def _unavailable(error: Exception) -> HTTPException:
     return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_UNAVAILABLE)
 
 
+async def _named(repo: ThreadRepository, user_id: str, thread: StandingThread) -> StandingThread:
+    """``thread`` under its personal assistant's current name (personal-assistants.md §8.2).
+
+    The pointer's title is written when the thread is made, so a rename, or a thread first made
+    under its schedule's label, leaves it stale. A stale one is stored right, so the next day's
+    session is titled with it. Never raises: the list shows the stored title instead.
+    """
+    try:
+        name = await asyncio.to_thread(assistant_name, thread.scope, user_id)
+        if not name or name[:120] == thread.title:
+            return thread
+        thread = thread.model_copy(update={"title": name[:120]})
+        await repo.put_title(user_id, thread.scope, name)
+    except Exception:
+        logger.warning("Thread list: could not refresh an assistant thread's name", exc_info=True)
+    return thread
+
+
 ScopePath = Path(..., pattern=SCOPE_PATTERN, description="An assistant id, or `default`")
 
 
@@ -70,12 +91,14 @@ async def list_threads(
     """The caller's threads, most recently posted to first. Empty when they have none.
 
     Each carries its current day session's ``unread`` dot, read in one ``BatchGetItem``; a
-    failed read lists the threads as read rather than failing the list.
+    failed read lists the threads as read rather than failing the list. A personal assistant's
+    thread is listed under the assistant's current name.
     """
     try:
         threads = await repo.list(user.user_id)
     except (ClientError, ThreadsUnavailable) as e:
         raise _unavailable(e)
+    threads = list(await asyncio.gather(*(_named(repo, user.user_id, t) for t in threads)))
     unread: dict = {}
     try:
         unread = await repo.unread_sessions(user.user_id, [t.current_session_id for t in threads])

@@ -132,7 +132,10 @@ export class PersonalAssistantService {
   /** Only the fields given change; an empty body is never sent. */
   async update(body: AssistantUpdateBody): Promise<AssistantState> {
     try {
-      return this.keep(await firstValueFrom(this.http.patch<AssistantState>(this.url(), body, this.options)));
+      const state = this.keep(await firstValueFrom(this.http.patch<AssistantState>(this.url(), body, this.options)));
+      // The thread goes by the assistant's name.
+      if (body.name !== undefined) this.threads.refresh();
+      return state;
     } catch (error) {
       throw errorOf(error, 'Couldn’t save your changes. Try again.');
     }
