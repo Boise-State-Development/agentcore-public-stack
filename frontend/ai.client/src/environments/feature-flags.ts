@@ -385,4 +385,14 @@ export interface FeatureFlags {
    * everywhere until a deployment turns the backend on.
    */
   apiKeyGateway: boolean;
+
+  /**
+   * Compaction settings (docs/specs/compaction-threshold-settings.md §3.10): the
+   * Compaction tab on admin Manage Models, where an admin picks how soon
+   * conversations are summarized. Backend: COMPACTION_SETTINGS_ENABLED (app-api and
+   * the Runtime; `/admin/compaction` 404s while off). In development: `true` only in
+   * `environment.development.ts`, where the `development` GitHub environment sets
+   * CDK_COMPACTION_SETTINGS_ENABLED=true.
+   */
+  compactionSettings: boolean;
 }

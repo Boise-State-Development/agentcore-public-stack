@@ -1,0 +1,232 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { signal } from '@angular/core';
+import { provideRouter } from '@angular/router';
+import { environment } from '../../../environments/environment';
+import { ConfigService } from '../../services/config.service';
+import { FEATURES } from '../../services/features';
+import { CompactionSettingsPage } from './compaction-settings.page';
+import { CompactionSettings, CompactionSettingsResponse } from './models/compaction-settings.model';
+
+const URL = 'http://localhost:8000/admin/compaction';
+
+function response(
+  settings: Partial<CompactionSettings> = {},
+  overrides: Partial<CompactionSettingsResponse> = {},
+): CompactionSettingsResponse {
+  return {
+    settings: {
+      defaultLevel: 'standard',
+      userChoiceEnabled: true,
+      allowedLevels: ['sooner', 'standard', 'later'],
+      levels: {},
+      shared: { floorRatio: null, hardCeilingRatio: null, hardCeilingMultiplier: null, protectedTurns: null },
+      version: 0,
+      updatedAt: null,
+      updatedBy: null,
+      ...settings,
+    },
+    problem: null,
+    levelsApply: true,
+    levelValues: {
+      sooner: { ceilingRatio: 0.25, ceilingCapTokens: 50_000 },
+      standard: { ceilingRatio: 0.5, ceilingCapTokens: 100_000 },
+      later: { ceilingRatio: 0.6, ceilingCapTokens: 200_000 },
+    },
+    sharedValues: { floorRatio: 0.25, hardCeilingRatio: 0.7, hardCeilingMultiplier: 1.5, protectedTurns: 3 },
+    models: [
+      {
+        modelId: 'gpt',
+        modelName: 'GPT-6.2 Sol',
+        contextWindow: 1_000_000,
+        levels: {
+          sooner: { ceiling: 50_000, floor: 12_500, hardCeiling: 75_000, longContextCapped: false },
+          standard: { ceiling: 100_000, floor: 25_000, hardCeiling: 150_000, longContextCapped: false },
+          later: { ceiling: 181_332, floor: 45_333, hardCeiling: 271_999, longContextCapped: true },
+        },
+      },
+    ],
+    ...overrides,
+  };
+}
+
+describe('CompactionSettingsPage', () => {
+  let fixture: ComponentFixture<CompactionSettingsPage>;
+  let httpMock: HttpTestingController;
+  let el: HTMLElement;
+
+  const settle = async () => {
+    await fixture.whenStable();
+    fixture.detectChanges();
+  };
+  const button = (label: string) =>
+    [...el.querySelectorAll('button')].find(b => b.textContent?.trim().startsWith(label));
+  const radio = (level: string) => el.querySelector<HTMLInputElement>(`input[type=radio][value=${level}]`)!;
+  const field = (id: string) => el.querySelector<HTMLInputElement>(`[id="compaction-${id}"]`)!;
+  const type = async (id: string, value: string) => {
+    field(id).value = value;
+    field(id).dispatchEvent(new Event('input'));
+    await settle();
+  };
+  const load = async (body: CompactionSettingsResponse) => {
+    fixture.detectChanges();
+    httpMock.expectOne(URL).flush(body);
+    await settle();
+  };
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      imports: [CompactionSettingsPage],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+        { provide: ConfigService, useValue: { appApiUrl: signal('http://localhost:8000') } },
+        { provide: FEATURES, useValue: { ...environment.features, compactionSettings: true } },
+      ],
+    });
+    httpMock = TestBed.inject(HttpTestingController);
+    fixture = TestBed.createComponent(CompactionSettingsPage);
+    el = fixture.nativeElement;
+  });
+
+  afterEach(() => httpMock.verify());
+
+  it('shows the stored default and has nothing to save', async () => {
+    await load(response({ defaultLevel: 'later' }));
+    expect(radio('later').checked).toBe(true);
+    expect(button('Save')!.disabled).toBe(true);
+    expect(button('Discard')).toBeUndefined();
+  });
+
+  it('saves a new default level on the version it read', async () => {
+    await load(response({ version: 4 }));
+    radio('sooner').click();
+    await settle();
+    button('Save')!.click();
+    const req = httpMock.expectOne({ url: URL, method: 'PUT' });
+    expect(req.request.body).toEqual({
+      defaultLevel: 'sooner',
+      userChoiceEnabled: true,
+      allowedLevels: ['sooner', 'standard', 'later'],
+      levels: {},
+      shared: {},
+      version: 4,
+    });
+    req.flush(response({ defaultLevel: 'sooner', version: 5 }));
+    await settle();
+    expect(el.textContent).toContain('Saved');
+    expect(button('Save')!.disabled).toBe(true);
+  });
+
+  it('allows a level when it becomes the default, and locks it', async () => {
+    await load(response({ allowedLevels: ['standard'] }));
+    radio('later').click();
+    await settle();
+    const allow = field('allow-later');
+    expect(allow.checked).toBe(true);
+    expect(allow.disabled).toBe(true);
+    expect(field('allow-sooner').checked).toBe(false);
+  });
+
+  it('hides the levels users may pick when they cannot choose', async () => {
+    await load(response({ userChoiceEnabled: false }));
+    expect(field('allow-sooner')).toBeNull();
+  });
+
+  it('sends a percentage as a ratio and shows the running number as the placeholder', async () => {
+    await load(response());
+    expect(field('sooner.ceilingRatio').placeholder).toBe('25');
+    expect(field('shared.floorRatio').placeholder).toBe('25');
+    await type('sooner.ceilingRatio', '29');
+    await type('shared.protectedTurns', '4');
+    button('Save')!.click();
+    const req = httpMock.expectOne({ url: URL, method: 'PUT' });
+    expect(req.request.body.levels).toEqual({ sooner: { ceilingRatio: 0.29 } });
+    expect(req.request.body.shared).toEqual({ protectedTurns: 4 });
+    req.flush(response({ version: 1 }));
+    await settle();
+  });
+
+  it('refuses a number outside its range before sending it', async () => {
+    await load(response());
+    await type('later.ceilingCapTokens', '10');
+    expect(el.textContent).toContain('Enter 20,000 to 500,000.');
+    expect(field('later.ceilingCapTokens').getAttribute('aria-invalid')).toBe('true');
+    expect(button('Save')!.disabled).toBe(true);
+  });
+
+  it('never shows an overridden number as the deployment default', async () => {
+    await load(response({ levels: { sooner: { ceilingRatio: 0.2 } }, version: 1 }));
+    expect(field('sooner.ceilingRatio').value).toBe('20');
+    await type('sooner.ceilingRatio', '');
+    expect(field('sooner.ceilingRatio').placeholder).toBe('Default');
+  });
+
+  it('resets the numbers, and only when nothing is unsaved', async () => {
+    await load(response({ levels: { sooner: { ceilingRatio: 0.2 } }, version: 2 }));
+    radio('later').click();
+    await settle();
+    expect(button('Reset')!.disabled).toBe(true);
+    button('Discard')!.click();
+    await settle();
+    button('Reset')!.click();
+    const req = httpMock.expectOne(`${URL}/overrides?version=2`);
+    expect(req.request.method).toBe('DELETE');
+    req.flush(response({ version: 3 }));
+    await settle();
+    expect(button('Reset')).toBeUndefined();
+  });
+
+  it('offers a reload when someone else saved first', async () => {
+    await load(response({ version: 1 }));
+    radio('sooner').click();
+    await settle();
+    button('Save')!.click();
+    httpMock
+      .expectOne({ url: URL, method: 'PUT' })
+      .flush({ detail: 'Compaction settings changed since you opened them.' }, { status: 409, statusText: 'Conflict' });
+    await settle();
+    expect(el.querySelector('[role=alert]')!.textContent).toContain('changed since you opened them');
+    button('Reload')!.click();
+    await new Promise(resolve => setTimeout(resolve));
+    fixture.detectChanges();
+    httpMock.expectOne({ url: URL, method: 'GET' }).flush(response({ defaultLevel: 'later', version: 2 }));
+    await settle();
+    expect(radio('later').checked).toBe(true);
+    expect(el.querySelector('[role=alert]')).toBeNull();
+  });
+
+  it('previews each model and marks a level held under the long-prompt price', async () => {
+    await load(response());
+    const row = el.querySelector('tbody tr')!;
+    expect(row.textContent).toContain('GPT-6.2 Sol');
+    expect(row.textContent).toContain('181,332');
+    expect(row.textContent).toContain('Kept under the long-prompt price');
+  });
+
+  it('says when the stored settings are ignored and when levels have no effect', async () => {
+    await load(response({}, { problem: 'Bad order.', levelsApply: false }));
+    expect(el.textContent).toContain("The saved settings can't be used");
+    expect(el.textContent).toContain('Bad order.');
+    expect(el.textContent).toContain('Levels have no effect here');
+  });
+});
+
+describe('the Compaction tab', () => {
+  it.each([true, false])('is offered only while the feature is on (%s)', async on => {
+    const { ModelsTabsComponent } = await import('./components/models-tabs.component');
+    TestBed.configureTestingModule({
+      imports: [ModelsTabsComponent],
+      providers: [
+        provideRouter([]),
+        { provide: FEATURES, useValue: { ...environment.features, compactionSettings: on } },
+      ],
+    });
+    const tabs = TestBed.createComponent(ModelsTabsComponent);
+    tabs.detectChanges();
+    expect(tabs.nativeElement.textContent.includes('Compaction')).toBe(on);
+  });
+});
