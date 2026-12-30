@@ -1,6 +1,6 @@
 # Turn spend guard + admin cost views
 
-> Status: DRAFT. Only the Agents tab (§5.2) is built, 2026-12-29. Written 2026-12-28 after a review of
+> Status: DRAFT. Built: the Agents tab (§5.2) and the cost measurement (§4.7), both 2026-12-29. No ceiling exists. Written 2026-12-28 after a review of
 > the AWS Agent Tokenomics Framework
 > ([awslabs/agent-tokenomics-framework](https://github.com/awslabs/agent-tokenomics-framework),
 > Apache-2.0, published 2026-12-07). That review found this stack ahead on
@@ -197,11 +197,72 @@ Do not guess a default. Before any tier gets a value:
 
 1. Read the distribution of cost per chat turn and per conversation from prod
    `C#` rows (p50, p99, p99.9, max, by model). The tool-loop guard was sized
-   this way: 97,312 turns, p99.99 = 49 model calls.
+   this way: 97,312 turns, p99.99 = 49 model calls. **Done, below.**
 2. Run the guard in **shadow** for one release: it computes and emits
    `TurnSpendWouldStop` with the candidate ceilings and stops nothing.
 3. Set real values only where shadow shows no legitimate turn would have been
    stopped, or where an admin accepts that it would.
+
+#### Measured on prod, 2026-10-01 to 2026-12-28
+
+`backend/scripts/turn_cost_distribution.py` over an export of the cost rows:
+130,514 turns ($8,860.53) by 2,775 users in 20,011 conversations ($9,187.01,
+lifetime). The range's rows sum to $9,252.10 against $9,251.70 on the daily
+rollups. 61 turns holding an unpriced call are left out.
+
+| | p50 | p90 | p99 | p99.9 | p99.99 | max |
+|---|---|---|---|---|---|---|
+| Per turn | $0.02 | $0.18 | $0.66 | $1.74 | $4.08 | $7.32 |
+| Per conversation | $0.12 | $0.88 | $6.29 | $20.93 | — | $72.56 |
+
+By model, the three that carry 95% of turn spend:
+
+| Model | Turns | p50 | p99 | p99.9 | max | Share of spend |
+|---|---|---|---|---|---|---|
+| Sonnet 5 | 85,283 | $0.02 | $0.46 | $1.11 | $4.52 | 49% |
+| Sonnet 5.5 | 27,510 | $0.03 | $0.53 | $1.17 | $3.13 | 24% |
+| Opus 5.5 | 5,890 | $0.16 | $2.18 | $4.78 | $7.32 | 22% |
+
+What a ceiling would have done. A turn is *stopped* only if it had a model call
+still to come when it reached the ceiling; "avoided" is what came after.
+
+| Per turn | Turns stopped | Users | Avoided | Of spend |
+|---|---|---|---|---|
+| $1 | 376 (0.29%) | 108 | $224.60 | 2.5% |
+| $2 | 64 (0.05%) | 27 | $65.29 | 0.7% |
+| $3 | 20 (0.02%) | 11 | $24.40 | 0.3% |
+| $5 | 3 | 2 | $2.72 | 0.03% |
+
+| Per conversation | Conversations | Users | Later turns refused | Spend after it | Of spend |
+|---|---|---|---|---|---|
+| $5 | 272 (1.4%) | 163 | 6,138 | $1,446.24 | 16% |
+| $10 | 90 (0.4%) | 75 | 2,173 | $683.58 | 7% |
+| $20 | 21 (0.1%) | 16 | 571 | $268.33 | 3% |
+| $50 | 1 | 1 | 25 | $22.14 | 0.2% |
+
+What it says:
+
+- **A turn ceiling is a safety stop, not a saving.** No turn in 89 days passed
+  $7.32. A $5 ceiling would have stopped three turns, all on Opus 5.5 and all
+  of which went on to complete.
+- **One flat number mostly hits Opus.** 51 of the 64 turns a $2 ceiling stops
+  ran on it, at 4.5% of turns. Below $3 a ceiling is a model restriction in
+  disguise.
+- **The guard cannot reach most turns.** 85% make one model call, so there is
+  nothing left to stop; the largest single call was $4.45.
+- **The money is in long conversations.** The top 1% of conversations hold 27%
+  of the spend. The conversation figures are an upper bound on a saving, not a
+  forecast: a refused user starts a new conversation and spends again there.
+
+Candidates for shadow (step 2): **$3 and $5 per turn, $20 and $50 per
+conversation**. For scale, Opus 5.5's own per-turn p99.9 is $4.78, so $3 would
+stop some of its ordinary heavy turns, and $20 sits at the conversation p99.9.
+
+Limits of this: it replays what happened, so it can't tell a runaway turn from
+a legitimate expensive one. Rows before mid-November carry no `outcome`. An
+unattended run is not marked on the row and is counted as a turn. A pause that
+was abandoned is joined to the next question. Prod's default became Sonnet 5.6
+on 2026-12-29, so re-run the script before setting a value.
 
 ## 5. Part B design
 
@@ -311,7 +372,7 @@ adds platform cost where that sync is on.
 
 | PR | Content | Behaviour change |
 |---|---|---|
-| 1 | Script: turn and conversation cost distribution from `C#` rows; record the numbers in §4.7 | None |
+| 1 | Script: turn and conversation cost distribution from `C#` rows; record the numbers in §4.7 (built) | None |
 | 2 | Tier fields, `TurnQuota` plumbing, the hook in shadow (`TurnSpendWouldStop`) | None |
 | 3 | Enforce the turn ceiling: stop, `spend_limit`, `spendStop`, quota event, three clients, CLAUDE.md row | Only for a tier with a value |
 | 4 | Conversation ceiling, pre-turn and in-turn, with the §4.5 decision | Only for a tier with a value |
