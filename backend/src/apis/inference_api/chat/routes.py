@@ -36,7 +36,7 @@ from apis.shared.handoff.context import build_handoff_message
 from apis.shared.handoff.delivery_turn import DeliveryTurn, join_delivery_blocks
 from apis.shared.threads.turn import ThreadTurn, thread_surface
 from apis.shared.handoff.turn import HANDOFF_REQUEST_LOCKED_MESSAGE, HANDOFF_VERSION_MISMATCH_MESSAGE, HandoffTurn
-from apis.shared.handoff.version_pin import turn_pinned_version
+from apis.shared.handoff.version_pin import bound_agent_id, turn_pinned_version
 from apis.shared.feature_flags import (
     agent_build_shared_session_enabled,
     kb_search_ahead_enabled,
@@ -625,6 +625,10 @@ PROJECTS_DISABLED_MESSAGE = (
 #: caller may not use: a 404 beside a 403 told anyone whether an id existed.
 AGENT_UNAVAILABLE_MESSAGE = (
     "This agent or project isn't available to you. It may have been deleted, or you may no longer have access to it."
+)
+#: The same answer inside an MCP App, which has no conversation to stream a reason into.
+APP_AGENT_UNAVAILABLE_MESSAGE = (
+    "This conversation's agent isn't available right now. Send a message here to see why."
 )
 
 
@@ -3429,6 +3433,7 @@ async def _agent_for_app_dispatch(
     agent_type: str,
     accessible_skill_ids: Optional[list],
     incognito: bool = False,
+    agent_tools_override=None,
 ):
     """The conversation's agent for an MCP App dispatch (map stage B3).
 
@@ -3440,6 +3445,9 @@ async def _agent_for_app_dispatch(
     resolves them, and ``get_agent`` reads the same cache slot with
     ``cache_write=False`` — this path builds no injected tools, so an agent it
     built must never seed a slot the real turns would then hit.
+
+    ``agent_tools_override`` is a bound Agent's resolved toolset
+    (``_bound_agent_for_app_call``); ``None`` is a plain chat, on the request's picker.
     """
     settings = await _load_user_settings(user_id)
     request_inference_params = dict(input_data.inference_params or {})
@@ -3462,11 +3470,8 @@ async def _agent_for_app_dispatch(
         # the same always-on union, or the dispatch would compute a
         # different effective list and miss into its own agent-cache
         # slot on every App call.
-        enabled_tools=await _apply_admin_always_on_tools(
-            await _apply_attachment_tool_autoenable(
-                input_data.enabled_tools, current_user, input_data.session_id, user_id
-            ),
-            current_user,
+        enabled_tools=await _resolve_effective_tools(
+            input_data, current_user, user_id, agent_tools_override, turn_has_tabular=False
         ),
         model_id=dispatch_model_id,
         system_prompt=await _plain_turn_prompt(input_data, user_id, settings, current_user=current_user),
@@ -3488,6 +3493,63 @@ async def _agent_for_app_dispatch(
     )
 
 
+async def _bound_agent_for_app_call(
+    input_data: InvocationRequest, current_user: User, user_id: str, session_row: Optional[dict]
+) -> tuple[InvocationRequest, Any]:
+    """The request and toolset an App's ``tools/call`` rebuilds with, once no live agent is left.
+
+    The page sends only the user's own tool picker, so an App whose server comes from the
+    conversation's Agent was refused as "not offered" as soon as the runtime let go of the
+    agent that drew it. The Agent is read from the conversation's own row, never from the
+    request, and goes through ``resolve_turn_agent``: the same access check, version (or
+    pin), project gate and per-user tool rules as the next message would get. The call is
+    not a turn, so it records no use, and the context loads a turn would await are dropped.
+
+    A plain chat returns the request unchanged and ``None``.
+
+    Raises:
+        AppToolCallError: The Agent can't run for this user any more.
+    """
+    agent_id = bound_agent_id(session_row)
+    if not agent_id:
+        return input_data, None
+
+    request = input_data.model_copy(update={"rag_assistant_id": agent_id})
+    try:
+        resolved = await resolve_turn_agent(
+            request,
+            current_user,
+            user_id,
+            is_continuation=True,
+            record_use=False,
+            pinned_version=turn_pinned_version(
+                handoff_turn=None,
+                handoff_context=None,
+                session_row=session_row,
+                agent_id=agent_id,
+                is_agent_mention=False,
+            ),
+        )
+    except HTTPException as exc:
+        # Raised bare it would leave the container as a non-2xx, which AgentCore
+        # Runtime flattens to a 424 with no message.
+        raise AppToolCallError(APP_AGENT_UNAVAILABLE_MESSAGE, code=exc.status_code) from exc
+    if isinstance(resolved, StreamingResponse):
+        # A refusal is persisted only when its generator runs; close it unread.
+        await resolved.body_iterator.aclose()
+        raise AppToolCallError(APP_AGENT_UNAVAILABLE_MESSAGE, code=403)
+
+    for task in (
+        resolved.project_files_note_task,
+        resolved.project_memory_task,
+        resolved.personal_memory_task,
+        resolved.kb_full_context_task,
+    ):
+        if task is not None:
+            task.cancel()
+    return request, resolved.tools_override
+
+
 async def _agent_for_app_tool_call(
     input_data: InvocationRequest,
     current_user: User,
@@ -3497,6 +3559,7 @@ async def _agent_for_app_tool_call(
     agent_type: str,
     accessible_skill_ids: Optional[list],
     incognito: bool = False,
+    session_row: Optional[dict] = None,
 ):
     """The agent an App's ``tools/call`` dispatches against.
 
@@ -3509,6 +3572,10 @@ async def _agent_for_app_tool_call(
     written here: the dispatch calls the catalog's client, and the build only
     ever served to wire and start it. The walk matches ``(session, user)``, so
     another user's agent under the same session id is never a candidate.
+
+    With no such agent (a card pressed hours later, or on a reopened
+    conversation) it is rebuilt with the Agent the conversation is bound to,
+    read from ``session_row``.
     """
     session_id = input_data.session_id
     tool_name = input_data.app_tool_call.tool_name
@@ -3516,6 +3583,9 @@ async def _agent_for_app_tool_call(
         if agent_carries_tool_client(live, tool_name):
             logger.info("agent_cache outcome=app_reuse session=%s", scrub_log(session_id))
             return live
+    input_data, agent_tools_override = await _bound_agent_for_app_call(
+        input_data, current_user, user_id, session_row
+    )
     return await _agent_for_app_dispatch(
         input_data,
         current_user,
@@ -3524,6 +3594,7 @@ async def _agent_for_app_tool_call(
         agent_type=agent_type,
         accessible_skill_ids=accessible_skill_ids,
         incognito=incognito,
+        agent_tools_override=agent_tools_override,
     )
 
 
@@ -6837,6 +6908,7 @@ async def _run_invocation(
                 agent_type=effective_agent_type,
                 accessible_skill_ids=effective_skill_ids,
                 incognito=_turn_is_incognito(input_data, session_meta),
+                session_row=session_meta.row,
             )
             payload = await dispatch_app_tool_call(
                 agent,
