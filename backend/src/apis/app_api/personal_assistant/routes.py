@@ -5,7 +5,7 @@
 copy up, ``PATCH`` edits the user's own fields and ``DELETE`` removes it.
 ``GET /assistant/sources`` lists what the Sources screen offers (§5.2, PA.4), and
 ``POST /assistant/schedules`` adds back one of the blueprint's schedules the copy lacks
-(§7, PA.7).
+(§7, PA.7). ``POST /assistant/thread`` opens the assistant's thread, starting it if needed (§8.2).
 
 Mounted always; every handler 404s while ``PERSONAL_ASSISTANTS_ENABLED`` is off,
 after authentication, so a signed-out caller gets 401 either way. Every read and
@@ -27,6 +27,7 @@ from apis.shared.personal_assistants.models import (
     AddScheduleRequest,
     AssistantSetupRequest,
     AssistantUpdateRequest,
+    StartThreadRequest,
 )
 
 from .service import PersonalAssistantError, get_personal_assistant_service
@@ -100,6 +101,17 @@ async def add_assistant_schedule(
     """Add back one of the blueprint's schedules (``missingSchedules`` on ``GET``)."""
     try:
         return _dump(await get_personal_assistant_service().add_schedule(user, body, request))
+    except PersonalAssistantError as e:
+        raise _refuse(e)
+    except (ClientError, BotoCoreError) as e:
+        raise _unavailable(e)
+
+
+@router.post("/thread", response_model=None)
+async def start_assistant_thread(body: StartThreadRequest, user: User = Depends(require_assistant_user)):
+    """The assistant's thread, started with its hello when it has none yet (§8.2). Safe to repeat."""
+    try:
+        return _dump(await get_personal_assistant_service().start_thread(user, body))
     except PersonalAssistantError as e:
         raise _refuse(e)
     except (ClientError, BotoCoreError) as e:

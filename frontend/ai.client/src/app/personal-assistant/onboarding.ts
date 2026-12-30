@@ -81,12 +81,3 @@ export function briefArrival(schedules: readonly BriefTiming[] | null | undefine
   if (days < 7) return `${new Date(next).toLocaleDateString(locale, { weekday: 'long' })} at ${time}`;
   return `${new Date(next).toLocaleDateString(locale, { month: 'short', day: 'numeric' })} at ${time}`;
 }
-
-/** The sidebar's line for an assistant whose thread hasn't started: "First brief at 7:00 AM". */
-export function firstBriefLine(schedules: readonly BriefTiming[] | null | undefined): string {
-  const brief = (schedules ?? []).find(s => s.role === 'brief' && s.cadence !== 'interval');
-  if (brief && (!brief.state || brief.state === 'active') && brief.hourLocal != null) {
-    return `First brief at ${hourLabel(brief.hourLocal)}`;
-  }
-  return 'Sources, schedules and memory';
-}

@@ -2309,6 +2309,9 @@ export class ChatInputComponent {
     const textarea = this.messageInput()?.nativeElement;
     if (textarea) textarea.value = text;
     this.submitChatRequest();
+    // Set and cleared within one tick, the signal never changes for the binding, so the box would
+    // keep the sent text. A send that was refused leaves it there.
+    if (textarea) textarea.value = this.userInput();
   }
 
   cancelChatRequest() {

@@ -110,6 +110,27 @@ describe('MessageListComponent — standing thread', () => {
     expect(order).toEqual(['post-p-brief', 'app-user-message', 'app-assistant-message', 'post-p-late']);
   });
 
+  it("offers first messages under an assistant's hello, until the user writes", () => {
+    const hello = { postId: 'p-hello', postedAt: '2026-12-01T14:00:00Z', label: '', kind: 'hello', text: "Hi, I'm Robin.", items: [], runSessionId: '' };
+    TestBed.inject(ThreadPostsStateService).hydrate(SESSION, [hello]);
+    const starters = (el: HTMLElement) => [...el.querySelectorAll<HTMLButtonElement>('[aria-label="Suggested first messages"] button')];
+
+    let el = render([], THREAD);
+    expect(el.querySelector('#post-p-hello')).not.toBeNull();
+    expect(el.textContent).not.toContain('How I found this');
+    const sent: string[] = [];
+    fixture.componentInstance.starterSelected.subscribe(text => sent.push(text));
+    starters(el)[0].click();
+    expect(sent).toEqual(['What needs my attention today?']);
+    fixture.destroy();
+
+    el = render([user(0, '2026-12-01T15:00:00Z', 'hi')], THREAD);
+    expect(starters(el)).toEqual([]);
+    fixture.destroy();
+    el = render([], THREAD, true);
+    expect(starters(el)).toEqual([]);
+  });
+
   it("shows a brief's parts as one burst under one label, with its chips and links", () => {
     const el = render([], THREAD);
     const brief = el.querySelector('#post-p-brief') as HTMLElement;

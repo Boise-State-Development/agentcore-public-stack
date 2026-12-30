@@ -44,8 +44,8 @@ const SECONDARY =
  * 2. **About you**: its name and the blueprint's question.
  * 3. **Sources**: what it may read.
  * 4. **Brief and check-ins**: the brief's hour in the browser's time zone, then `POST /assistant`.
- * 5. **Ready**: when the first brief arrives, the sign-ins the sources need, and scheduled runs if
- *    they aren't on.
+ * 5. **Ready**: when the first brief arrives, the sign-ins the sources need, scheduled runs if they
+ *    aren't on, and **Chat with** it, which opens the thread its hello started (§8.2).
  *
  * Nothing is written until step 4's button. The web asks for no notification permission here.
  */
@@ -74,9 +74,9 @@ const SECONDARY =
         </h1>
         <p class="mt-2 text-sm/6 text-gray-600 dark:text-gray-400">
           @if (firstBrief(); as when) {
-            Your first brief arrives {{ when }}. It starts your thread, which you’ll find in the sidebar under your assistant’s name.
+            Say hello now, or wait for your first brief, which arrives {{ when }}. Both are in one thread, in the sidebar under your assistant’s name.
           } @else {
-            Your assistant has no brief scheduled. You’ll find it in the sidebar under its name.
+            Say hello now. You’ll find your thread in the sidebar under your assistant’s name.
           }
         </p>
 
@@ -122,8 +122,14 @@ const SECONDARY =
           </p>
         }
 
-        <div class="mt-8 flex justify-end gap-3">
-          <a routerLink="/assistant" [class]="primary">Open your assistant</a>
+        @if (chatError()) {
+          <p role="alert" class="mt-6 text-sm/6 text-state-danger-700 dark:text-state-danger-400">{{ chatError() }}</p>
+        }
+        <div class="mt-8 flex items-center justify-end gap-3">
+          <a routerLink="/assistant" [class]="quiet">Settings</a>
+          <button type="button" [class]="primary" [disabled]="openingChat()" (click)="openChat()">
+            {{ openingChat() ? 'Opening…' : 'Chat with ' + (result.assistant?.name || 'your assistant') }}
+          </button>
         </div>
       } @else if (offer(); as o) {
         @if (step() === 'welcome') {
@@ -287,6 +293,8 @@ export class AssistantSetupPage implements OnInit {
   protected readonly enablingRuns = signal(false);
   protected readonly runsError = signal<string | null>(null);
   protected readonly runsJustEnabled = signal(false);
+  protected readonly openingChat = signal(false);
+  protected readonly chatError = signal<string | null>(null);
 
   protected readonly offer = computed(() => this.service.offer());
   protected readonly hasBrief = computed(() =>
@@ -372,7 +380,7 @@ export class AssistantSetupPage implements OnInit {
         this.connectors.ensureLoaded();
         void this.status.ensure(providers);
       }
-      // The thread appears with its first post; refresh the list so it shows when it does.
+      // Setup started the thread with its hello, so the sidebar can show it.
       this.threads.refresh();
     } catch (err) {
       this.error.set(err instanceof Error ? err.message : 'Your assistant couldn’t be set up.');
@@ -384,6 +392,18 @@ export class AssistantSetupPage implements OnInit {
   /** The popup's completion marks the provider signed in (`ConnectorStatusService`). */
   protected signIn(providerId: string): void {
     void this.consent.startUserConsent(providerId);
+  }
+
+  protected async openChat(): Promise<void> {
+    this.openingChat.set(true);
+    this.chatError.set(null);
+    try {
+      await this.service.openThread();
+    } catch (err) {
+      this.chatError.set(err instanceof Error ? err.message : 'Couldn’t open the chat.');
+    } finally {
+      this.openingChat.set(false);
+    }
   }
 
   protected async enableRuns(): Promise<void> {

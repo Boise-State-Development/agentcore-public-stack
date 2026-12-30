@@ -32,9 +32,20 @@ export const DEFAULT_THREAD_SCOPE = 'default';
 /**
  * `task_started` and `task_result` are a task's own messages (§9.5): "I've started." and what it
  * ended with, each naming its card in `taskIds` and the task's conversation in `runSessionId`,
- * with the card's title as `label`. A kind this build doesn't know renders as a finding.
+ * with the card's title as `label`. `hello` is a personal assistant's opening message, with no run
+ * behind it (personal-assistants.md §8.2). A kind this build doesn't know renders as a finding.
  */
-export type ThreadPostKind = 'finding' | 'brief' | 'waiting' | 'task_started' | 'task_result';
+export type ThreadPostKind = 'finding' | 'brief' | 'waiting' | 'task_started' | 'task_result' | 'hello';
+
+/**
+ * First messages offered under an assistant's hello, until the user writes. One press sends one.
+ * The client's own words: they name no deployment, source or provider.
+ */
+export const HELLO_STARTERS: readonly string[] = [
+  'What needs my attention today?',
+  'Help me plan my week',
+  'What can you do for me?',
+];
 
 /** One item a watcher reported (`report`), as a chip under its post. */
 export interface ThreadPostItem {

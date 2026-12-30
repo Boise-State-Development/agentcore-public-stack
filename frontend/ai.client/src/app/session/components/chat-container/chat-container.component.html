@@ -376,6 +376,7 @@
           [sessionId]="sessionId()"
           [allowDownload]="citationsDownloadAllowed()"
           [thread]="threadView()"
+          (starterSelected)="onStarterSelected($event)"
           (continueRequested)="continueRequested.emit()"
           (outageRetryRequested)="outageRetryRequested.emit()"
           (modelNoticeReviewRequested)="modelNoticeReviewRequested.emit()" />

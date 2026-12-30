@@ -152,7 +152,7 @@ As built (PA.2): adoption is one `TransactWriteItems`, an `UpdateItem` on the co
 4. Creates the blueprint's schedules as the caller's **personal** schedules: `assistantId` = the copy, no `projectId`, the brief at the chosen hour, the caller's time zone, the blueprint's budget and switches. Each carries `blueprintScheduleRole` so a later version can update its `promptText` (§7).
 5. Leaves the user with a live headless grant (`apis/shared/harness/grants.py`), which the runs act through. PA.5 confirms setup gets one the same way creating a schedule from the app does, and tests that the first run doesn't fail for want of it.
 
-It returns the copy and the list of sources that need an OAuth sign-in, which the client walks the user through (§8). The standing thread itself is created lazily by the first post, as today.
+It returns the copy and the list of sources that need an OAuth sign-in, which the client walks the user through (§8). Setup also starts the standing thread, with a hello (§8.2).
 
 `GET /assistant` returns the caller's copy (or the blueprint they're offered, if none). `PATCH /assistant` edits `name`, `aboutUser` and `sources`. `DELETE /assistant` deletes the copy, its schedules and its thread pointer, and offers to export the memory space first (the existing space export).
 
@@ -368,7 +368,7 @@ The web shows steps 2–4 with "Step *n* of 3"; Welcome and Ready aren't counted
 |---|---|---|
 | The flag is off, the route 404s, the read failed, or neither `assistant` nor `offer` | Nothing | |
 | `offer` and no `assistant` (not onboarded) | **Create a personal assistant**, and under it "A morning brief and check-ins in one thread" | `/assistant/setup`, the onboarding |
-| `assistant` (onboarded) | The assistant's emoji and name; under it the thread's newest line with its unread dot, or "First brief at 7:00 AM" before the first post | The thread's current day session, or `/assistant` while there is no thread yet. A gear on the row always opens `/assistant` |
+| `assistant` (onboarded) | The assistant's emoji and name; under it the thread's newest line with its unread dot, or **Start chatting** while there is no thread | The thread's current day session, started first if there is none (§8.2). A gear on the row always opens `/assistant` |
 
 It is shown without the user adding it, and it isn't one of the entries the user arranges under Edit sidebar: it is an offer, and after setup it is a conversation, not a page link. Its text is the client's, not the blueprint's, so it reads the same in every deployment (§10). Once the slot shows the assistant, its thread is left out of the Threads list below, so it is never listed twice; if the assistant's state can't be read, the thread stays in Threads.
 
@@ -409,6 +409,21 @@ The assistant's settings on the phone (from the menu on the thread's name) gain 
 **Open-source lens.** Every string above is the client's own and generic, in the SPA's templates and the String Catalog; the blueprint supplies the name, emoji, pitch and question. No persona, institution or provider is named. A deployment with no blueprint sees none of it, and a deployment without push or without the phone app loses only the lines that mention them.
 
 As built (PA.7b): web in `src/app/personal-assistant/` (`AssistantPage`, `AssistantSetupPage`, `AssistantEntryComponent`, `AssistantHowItWorksComponent`, `onboarding.ts` for the lessons and the first-brief wording); iOS in `AssistantOnboardingView.swift` (Welcome, device setup, the lessons) and `AssistantSetupView` (the form and Ready), presented by `SignedInTabs`, with `AssistantOnboarding`, its `UserDefaults` store and `PersonalAssistantModel.onboardingPrompt` in AgentCoreKit.
+
+### 8.2 The hello: a thread to talk in from the start
+
+Setup used to end with no way to talk to the assistant. The thread was made by the first post, so a user who finished in the afternoon had nothing to open until the next morning's brief, and a blueprint with no schedules never got a thread at all.
+
+- **Setup starts the thread** with one post of kind `hello`, best effort: a failure never fails setup. The text is fixed (`personal_assistants/hello.py`), so it costs **no model call**. It greets by first name when the display name is plainly one, says when the brief arrives and that it checks in (only for active schedules, and only while scheduled runs aren't known to be off), and asks one question.
+- **`POST /assistant/thread`** `{timezone?}` answers `{assistantId, sessionId, created}`: the thread as it stands, or started with its hello when there is none. Safe to repeat; two racing starts leave one hello (the pointer's conditional put). 404 with no assistant, 503 while thread storage is unavailable. It covers assistants set up before this and a thread the user deleted. The day turns over in the schedules' time zone, else the caller's.
+- **No turn starts by itself.** The sources' sign-ins come after setup, so an automatic first turn would run without them, and it would bill every setup. The user's first message carries the hello to the model as a check-in, like any post.
+- **Editing the settings never posts a hello.**
+- The nightly sweep ignores a `hello`, so one nobody answered never costs a model call.
+- With no schedules, nothing rotates the thread: it stays one conversation, and compaction handles its growth.
+
+**Web.** Ready's main button is **Chat with *{name}***. Where there is no thread, `/assistant` has **Start chatting** and the sidebar row starts it. Under the hello are three starters ("What needs my attention today?", "Help me plan my week", "What can you do for me?"), until the user writes; pressing one sends it as an ordinary message. They are the client's own constants (`HELLO_STARTERS`), not on the post.
+
+**iOS.** A shipped build shows the hello as an ordinary post (an unknown kind reads as a finding). Starters there need an app change.
 
 ## 9. Cost and latency
 
