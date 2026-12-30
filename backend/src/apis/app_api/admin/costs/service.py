@@ -1147,6 +1147,7 @@ class AdminCostService:
                 agent_switched=agent_switched,
                 model_switched=model_switched,
                 compaction_level=record.get("compactionLevel"),
+                long_context_opt_in=record.get("longContextOptIn") is True,
                 prefix_fingerprints=(
                     PrefixFingerprints(**fingerprints_raw)
                     if isinstance(fingerprints_raw, dict) else None
@@ -1602,6 +1603,7 @@ class AdminCostService:
             compaction_threshold=facts.compaction_threshold,
             compaction_level=policy.get("level"),
             compaction_level_source=policy.get("levelSource"),
+            long_context_opt_in=policy.get("longContextOptIn") is True,
             write_read_ratio=(
                 round(write_total / read_total, 3) if read_total > 0 else None
             ),

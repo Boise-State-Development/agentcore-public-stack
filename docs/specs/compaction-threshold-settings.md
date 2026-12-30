@@ -1,6 +1,6 @@
 # Compaction threshold settings: a user picks how soon, an admin sets the default
 
-**Status:** PR-1 built 2026-12-28 (settings, resolver, flag, admin routes). PR-2 built 2026-12-29 (Runtime wiring): conversations follow the admin's default level. PR-3 built 2026-12-29 (the admin tab). PR-4 built 2026-12-29 (the user setting). The long-context opt-in (§3.11) is specified, not built.
+**Status:** PR-1 built 2026-12-28 (settings, resolver, flag, admin routes). PR-2 built 2026-12-29 (Runtime wiring): conversations follow the admin's default level. PR-3 built 2026-12-29 (the admin tab). PR-4 built 2026-12-29 (the user setting). PR-5 built 2026-12-30 (costs by level, settled numbers). PR-6 built 2026-12-30 (the long-context opt-in's backend, §3.11); its control in the SPA is PR-7.
 **Owner:** Phil Merrell
 **Flag:** `COMPACTION_SETTINGS_ENABLED` (in development, default off) · SPA `features.compactionSettings`
 **Related:** `compaction-model-relative-thresholds.md` (the policy this spec makes configurable: ceiling, floor, hard ceiling, hysteresis, paid-when-free apply) · `compaction-over-threshold-cache-spiral.md` · `unified-attachment-delivery.md` §5.2 (`document_budget = 0.5 × chat_ceiling`) · `admin-model-assignments.md` (the `SYSTEM#TASK_MODELS` item this copies) · `proactive-trust.md` §6.1 (the `NOTIFY_PREFS` item this copies) · `turn-path-ttft.md` (C3, I5) · `release-ledger.md`
@@ -347,6 +347,7 @@ No awaited call is added before the first token.
 | `DELETE /admin/compaction/overrides?version=` | same | reset the advanced numbers |
 | `GET /compaction-preferences` | `get_current_user_from_session` | effective level, its source, the saved level, allowed levels, and each level's numbers per model the user may chat with |
 | `PUT /compaction-preferences` | same | `{level, version}`; picking the admin default deletes the item. 403 when users can't choose or the level isn't offered, 409 on a stale `version` |
+| `PUT` / `DELETE /sessions/{id}/long-context` | same | `{modelId}`; one conversation's opt-in to long context (§3.11) |
 
 While the flag is off, all of these return 404 **after** authentication (feedback: flag-gated
 routes check auth first). The TUI and iOS app need nothing: the settings follow the user, so
@@ -469,7 +470,29 @@ shown. Once on, the meter says so for as long as it lasts, with **Turn off** bes
 
 **Observability.** `compaction.policy` and the `C#` row carry `longContextOptIn: true` when it was in
 force, only then. The ledger can then tell chosen long-context spend from a conversation that crossed
-because of a large tool prefix.
+because of a large tool prefix: `LEDGER#LEVEL` groups those rows under `long_context` instead of the
+level, because the level's trigger isn't the one they ran on.
+
+**As built (PR-6).** Details that aren't obvious from the design:
+
+- `PUT` refuses in this order: 404, 503 when the settings can't be read, 403 for the admin switch,
+  409 when the model doesn't offer it (no window, the trigger would never reach the line, no access
+  to the model, or an unattended session), 409 while a turn is streaming. `DELETE` needs neither the
+  switch nor the offer, so a user can always turn it off. It answers 404 and 409 like `PUT`.
+- `PUT` also re-arms the trigger. A cleared cut that left it disarmed would hold the next one back to
+  the hard ceiling.
+- A retired model id is stored as the model that runs, since that is the price the user was shown.
+- `PUT /admin/compaction` without `longContext` keeps the stored choice, so a page loaded before the
+  field existed can't turn it off. "Reset overrides" keeps it too.
+- The full-row session write drops the set, so a stale copy of the row can't restore a choice the user
+  took back, and a fork or a share import can't carry one.
+- The catalog field is validated on the merged row, and `0` clears it (the update path drops nulls).
+- An unread row changes nothing for a conversation when the admin has the switch off, or on a model
+  with no long window: those keep the §3.3 fallback.
+
+Two small limits, both accepted. At the head of the first turn after opting in, the document offload
+still uses the hard ceiling the last turn stored, which is the level's. And clearing a parked cut
+doesn't take its turns back out of `totalSummarizedTurns`; a rewind doesn't either.
 
 ## 4. Feature flag
 
@@ -502,11 +525,11 @@ current one, and the `C#` rows are unchanged.
 | S6 | Raised levels never cross `longContextThresholdTokens` without an opt-in (§3.11); `standard` is never clamped | same file, Haiku 5.5 and OpenAI rows |
 | S7 | A level change mid-conversation parks the cut under paid-when-free and attributes the rewrite to `compactionRewrite` | session-manager test plus one dev recipe (§7) |
 | S8 | Routes 404 after auth while off; user routes use the session cookie dependency | route tests |
-| S9 | Without an opt-in, `longContextMaxInputTokens` changes nothing: every level gives the same policy with and without it | `test_compaction_settings.py`, Haiku 5.5 and OpenAI rows |
-| S10 | The opt-in holds only for the model it names, only while the admin allows it, and never on a headless session | same file plus a session-manager test |
-| S11 | A fork, a share import and a new conversation start without it | `fork_service` and share tests |
-| S12 | Opting in clears a parked cut, and is refused while a turn is streaming | route test |
-| S13 | A failed read on an opted-in conversation parks no cut | session-manager test |
+| S9 | Without an opt-in, `longContextMaxInputTokens` changes nothing: every level gives the same policy with and without it | `test_compaction_settings.py` (`TestLongContext`), Haiku 5.5 and OpenAI rows |
+| S10 | The opt-in holds only for the model it names, only while the admin allows it, and never on a headless session | `test_session_long_context.py` and `test_long_context_opt_in.py` |
+| S11 | A fork, a share import and a new conversation start without it | `test_session_long_context.py`: the fork itself, and the row write that forks, share imports and new conversations share |
+| S12 | Opting in clears a parked cut, and is refused while a turn is streaming | `test_session_long_context.py` |
+| S13 | A failed read on an opted-in conversation parks no cut | `test_long_context_opt_in.py` |
 
 ## 6. PR breakdown
 
@@ -524,7 +547,7 @@ current one, and the `C#` rows are unchanged.
    control with the per-model preview.
 5. **PR-5 (built) — observability and tuning.** The ledger split by level (`LEDGER#LEVEL`), diagnoses reading the
    snapshot, the EMF metric, and the measurements that settled the §3.1 numbers and the §3.11 cap (§6.2).
-6. **PR-6 — long-context opt-in, backend.** Needs PR-2. The catalog field and its admin form input,
+6. **PR-6 (built) — long-context opt-in, backend.** Needs PR-2. The catalog field and its admin form input,
    the curated rows, the admin switch and cap, the session attribute and routes, and the Runtime read.
    Tests S9–S13, S4 again, and a `/smoke-regression` pass.
 7. **PR-7 — long-context opt-in, SPA.** The meter control and confirmation, and the switch on the
@@ -620,7 +643,7 @@ run: at 7k to 9k tokens they never reach any level's trigger, so they can't tell
   admin default, and the Settings control shows "Set by your organization".
 - **Haiku 5.5:** pick `later`. The preview reads 60k / 15k / 70k, and on a conversation with a
   normal tool set no turn's input passes 100,000 tokens.
-- **Long-context opt-in:** allow it as admin, take a Haiku 5.5 conversation to about 55k so a cut is
+- **Long-context opt-in:** set **Long-context window** to 1,000,000 on the Haiku 5.5 row, allow the opt-in as admin, take a Haiku 5.5 conversation to about 55k so a cut is
   parked, then opt in. The parked cut is gone, the conversation passes 100k with no cut, and its `C#`
   rows price at 5× with `longContextOptIn`. Fork it: the fork compacts at its level. Switch to
   Sonnet 5.5 and back: the choice still holds on Haiku. Turn it off: one more full turn, then the cut.

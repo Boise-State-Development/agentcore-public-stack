@@ -55,4 +55,11 @@ describe('curated long-context pricing', () => {
       );
     }
   });
+
+  it('offers the 1M window past the line on exactly the rows that have a line', () => {
+    for (const row of ALL) {
+      const expected = row.template.longContextThresholdTokens ? 1_000_000 : undefined;
+      expect(row.template.longContextMaxInputTokens, row.key).toBe(expected);
+    }
+  });
 });

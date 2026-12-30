@@ -474,7 +474,9 @@ def ledger_updates(row: Mapping[str, Any]) -> List[LedgerUpdate]:
     # cut's summary call lands on the model of the turn it cut for
     # (`turnModelId`), so `cost / turns` is what the level cost that
     # conversation, summaries included.
-    level = row.get("compactionLevel")
+    # A conversation opted in to long context compacts at its own trigger, not
+    # its level's, so it is a group of its own: `long_context`.
+    level = "long_context" if row.get("longContextOptIn") else row.get("compactionLevel")
     if level and kind in ("chat", "compaction_summary"):
         level = _key_part(level)
         turn_model = _key_part(row.get("turnModelId")) if row.get("turnModelId") else model_id

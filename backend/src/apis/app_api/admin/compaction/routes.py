@@ -20,11 +20,13 @@ from apis.app_api.compaction_preferences.preview import ModelPreview, preview_mo
 from apis.shared.audit.models import TARGET_COMPACTION_SETTINGS, AuditAction
 from apis.shared.audit.service import get_audit_service
 from apis.shared.auth import User, require_admin_scope
+from apis.shared.compaction_settings.long_context import apply_long_context
 from apis.shared.compaction_settings.models import (
     LEVEL_ORDER,
     CompactionLevel,
     CompactionSettings,
     LevelOverride,
+    LongContextSettings,
     SharedOverride,
     settings_problem,
 )
@@ -53,8 +55,15 @@ class SharedOverrideRequest(SharedOverride):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
 
+class LongContextRequest(LongContextSettings):
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+
 class CompactionSettingsRequest(BaseModel):
-    """A full replace: a number left out goes back to the deployment's own."""
+    """A full replace: a number left out goes back to the deployment's own.
+
+    ``longContext`` is the exception: a page that does not know it leaves it as it is.
+    """
 
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
@@ -63,6 +72,7 @@ class CompactionSettingsRequest(BaseModel):
     allowed_levels: List[CompactionLevel] = Field(..., alias="allowedLevels")
     levels: Dict[CompactionLevel, LevelOverrideRequest] = Field(default_factory=dict)
     shared: SharedOverrideRequest = Field(default_factory=SharedOverrideRequest)
+    long_context: Optional[LongContextRequest] = Field(None, alias="longContext")
     version: int = Field(..., ge=0, description="The version that was read; 0 when nothing is stored.")
 
 
@@ -87,6 +97,8 @@ class CompactionSettingsResponse(_Camel):
     #: The numbers in force, overrides applied.
     level_values: Dict[CompactionLevel, LevelValues] = Field(..., alias="levelValues")
     shared_values: SharedValues = Field(..., alias="sharedValues")
+    #: The opt-in's ceiling cap in force, whether or not users may opt in.
+    long_context_cap_tokens: int = Field(..., alias="longContextCapTokens")
     models: List[ModelPreview]
 
 
@@ -119,11 +131,14 @@ async def _response(
     running = None if problem else settings
     configs = {level: apply_level(base, running, level) for level in LEVEL_ORDER}
     standard = configs[CompactionLevel.STANDARD]
+    # At the default level. Another one changes it only when its own trigger is later still.
+    long_context = apply_long_context(configs[(running or CompactionSettings()).default_level], running)
+    levels_apply = base.enabled and base.model_relative_enabled
     models = [m for m in await list_all_managed_models() if m.enabled]
     return CompactionSettingsResponse(
         settings=settings,
         problem=problem,
-        levelsApply=base.enabled and base.model_relative_enabled,
+        levelsApply=levels_apply,
         levelValues={
             level: LevelValues(ceilingRatio=c.ceiling_ratio, ceilingCapTokens=c.ceiling_cap_tokens)
             for level, c in configs.items()
@@ -134,7 +149,11 @@ async def _response(
             hardCeilingMultiplier=standard.hard_ceiling_multiplier,
             protectedTurns=standard.protected_turns,
         ),
-        models=[preview_model(m, configs) for m in sorted(models, key=lambda m: (m.model_name, m.model_id))],
+        longContextCapTokens=long_context.ceiling_cap_tokens,
+        models=[
+            preview_model(m, configs, long_context if levels_apply else None)
+            for m in sorted(models, key=lambda m: (m.model_name, m.model_id))
+        ],
     )
 
 
@@ -147,6 +166,7 @@ def _snapshot(settings: Optional[CompactionSettings]) -> dict:
         "userChoiceEnabled": settings.user_choice_enabled,
         "allowedLevels": [level.value for level in settings.allowed_levels],
         "overrides": settings.overrides(),
+        "longContext": settings.long_context.model_dump(by_alias=True),
     }
 
 
@@ -191,7 +211,11 @@ async def update_compaction_settings(
 ) -> CompactionSettingsResponse:
     """Replace the settings. 409 when ``version`` is not the stored one."""
     _ensure_enabled()
-    return await _replace(CompactionSettings.model_validate(body.model_dump()), admin_user)
+    updated = body.model_dump()
+    if updated["long_context"] is None:
+        stored, _ = await _stored()
+        updated["long_context"] = (stored or CompactionSettings()).long_context.model_dump()
+    return await _replace(CompactionSettings.model_validate(updated), admin_user)
 
 
 @router.delete("/overrides", response_model=CompactionSettingsResponse)

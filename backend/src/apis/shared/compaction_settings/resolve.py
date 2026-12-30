@@ -12,6 +12,7 @@ from typing import Any, Dict, Generic, Mapping, Optional, Tuple, TypeVar
 
 from apis.shared.feature_flags import compaction_settings_enabled
 
+from .long_context import apply_long_context
 from .models import (
     SOURCE_ADMIN,
     SOURCE_BUILTIN,
@@ -37,6 +38,11 @@ class ResolvedCompaction(Generic[ConfigT]):
     level_source: str
     #: The same turn's config at ``standard``: what the long-context clamp compares against.
     standard: ConfigT
+    #: What a conversation opted in to long context runs on; ``None`` while the admin does not
+    #: allow it or levels have no effect (§3.11).
+    long_context: Optional[ConfigT] = None
+    #: False when the admin's item could not be read, so ``long_context`` is unknown, not absent.
+    settings_read: bool = True
 
 
 def effective_level(
@@ -89,8 +95,16 @@ def _under_settings(
         logger.warning("Compaction settings are not usable; using the deployment's own: %s", problem)
         return _builtin(base)
     level, source = effective_level(settings, user_level)
+    config: Any = apply_level(base, settings, level)
+    allowed = settings is not None and settings.long_context.user_opt_in_enabled
     return ResolvedCompaction(
-        apply_level(base, settings, level), level, source, apply_level(base, settings, CompactionLevel.STANDARD)
+        config,
+        level,
+        source,
+        apply_level(base, settings, CompactionLevel.STANDARD),
+        long_context=apply_long_context(config, settings)
+        if allowed and config.enabled and config.model_relative_enabled
+        else None,
     )
 
 
@@ -108,9 +122,13 @@ async def resolve_compaction_config(
         return _builtin(base)
     try:
         return _under_settings(base, await load_settings(), user_level)
+    except ValueError:
+        # An item that does not parse stays that way until an admin saves, so it is not "unread".
+        logger.warning("Compaction settings are not valid; using the deployment's own", exc_info=True)
+        return _builtin(base)
     except Exception:
         logger.warning("Compaction settings unavailable; using the deployment's own", exc_info=True)
-        return _builtin(base)
+        return replace(_builtin(base), settings_read=False)
 
 
 def peek_compaction_config(base: ConfigT, last_policy: Optional[Mapping[str, Any]]) -> ResolvedCompaction[ConfigT]:

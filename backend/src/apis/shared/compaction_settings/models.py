@@ -90,6 +90,18 @@ class SharedOverride(_Camel):
     protected_turns: Optional[int] = Field(None, alias="protectedTurns", ge=1, le=10)
 
 
+class LongContextSettings(_Camel):
+    """Whether a user may take one conversation past a model's long-prompt price line (§3.11)."""
+
+    user_opt_in_enabled: bool = Field(False, alias="userOptInEnabled")
+    # Unset is the built-in cap. Below 100k it would clear no model's line.
+    ceiling_cap_tokens: Optional[int] = Field(None, alias="ceilingCapTokens", ge=100_000, le=500_000)
+
+    def stored(self) -> Dict[str, Any]:
+        """The fields to write, empty while everything is at its default."""
+        return self.model_dump(by_alias=True, exclude_defaults=True)
+
+
 class CompactionSettings(_Camel):
     """The deployment-wide item. The field defaults are the behaviour with no item."""
 
@@ -98,6 +110,7 @@ class CompactionSettings(_Camel):
     allowed_levels: List[CompactionLevel] = Field(default_factory=lambda: list(LEVEL_ORDER), alias="allowedLevels")
     levels: Dict[CompactionLevel, LevelOverride] = Field(default_factory=dict)
     shared: SharedOverride = Field(default_factory=SharedOverride)
+    long_context: LongContextSettings = Field(default_factory=LongContextSettings, alias="longContext")
     #: 0 means no item is stored.
     version: int = Field(0, ge=0)
     updated_at: Optional[str] = Field(None, alias="updatedAt")
