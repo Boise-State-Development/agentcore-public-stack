@@ -9,6 +9,7 @@ PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 # Source common environment loader
 source "${PROJECT_ROOT}/scripts/common/load-env.sh"
+source "${PROJECT_ROOT}/scripts/common/platform-resources.sh"
 
 log_success() {
     echo -e "\033[0;32m✓ $1\033[0m"
@@ -24,27 +25,15 @@ main() {
     log_info "Resolving resource names from SSM Parameter Store..."
 
     export DDB_USER_QUOTAS_TABLE
-    DDB_USER_QUOTAS_TABLE=$(aws ssm get-parameter \
-        --name "/${prefix}/quota/user-quotas-table-name" \
-        --region "${region}" \
-        --query "Parameter.Value" \
-        --output text)
+    DDB_USER_QUOTAS_TABLE=$(read_resource_name "/${prefix}/quota/user-quotas-table-name" "${region}")
     log_info "User quotas table: ${DDB_USER_QUOTAS_TABLE}"
 
     export DDB_MANAGED_MODELS_TABLE
-    DDB_MANAGED_MODELS_TABLE=$(aws ssm get-parameter \
-        --name "/${prefix}/admin/managed-models-table-name" \
-        --region "${region}" \
-        --query "Parameter.Value" \
-        --output text)
+    DDB_MANAGED_MODELS_TABLE=$(read_resource_name "/${prefix}/admin/managed-models-table-name" "${region}")
     log_info "Managed models table: ${DDB_MANAGED_MODELS_TABLE}"
 
     export DDB_APP_ROLES_TABLE
-    DDB_APP_ROLES_TABLE=$(aws ssm get-parameter \
-        --name "/${prefix}/rbac/app-roles-table-name" \
-        --region "${region}" \
-        --query "Parameter.Value" \
-        --output text)
+    DDB_APP_ROLES_TABLE=$(read_resource_name "/${prefix}/rbac/app-roles-table-name" "${region}")
     log_info "App roles table: ${DDB_APP_ROLES_TABLE}"
 
     export AWS_REGION="${region}"

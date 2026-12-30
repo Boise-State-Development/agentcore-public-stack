@@ -1,7 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as s3 from 'aws-cdk-lib/aws-s3';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 import {
@@ -9,6 +8,7 @@ import {
   getRemovalPolicy,
   getResourceName,
 } from '../../config';
+import { publishResourceName } from './resource-names';
 
 export interface SharedConversationsConstructProps {
   config: AppConfig;
@@ -95,18 +95,18 @@ export class SharedConversationsConstruct extends Construct {
       projectionType: dynamodb.ProjectionType.ALL,
     });
 
-    new ssm.StringParameter(this, 'SharedConversationsTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/shares/shared-conversations-table-name`,
-      stringValue: this.table.tableName,
+    publishResourceName(this, 'SharedConversationsTableNameParameter', config, {
+      manifest: 'data',
+      key: 'shares/shared-conversations-table-name',
+      value: this.table.tableName,
       description: 'Shared conversations table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
-    new ssm.StringParameter(this, 'SharedConversationsBucketNameParameter', {
-      parameterName: `/${config.projectPrefix}/shares/shared-conversations-bucket-name`,
-      stringValue: this.bucket.bucketName,
+    publishResourceName(this, 'SharedConversationsBucketNameParameter', config, {
+      manifest: 'data',
+      key: 'shares/shared-conversations-bucket-name',
+      value: this.bucket.bucketName,
       description: 'Shared conversations snapshot-body S3 bucket name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
   }

@@ -196,3 +196,98 @@ The backup bucket is immutable and survives all teardown operations.
 - **"Table not found" during restore** means the platform deploy didn't finish
   or a table name changed. Confirm `npx cdk list` shows the stack and that the
   SSM parameters under your prefix are published.
+
+## Scripts that read our SSM parameters
+
+This matters only if you have **your own** scripts that look up a table, bucket or
+function name in SSM. The stack's own scripts already handle it.
+
+Each name used to have an SSM parameter of its own, and each parameter counts
+toward CloudFormation's limit of 500 resources per stack. The names are now in two
+JSON parameters:
+
+| Parameter | Holds |
+|---|---|
+| `/{prefix}/deploy/targets` | what the deploy scripts update: functions, the ECS service, the web app's bucket and distribution, the Runtime |
+| `/{prefix}/data/resources` | where the data is: tables, buckets, the Memory id |
+
+The key is the old path without the prefix. `/my-prefix/users/users-table-name`
+becomes the key `users/users-table-name`:
+
+```bash
+aws ssm get-parameter --name "/${CDK_PROJECT_PREFIX}/data/resources" \
+  --query Parameter.Value --output text | jq -r '.["users/users-table-name"]'
+```
+
+The old parameters go away in three steps:
+
+| Release | What the stack publishes | What you do |
+|---|---|---|
+| The one that adds the manifests | both | move your scripts to the manifests |
+| The next one | the manifests. `CDK_LEGACY_SSM_PARAMETERS=true` brings the old ones back | set the variable if your scripts aren't ready |
+| The one after | the manifests | nothing |
+
+If nothing of yours reads the old paths, set `CDK_LEGACY_SSM_PARAMETERS=false`
+now to free 53 resources (fewer if you have some features off).
+
+Moving to `/{prefix}/deploy/targets`:
+
+- `app-api/cluster-name`
+- `app-api/service-name`
+- `app-api/task-def-family`
+- `artifacts/render-function-name`
+- `conversation-index/consumer-function-name`
+- `conversation-index/reconciler-function-name`
+- `frontend/bucket-name`
+- `frontend/distribution-id`
+- `inference-api/runtime-id`
+- `kb-migration/dispatcher-function-name`
+- `kb-migration/document-reconciler-function-name`
+- `kb-migration/ingestion-consumer-function-name`
+- `kb-migration/reconciler-function-name`
+- `kb-migration/worker-function-name`
+- `kb-sync/dispatcher-function-name`
+- `kb-sync/worker-function-name`
+- `large-document-prepare/function-name`
+- `memory-maintenance/worker-function-name`
+- `network/ecs-cluster-name`
+- `push-sender/function-name`
+- `rag/ingestion-function-name`
+- `scheduled-runs/dispatcher-function-name`
+- `scheduled-runs/worker-function-name`
+
+Moving to `/{prefix}/data/resources`:
+
+- `admin/agent-templates-table-name`
+- `admin/announcements-table-name`
+- `admin/managed-models-table-name`
+- `admin/system-prompts-table-name`
+- `admin/user-menu-links-table-name`
+- `audit/audit-log-table-name`
+- `auth/api-keys-table-name`
+- `auth/auth-providers-table-name`
+- `cost-tracking/sessions-metadata-table-name`
+- `cost-tracking/system-cost-rollup-table-name`
+- `cost-tracking/user-cost-summary-table-name`
+- `fine-tuning/access-table-name`
+- `fine-tuning/data-bucket-name`
+- `fine-tuning/jobs-table-name`
+- `inference-api/memory-id`
+- `memory-spaces/bucket-name`
+- `oauth/providers-table-name`
+- `oauth/user-tokens-table-name`
+- `quota/quota-events-table-name`
+- `quota/user-quotas-table-name`
+- `rag/assistants-table-name`
+- `rag/documents-bucket-name`
+- `rbac/app-roles-table-name`
+- `settings/user-settings-table-name`
+- `shares/shared-conversations-bucket-name`
+- `shares/shared-conversations-table-name`
+- `skills/skill-resources-bucket-name`
+- `user-file-uploads/bucket-name`
+- `user-file-uploads/table-name`
+- `users/users-table-name`
+
+Every other parameter keeps its own path, including `frontend/url`, `gateway/id`,
+`auth/cognito/*`, `artifacts/*`, `observability/alarm-topic-arn` and the image tags.

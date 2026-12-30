@@ -9,7 +9,6 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as path from 'path';
 import { Construct } from 'constructs';
 
@@ -17,6 +16,7 @@ import { AppConfig, getResourceName } from '../../config';
 import { AlarmFactory } from '../observability/alarm-factory';
 import { ManagedKbRoleConstruct, managedKbMetricNamespace } from './managed-kb-role-construct';
 import { logRetentionFor } from '../observability/log-retention';
+import { publishResourceName } from '../data/resource-names';
 
 /**
  * Tag keys every runtime-created Managed_KB carries (Requirement 20.11).
@@ -783,11 +783,11 @@ export class KbMigrationConstruct extends Construct {
       ['IngestionConsumerFunctionNameParameter', 'ingestion-consumer', this.ingestionConsumerLambda],
     ];
     for (const [logicalId, slug, fn] of functionNameParameters) {
-      new ssm.StringParameter(this, logicalId, {
-        parameterName: `/${config.projectPrefix}/kb-migration/${slug}-function-name`,
-        stringValue: fn.functionName,
+      publishResourceName(this, logicalId, config, {
+        manifest: 'deploy',
+        key: `kb-migration/${slug}-function-name`,
+        value: fn.functionName,
         description: `Managed_KB migration ${slug} Lambda function name (consumed by backend workflow code-deploy step)`,
-        tier: ssm.ParameterTier.STANDARD,
       });
     }
   }

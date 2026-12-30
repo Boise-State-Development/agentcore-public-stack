@@ -1,8 +1,8 @@
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 import { AppConfig, getResourceName, getRemovalPolicy } from '../../config';
+import { publishResourceName } from './resource-names';
 
 export interface CostTrackingTablesConstructProps {
   config: AppConfig;
@@ -195,33 +195,33 @@ export class CostTrackingTablesConstruct extends Construct {
       projectionType: dynamodb.ProjectionType.ALL,
     });
 
-    new ssm.StringParameter(this, 'ManagedModelsTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/admin/managed-models-table-name`,
-      stringValue: this.managedModelsTable.tableName,
+    publishResourceName(this, 'ManagedModelsTableNameParameter', config, {
+      manifest: 'data',
+      key: 'admin/managed-models-table-name',
+      value: this.managedModelsTable.tableName,
       description: 'ManagedModels table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
     // Cost-tracking tables (consumed by restore tooling, app-api/inference-api runtime)
-    new ssm.StringParameter(this, 'SessionsMetadataTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/cost-tracking/sessions-metadata-table-name`,
-      stringValue: this.sessionsMetadataTable.tableName,
+    publishResourceName(this, 'SessionsMetadataTableNameParameter', config, {
+      manifest: 'data',
+      key: 'cost-tracking/sessions-metadata-table-name',
+      value: this.sessionsMetadataTable.tableName,
       description: 'Sessions metadata table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
-    new ssm.StringParameter(this, 'UserCostSummaryTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/cost-tracking/user-cost-summary-table-name`,
-      stringValue: this.userCostSummaryTable.tableName,
+    publishResourceName(this, 'UserCostSummaryTableNameParameter', config, {
+      manifest: 'data',
+      key: 'cost-tracking/user-cost-summary-table-name',
+      value: this.userCostSummaryTable.tableName,
       description: 'User cost summary table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
-    new ssm.StringParameter(this, 'SystemCostRollupTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/cost-tracking/system-cost-rollup-table-name`,
-      stringValue: this.systemCostRollupTable.tableName,
+    publishResourceName(this, 'SystemCostRollupTableNameParameter', config, {
+      manifest: 'data',
+      key: 'cost-tracking/system-cost-rollup-table-name',
+      value: this.systemCostRollupTable.tableName,
       description: 'System cost rollup table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
   }

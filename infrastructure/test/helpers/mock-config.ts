@@ -250,6 +250,9 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     clientTurnTiming: {
       enabled: false,
     },
+    legacySsmParameters: {
+      enabled: true,
+    },
     ttftProbe: {
       userId: '',
       modelId: '',

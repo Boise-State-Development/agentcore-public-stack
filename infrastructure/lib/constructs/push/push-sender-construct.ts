@@ -6,13 +6,13 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as sns from 'aws-cdk-lib/aws-sns';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as path from 'path';
 import { Construct } from 'constructs';
 
 import { AppConfig, getRemovalPolicy, getResourceName } from '../../config';
 import { AlarmFactory } from '../observability/alarm-factory';
 import { logRetentionFor } from '../observability/log-retention';
+import { publishResourceName } from '../data/resource-names';
 
 /**
  * Event source mapping shape.
@@ -237,11 +237,11 @@ export class PushSenderConstruct extends Construct {
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
 
-    new ssm.StringParameter(this, 'FunctionNameParameter', {
-      parameterName: `/${config.projectPrefix}/push-sender/function-name`,
-      stringValue: this.senderLambda.functionName,
+    publishResourceName(this, 'FunctionNameParameter', config, {
+      manifest: 'deploy',
+      key: 'push-sender/function-name',
+      value: this.senderLambda.functionName,
       description: 'Push sender Lambda function name (consumed by backend workflow code-deploy step)',
-      tier: ssm.ParameterTier.STANDARD,
     });
   }
 }

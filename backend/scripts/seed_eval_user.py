@@ -53,6 +53,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "common"))
+
+from platform_resources import read_resource_name  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("seed_eval_user")
@@ -260,7 +263,7 @@ async def turn_memory_off(user_id: str, repository) -> None:
 
 def _ssm_value(ssm, name: str, default: Optional[str] = None) -> str:
     try:
-        return ssm.get_parameter(Name=name)["Parameter"]["Value"]
+        return read_resource_name(ssm, name)
     except Exception:  # noqa: BLE001 — fall back to the naming convention
         if default is None:
             raise

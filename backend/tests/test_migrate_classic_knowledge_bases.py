@@ -336,5 +336,5 @@ def test_the_parameter_names_match_the_ones_cdk_publishes():
     )
     with open(construct) as fh:
         source = fh.read()
-    assert "/kb-migration/${slug}-function-name" in source
+    assert "`kb-migration/${slug}-function-name`" in source
     assert "'dispatcher', this.dispatcherLambda" in source and "'worker', this.workerLambda" in source

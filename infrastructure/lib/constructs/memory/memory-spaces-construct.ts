@@ -1,7 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as s3 from 'aws-cdk-lib/aws-s3';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 import {
@@ -9,6 +8,7 @@ import {
   getRemovalPolicy,
   getResourceName,
 } from '../../config';
+import { publishResourceName } from '../data/resource-names';
 
 export interface MemorySpacesConstructProps {
   config: AppConfig;
@@ -94,11 +94,11 @@ export class MemorySpacesConstruct extends Construct {
       projectionType: dynamodb.ProjectionType.ALL,
     });
 
-    new ssm.StringParameter(this, 'MemorySpacesBucketNameParameter', {
-      parameterName: `/${config.projectPrefix}/memory-spaces/bucket-name`,
-      stringValue: this.bucket.bucketName,
+    publishResourceName(this, 'MemorySpacesBucketNameParameter', config, {
+      manifest: 'data',
+      key: 'memory-spaces/bucket-name',
+      value: this.bucket.bucketName,
       description: 'Memory Spaces content bucket name (backup/restore discovery)',
-      tier: ssm.ParameterTier.STANDARD,
     });
   }
 }

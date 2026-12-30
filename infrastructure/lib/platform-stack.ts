@@ -17,6 +17,7 @@ import { CfnResource } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 
 import { AppConfig, applyStandardTags } from './config';
+import { ResourceManifestsConstruct } from './constructs/data/resource-names';
 
 // Network
 import { AlbConstruct } from './constructs/network/alb-construct';
@@ -307,6 +308,9 @@ export class PlatformStack extends cdk.Stack {
     const { config } = props;
     this._config = config;
     applyStandardTags(this, config);
+
+    // Names for the deploy, backup and support scripts, in two JSON parameters.
+    new ResourceManifestsConstruct(this, 'ResourceManifests', { config });
 
     // Covers log groups CDK creates for its own machinery, which default to
     // 731 days and are declared nowhere in this codebase.

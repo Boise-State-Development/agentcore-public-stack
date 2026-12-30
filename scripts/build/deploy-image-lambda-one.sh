@@ -40,6 +40,7 @@ PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 DEPLOY="${SCRIPT_DIR}/deploy-image-lambda-if-changed.sh"
 
 source "${PROJECT_ROOT}/scripts/common/load-env.sh"
+source "${PROJECT_ROOT}/scripts/common/platform-resources.sh"
 export AWS_REGION="${CDK_AWS_REGION}"
 
 REGISTRY="${CDK_AWS_ACCOUNT}.dkr.ecr.${CDK_AWS_REGION}.amazonaws.com"
@@ -134,18 +135,25 @@ esac
 
 cd "$PROJECT_ROOT"
 
-# First-deploy grace: the function-name SSM param is published by
+# First-deploy grace: the function name is published in SSM by
 # PlatformStack when the Lambda's construct first deploys. A backend
 # run that lands before that platform deploy (e.g. the PR introducing
 # a new Lambda) has an image in ECR but no function to point at it —
 # skip gracefully; the next backend run after the platform deploy
 # completes the swap.
-if ! aws ssm get-parameter --region "$AWS_REGION" --name "$FUNCTION_NAME_SSM" >/dev/null 2>&1; then
+name_status=0
+read_resource_name "$FUNCTION_NAME_SSM" "$AWS_REGION" >/dev/null || name_status=$?
+if [[ "$name_status" -eq 4 ]]; then
     log_warn "SSM ${FUNCTION_NAME_SSM} not found — ${SERVICE} not yet provisioned by PlatformStack; skipping code deploy."
     if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
         echo "image_tag=skipped-not-provisioned" >> "$GITHUB_OUTPUT"
     fi
     exit 0
+elif [[ "$name_status" -ne 0 ]]; then
+    # A throttle or a permission problem is not "not provisioned": skipping
+    # here would report success and leave the old code live.
+    log_error "Could not look up SSM ${FUNCTION_NAME_SSM}."
+    exit 1
 fi
 
 log_info "Deploying ${SERVICE} container image to Lambda..."

@@ -103,6 +103,7 @@ export interface AppConfig {
   pushNotifications: PushNotificationsConfig;
   organizeLists: OrganizeListsConfig;
   clientTurnTiming: ClientTurnTimingConfig;
+  legacySsmParameters: LegacySsmParametersConfig;
   ttftProbe: TtftProbeConfig;
   memoryLint: MemoryLintConfig;
   conversationIndex: ConversationIndexConfig;
@@ -966,6 +967,20 @@ export interface SessionForkConfig {
  * and session start. Spends none of the Runtime's environment budget.
  */
 export interface ClientTurnTimingConfig {
+  enabled: boolean;
+}
+
+/**
+ * Whether each resource name also keeps the SSM parameter of its own that it had
+ * before the two JSON manifests (docs/specs/platform-stack-resource-budget.md §3).
+ * **Rollout switch, default ON**: CDK_LEGACY_SSM_PARAMETERS=false (or a
+ * `legacySsmParameters.enabled: false` cdk.json context) drops 53
+ * CloudFormation resources now, for a deployment whose own scripts read none of
+ * the old paths. The release after the one that ships the manifests turns the
+ * default off, and the switch is deleted the release after that. No runtime
+ * reads it.
+ */
+export interface LegacySsmParametersConfig {
   enabled: boolean;
 }
 
@@ -2578,6 +2593,12 @@ export function loadConfig(scope: cdk.App): AppConfig {
       enabled: process.env.CDK_CLIENT_TURN_TIMING_ENABLED
         ? process.env.CDK_CLIENT_TURN_TIMING_ENABLED.trim().toLowerCase() !== 'false'
         : scope.node.tryGetContext('clientTurnTiming')?.enabled ?? true,
+    },
+    legacySsmParameters: {
+      // Default ON until the release after the manifests ship.
+      enabled: process.env.CDK_LEGACY_SSM_PARAMETERS
+        ? process.env.CDK_LEGACY_SSM_PARAMETERS.trim().toLowerCase() !== 'false'
+        : scope.node.tryGetContext('legacySsmParameters')?.enabled ?? true,
     },
     ttftProbe: {
       // Configuration, not a flag: unset workflow variables arrive as "".

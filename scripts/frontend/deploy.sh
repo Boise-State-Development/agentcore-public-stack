@@ -4,6 +4,7 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../common/load-env.sh"
+source "$SCRIPT_DIR/../common/platform-resources.sh"
 
 # load-env.sh exports CDK_AWS_REGION; mirror it into AWS_REGION for
 # the AWS CLI calls below. CI sets AWS_REGION at the job level, so
@@ -13,15 +14,9 @@ export AWS_REGION="${AWS_REGION:-${CDK_AWS_REGION}}"
 : "${CDK_PROJECT_PREFIX:?CDK_PROJECT_PREFIX is required}"
 : "${AWS_REGION:?AWS_REGION is required (export CDK_AWS_REGION)}"
 
-BUCKET_NAME=$(aws ssm get-parameter \
-  --name "/${CDK_PROJECT_PREFIX}/frontend/bucket-name" \
-  --region "$AWS_REGION" \
-  --query 'Parameter.Value' --output text)
+BUCKET_NAME=$(read_resource_name "/${CDK_PROJECT_PREFIX}/frontend/bucket-name" "$AWS_REGION")
 
-DISTRIBUTION_ID=$(aws ssm get-parameter \
-  --name "/${CDK_PROJECT_PREFIX}/frontend/distribution-id" \
-  --region "$AWS_REGION" \
-  --query 'Parameter.Value' --output text)
+DISTRIBUTION_ID=$(read_resource_name "/${CDK_PROJECT_PREFIX}/frontend/distribution-id" "$AWS_REGION")
 
 # Angular's @angular/build:application builder (default since v17)
 # emits the SPA into a `browser/` subdirectory of outputPath. The

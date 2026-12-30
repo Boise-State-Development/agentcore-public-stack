@@ -34,6 +34,8 @@
 #============================================================
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/../common/platform-resources.sh"
+
 SERVICE=""
 CLUSTER_NAME_SSM=""
 SERVICE_NAME_SSM=""
@@ -106,9 +108,9 @@ if [[ "$NEW_IMAGE_URI" == *@* ]]; then
 else
     IMAGE_TAG="${NEW_IMAGE_URI##*:}"
 fi
-CLUSTER_NAME="$(ssm_get "$CLUSTER_NAME_SSM")"
-SERVICE_NAME="$(ssm_get "$SERVICE_NAME_SSM")"
-TASK_DEF_FAMILY="$(ssm_get "$TASK_DEF_FAMILY_SSM")"
+CLUSTER_NAME="$(read_resource_name "$CLUSTER_NAME_SSM" "$AWS_REGION")"
+SERVICE_NAME="$(read_resource_name "$SERVICE_NAME_SSM" "$AWS_REGION")"
+TASK_DEF_FAMILY="$(read_resource_name "$TASK_DEF_FAMILY_SSM" "$AWS_REGION")"
 
 log "Cluster:        $CLUSTER_NAME"
 log "Service:        $SERVICE_NAME"

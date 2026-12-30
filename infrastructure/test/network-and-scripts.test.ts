@@ -564,9 +564,9 @@ describe('Deploy scripts', () => {
     expect(content).toContain('gen-version.js');
   });
 
-  it('scripts/frontend/deploy.sh reads from SSM', () => {
+  it('scripts/frontend/deploy.sh looks its bucket and distribution up', () => {
     const content = fs.readFileSync(path.join(SCRIPTS_ROOT, 'frontend', 'deploy.sh'), 'utf-8');
-    expect(content).toContain('aws ssm get-parameter');
+    expect(content).toContain('read_resource_name "/${CDK_PROJECT_PREFIX}/frontend/bucket-name"');
   });
 
   it('scripts/frontend/deploy.sh runs aws s3 sync', () => {

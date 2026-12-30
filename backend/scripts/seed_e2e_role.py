@@ -35,6 +35,9 @@ import os
 import sys
 from typing import List, Optional
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "common"))
+from platform_resources import read_resource_name  # noqa: E402
+
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("seed_e2e_role")
 
@@ -79,7 +82,7 @@ def resolve_table_name(prefix: Optional[str], region: str) -> str:
     import boto3
 
     ssm = boto3.client("ssm", region_name=region)
-    return ssm.get_parameter(Name=f"/{prefix}/rbac/app-roles-table-name")["Parameter"]["Value"]
+    return read_resource_name(ssm, f"/{prefix}/rbac/app-roles-table-name")
 
 
 async def upsert(role, repository) -> str:

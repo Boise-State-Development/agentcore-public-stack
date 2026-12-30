@@ -1,7 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as s3 from 'aws-cdk-lib/aws-s3';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 import {
@@ -10,6 +9,7 @@ import {
   getRemovalPolicy,
   getResourceName,
 } from '../../config';
+import { publishResourceName } from './resource-names';
 
 export interface FileUploadConstructProps {
   config: AppConfig;
@@ -142,18 +142,18 @@ export class FileUploadConstruct extends Construct {
     });
 
     // ── SSM publications (consumed by restore tooling, app-api runtime) ──
-    new ssm.StringParameter(this, 'FileUploadTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/user-file-uploads/table-name`,
-      stringValue: this.table.tableName,
+    publishResourceName(this, 'FileUploadTableNameParameter', config, {
+      manifest: 'data',
+      key: 'user-file-uploads/table-name',
+      value: this.table.tableName,
       description: 'User file uploads table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
-    new ssm.StringParameter(this, 'FileUploadBucketNameParameter', {
-      parameterName: `/${config.projectPrefix}/user-file-uploads/bucket-name`,
-      stringValue: this.bucket.bucketName,
+    publishResourceName(this, 'FileUploadBucketNameParameter', config, {
+      manifest: 'data',
+      key: 'user-file-uploads/bucket-name',
+      value: this.bucket.bucketName,
       description: 'User file uploads S3 bucket name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
   }

@@ -420,6 +420,10 @@ jobs:
       # `CDK_CLIENT_TURN_TIMING_ENABLED` to "false" in an environment to turn it
       # off there. app-api only. The SPA's matching switch is `features.clientTurnTiming`.
       CDK_CLIENT_TURN_TIMING_ENABLED: ${{ vars.CDK_CLIENT_TURN_TIMING_ENABLED }}
+      # Keep one SSM parameter per resource name beside the two JSON manifests
+      # (docs/specs/platform-stack-resource-budget.md §3). Default ON for now: set
+      # `CDK_LEGACY_SSM_PARAMETERS` to "false" in an environment to drop them early.
+      CDK_LEGACY_SSM_PARAMETERS: ${{ vars.CDK_LEGACY_SSM_PARAMETERS }}
       # Scheduled time-to-first-token probe (docs/specs/turn-path-ttft.md §6E).
       # Configuration, not a flag: set `CDK_TTFT_PROBE_USER_ID` to the Cognito sub
       # of a user with an active headless grant to run a fixed turn hourly as that

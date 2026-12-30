@@ -65,6 +65,9 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "common"))
+
+from platform_resources import read_resource_name  # noqa: E402
 
 COOKIE_ENV = "RELEASE_READOUT_COOKIE"
 
@@ -604,8 +607,8 @@ def runtime_log_group(prefix: str, region: str) -> Optional[str]:
     try:
         import boto3
 
-        runtime_id = boto3.client("ssm", region_name=region).get_parameter(
-            Name=f"/{prefix}/inference-api/runtime-id")["Parameter"]["Value"]
+        runtime_id = read_resource_name(
+            boto3.client("ssm", region_name=region), f"/{prefix}/inference-api/runtime-id")
     except Exception:  # noqa: BLE001 - the prelude panel is optional
         return None
     return f"/aws/bedrock-agentcore/runtimes/{runtime_id}-DEFAULT"

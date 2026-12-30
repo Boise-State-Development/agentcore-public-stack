@@ -1,9 +1,9 @@
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 import { AppConfig, getResourceName } from '../../config';
+import { publishResourceName } from '../data/resource-names';
 
 export interface EcsClusterConstructProps {
   config: AppConfig;
@@ -36,11 +36,11 @@ export class EcsClusterConstruct extends Construct {
       containerInsightsV2: ecs.ContainerInsights.ENABLED,
     });
 
-    new ssm.StringParameter(this, 'EcsClusterNameParameter', {
-      parameterName: `/${config.projectPrefix}/network/ecs-cluster-name`,
-      stringValue: this.ecsCluster.clusterName,
+    publishResourceName(this, 'EcsClusterNameParameter', config, {
+      manifest: 'deploy',
+      key: 'network/ecs-cluster-name',
+      value: this.ecsCluster.clusterName,
       description: 'ECS Cluster Name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
   }

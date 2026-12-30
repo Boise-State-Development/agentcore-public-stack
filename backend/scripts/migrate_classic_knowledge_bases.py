@@ -68,6 +68,9 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, List, Optional, Sequence
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "common"))
+
+from platform_resources import read_resource_name  # noqa: E402
 
 READY = "ready"
 OVER_CAP = "over_cap"
@@ -247,7 +250,7 @@ def deployed_settings(session, project_prefix: str) -> Dict[str, str]:
     def environment(slug: str) -> Dict[str, str]:
         parameter = f"/{project_prefix}/kb-migration/{slug}-function-name"
         try:
-            name = ssm.get_parameter(Name=parameter)["Parameter"]["Value"]
+            name = read_resource_name(ssm, parameter)
             config = lambda_client.get_function_configuration(FunctionName=name)
         except (BotoCoreError, ClientError) as exc:
             raise PreflightError(f"could not read the kb-migration {slug} Lambda via {parameter}: {exc}") from exc
