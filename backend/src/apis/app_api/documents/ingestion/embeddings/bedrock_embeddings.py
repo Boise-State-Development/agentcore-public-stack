@@ -16,6 +16,8 @@ from typing import List
 # Re-export shared functions for Lambda handler compatibility.
 # The handler imports from embeddings.bedrock_embeddings (Lambda task root path).
 from apis.shared.embeddings.bedrock_embeddings import (  # noqa: F401
+    delete_vector_tail,
+    delete_vectors_for_document_deterministic,
     generate_embeddings,
     store_embeddings_in_s3,
     search_assistant_knowledgebase,
@@ -24,6 +26,8 @@ from apis.shared.embeddings.bedrock_embeddings import (  # noqa: F401
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "delete_vector_tail",
+    "delete_vectors_for_document_deterministic",
     "generate_embeddings",
     "store_embeddings_in_s3",
     "search_assistant_knowledgebase",

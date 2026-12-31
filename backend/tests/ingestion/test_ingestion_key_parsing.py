@@ -22,6 +22,7 @@ from typing import Any, Dict, List
 import pytest
 
 from apis.app_api.documents.ingestion import handler as handler_module
+from apis.app_api.documents.ingestion.status import DocumentGone
 
 ASSISTANT_ID = "ast-parse-1"
 DOCUMENT_ID = "DOC-parse-1"
@@ -55,6 +56,7 @@ def status_manager(monkeypatch: pytest.MonkeyPatch) -> RecordingStatusManager:
     recorder = RecordingStatusManager()
     fake = types.ModuleType("status")
     fake.create_status_manager = lambda: recorder  # type: ignore[attr-defined]
+    fake.DocumentGone = DocumentGone  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "status", fake)
     return recorder
 
