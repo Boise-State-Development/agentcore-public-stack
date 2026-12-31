@@ -102,6 +102,39 @@
           }
         </fieldset>
 
+        <fieldset class="mt-6 border-t border-gray-200 pt-5 dark:border-gray-700" [disabled]="saving()">
+          <legend class="sr-only">Long context</legend>
+          <label class="flex cursor-pointer items-start gap-3">
+            <input
+              type="checkbox"
+              id="compaction-long-context"
+              [checked]="longContext()"
+              (change)="toggleLongContext()"
+              class="mt-1 size-4 shrink-0 accent-primary-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
+            />
+            <span>
+              <span class="block text-sm/6 font-medium text-gray-900 dark:text-white">Let users keep more of a conversation at the higher long-prompt price</span>
+              <span class="block text-sm/6 text-gray-600 dark:text-gray-400">
+                Some models cost more per message once a conversation is long, and the levels above normally stop before that.
+                Users turn this on for one conversation and one model, after seeing the price. It counts toward their limit.
+              </span>
+            </span>
+          </label>
+
+          @if (longContext()) {
+            <div class="mt-3 pl-7">
+              <p class="mb-3 text-sm/6 text-gray-700 dark:text-gray-300" data-testid="long-context-models">
+                @if (longContextModels().length) {
+                  Available on: {{ longContextModels().join(', ') }}
+                } @else {
+                  No enabled model offers this yet. Set a long-context window on the model's edit page.
+                }
+              </p>
+              <ng-container [ngTemplateOutlet]="number" [ngTemplateOutletContext]="{ field: longContextCap, id: longContextCapId }" />
+            </div>
+          }
+        </fieldset>
+
         <div class="mt-6 border-t border-gray-200 pt-4 dark:border-gray-700">
           <button
             type="button"
@@ -235,7 +268,14 @@
             <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
               @for (model of page.models; track model.modelId) {
                 <tr>
-                  <th scope="row" class="whitespace-nowrap px-4 py-3 align-top font-medium text-gray-900 dark:text-white">{{ model.modelName }}</th>
+                  <th scope="row" class="whitespace-nowrap px-4 py-3 align-top font-medium text-gray-900 dark:text-white">
+                    {{ model.modelName }}
+                    @if (page.settings.longContext.userOptInEnabled && model.longContext?.passesLine) {
+                      <span class="block text-xs/5 font-normal text-gray-600 dark:text-gray-400">
+                        Long context: {{ model.longContext!.ceiling | number }}
+                      </span>
+                    }
+                  </th>
                   <td class="px-4 py-3 text-right align-top tabular-nums text-gray-700 dark:text-gray-300">
                     {{ model.contextWindow ? (model.contextWindow | number) : 'Unknown' }}
                   </td>

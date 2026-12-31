@@ -24,12 +24,20 @@ export interface CompactionSharedOverride {
   protectedTurns?: number | null;
 }
 
+/** Whether users may take one conversation past a model's long-prompt price line (spec §3.11). */
+export interface CompactionLongContext {
+  userOptInEnabled: boolean;
+  /** The latest trigger for such a conversation. Null: the built-in number runs. */
+  ceilingCapTokens: number | null;
+}
+
 export interface CompactionSettings {
   defaultLevel: CompactionLevel;
   userChoiceEnabled: boolean;
   allowedLevels: CompactionLevel[];
   levels: Partial<Record<CompactionLevel, CompactionLevelOverride>>;
   shared: CompactionSharedOverride;
+  longContext: CompactionLongContext;
   /** 0 when nothing is stored. Sent back on a write; a stale one is refused with a 409. */
   version: number;
   updatedAt: string | null;
@@ -49,11 +57,23 @@ export interface CompactionThresholds {
   longContextCapped: boolean;
 }
 
+/** What a conversation past the price line does on a model with a long-context window. */
+export interface CompactionLongContextPreview {
+  contextWindow: number;
+  ceiling: number;
+  floor: number | null;
+  hardCeiling: number | null;
+  /** False when it still summarizes before the higher price starts, so the model doesn't offer it. */
+  passesLine: boolean;
+}
+
 export interface CompactionModelPreview {
   modelId: string;
   modelName: string;
   contextWindow: number | null;
   levels: Record<CompactionLevel, CompactionThresholds>;
+  /** Admin tab only, and only on a model with a long-context window. */
+  longContext?: CompactionLongContextPreview | null;
 }
 
 export interface CompactionSettingsResponse {
@@ -70,5 +90,7 @@ export interface CompactionSettingsResponse {
     hardCeilingMultiplier: number;
     protectedTurns: number;
   };
+  /** The long-context cap in force, whether or not users may opt in. */
+  longContextCapTokens: number;
   models: CompactionModelPreview[];
 }

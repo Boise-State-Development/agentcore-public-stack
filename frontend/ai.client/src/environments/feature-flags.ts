@@ -390,7 +390,8 @@ export interface FeatureFlags {
    * Compaction settings (docs/specs/compaction-threshold-settings.md §3.10): the
    * Compaction tab on admin Manage Models, where an admin picks how soon
    * conversations are summarized, and the user's own choice in Settings → Chat
-   * preferences. Backend: COMPACTION_SETTINGS_ENABLED (app-api and the Runtime;
+   * preferences. Also "Keep more of this conversation" in the context meter (§3.11),
+   * where an admin allows it. Backend: COMPACTION_SETTINGS_ENABLED (app-api and the Runtime;
    * `/admin/compaction` and `/compaction-preferences` 404 while off). In development: `true` only in
    * `environment.development.ts`, where the `development` GitHub environment sets
    * CDK_COMPACTION_SETTINGS_ENABLED=true.

@@ -24,6 +24,7 @@ function response(
       allowedLevels: ['sooner', 'standard', 'later'],
       levels: {},
       shared: { floorRatio: null, hardCeilingRatio: null, hardCeilingMultiplier: null, protectedTurns: null },
+      longContext: { userOptInEnabled: false, ceilingCapTokens: null },
       version: 0,
       updatedAt: null,
       updatedBy: null,
@@ -37,6 +38,7 @@ function response(
       later: { ceilingRatio: 0.6, ceilingCapTokens: 200_000 },
     },
     sharedValues: { floorRatio: 0.25, hardCeilingRatio: 0.7, hardCeilingMultiplier: 1.5, protectedTurns: 3 },
+    longContextCapTokens: 300_000,
     models: [
       {
         modelId: 'gpt',
@@ -114,6 +116,7 @@ describe('CompactionSettingsPage', () => {
       allowedLevels: ['sooner', 'standard', 'later'],
       levels: {},
       shared: {},
+      longContext: { userOptInEnabled: false, ceilingCapTokens: null },
       version: 4,
     });
     req.flush(response({ defaultLevel: 'sooner', version: 5 }));
@@ -198,6 +201,57 @@ describe('CompactionSettingsPage', () => {
     await settle();
     expect(radio('later').checked).toBe(true);
     expect(el.querySelector('[role=alert]')).toBeNull();
+  });
+
+  describe('long context', () => {
+    const offering = (passesLine: boolean): Partial<CompactionSettingsResponse> => {
+      const [model] = response().models;
+      return {
+        models: [
+          { ...model, longContext: { contextWindow: 1_000_000, ceiling: 300_000, floor: 75_000, hardCeiling: 450_000, passesLine } },
+        ],
+      };
+    };
+    const cap = 'longContext.ceilingCapTokens';
+
+    it('is off until an admin turns it on, and saves the switch with its number', async () => {
+      await load(response({ version: 2 }, offering(true)));
+      expect(field('long-context').checked).toBe(false);
+      expect(field(cap)).toBeNull();
+      expect(el.querySelector('tbody')!.textContent).not.toContain('Long context');
+
+      field('long-context').click();
+      await settle();
+      expect(el.querySelector('[data-testid=long-context-models]')!.textContent).toContain('GPT-6.2 Sol');
+      expect(field(cap).placeholder).toBe('300000');
+      await type(cap, '400000');
+      button('Save')!.click();
+      const req = httpMock.expectOne({ url: URL, method: 'PUT' });
+      expect(req.request.body.longContext).toEqual({ userOptInEnabled: true, ceilingCapTokens: 400_000 });
+      req.flush(
+        response({ version: 3, longContext: { userOptInEnabled: true, ceilingCapTokens: 400_000 } }, offering(true)),
+      );
+      await settle();
+      expect(button('Save')!.disabled).toBe(true);
+      expect(field(cap).value).toBe('400000');
+      expect(el.querySelector('tbody')!.textContent).toContain('Long context: 300,000');
+      // Not one of the advanced numbers, which have their own reset.
+      expect(button('Reset')).toBeUndefined();
+    });
+
+    it('says when no enabled model would offer it', async () => {
+      await load(response({ longContext: { userOptInEnabled: true, ceilingCapTokens: null } }, offering(false)));
+      expect(el.querySelector('[data-testid=long-context-models]')!.textContent).toContain('No enabled model offers this yet');
+    });
+
+    it('never lets a hidden number block Save', async () => {
+      await load(response({ longContext: { userOptInEnabled: true, ceilingCapTokens: null } }, offering(true)));
+      await type(cap, '5');
+      expect(button('Save')!.disabled).toBe(true);
+      field('long-context').click();
+      await settle();
+      expect(button('Save')!.disabled).toBe(false);
+    });
   });
 
   it('previews each model and marks a level held under the long-prompt price', async () => {
