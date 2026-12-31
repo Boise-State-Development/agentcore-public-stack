@@ -21,6 +21,7 @@ For narrative release notes written for operators and product owners, see [RELEA
 - **A project file is no longer refused with "try again" when trying again can't help.** Where managed knowledge bases are off, the message now says so
 - **A knowledge base upgrade stops at once when an original file is missing from storage.** It names the documents and stays on classic. Before, it retried for about two hours and gave no useful reason. The bulk script reports these as `missing_files` and never queues them
 - **Retrying a failed knowledge base upgrade starts with fresh limits.** One that failed by running out of re-sends or waiting time failed again on the retry's first check, whatever had been fixed since
+- **A standing thread's move to a new day no longer logs an access error when the user wrote nothing the day before.** Reading the closed day tried to create a Memory record for it, which the scheduled-runs worker may not do. The read now writes nothing (#2989)
 
 ### 🗑️ Removed
 - **The deploy-time Lambda that rewrote the documents bucket's CORS rules.** CDK sets them on the bucket directly, which frees 5 of the stack's 500 CloudFormation resources
