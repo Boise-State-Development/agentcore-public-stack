@@ -161,7 +161,9 @@ export class RagIngestionLambdaConstruct extends Construct {
           's3vectors:ListIndexes',
           's3vectors:GetVector',
           's3vectors:GetVectors',
-          's3vectors:DeleteVector',
+          // The batch delete is DeleteVectors (plural), which removes the chunks of a
+          // document that shrank on a sync or was deleted while processing.
+          's3vectors:DeleteVectors',
         ],
         resources: [
           `arn:aws:s3vectors:${config.awsRegion}:${config.awsAccount}:bucket/${vectorBucketName}`,

@@ -70,6 +70,19 @@ def list_document_items(assistant_id: str) -> list:
         kwargs["ExclusiveStartKey"] = last_key
 
 
+def _update_live_document(assistant_id: str, document_id: str, **kwargs: Any) -> bool:
+    """``update_item`` on a document's row that cannot recreate a deleted one.
+
+    A sync works from a listing it read earlier, so the owner can delete a document
+    mid-run. Returns ``False``, without raising, when the row is gone.
+    """
+    from apis.shared.kb_backend.records import update_if_exists
+
+    return update_if_exists(
+        {"PK": f"AST#{assistant_id}", "SK": f"DOC#{document_id}"}, table=_table(), **kwargs
+    )
+
+
 def set_document_removed_from_source(
     assistant_id: str, document_id: str, removed: bool, at: Optional[str] = None
 ) -> None:
@@ -78,15 +91,17 @@ def set_document_removed_from_source(
     Marking never deletes anything (spec §11.3 step 6): the document stays in
     the knowledge base, and the Files page shows the mark so an editor decides.
     """
-    key = {"PK": f"AST#{assistant_id}", "SK": f"DOC#{document_id}"}
     if removed:
-        _table().update_item(
-            Key=key,
+        _update_live_document(
+            assistant_id,
+            document_id,
             UpdateExpression="SET removedFromSource = :t, removedFromSourceAt = :at",
             ExpressionAttributeValues={":t": True, ":at": at},
         )
     else:
-        _table().update_item(Key=key, UpdateExpression="REMOVE removedFromSource, removedFromSourceAt")
+        _update_live_document(
+            assistant_id, document_id, UpdateExpression="REMOVE removedFromSource, removedFromSourceAt"
+        )
 
 
 def clear_sync_policy_back_pointers(assistant_id: str, policy_id: str) -> int:
@@ -97,18 +112,20 @@ def clear_sync_policy_back_pointers(assistant_id: str, policy_id: str) -> int:
     for item in list_document_items(assistant_id):
         if item.get("syncPolicyId") != policy_id:
             continue
-        _table().update_item(
-            Key={"PK": f"AST#{assistant_id}", "SK": f"DOC#{item['documentId']}"},
+        if _update_live_document(
+            assistant_id,
+            item["documentId"],
             UpdateExpression="REMOVE syncPolicyId, removedFromSource, removedFromSourceAt",
-        )
-        cleared += 1
+        ):
+            cleared += 1
     return cleared
 
 
 def set_document_miss_count(assistant_id: str, document_id: str, count: int) -> None:
     """Set the re-crawl miss streak on a web page document (0 resets it)."""
-    _table().update_item(
-        Key={"PK": f"AST#{assistant_id}", "SK": f"DOC#{document_id}"},
+    _update_live_document(
+        assistant_id,
+        document_id,
         UpdateExpression="SET consecutiveMisses = :c",
         ExpressionAttributeValues={":c": count},
     )
@@ -124,8 +141,10 @@ def update_document_sync_fields(
     last_synced_at: Optional[str] = None,
     sync_policy_id: Optional[str] = None,
     staged_content_hash: Optional[str] = None,
-) -> None:
+) -> bool:
     """Targeted update of the sync-bookkeeping fields on a document record.
+
+    Returns ``False`` when the document was deleted meanwhile; nothing is written.
 
     Only sets the fields passed — safe alongside the ingestion pipeline's
     own targeted UpdateExpressions (which never touch these attributes).
@@ -158,10 +177,11 @@ def update_document_sync_fields(
         set_parts.append("stagedContentHash = :staged")
         values[":staged"] = staged_content_hash
     if not set_parts:
-        return
+        return True
 
-    _table().update_item(
-        Key={"PK": f"AST#{assistant_id}", "SK": f"DOC#{document_id}"},
+    return _update_live_document(
+        assistant_id,
+        document_id,
         UpdateExpression="SET " + ", ".join(set_parts),
         ExpressionAttributeValues=values,
     )
@@ -232,7 +252,4 @@ def rollback_document_sync_fields(
 
 def clear_document_sync_policy_id(assistant_id: str, document_id: str) -> None:
     """Remove the SyncPolicy back-pointer when its policy is deleted."""
-    _table().update_item(
-        Key={"PK": f"AST#{assistant_id}", "SK": f"DOC#{document_id}"},
-        UpdateExpression="REMOVE syncPolicyId",
-    )
+    _update_live_document(assistant_id, document_id, UpdateExpression="REMOVE syncPolicyId")

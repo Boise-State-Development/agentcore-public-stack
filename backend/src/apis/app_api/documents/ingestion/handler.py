@@ -152,7 +152,7 @@ async def async_lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str,
     """
     Async implementation of the Lambda handler
     """
-    from status import create_status_manager
+    from status import DocumentGone, create_status_manager
 
     # Function-local like every other import in this module: the Lambda image
     # keeps its cold start down by not importing anything at module scope that a
@@ -243,6 +243,11 @@ async def async_lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str,
             ),
         }
 
+    except DocumentGone as gone:
+        # Success: the owner deleted it, so there is nothing to finish or retry.
+        logger.info(f"Stopped processing: {gone}")
+        return {"statusCode": 200, "body": json.dumps({"message": "Skipped: the document was deleted"})}
+
     except Exception as e:
         logger.error(f"Error processing document: {e}", exc_info=True)
 
@@ -253,6 +258,8 @@ async def async_lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str,
             if event_data is None:
                 raise ValueError("not an assistant document key")
             await status_manager.mark_failed(assistant_id=event_data["assistant_id"], document_id=event_data["document_id"], exception=e)
+        except DocumentGone as gone:
+            logger.info(f"Not recording the failure: {gone}")
         except Exception as status_error:
             logger.error(f"Failed to update status to 'failed': {status_error}", exc_info=True)
 
@@ -331,8 +338,14 @@ async def _process_document_pipeline(bucket: str, key: str, assistant_id: str, d
     Execute the full document processing pipeline
     """
     import boto3
-    from embeddings.bedrock_embeddings import generate_embeddings, store_embeddings_in_s3, validate_and_split_chunks
+    from embeddings.bedrock_embeddings import (
+        delete_vectors_for_document_deterministic,
+        generate_embeddings,
+        store_embeddings_in_s3,
+        validate_and_split_chunks,
+    )
     from processors import is_docling_supported, process_with_docling
+    from status import DocumentGone
 
     # 1. Download document from S3r
     s3_client = boto3.client("s3")
@@ -378,6 +391,9 @@ async def _process_document_pipeline(bucket: str, key: str, assistant_id: str, d
                 logger.info(f"Successfully updated chunking progress to {chunk_count} chunks")
             else:
                 logger.warning(f"Status update returned False for {chunk_count} chunks")
+        except DocumentGone:
+            # Docling's loop swallows whatever this raises; mark_embedding stops the run.
+            logger.info(f"Document {document_id} was deleted while chunking")
         except Exception as e:
             logger.error(f"Failed to update chunking progress: {e}", exc_info=True)
             # Don't raise - we don't want status update failures to break chunking
@@ -390,6 +406,7 @@ async def _process_document_pipeline(bucket: str, key: str, assistant_id: str, d
     logger.info(f"Docling produced {len(chunks)} layout-aware chunks. Skipping recursive splitter.")
 
     # Update status to 'embedding' with chunk count
+    # (stops here, before paying for embeddings, when the document was deleted)
     await status_manager.mark_embedding(assistant_id=assistant_id, document_id=document_id, chunk_count=len(chunks))
 
     # 4. Validate token counts and split oversized chunks, then generate embeddings
@@ -404,7 +421,17 @@ async def _process_document_pipeline(bucket: str, key: str, assistant_id: str, d
     vector_store_id = os.environ.get("VECTOR_STORE_INDEX_NAME", "assistants-index")
 
     # Update status to 'complete'
-    await status_manager.mark_complete(assistant_id=assistant_id, document_id=document_id, vector_store_id=vector_store_id)
+    try:
+        await status_manager.mark_complete(assistant_id=assistant_id, document_id=document_id, vector_store_id=vector_store_id)
+    except DocumentGone:
+        # Deleted while its text was being stored. The delete's own cleanup may
+        # have run before these vectors existed, so remove them here. With no row
+        # left, retrieval does not serve them even if this fails.
+        try:
+            await delete_vectors_for_document_deterministic(document_id, len(chunks))
+        except Exception as e:
+            logger.error(f"Could not remove the vectors of deleted document {document_id}: {e}", exc_info=True)
+        raise
     logger.info("Embeddings stored, processing complete")
 
     # KB sync shrinkage cleanup: vectors are overwritten in place, so a

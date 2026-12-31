@@ -401,7 +401,9 @@ async def update_document_status(
         table_name: Optional DynamoDB table name (defaults to DYNAMODB_ASSISTANTS_TABLE_NAME env var)
     
     Returns:
-        Updated Document object if found, None otherwise
+        Updated Document object if found, None otherwise. A document that was
+        deleted, or is being deleted, is left alone: without the condition below
+        the write would bring its row back.
     """
     try:
         import boto3
@@ -432,6 +434,7 @@ async def update_document_status(
     set_parts.append("updatedAt = :updated_at")
     expression_attribute_names["#status"] = "status"  # 'status' is a reserved word
     expression_attribute_values[":status"] = status
+    expression_attribute_values[":deleting"] = "deleting"
     expression_attribute_values[":updated_at"] = _get_current_timestamp()
     
     # Add optional fields
@@ -473,6 +476,7 @@ async def update_document_status(
                 'SK': f'DOC#{document_id}'
             },
             'UpdateExpression': update_expression,
+            'ConditionExpression': 'attribute_exists(PK) AND #status <> :deleting',
             'ExpressionAttributeValues': expression_attribute_values,
             'ReturnValues': 'ALL_NEW'
         }
@@ -496,7 +500,9 @@ async def update_document_status(
         
     except ClientError as e:
         error_code = e.response.get('Error', {}).get('Code', 'Unknown')
-        if error_code == 'ResourceNotFoundException':
+        if error_code == 'ConditionalCheckFailedException':
+            logger.info(f"Document {document_id} was deleted; not marking it {status}")
+        elif error_code == 'ResourceNotFoundException':
             logger.warning(f"Document not found: assistant_id={assistant_id}, document_id={document_id}")
         else:
             logger.error(f"Failed to update document status in DynamoDB: {e}")

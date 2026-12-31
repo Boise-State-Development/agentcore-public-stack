@@ -172,8 +172,10 @@ def _stage_changed_document(
     downloaded: DownloadedFile,
     content_hash: str,
     sync_policy_id: Optional[str] = None,
-) -> None:
+) -> bool:
     """Overwrite an existing document's S3 object with changed bytes.
+
+    Returns ``False``, staging nothing, when the document was deleted meanwhile.
 
     Stashes the old chunk count for the ingestion tail-delete (shrinkage
     cleanup) and marks the version being staged — what a managed KB's
@@ -185,7 +187,7 @@ def _stage_changed_document(
     """
     previous_chunk_count = int(document.get("chunkCount") or 0)
     synced_at = _now_timestamp()
-    records.update_document_sync_fields(
+    if not records.update_document_sync_fields(
         assistant_id,
         document_id,
         source_etag=new_etag,
@@ -194,7 +196,8 @@ def _stage_changed_document(
         last_synced_at=synced_at,
         sync_policy_id=sync_policy_id,
         staged_content_hash=content_hash,
-    )
+    ):
+        return False
     try:
         _stage_to_s3(document["s3Key"], downloaded.content, downloaded.content_type)
     except Exception:
@@ -215,6 +218,7 @@ def _stage_changed_document(
         f"Staged {len(downloaded.content)} changed bytes for document {document_id} "
         f"(prev chunks: {previous_chunk_count})"
     )
+    return True
 
 
 async def _sync_drive_file(policy: SyncPolicy) -> Dict[str, Any]:
@@ -282,8 +286,10 @@ async def _sync_drive_file(policy: SyncPolicy) -> Dict[str, Any]:
             return await _finish(policy, "unchanged")
 
         # Changed: stage over the document's own S3 key.
-        _stage_changed_document(assistant_id, policy.source_ref, document, new_etag, downloaded, content_hash)
-        return await _finish(policy, "changed")
+        staged = _stage_changed_document(
+            assistant_id, policy.source_ref, document, new_etag, downloaded, content_hash
+        )
+        return await _finish(policy, "changed" if staged else "skipped")
 
     except FileSourceAuthError as e:
         # Provider-side revocation the vault can't see (Google rejected the
@@ -637,11 +643,13 @@ async def _sync_folder_document(
         )
         return "unchanged"
     try:
-        _stage_changed_document(assistant_id, document_id, document, listed_etag, downloaded, content_hash)
+        staged = _stage_changed_document(
+            assistant_id, document_id, document, listed_etag, downloaded, content_hash
+        )
     except Exception as e:  # noqa: BLE001 - one file's failure keeps its old version
         logger.error(f"Sync policy {policy.policy_id}: could not stage document {document_id}: {type(e).__name__}")
         return "failed"
-    return "updated"
+    return "updated" if staged else "skipped"
 
 
 async def _import_folder_file(
