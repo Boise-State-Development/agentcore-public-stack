@@ -61,6 +61,7 @@ class FakeMemory:
     def __init__(self) -> None:
         self.saved = True
         self.fail: Dict[str, Exception] = {}
+        self.expired: set[str] = set()
         self.reads: List[str] = []
         self.writes: List[Dict[str, Any]] = []
 
@@ -76,13 +77,14 @@ class FakeMemory:
     def call(self, _client: Any, operation: str, params: Dict[str, Any]) -> Dict[str, Any]:
         if operation == "CreateEvent":
             self.writes.append(params)
+            self.expired.discard(params.get("metadata", {}).get("stateType", {}).get("stringValue", "").lower())
             return {"event": {"eventId": f"w{len(self.writes)}"}}
         assert operation == "ListEvents", operation
         kind = self._kind(params)
         self.reads.append(kind)
         if kind in self.fail:
             raise self.fail[kind]
-        if not self.saved:
+        if not self.saved or kind in self.expired:
             return {"events": []}
         if kind == "session":
             return {"events": [_blob("s", Session(session_id=SESSION_ID, session_type=SessionType.AGENT).to_dict())]}
@@ -204,6 +206,34 @@ class TestOtherReaders:
             pytest.raises(MemoryReadFailed),
         ):
             await get_messages_from_cloud(SESSION_ID, USER_ID)
+
+    def test_stored_messages_of_an_unknown_session_writes_nothing(self, memory: FakeMemory) -> None:
+        """A thread day the user never wrote in has no events; the worker reading it may not write."""
+        from apis.shared.sessions.messages import list_stored_messages
+
+        memory.saved = False
+        assert list_stored_messages(SESSION_ID, USER_ID) == []
+        assert memory.writes == []
+
+    def test_stored_messages_outlive_the_session_record(self, memory: FakeMemory) -> None:
+        from apis.shared.sessions.messages import list_stored_messages
+
+        memory.expired.add("session")
+        assert len(list_stored_messages(SESSION_ID, USER_ID)) == 2
+        assert memory.writes == []
+
+    @pytest.mark.asyncio
+    async def test_opening_a_conversation_restores_an_expired_session_record(self, memory: FakeMemory) -> None:
+        """Why that reader keeps the write: without the record the next turn has no history."""
+        from apis.shared.sessions.messages import get_messages_from_cloud
+
+        memory.expired.add("session")
+        with (
+            patch("apis.shared.sessions.metadata.get_all_message_metadata", new_callable=AsyncMock, return_value={}),
+            patch("apis.shared.sessions.metadata.get_pending_interrupts", new_callable=AsyncMock, return_value=[]),
+        ):
+            await get_messages_from_cloud(SESSION_ID, USER_ID)
+        assert len(_build().messages) == 2
 
 
 @pytest.mark.parametrize("reason", ["ThrottledException", "ServiceUnavailableException", "ReadTimeoutError"])
