@@ -128,6 +128,13 @@ async def lifespan(app: FastAPI):
 
     role_change_task = asyncio.create_task(run_role_change_watcher())
 
+    # Once a day, one task asks Bedrock which of our models are on their way out
+    # (apis/shared/models/lifecycle_watch.py). Background only: one GetItem an
+    # hour per task, nothing per request.
+    from apis.shared.models.lifecycle_watch import run_lifecycle_watch
+
+    lifecycle_task = asyncio.create_task(run_lifecycle_watch())
+
     yield  # Application is running
 
     # Shutdown
@@ -136,10 +143,16 @@ async def lifespan(app: FastAPI):
     lag_task.cancel()
     revocation_task.cancel()
     role_change_task.cancel()
+    lifecycle_task.cancel()
     # return_exceptions swallows the tasks' CancelledError, so shutdown waits
     # for the loops to finish without re-raising it.
     await asyncio.gather(
-        reconcile_task, lag_task, revocation_task, role_change_task, return_exceptions=True
+        reconcile_task,
+        lag_task,
+        revocation_task,
+        role_change_task,
+        lifecycle_task,
+        return_exceptions=True,
     )
     # TODO: Cleanup agent pool, MCP clients, etc.
 

@@ -229,6 +229,24 @@ def emit_unmetered_model_call(
     )
 
 
+_MODEL_LIFECYCLE_NAMESPACE = "AgentCoreStack/ModelLifecycle"
+
+
+def emit_models_needing_retirement(model_ids: list) -> None:
+    """Emit ``ModelsNeedingRetirement``: how many models we use need an admin before AWS acts.
+
+    A gauge, not a count of events: every app-api task sends the same number each
+    pass, so read it with ``Maximum``. Zero is sent too, which is what clears the
+    alarm. The ids ride as a log property. Best-effort: never raises.
+    """
+    emit_emf_metrics(
+        _MODEL_LIFECYCLE_NAMESPACE,
+        metrics={"ModelsNeedingRetirement": len(model_ids)},
+        properties={"modelIds": list(model_ids)},
+        units={"ModelsNeedingRetirement": "Count"},
+    )
+
+
 # Turn-health counts sit with the turn's other time-limit signals, so they read
 # beside the latency percentiles rather than among the cache numbers.
 _TURN_LATENCY_NAMESPACE = "AgentCoreStack/TurnLatency"

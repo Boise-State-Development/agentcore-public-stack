@@ -33,6 +33,7 @@ from apis.shared.errors import (
     StreamErrorEvent,
     build_conversational_error_event,
     model_read_timeout_phase,
+    model_end_of_life_message,
     provider_unavailable_message,
 )
 from apis.shared.observability.emf import emit_model_read_timeout
@@ -208,6 +209,30 @@ async def _describe_provider_outage(
             "message": provider_unavailable_message(model_name, provider),
             "metadata": metadata,
         }
+    )
+
+
+async def _describe_model_end_of_life(
+    event: ConversationalErrorEvent, main_agent_wrapper: Any
+) -> ConversationalErrorEvent:
+    """Name the withdrawn model in an end-of-life reply, and log its id.
+
+    The WARNING is the only record of which id to retire in the catalog
+    (docs/specs/model-retirement.md §7).
+    """
+    model_config = getattr(main_agent_wrapper, "model_config", None)
+    model_id = getattr(model_config, "model_id", None)
+    logger.warning("Turn failed: model %s is past its provider's end of life", model_id)
+    model_name = await _outage_model_name(model_id)
+
+    metadata: Dict[str, Any] = dict(event.metadata or {})
+    metadata["error_kind"] = "model_end_of_life"
+    if model_id:
+        metadata["model_id"] = model_id
+    if model_name:
+        metadata["model_name"] = model_name
+    return event.model_copy(
+        update={"message": model_end_of_life_message(model_name), "metadata": metadata}
     )
 
 
@@ -1471,7 +1496,12 @@ class StreamCoordinator:
                     # generic wrapper below.
                     recoverable = error_data.get("recoverable", False)
                     if (
-                        error_code in (ErrorCode.AGENT_ERROR, ErrorCode.PROVIDER_UNAVAILABLE)
+                        error_code
+                        in (
+                            ErrorCode.AGENT_ERROR,
+                            ErrorCode.PROVIDER_UNAVAILABLE,
+                            ErrorCode.MODEL_END_OF_LIFE,
+                        )
                         and error_message
                         and error_message.lstrip().startswith("⚠️")
                     ):
@@ -1503,6 +1533,11 @@ class StreamCoordinator:
                     # reclassified by the builder), so check the built event.
                     if conv_error_event.code == ErrorCode.PROVIDER_UNAVAILABLE:
                         conv_error_event = await _describe_provider_outage(
+                            conv_error_event, main_agent_wrapper
+                        )
+
+                    if conv_error_event.code == ErrorCode.MODEL_END_OF_LIFE:
+                        conv_error_event = await _describe_model_end_of_life(
                             conv_error_event, main_agent_wrapper
                         )
 

@@ -1,9 +1,8 @@
 # Retiring a managed model
 
 **Status:** Runbook, with the §7 change that Stages 1 and 3 depend on built
-alongside it (PR #1271). The one §7 piece still missing is the AWS
-end-of-life error classifier, which needs the exception text Bedrock actually
-returns (§4).
+alongside it (PR #1271). The AWS end-of-life error classifier (§7) and the
+daily check of AWS's lifecycle dates (§11) followed on 2026-12-30.
 **Scope:** A row in the managed-models table (`MODEL#<uuid>`, looked up by
 `modelId` through `ModelIdIndex`) that users select in chat, Agents bind through
 `modelConfig`, and roles grant through `grantedModels`. Models the backend names
@@ -162,9 +161,9 @@ the pickers read and the write validator does **not** filter on.
 From the [Bedrock model lifecycle](https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle.html) page:
 
 - The states are **Active → Legacy → EOL**. `ListFoundationModels` /
-  `GetFoundationModel` report them as `modelLifecycle.status`, and the admin
-  Bedrock browser page already displays it (`admin/routes.py:162`). **Nothing
-  copies it onto the catalog row.**
+  `GetFoundationModel` report them as `modelLifecycle.status`, with dates once a
+  model is Legacy: `legacyTime`, `publicExtendedAccessTime` (higher prices may
+  start) and `endOfLifeTime`. The daily check (§11) reads them.
 - **Legacy periods are 6 months or 45 days.** The EOL date appears on the AWS
   model card when Legacy starts. Only the Bedrock date applies, not the
   provider's.
@@ -177,9 +176,10 @@ What our users see at EOL is not good. Nothing in the stream path recognises
 an end-of-life error: a Bedrock `ClientError` reaches the generic handler in
 `stream_processor.py:1624` and becomes *"⚠️ Something went wrong while
 processing your request … Please try again."* Retrying won't help, on every
-turn, for every holder. (We haven't captured the exact exception class and text
-Bedrock returns for an EOL id. Capture it the first time one is seen, before
-writing the classifier in §7.)
+turn, for every holder. **Fixed 2026-12-30** by the §7 classifier, from the text
+Converse returned on dev for Claude 3 Haiku and Sonnet 4:
+`ResourceNotFoundException`, *"This model version has reached the end of its
+life. Please refer to the AWS documentation for more details."*
 
 **Where we are today, measured 2026-09-24 (us-west-2):**
 
@@ -441,11 +441,14 @@ so `_validate_model` keeps accepting an Agent that keeps its deprecated model.
 That is the tool runbook's §4 rule carried over: display-layer guard, one
 grant set.
 
-**Not built: an EOL error classifier** in `stream_processor`/`errors.py`:
-*"<Model> has been retired by AWS and can no longer be used. Choose another
-model."* in place of "Something went wrong … try again". This is the
-belt-and-braces for the model nobody ran this runbook on. It needs the real
-exception text first (§4).
+**The EOL error classifier** is `is_model_end_of_life_error` in
+`apis/shared/errors.py`, used by the force-stop and raised-error paths. The turn
+answers *"<Model> is no longer available … Choose another model"* with
+`stream_error` code `model_end_of_life`, not recoverable, and logs the id. It is
+the belt-and-braces for the model nobody ran this runbook on. It also matches
+Bedrock's refusal of a Legacy model left idle ("marked by provider as Legacy");
+that wording has not been reproduced on our accounts. A chat turn only:
+api-converse and side calls keep their own error handling.
 
 ### SPA
 
@@ -501,7 +504,7 @@ so it still needs a PR or an assignment before its EOL date.
 
 Three of these fail *open*. That is the right choice for availability, but it
 means their retirement is noticed as a quality or cost drift, never as an
-error. The weekly lifecycle check (follow-up 1) is what catches them.
+error. The daily lifecycle check (§11) is what catches them.
 
 ---
 
@@ -531,12 +534,7 @@ stop running and tell its users to contact an administrator."*)
 
 ## 10. Follow-ups this runbook wants and does not have
 
-1. **Nothing watches AWS lifecycle state.** The admin Bedrock page shows
-   `modelLifecycle`, but only to someone who goes and looks. A weekly check —
-   catalog `modelId`s (geo prefix stripped) against `ListFoundationModels`,
-   anything `LEGACY` → an admin badge on the model row plus an alert — turns
-   §4 from a surprise into a ticket. It also belongs in `kaizen-research`'s
-   internal audit.
+1. ~~Nothing watches AWS lifecycle state.~~ Built, §11.
 2. **Plain chat answers a denied model with HTTP 403, not a `stream_error`**
    (`routes.py:2394`). The house rule is that errors stream as assistant
    messages. A stale tab after Stage 3 (deny) hits this.
@@ -558,3 +556,57 @@ stop running and tell its users to contact an administrator."*)
 7. **CLAUDE.md's "single `_grants_access` predicate" note** describes
    `ModelAccessService` accurately but implies it guards the runtime, which it
    doesn't (§1). Correct it when §7 lands.
+
+---
+
+## 11. The daily lifecycle check
+
+`apis/shared/models/lifecycle_watch.py`. It turns §4's clock into an alert and an
+admin notice. It never changes a model: Stages 1–4 stay an admin's decision.
+
+**Where it runs.** A loop in app-api's lifespan, not a Lambda: app-api already may
+call `ListFoundationModels`, so the whole feature adds one CloudFormation
+resource, the alarm. Every task ticks hourly; one task a day claims the check
+with a conditional write. A model added to the catalog is checked on the next
+tick, not the next day. Nothing is on a request path.
+
+**What it costs.** Measured against dev on 2026-12-30 with 27 models: two Bedrock
+control-plane calls (free), about 0.2 s and 15 ms of CPU, once a day, off the
+event loop. The hourly tick is one `GetItem` and one read of the cached catalog
+per task. A scheduled Lambda would do the same work with a function, role,
+schedule and permission to deploy, against the 500-resource stack limit. Its
+advantage is visible run history; the page's "last checked" line, which warns
+after two days, stands in for that.
+
+**What it watches.** Every catalog row that is not `retired` (disabled ones too:
+voice and the task defaults run from disabled rows), plus the models code names
+with no row (§8, `CODE_MODELS`). A new hard-coded model id belongs in that list.
+
+**What it stores.** AWS's facts only, in one item, `SYSTEM#MODEL_LIFECYCLE`, in the
+managed-models table. An id missing from the list is looked up directly, which
+tells end of life from "AWS publishes nothing", the `untracked` state. Untracked
+is shown as such and is never read as healthy. A failed check keeps the last facts.
+
+**When a model needs an admin.** Derived on read from the facts and the live row,
+so marking a model deprecated clears its notice at once:
+
+| Condition | Notice |
+|---|---|
+| Legacy, and our row is still `active` | Mark it deprecated, choose a replacement |
+| Legacy, and only code names it | Needs a code change or a task model assignment |
+| Our `retiresOn` is on or after AWS's date | Move ours earlier |
+| AWS's date is within 30 days, or past | Retire it now |
+| Extended-access pricing starts within 14 days, or started in the last 14 | Check the catalog's prices |
+
+A planned retirement outside those windows keeps its row badge and raises nothing.
+
+**Where it shows.** A badge on the row and a panel above the list on Manage
+Models (`GET /admin/model-lifecycle`, scope `admin.models`). The
+`models-needing-retirement` alarm watches the gauge
+`AgentCoreStack/ModelLifecycle` `ModelsNeedingRetirement` through the alarm
+topic. The alarm notifies on the first model only; while it is already firing, a
+second appears on the page without a new notification.
+
+**What it can't see.** The "EOL no sooner than" date AWS prints on model cards is
+not in the API. `retiresOn` is still display only: nothing changes `status` on
+that day.

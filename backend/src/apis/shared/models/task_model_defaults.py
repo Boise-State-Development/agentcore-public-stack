@@ -10,6 +10,9 @@ are in one file. ``tests/shared/test_task_models.py`` pins each one, and the adm
 tab shows whether each has a catalog row. Without a row, the catalog's own retirement
 redirect cannot reach it.
 
+The daily AWS lifecycle check (``lifecycle_watch.py``) reads these ids too, so one reaching
+Legacy raises the same alert as a catalog model.
+
 No imports on purpose: ``agents/main_agent/config/constants.py`` reads one of these, so this
 module must stay a leaf that nothing can make circular.
 """

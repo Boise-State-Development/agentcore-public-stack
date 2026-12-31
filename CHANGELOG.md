@@ -8,6 +8,7 @@ For narrative release notes written for operators and product owners, see [RELEA
 
 ### 🚀 Added
 - **Move every classic knowledge base in one go:** `backend/scripts/migrate_classic_knowledge_bases.py` reports which agents still use the classic (S3 Vectors) pipeline and, with `--apply`, queues them for the existing upgrade worker. It writes nothing by default and refuses to queue while `CDK_MANAGED_KB_MIGRATION_ENABLED` is off in the deployment
+- **A daily check of the models in use against AWS's retirement dates.** Manage Models badges a model AWS is retiring and says what to do, including for models named only in code. A new `models-needing-retirement` alarm sends the same signal to the alarm topic. One new CDK resource, no flag; nothing is retired automatically
 
 ### ⚠️ Changed
 - **IAM policies are stored on their roles instead of as separate CloudFormation resources.** Permissions are the same. The stack drops from 489 to 455 of CloudFormation's 500 resources with every flag on, and from 438 to 408 with the shipped defaults. The app-api and Runtime roles keep separate policies, which are too large to move safely. The next platform deploy updates about 34 roles and needs no action
@@ -19,6 +20,7 @@ For narrative release notes written for operators and product owners, see [RELEA
 
 ### 🐛 Fixed
 - **A project file is no longer refused with "try again" when trying again can't help.** Where managed knowledge bases are off, the message now says so
+- **A model AWS has ended now says so.** The reply names the model and asks the user to choose another, instead of "Something went wrong … Please try again"
 - **A knowledge base upgrade stops at once when an original file is missing from storage.** It names the documents and stays on classic. Before, it retried for about two hours and gave no useful reason. The bulk script reports these as `missing_files` and never queues them
 - **Retrying a failed knowledge base upgrade starts with fresh limits.** One that failed by running out of re-sends or waiting time failed again on the retry's first check, whatever had been fixed since
 - **A standing thread's move to a new day no longer logs an access error when the user wrote nothing the day before.** Reading the closed day tried to create a Memory record for it, which the scheduled-runs worker may not do. The read now writes nothing (#2989)

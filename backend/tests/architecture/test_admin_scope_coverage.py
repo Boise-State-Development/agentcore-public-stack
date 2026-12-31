@@ -50,6 +50,7 @@ ANY_SCOPE_MODULES = {
 # prefix but is marketplace functionality, guarded by require_marketplace_admin.
 EXPECTED_MODULE_SCOPES = {
     "routes.py": "admin.models",
+    "model_lifecycle/routes.py": "admin.models",  # AWS retirement notices on Manage Models
     "task_models/routes.py": "admin.models",  # the Task models tab on Manage Models
     "compaction/routes.py": "admin.models",  # the Compaction tab on Manage Models
     "quota/routes.py": "admin.quota",

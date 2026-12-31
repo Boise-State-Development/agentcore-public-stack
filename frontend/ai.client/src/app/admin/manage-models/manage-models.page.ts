@@ -25,6 +25,8 @@ import {
 } from '@ng-icons/heroicons/outline';
 import { heroStarSolid } from '@ng-icons/heroicons/solid';
 import { ManagedModelsService } from './services/managed-models.service';
+import { ModelLifecycleService } from './services/model-lifecycle.service';
+import { lifecycleBadge } from './models/model-lifecycle.model';
 import { Dialog } from '@angular/cdk/dialog';
 import {
   PROVIDER_REVIEW_BADGE,
@@ -67,12 +69,26 @@ import { ModelsTabsComponent } from './components/models-tabs.component';
 })
 export class ManageModelsPage {
   protected managedModelsService = inject(ManagedModelsService);
+  private readonly lifecycle = inject(ModelLifecycleService);
   private injector = inject(Injector);
   private dialog = inject(Dialog);
 
   protected readonly providerReviewBadge = PROVIDER_REVIEW_BADGE;
   protected keepsForReview(model: ManagedModel): boolean {
     return keepsConversationsForReview(model);
+  }
+
+  // What AWS is retiring, from the daily check. Loads beside the list, never ahead of it.
+  protected readonly retiringByAws = this.lifecycle.needsAction;
+  protected readonly untrackedModels = this.lifecycle.untracked;
+  protected readonly lifecycleCheck = this.lifecycle.checkStatus;
+  protected readonly lifecycleNotices = this.lifecycle.byModelId;
+  protected readonly lifecycleBadge = lifecycleBadge;
+
+  constructor() {
+    // The service outlives the page, and saving a model's status on the edit
+    // form changes what still needs doing.
+    this.lifecycle.reload();
   }
 
   // Search and filter signals

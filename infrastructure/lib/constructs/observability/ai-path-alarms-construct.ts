@@ -12,6 +12,8 @@ const AGENTCORE_NAMESPACE = 'AWS/Bedrock-AgentCore';
 const BEDROCK_NAMESPACE = 'AWS/Bedrock';
 /** Our own EMF namespace for turn time limits (`apis/shared/observability/emf.py`). */
 const TURN_LATENCY_NAMESPACE = 'AgentCoreStack/TurnLatency';
+/** Our own EMF namespace for the daily AWS lifecycle check (`emit_models_needing_retirement`). */
+const MODEL_LIFECYCLE_NAMESPACE = 'AgentCoreStack/ModelLifecycle';
 
 /**
  * Alarm-name-safe label for a Bedrock model id.
@@ -198,6 +200,30 @@ export class AiPathAlarmsConstruct extends Construct {
       evaluationPeriods: 1,
       comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+
+    // A gauge every app-api task re-sends hourly, so Maximum rather than Sum.
+    // IGNORE holds the state across a gap (a deploy, a failed check): the
+    // condition lasts months, and recovering then re-alarming would only be
+    // noise. It clears when an admin acts on the last model.
+    alarms.alarm('ModelsNeedingRetirementAlarm', {
+      name: 'models-needing-retirement',
+      alarmDescription:
+        'AWS is retiring a model this platform uses and no admin has planned for it, or its '
+        + 'end-of-life date is near. Manage Models shows which one, the dates and what to do. '
+        + 'AWS can give as little as 45 days, and may cut off a Legacy model left idle for 15. '
+        + 'A second model does not notify again while this is already in alarm, so check the '
+        + 'page. Runbook: docs/specs/model-retirement.md.',
+      metric: new cloudwatch.Metric({
+        namespace: MODEL_LIFECYCLE_NAMESPACE,
+        metricName: 'ModelsNeedingRetirement',
+        statistic: 'Maximum',
+        period: cdk.Duration.hours(3),
+      }),
+      threshold: 0,
+      evaluationPeriods: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+      treatMissingData: cloudwatch.TreatMissingData.IGNORE,
     });
 
     // Quota usage is the only leading indicator in this construct: it climbs
