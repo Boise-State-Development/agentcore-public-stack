@@ -2003,6 +2003,11 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         if state.pending_checkpoint is not None and policy.hysteresis_enabled:
             # A cut is already parked. Cutting deeper now would be the spiral;
             # the head of the next turn applies it (hard ceiling included).
+            # The hard ceiling follows this turn's policy down, never up: a cut
+            # parked under long context would otherwise wait at its 450k after
+            # the user or the admin turned that off.
+            if state.pending_hard_ceiling is not None and policy.hard_ceiling is not None:
+                state.pending_hard_ceiling = min(state.pending_hard_ceiling, policy.hard_ceiling)
             logger.info(
                 "compaction_pending_waiting: input=%d > ceiling=%d, pending_checkpoint=%d, hard=%s",
                 input_tokens, policy.ceiling, state.pending_checkpoint, policy.hard_ceiling,
@@ -2368,8 +2373,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
           free;
         - ``prefix_changed`` — ``prefix_key`` (model|agent) differs from the
           last turn's: the cached prefix is already invalid;
-        - ``hard_ceiling`` — the last turn's input reached the hard ceiling
-          the cut was computed under: waiting is no longer affordable.
+        - ``hard_ceiling`` — the last turn's input reached the parked cut's
+          hard ceiling (the lowest in force since it was parked): waiting is no longer affordable.
 
         Otherwise the cut keeps waiting (``compaction_pending_waiting``). Returns
         the reason applied, or ``None``. Never raises.

@@ -134,6 +134,38 @@ async def test_opting_out_reaches_every_agent_on_the_session(world):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("ended_by", ["user", "admin"])
+async def test_turning_it_off_lands_a_cut_parked_while_it_was_on(world, ended_by):
+    """One more full turn, not a wait at the 450k ceiling the cut was parked under."""
+    mgr = world.manager()
+    live = make_conversation(5)
+    assert (await _turn(mgr, 325_000)).deferred
+    assert mgr.compaction_state.pending_hard_ceiling == 450_000
+    if ended_by == "user":
+        del world.row["longContextModelIds"]
+    else:
+        world.item = CompactionSettings(version=2)
+
+    agent = SimpleNamespace(messages=live)
+    assert mgr.apply_pending_compaction(agent, prefix_key="m") is None, "the next turn runs at full length"
+    assert await _turn(mgr, 325_300) is None
+    assert world.row["compaction"]["pendingHardCeiling"] == 70_000
+    # Another agent may serve the turn after.
+    assert world.manager().apply_pending_compaction(agent, prefix_key="m") == "hard_ceiling"
+
+
+@pytest.mark.asyncio
+async def test_a_parked_cut_never_waits_longer_than_it_was_parked_for(world):
+    """Only down: a later turn's higher ceiling doesn't postpone it."""
+    choice = world.row.pop("longContextModelIds")
+    mgr = world.manager()
+    await _turn(mgr, 60_000)
+    world.row["longContextModelIds"] = choice
+    await _turn(mgr, 310_000)
+    assert mgr.compaction_state.pending_hard_ceiling == 70_000
+
+
+@pytest.mark.asyncio
 async def test_never_on_an_unattended_run(world):
     mgr = world.manager()
     mgr.config.session_id = f"{HEADLESS_SESSION_PREFIX}abc"

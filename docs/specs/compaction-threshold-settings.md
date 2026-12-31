@@ -457,11 +457,10 @@ read; waiting a turn costs one turn. Every other conversation keeps the §3.3 fa
 
 **Opting out** takes effect after the next turn: that turn runs at full length, a cut is parked at
 its end, and the hard ceiling applies it at the head of the turn after. The control says so.
-
-> **Known bug (dev, 2026-12-30).** A cut parked *while opted in* (past 300k) keeps the opt-in's 450k
-> `pendingHardCeiling` after opting out, or after an admin turns the switch off. The conversation then
-> stays long, at the higher price, until a cold gap of about five minutes. The pending ceiling should
-> be lowered to the policy in force each turn.
+A cut already parked while opted in (past 300k) carries the opt-in's 450k `pendingHardCeiling`, so
+each turn lowers a parked cut's ceiling to the policy in force, and never raises it. Without that, the
+conversation stayed at full length and price until a cold gap (seen on dev, 2026-12-30). An admin
+turning the switch off, or a user picking an earlier level, lands the same way.
 
 **The control** lives in the context meter, which already names the line ("Prompts over 100K tokens
 are billed at this model's higher long-context rates"). It adds **Keep more of this conversation**,
