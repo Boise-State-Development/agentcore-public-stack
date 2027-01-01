@@ -122,8 +122,8 @@ Every variable below is **optional**. Leave them all unset for the shipped state
 
 | Variable Name | Default | Description |
 |---------------|---------|-------------|
-| `CDK_MANAGED_KB_NEW_DEFAULT` | `true` where the region supports it, else `false` | Newly created knowledge bases are provisioned on the managed backend instead of the legacy one. Set to `false` to opt out, or to `true` in a region AWS has added since this list was written. Existing knowledge bases are untouched. |
-| `CDK_MANAGED_KB_MIGRATION_ENABLED` | `false` | Set to `true` to let the background migration worker run at all. While unset, the worker performs no work and its schedule stays disabled. |
+| `CDK_MANAGED_KB_NEW_DEFAULT` | `true` where the region supports it, else `false` | Newly created knowledge bases are provisioned on the managed backend instead of the classic (S3 Vectors) one, which is deprecated and will be removed in 2.0.0. Set to `false` to opt out until then, or to `true` in a region AWS has added since this list was written. Existing knowledge bases are untouched. |
+| `CDK_MANAGED_KB_MIGRATION_ENABLED` | `false` | Set to `true` to let the background migration worker run at all. Needed to move classic knowledge bases to managed, which every deployment has to do before 2.0.0. While unset, the worker performs no work and its schedule stays disabled. |
 | `CDK_MANAGED_KB_RECONCILER_ARMED` | `false` | Set to `true` to let the daily reconciler **delete** orphaned knowledge bases. While unset the reconciler still runs and still logs every deletion it intends to make — review those logs before arming it. |
 | `CDK_MANAGED_KB_PER_OWNER_BYTES` | `104857600` (100 MB) | Per-owner stored-bytes cap for the standard role tier, **in bytes**. Deliberately below the 1 GB user-files precedent: at 30,000 users a 1 GB cap permits 30 TB. |
 | `CDK_MANAGED_KB_PER_OWNER_ELEVATED_BYTES` | `1073741824` (1 GB) | Per-owner cap for the elevated, admin-granted tier, **in bytes**. |

@@ -1,5 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
-import { loadConfig, buildCorsOrigins, AppConfig, MANAGED_KB_REGIONS, managedKbRegionWarning,
+import { loadConfig, buildCorsOrigins, AppConfig, MANAGED_KB_REGIONS, classicKbDeprecationWarning, managedKbRegionWarning,
   MEMORY_SENSITIVE_PATTERNS_MAX_CHARS,
   OBSERVABILITY_DEFAULT_AGENTCORE_ACTIVE_SESSION_THRESHOLD,
   OBSERVABILITY_DEFAULT_AGENTCORE_ERROR_THRESHOLD,
@@ -1942,7 +1942,7 @@ describe('RAG Ingestion Configuration', () => {
         }
 
         expect(loadConfig(app).managedKb.newDefault).toBe(false);
-        expect(warnings()).toMatch(/us-east-2 .*classic \(S3 Vectors\)/);
+        expect(warnings()).toMatch(/us-east-2 .*classic \(S3 Vectors\).*removed in 2\.0\.0: stay on 1\.x/);
       });
 
       test('an explicit "true" wins, because the list can lag AWS', () => {
@@ -1973,6 +1973,21 @@ describe('RAG Ingestion Configuration', () => {
 
       expect(managedKb.newDefault).toBe(true);
       expect(managedKbRegionWarning(region, managedKb)).toBeUndefined();
+      expect(classicKbDeprecationWarning(region, managedKb)).toBeUndefined();
+    });
+
+    test('choosing classic where managed is available prints the deprecation', () => {
+      app.node.setContext('awsRegion', 'us-west-2');
+      process.env.CDK_MANAGED_KB_NEW_DEFAULT = 'false';
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      try {
+        expect(loadConfig(app).managedKb.newDefault).toBe(false);
+        expect(warn.mock.calls.map(([line]) => String(line)).join('\n'))
+          .toMatch(/CDK_MANAGED_KB_NEW_DEFAULT is off.*deprecated and will be removed in 2\.0\.0/);
+      } finally {
+        warn.mockRestore();
+      }
     });
 
     test('migrationEnabled defaults to false when CDK_MANAGED_KB_MIGRATION_ENABLED is unset', () => {

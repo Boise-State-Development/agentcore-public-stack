@@ -92,8 +92,8 @@ what you get if you set nothing.
 | Fine-tuning | `CDK_FINE_TUNING_ENABLED` | **ON** | **only when a job runs** | Mounts `/fine-tuning` routes. SageMaker training bills per job; `defaultQuotaHours=0` keeps it whitelist-only |
 | Artifact share inbox | `CDK_ARTIFACT_SHARE_INBOX_ENABLED` | **ON** | none | "Shared with you" tab (`GET /shared-artifacts`) |
 | KB sync (scheduled re-index) | `CDK_KB_SYNC_ENABLED` | **ON** | **yes — scheduled** | EventBridge rule + kb-sync Lambdas that re-embed assistant KB sources |
-| Managed KB — new default | `CDK_MANAGED_KB_NEW_DEFAULT` | **ON** | **yes — storage** | New KBs provisioned on managed backend (~$5/GB-mo vs ~$0.15, bounded by the byte caps). Default on after running in production since 2026-10-06, except in a region without Bedrock Managed Knowledge Bases, where it defaults to off and synth says so (see [Knowledge bases](/agentcore-public-stack/features/rag/#regions)); `false` keeps creating legacy KBs, and an explicit `true` always wins. Rollout switch: retires with the legacy (S3 Vectors) pipeline. Existing KBs are untouched |
-| Managed KB — migration worker | `CDK_MANAGED_KB_MIGRATION_ENABLED` | **OFF** | **yes — storage** | Whether the background Migration_Worker runs at all |
+| Managed KB — new default | `CDK_MANAGED_KB_NEW_DEFAULT` | **ON** | **yes — storage** | New KBs provisioned on managed backend (~$5/GB-mo vs ~$0.15, bounded by the byte caps). Default on after running in production since 2026-10-06, except in a region without Bedrock Managed Knowledge Bases, where it defaults to off and synth says so (see [Knowledge bases](/agentcore-public-stack/features/rag/#regions)); `false` keeps creating classic (legacy) KBs, which are **deprecated** and removed in 2.0.0 (see [Before 2.0.0](/agentcore-public-stack/features/rag/#before-200)), and an explicit `true` always wins. Rollout switch: retires with the classic (S3 Vectors) pipeline. Existing KBs are untouched |
+| Managed KB — migration worker | `CDK_MANAGED_KB_MIGRATION_ENABLED` | **OFF** | **yes — storage** | Whether the background Migration_Worker runs at all. Turn it on to move classic KBs to managed before 2.0.0 |
 | Managed KB — reconciler armed | `CDK_MANAGED_KB_RECONCILER_ARMED` | **OFF** | none (report-only until armed) | Reconciler *deletes* orphans vs only logging them |
 | Managed KB — doc reconciler armed | `CDK_MANAGED_KB_DOC_RECONCILER_ARMED` | **OFF** | none (report-only until armed) | Dead-letter doc reconciler *corrects* rows vs only reporting |
 | Feedback → Evaluations sampling | `CDK_FEEDBACK_EVAL_SAMPLING_ENABLED` | **OFF** | **yes — per eval run + PII** | Admin batch sends down-thumbed conversations to AgentCore Evaluations |
@@ -240,8 +240,8 @@ If you care about the bill, these are the only flags that move it:
 - **`CDK_MANAGED_KB_NEW_DEFAULT` / `CDK_MANAGED_KB_MIGRATION_ENABLED`** — managed
   KB storage bills ~**$5/GB-month** (vs ~$0.15 for the legacy backend), bounded
   per owner and per knowledge base by the byte caps. `NEW_DEFAULT` is **ON**:
-  new knowledge bases are born managed, because the legacy pipeline is being
-  retired. `MIGRATION_ENABLED` (moving existing knowledge bases) defaults
+  new knowledge bases are born managed, because the legacy pipeline is
+  deprecated and removed in 2.0.0. `MIGRATION_ENABLED` (moving existing knowledge bases) defaults
   **OFF**.
 - **`CDK_FEEDBACK_EVAL_SAMPLING_ENABLED`** — each admin-triggered batch sends
   conversation spans (system prompt + user messages) to an AWS-managed
