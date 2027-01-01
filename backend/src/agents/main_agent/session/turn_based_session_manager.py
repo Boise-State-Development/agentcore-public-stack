@@ -29,6 +29,7 @@ Based on: https://github.com/aws-samples/sample-strands-agent-with-agentcore
 """
 
 import asyncio
+import contextvars
 import copy
 import json
 import logging
@@ -59,6 +60,7 @@ from .compaction_models import CompactionState, CompactionConfig, CompactionResu
 from .compaction_policy import CompactionPolicy, choose_checkpoint, estimate_message_tokens
 from .compaction_summary import bound_summary
 from .skill_activations import cut_skills_reminder, with_skills_reminder
+from .stored_turns import store_turns, stored_turns_available, with_turns_pointer
 
 if TYPE_CHECKING:
     from concurrent.futures import ThreadPoolExecutor
@@ -68,6 +70,10 @@ if TYPE_CHECKING:
     from strands.agent.agent import Agent
 
 logger = logging.getLogger(__name__)
+
+# Longest a cut waits for its turns to be stored before going ahead without the
+# pointer. The user already has the answer, but ``done`` is held until then.
+_STORE_TURNS_TIMEOUT_SECONDS = 5.0
 
 #: ``compaction.policy`` keys the compaction settings add. Dropped from the merged
 #: snapshot whenever a turn does not set them, so a flag turned off leaves none behind.
@@ -1774,6 +1780,71 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             logger.warning(f"Failed to retrieve summaries: {e}")
             return []
 
+    def _start_storing_turns(self, checkpoint: int) -> "Optional[asyncio.Future[Tuple[Optional[str], int]]]":
+        """Begin storing the turns below ``checkpoint`` for lookup, or ``None`` while that is off.
+
+        Handed to a thread here and now, not as a coroutine: the summary read that
+        follows blocks the event loop, and a coroutine would not start until after it.
+        """
+        if not stored_turns_available() or not self.user_id:
+            return None
+        context = contextvars.copy_context()
+        return asyncio.get_running_loop().run_in_executor(None, context.run, self._timed_store, checkpoint)
+
+    def _timed_store(self, checkpoint: int) -> Tuple[Optional[str], int]:
+        """``_store_turns_below`` and the milliseconds it took. Never raises."""
+        started = time.monotonic()
+        reference: Optional[str] = None
+        try:
+            reference = self._store_turns_below(checkpoint)
+        except Exception as e:  # noqa: BLE001 - a cut is never worth an error
+            logger.warning("Summarized turns not stored (%s); the summary carries no pointer", type(e).__name__)
+        return reference, int((time.monotonic() - started) * 1000)
+
+    async def _finish_storing_turns(
+        self, storing: "Optional[asyncio.Future[Tuple[Optional[str], int]]]"
+    ) -> Tuple[Optional[str], Optional[int]]:
+        """``(reference, milliseconds)``; ``(None, None)`` while the lookup is off.
+
+        A store that failed or ran out of time has no reference, and the cut goes
+        ahead without a pointer. Never raises.
+        """
+        if storing is None:
+            return None, None
+        waited = time.monotonic()
+        try:
+            reference, store_ms = await asyncio.wait_for(storing, _STORE_TURNS_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            logger.warning("Summarized turns not stored in time; the summary carries no pointer")
+            return None, int(_STORE_TURNS_TIMEOUT_SECONDS * 1000)
+        logger.info(
+            "summarized_turns_stored: stored=%s ms=%d waited_ms=%d",
+            reference is not None, store_ms, int((time.monotonic() - waited) * 1000),
+        )
+        return reference, store_ms
+
+    def _store_turns_below(self, checkpoint: int) -> Optional[str]:
+        """Store the visible turns below ``checkpoint`` from saved history. Blocking; raises on a failed read.
+
+        ``checkpoint`` counts messages a rewind has not hidden, so the row that
+        says which those are has to be read. A row that can't be read, or isn't
+        there, stores nothing: the copy could otherwise hold turns the user removed.
+        """
+        from apis.shared.feature_flags import session_rewind_enabled
+
+        table = self._get_dynamodb_table()
+        row = self._get_session_via_gsi(table, raise_on_error=True) if table else None
+        if not row:
+            return None
+        stored = [getattr(m, "message", m) for m in self.list_messages(self.config.session_id, "default")]
+        visible = [m for _, m in RewindState.from_row(row).visible(stored)] if session_rewind_enabled() else stored
+        if len(visible) < checkpoint:
+            logger.warning("Summarized turns not stored: %d saved message(s) for a cut at %d", len(visible), checkpoint)
+            return None
+        return store_turns(
+            visible[:checkpoint], user_id=self.user_id, session_id=self.config.session_id, region=self.region_name
+        )
+
     def _generate_fallback_summary(self, messages: List[Dict]) -> Optional[str]:
         """Generate a fallback summary when LTM summaries are unavailable."""
         if not messages:
@@ -2161,6 +2232,11 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         # runs here — once, at checkpoint advance, the turn that already pays
         # a prefix re-write — and the result is persisted verbatim so every
         # restore prepends identical bytes.
+        #
+        # The retired turns are stored beside it, so the model can look up what
+        # the summary left out. Started first and awaited last, so it overlaps
+        # the summary's own calls instead of adding to them.
+        storing = self._start_storing_turns(new_checkpoint)
         summaries = self._retrieve_session_summaries()
         if summaries:
             records = list(summaries)
@@ -2214,6 +2290,10 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             bounded.text,
             cut_skills_reminder(messages[:relative_cut], available_skill_names),
         )
+        # Last, for the same reasons: never compressed, and persisted with the
+        # summary so every restore prepends it unchanged.
+        turns_reference, store_ms = await self._finish_storing_turns(storing)
+        summary = with_turns_pointer(summary, turns_reference)
 
         deferred =bool(self.compaction_config.deferred_apply_enabled and policy.hysteresis_enabled)
         if deferred:
@@ -2257,6 +2337,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             "summaryTokensAfter": bounded.tokens_after,
             "summaryTokenBudget": self.compaction_config.summary_token_budget,
             "deferred": deferred,
+            # The summary names a stored copy of the turns it replaced.
+            **({"turnsStored": True} if turns_reference else {}),
         }
         # This save is the compaction event itself — count it.
         self._save_compaction_state(state, record_event=True)
@@ -2281,6 +2363,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             summaryTokens=_approx_tokens(summary),
             summarizedTurns=summarized_turns,
             inputTokens=input_tokens,
+            # Absent while the lookup is off, so a cut without them reads "not tracked".
+            **({"turnsStored": int(turns_reference is not None), "turnsStoreMs": store_ms} if store_ms is not None else {}),
         )
 
         logger.info(

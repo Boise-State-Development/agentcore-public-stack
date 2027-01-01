@@ -50,7 +50,8 @@ import os
 from typing import Any, Optional
 
 from agents.main_agent.config.constants import Defaults, EnvVars
-from agents.main_agent.session.compaction_policy import estimate_message_tokens
+from agents.main_agent.session.compaction_policy import CHARS_PER_TOKEN, estimate_message_tokens
+from agents.main_agent.session.stored_turns import bounded_full_read, turns_lookup
 from apis.shared.sessions.offloaded_results import offload_prefix
 
 logger = logging.getLogger(__name__)
@@ -162,6 +163,12 @@ class _OffloaderMixin:
             if not isinstance(content, list):
                 return
             if _exempt_tool(event):
+                return
+            if turns_lookup(getattr(event, "tool_use", None)) is not None:
+                # Not gated on the flag: a summary written while it was on keeps its pointer.
+                bounded = bounded_full_read(result, self._max_result_tokens * CHARS_PER_TOKEN)  # type: ignore[attr-defined]
+                if bounded is not None:
+                    event.result = bounded
                 return
             # Cheap pre-filter: skip the CountTokens round trip for results
             # that cannot be anywhere near the gate.

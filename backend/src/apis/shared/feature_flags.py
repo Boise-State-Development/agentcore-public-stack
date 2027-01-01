@@ -1673,6 +1673,28 @@ def mcp_elicitation_enabled() -> bool:
     return os.environ.get("MCP_ELICITATION_ENABLED", "").strip().lower() == "true"
 
 
+def idle_return_trim_enabled() -> bool:
+    """Whether a compaction summary names a searchable copy of the turns it replaced.
+
+    The first part of the idle-return trim (docs/specs/idle-return-trim.md). On,
+    a cut stores the turns it retires as text under the session's offload prefix
+    and adds one line to the summary naming them; the model searches that copy
+    with ``retrieve_offloaded_content``. The trim itself (an earlier cut for a
+    conversation that has gone idle) will use the same flag. When a conversation
+    is summarized does not change yet.
+
+    Nothing runs before the first token, and ``toolConfig`` does not change. A
+    summary written while this was on keeps its line after it is turned off.
+
+    **Opt-in while the feature is in development** (CLAUDE.md "Feature flags"):
+    only ``"true"`` (case-insensitive) enables it; unset arrives as ``""`` and
+    is off. CDK sets it on the AgentCore Runtime only, and only while on, from
+    ``config.idleReturnTrim.enabled``. No SPA switch. A **feature switch** once
+    finished: it keeps a second copy of conversation text for up to 90 days.
+    """
+    return os.environ.get("IDLE_RETURN_TRIM_ENABLED", "").strip().lower() == "true"
+
+
 def concurrent_tool_execution_enabled() -> bool:
     """Whether a model's tool batch runs concurrently instead of one call at a time.
 

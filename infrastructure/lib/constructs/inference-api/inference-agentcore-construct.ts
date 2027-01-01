@@ -509,6 +509,10 @@ export class InferenceAgentCoreConstruct extends Construct {
         ...(config.concurrentToolExecution.enabled
           ? { CONCURRENT_TOOL_EXECUTION_ENABLED: 'true' }
           : {}),
+        // Idle-return trim: a summary names a searchable copy of the turns it
+        // replaced. Written only while ON, so the default costs nothing against
+        // the V2 payload budget.
+        ...(config.idleReturnTrim.enabled ? { IDLE_RETURN_TRIM_ENABLED: 'true' } : {}),
         // Word skill scripts: create/modify_word_document can run a bound
         // skill's scripts/*.py in Code Interpreter. Written only while ON, so
         // the default costs nothing against the V2 payload budget.

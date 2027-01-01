@@ -222,6 +222,7 @@ def _make_manager(
     summary_mode: str,
 ) -> TurnBasedSessionManager:
     manager = object.__new__(TurnBasedSessionManager)
+    manager.user_id = None  # no saved history here, so a cut stores no searchable copy
     manager.compaction_config = config
     manager.compaction_state = CompactionState()
     manager._current_prefix_key = None

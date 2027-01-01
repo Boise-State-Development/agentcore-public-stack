@@ -964,6 +964,28 @@ describe('RAG Ingestion Configuration', () => {
     });
   });
 
+  describe('Idle-return trim feature flag', () => {
+    afterEach(() => {
+      delete process.env.CDK_IDLE_RETURN_TRIM_ENABLED;
+    });
+
+    test('defaults to disabled, and "" (unset GitHub variable) is disabled', () => {
+      delete process.env.CDK_IDLE_RETURN_TRIM_ENABLED;
+      expect(loadConfig(app).idleReturnTrim.enabled).toBe(false);
+      process.env.CDK_IDLE_RETURN_TRIM_ENABLED = '';
+      expect(loadConfig(app).idleReturnTrim.enabled).toBe(false);
+    });
+
+    test('only "true" enables it', () => {
+      process.env.CDK_IDLE_RETURN_TRIM_ENABLED = 'True';
+      expect(loadConfig(app).idleReturnTrim.enabled).toBe(true);
+      for (const value of ['yes', '1', 'on', 'enabled', 'false']) {
+        process.env.CDK_IDLE_RETURN_TRIM_ENABLED = value;
+        expect(loadConfig(app).idleReturnTrim.enabled).toBe(false);
+      }
+    });
+  });
+
   describe('Web Search default maxResults feature flag', () => {
     afterEach(() => {
       delete process.env.CDK_WEB_SEARCH_DEFAULT_MAX_RESULTS_ENABLED;

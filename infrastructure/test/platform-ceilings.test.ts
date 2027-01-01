@@ -329,6 +329,8 @@ function allFlagsOn(base: AppConfig): AppConfig {
     webSearchDefaultMaxResults: { enabled: true },
     // Concurrent tool execution: one Runtime variable, written only while on.
     concurrentToolExecution: { enabled: true },
+    // Idle-return trim: one Runtime variable, written only while on.
+    idleReturnTrim: { enabled: true },
     wordSkillScripts: { enabled: true },
     // Code sandbox (run_code): one Runtime variable, written only while on.
     codeSandbox: { enabled: true },
