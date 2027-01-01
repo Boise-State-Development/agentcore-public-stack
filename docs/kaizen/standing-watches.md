@@ -86,6 +86,11 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
      SDK half alone after a pin bump.
    - Movement on #3546 / #4617 / #4618, and whether #4193 has reached a release.
      All of them change what our cost math may assume.
+   - **Status 2027-01-01:** python/v1.72.0 (12-31) changes nothing under `strands/models/`, so no new cache gate, and
+     `model_info.json` is byte-identical. #4618 still open (last updated 11-18); `_total_prompt_tokens` is still at
+     `telemetry/metrics.py:185`, so it is not a bump gate. 1.71.0's #7146 hazard is closed by `pin_mcp_tool_lists` (#2938).
+     Opus 5.6 and Sonnet 5.6 cache reads are 0.05x input (public price file), not the 0.1x `CLAUDE.md` gives as the
+     general rule. Kimi K3.2 Flash (12-30) lists explicit prompt caching: probe it before curating.
    - **Status 2026-12-25:** the `DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES` shim **stays**; the 1.70.0 bump (#2903) found that
      `BedrockRuntimeResponsesModel._format_request_system_prompt` always returns `instructions`, so upstream's mover never
      runs on our model class, and its message shape would re-write live GPT-6.2/6.3 prefixes. python/v1.71.0 (12-23) has no
@@ -203,6 +208,14 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
    in its own small PR after review, like every other idea. An empty week says
    "no drift found" explicitly, so silence is distinguishable from not checking.
 
+   **Upstream signals to track (2027-01-01):** our pin moved to 1.71.0 (`5be93f781`, #2938). python/v1.72.0 (12-31) is the
+   candidate: its only `strands/multiagent/` change is #7630, a fresh Swarm run clears `shared_context` (a reused
+   instance leaked it before). Open Graph resume bugs #7563, #7570 and #7611 (fix PRs #7572, #7578): don't build on Graph
+   resume yet. Neither §4.2 verify-first has an answer and no §4 row retires. Draft #7573 (TypeScript agent teams) has the
+   shape of handoffs Phase 2. A2A unchanged (v1.0.1). Our code: setup starts a personal assistant's thread with a hello
+   (`85ef4af04`), and the thread takes the assistant's name (`44eff164d`). 12 new Spec sync rows (one corrects two queued
+   rows); 0 of the 28 older open rows applied.
+
    **Upstream signals to track (2026-12-25):** our pin moved to 1.70.0 (`9d71e6e37`, #2903), so last week's #5476, #6922,
    #4423, #4307, #6417 and #6820 are now in the pinned version. python/v1.71.0 (12-23) is the new candidate and changes
    `strands/multiagent/` again: #7287 `GraphBuilder.set_max_concurrency`, #7198 a paused Graph/Swarm starts a new task
@@ -295,3 +308,6 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
      Haiku 4.5 in us-west-2, and Haiku 4.5, Opus 4.8, Sonnet 5 and Opus 5.5 in us-east-1. Sonnet 5.5, Sonnet
      5.6, Haiku 5.5 and Opus 5.6 are counted nowhere on Bedrock. Estimate against billed on our base prompt
      and six tools: system 2,841 / 2,897, tools 5,891 / 5,925.
+   - **Status 2027-01-01:** **not probed** (the dev sign-in had expired, exit 2). By reading only: the Sonnet 5.6 card
+     still says Runtime CountTokens is not supported, no per-part usage was announced, and python/v1.72.0 changes
+     nothing in `strands/models/`, so `_SKIP_COUNT_TOKENS_MODELS` is unchanged.
