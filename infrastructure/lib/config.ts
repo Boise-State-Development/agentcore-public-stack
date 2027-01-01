@@ -386,8 +386,8 @@ export interface KbSyncConfig {
  * - `newDefault` (MANAGED_KB_NEW_DEFAULT) — newly created knowledge
  *   bases are provisioned managed instead of legacy. **Default on**
  *   since it ran in production from 2026-10-06: no deployment should
- *   keep creating knowledge bases on the S3 Vectors pipeline that is
- *   being retired. Managed storage bills at $5.00/GB-month against
+ *   keep creating knowledge bases on the S3 Vectors pipeline, which is
+ *   deprecated and goes away in 2.0.0 (`classicKbDeprecationWarning`). Managed storage bills at $5.00/GB-month against
  *   ~$0.15/GB-month legacy, bounded by the byte caps below.
  *   `CDK_MANAGED_KB_NEW_DEFAULT=false` is the kill switch. **The default
  *   is off in a region that has no Bedrock Managed Knowledge Bases**
@@ -517,8 +517,28 @@ export function managedKbRegionWarning(
       + `documents added to a new knowledge base will never become searchable.${upgrades}`;
   }
   return `${unknown}, so new knowledge bases use the classic (S3 Vectors) pipeline and project files `
-    + 'are refused. The classic pipeline is being retired. Set CDK_MANAGED_KB_NEW_DEFAULT=true once '
-    + `AWS adds the region.${upgrades}`;
+    + 'are refused. The classic pipeline is deprecated and will be removed in 2.0.0: stay on 1.x until '
+    + `AWS adds the region, then set CDK_MANAGED_KB_NEW_DEFAULT=true.${upgrades}`;
+}
+
+/**
+ * What to tell an operator who chose the classic pipeline where managed is
+ * available. It is deprecated, and every knowledge base added to it is one more
+ * to move before 2.0.0 removes it. Undefined where there is nothing to say; a
+ * region without managed gets `managedKbRegionWarning` instead. Synth can't see
+ * the knowledge bases themselves, so it says nothing about existing ones:
+ * `backend/scripts/migrate_classic_knowledge_bases.py` reports those.
+ */
+export function classicKbDeprecationWarning(
+  region: string,
+  managedKb: Pick<ManagedKbConfig, 'newDefault'>,
+): string | undefined {
+  if (!isManagedKbRegion(region) || managedKb.newDefault) {
+    return undefined;
+  }
+  return 'CDK_MANAGED_KB_NEW_DEFAULT is off, so new knowledge bases use the classic (S3 Vectors) '
+    + 'pipeline, which is deprecated and will be removed in 2.0.0. Remove the setting to create '
+    + 'managed ones, and move the existing ones with backend/scripts/migrate_classic_knowledge_bases.py.';
 }
 
 /** Per-owner Byte_Cap defaults by role tier (Requirement 12.2). */
@@ -3205,7 +3225,8 @@ export function loadConfig(scope: cdk.App): AppConfig {
     + ` search=${config.conversationSearch.enabled}`
   );
 
-  const managedKbWarning = managedKbRegionWarning(config.awsRegion, config.managedKb);
+  const managedKbWarning = managedKbRegionWarning(config.awsRegion, config.managedKb)
+    ?? classicKbDeprecationWarning(config.awsRegion, config.managedKb);
   if (managedKbWarning) {
     console.warn(`   ⚠️  ${managedKbWarning}`);
   }
