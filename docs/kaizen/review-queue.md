@@ -5,6 +5,181 @@ Items added by `kaizen-research`, consumed by `kaizen-review-prep`.
 ## Open
 <!-- Newest at top. -->
 
+### [2027-01-01] Send AgentCore Identity's `completion_code` when a connector sign-in finishes
+- **Source**: research/2027-01-01.md ▸ Top 5 #1; https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/oauth2-authorization-url-session-binding.html; botocore 1.45.10
+- **Surface**: cross-cutting (`apis/app_api/connectors/routes.py:187,405`; `oauth-complete.page.ts:221,295`; iOS `Connectors.swift:160`, `AgentCoreClient.swift:429`; boto3/botocore pins)
+- **Effort × Impact**: L–M × H
+- **Subtracts**: no: addition, justified because AWS will require it
+- **Notes**: AWS is enforcing this gradually and gives no date. Once enforced, a sign-in completed without the code fails, which our route returns as a 502. Keep the new field optional for iPhone builds already installed. Needs botocore 1.45.10 or later; the pinned 1.43.103 rejects the parameter. The code is a secret: never log or store it. First check, a few minutes: does a dev sign-in's `/oauth-complete` URL already carry `completion_code`?
+- **Status**: open
+
+### [2027-01-01] Confirm our Google Cloud project counts as internal under Google's 2027-02-01 agent rules, and document it for other deployments
+- **Source**: research/2027-01-01.md ▸ Top 5 #2; https://developers.google.com/workspace/guides/quota-usage-tiers
+- **Surface**: cross-cutting (Google Cloud console check; docs-site note; no code expected)
+- **Effort × Impact**: L × M
+- **Subtracts**: no: addition, justified by a dated external rule
+- **Notes**: from 2027-02-01, external AI agents must use Google's MCP servers or its command-line tool. Internal use may keep calling REST, as `google_drive.py` (two adapters) and `meeting_tasks.py` do. Billing and quota enforcement start 2027-04-01. Not read: the Workspace AI Tools Addendum, which starts on 2027-02-01 too.
+- **Status**: open
+
+### [2027-01-01] Apply the Spec sync backlog in one docs PR, and stop repeating our pinned version in specs
+- **Source**: research/2027-01-01.md ▸ Top 5 #3
+- **Surface**: docs (`docs/specs/`, six files)
+- **Effort × Impact**: L–M × M
+- **Subtracts**: yes: about 40 queued rows (28 older, 12 new), and the pin rows that the 1.69, 1.70 and 1.71 bumps each made stale
+- **Notes**: point to `backend/pyproject.toml` for what we run; keep "new in 1.71.0" style facts; name symbols, not line numbers.
+- **Status**: open
+
+### [2027-01-01] Strands bump to 1.72.0, and finish the dev checks 1.71.0 still owes (#2937)
+- **Source**: research/2027-01-01.md ▸ Top 5 #4; scoping/strands-1-72-0-readout.md; https://github.com/strands-agents/harness-sdk/releases/tag/python/v1.72.0
+- **Surface**: backend (`backend/pyproject.toml`, `uv.lock`, the two scheduled-runs Lambda requirement files)
+- **Effort × Impact**: L × L–M
+- **Subtracts**: no: a dependency bump
+- **Notes**: no gates and no code change. It adopts clean-up after a voice session fails to start (#7589). 138 voice, golden-request and pairing tests pass on both wheels. Owed: the full suite, the smoke interrupt/resume rows, and one real voice session on dev. Follows [2026-12-25] "Strands bump to 1.71.0", merged in #2938.
+- **Status**: open
+
+### [2027-01-01] Show live progress from connector tools (`progress_callback` → `agent_status`)
+- **Source**: research/2027-01-01.md ▸ Top 5 #5; https://github.com/danny-avila/LibreChat/releases/tag/v0.9.0
+- **Surface**: cross-cutting (`external_mcp_client.py:440`, `gateway_mcp_client.py:273,335`, `hooks/agent_status.py`, the SPA tool rail)
+- **Effort × Impact**: M × M
+- **Subtracts**: no: addition, justified because it is live-only and adds no tokens
+- **Unlocks**:
+  - "5 of 12" on a long connector call instead of a spinner
+  - a visible difference between a slow tool and a stuck one
+- **Notes**: first find out whether any connected server reports progress; if none does, stop. The callback doesn't say which call it belongs to, so parallel tools need a design. The terminal and iPhone apps must ignore the new phase.
+- **Status**: open
+
+### [2027-01-01] Spec sync: multi-agent-patterns.md §3, §4.2, §10 (pin 1.71.0; corrects the 12-25 pin entry and the 12-18 §4.2 entry)
+- **Source**: research/2027-01-01.md ▸ Spec sync row 1
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no: keeps a living spec true
+- **Where**: multi-agent-patterns.md §3 (`:61`), §4.2 (`:137`), §10 (`:347`) — **corrects the 12-25 pin row and the 12-18 §4.2 row**
+- **Stale**: "`strands-agents==1.65.0` ships `strands.multiagent`"; "In our pinned 1.65.0:"; "Pinned `strands-agents==1.65.0`"
+- **Evidence**: `backend/pyproject.toml:77` (1.71.0, `5be93f781`); #7630
+- **Proposed**: Drop the version from §3 and §10 and point to `backend/pyproject.toml`. In §4.2, list each change by the release that shipped it: the 12-18 bullet headed "*New in 1.70.0:*", then "*New in 1.71.0:* `GraphBuilder.set_max_concurrency` (#7287). A paused Graph or Swarm given a new task starts clean (#7198). Closing a stream early closes its child agents too (#5347). A registry follows its MCP clients' tool-list changes (#7146); `pin_mcp_tool_lists` turns that off for agents built by `base_agent.py`, so a child built any other way must call it too. *New in 1.72.0:* a fresh Swarm run clears `shared_context` (#7630)."
+- **Status**: open
+
+### [2027-01-01] Spec sync: agent-handoffs-and-consults.md §4.9 (Swarm shared context)
+- **Source**: research/2027-01-01.md ▸ Spec sync row 2
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no: keeps a living spec true
+- **Where**: agent-handoffs-and-consults.md §4.9 (`:1055–1060`)
+- **Stale**: "still true at the pinned 1.70.0 (`SharedContext`, `strands/multiagent/swarm.py:134`)"; "It lasts for one `Swarm` run in one" process
+- **Evidence**: `swarm.py:135`, `:324`, `:511` in the 1.71.0 wheel
+- **Proposed**: "still true at 1.71.0 (`SharedContext` in `strands/multiagent/swarm.py`)"; "It lives in one process, on the `Swarm` instance. Until 1.72.0 (#7630) a reused instance carried it into the next run."
+- **Status**: open
+
+### [2027-01-01] Spec sync: workflow-runs.md §11 (shared document prefix measured)
+- **Source**: research/2027-01-01.md ▸ Spec sync row 3
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no: keeps a living spec true
+- **Where**: workflow-runs.md §11 (`:330–332`)
+- **Stale**: "⚠️ whether prompt steps can share a cached document prefix is still to be measured"
+- **Evidence**: `multi-agent-patterns.md:432`; `workflow-designer.md` §21.1
+- **Proposed**: "and prompt steps do share a cached document prefix: with the document first, a cachePoint after it and one warm call, 16 of 16 branches read it (measured 2026-11-21, `workflow-designer.md` §21.1)"
+- **Status**: open
+
+### [2027-01-01] Spec sync: workflow-runs.md §6.2 (`handoff_context` built)
+- **Source**: research/2027-01-01.md ▸ Spec sync row 4
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no: keeps a living spec true
+- **Where**: workflow-runs.md §6.2 (`:196–197`)
+- **Stale**: "a `handoff_context` passthrough on `run_agent_headless`, like the `file_upload_ids` passthrough the eval harness added;"
+- **Evidence**: `a832a3e3a`; `apis/shared/harness/runner.py`
+- **Proposed**: "*(built 2026-12 for standing-thread task cards, ST.8)* a `handoff_context` passthrough on `run_agent_headless`;"
+- **Status**: open
+
+### [2027-01-01] Spec sync: multi-agent-patterns.md §11.3 (`document_extract` shipped)
+- **Source**: research/2027-01-01.md ▸ Spec sync row 5
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no: keeps a living spec true
+- **Where**: multi-agent-patterns.md §11.3 (`:404`)
+- **Stale**: "In development (`DOCUMENT_EXTRACT_ENABLED`), with gaps G1 and G2"
+- **Evidence**: `feature_flags.py:1805`; default on since 1.41.0
+- **Proposed**: "Shipped, default on since 1.41.0 (`DOCUMENT_EXTRACT_ENABLED=false` opts out). G1 is answered for workflows by checklist steps; G2 is open"
+- **Status**: open
+
+### [2027-01-01] Spec sync: personal-assistants.md §8.1 (why a page)
+- **Source**: research/2027-01-01.md ▸ Spec sync row 6
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no: keeps a living spec true
+- **Where**: personal-assistants.md §8.1 (`:377`)
+- **Stale**: "The thread is made by its first post (§4.4), so a user who finishes onboarding in the afternoon has no thread until the next morning, and would have nowhere to change a source or fix a sign-in."
+- **Evidence**: `85ef4af04`; §8.2 of the same doc
+- **Proposed**: "When this was decided the thread was made by its first post, so an afternoon setup left no thread until morning. Setup now starts it with a hello (§8.2), but the page stays:" (keep the next sentence)
+- **Status**: open
+
+### [2027-01-01] Spec sync: personal-assistants.md §8.1 table (Thread row)
+- **Source**: research/2027-01-01.md ▸ Spec sync row 7
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no: keeps a living spec true
+- **Where**: personal-assistants.md §8.1 table, Thread row (`:382`)
+- **Stale**: "Before the first post it says the first brief starts the thread"
+- **Evidence**: `assistant.page.ts:89`; §8.2
+- **Proposed**: "With no thread (setup couldn't start one, or it was deleted) the page offers **Start chatting** (§8.2)"
+- **Status**: open
+
+### [2027-01-01] Spec sync: personal-assistants.md §8 (iOS Today)
+- **Source**: research/2027-01-01.md ▸ Spec sync row 8
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no: keeps a living spec true
+- **Where**: personal-assistants.md §8, iOS "As built" (`:336`)
+- **Stale**: "then \"Your assistant is ready\" until the first post"
+- **Evidence**: `ios/AgentCore/TodayView.swift:163`; `85ef4af04`
+- **Proposed**: "then \"Your assistant is ready\" while there is no thread. Setup now starts one (§8.2), so Today normally opens on the hello"
+- **Status**: open
+
+### [2027-01-01] Spec sync: chief-of-staff-thread.md §4.2 (`title`)
+- **Source**: research/2027-01-01.md ▸ Spec sync row 9
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no: keeps a living spec true
+- **Where**: chief-of-staff-thread.md §4.2, `title`
+- **Stale**: "the Agent's or project's display name, for the list and the Today view"
+- **Evidence**: `44eff164d`; `scheduled_runs_worker/worker.py:428`
+- **Proposed**: "the project's or personal assistant's name, else the first posting schedule's label. For an assistant, `GET /threads` answers with the current name and stores it when stale (`personal-assistants.md` §8.2)"
+- **Status**: open
+
+### [2027-01-01] Spec sync: chief-of-staff-thread.md §6.1, §4.1 (compaction ceiling)
+- **Source**: research/2027-01-01.md ▸ Spec sync row 10
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no: keeps a living spec true
+- **Where**: chief-of-staff-thread.md §6.1 (`:230`); §4.1 item 4 (`:62`) repeats the figure
+- **Stale**: "On Haiku 5.5 that is a 50k-token input ceiling; on a larger-window model it is up to 100k (`compaction_policy.py`)."
+- **Evidence**: `compaction_policy.py` `over_fixed_prefix`; `compaction_settings/models.py:66–67`; `d8b4cb0db`
+- **Proposed**: "At the standard level, Haiku 5.5's ceiling is 50k input tokens, raised when the fixed prefix is large (to the prefix plus twice the floor). On a larger-window model it is up to 100k. With `COMPACTION_SETTINGS_ENABLED` (on in dev) the admin's or user's level moves it (`compaction-threshold-settings.md`)."
+- **Status**: open
+
+### [2027-01-01] Spec sync: chief-of-staff-thread.md §10.2 (#2609 merged)
+- **Source**: research/2027-01-01.md ▸ Spec sync row 11
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no: keeps a living spec true
+- **Where**: chief-of-staff-thread.md §10.2 (`:552`)
+- **Stale**: "which PR #2609 scopes to short-interval watch runs (`static_prefix_ttl: \"1h\"` from the worker; open at the time of writing). At a 30-minute cadence it would turn"
+- **Evidence**: #2609 merged 2026-12-01; `worker.py:1219–1221`
+- **Proposed**: "which PR #2609 (merged 2026-12-01) applies to short-interval watch runs (`static_prefix_ttl: \"1h\"` from the worker). At a 30-minute cadence it turns"
+- **Status**: open
+
+### [2027-01-01] Spec sync: chief-of-staff-thread.md line references
+- **Source**: research/2027-01-01.md ▸ Spec sync row 12
+- **Surface**: docs
+- **Effort × Impact**: L × L
+- **Subtracts**: no: keeps a living spec true
+- **Where**: chief-of-staff-thread.md line references (§4.1, §4.4, §10.2, §10.3)
+- **Stale**: "`routes.py:1381-1393`", "`routes.py:5012-5029`", "`routes.py:1257-1270`", "`routes.py:6483`", "`turn_based_session_manager.py:1647`", "`harness/runner.py:368-374`", "`core/model_config.py:420-436`", "`scheduled-runs-construct.ts:236-251`"
+- **Evidence**: The code described is no longer at those lines
+- **Proposed**: Name the symbols instead: `_build_watch_report_tools`, the `watch_report_tools` cache exclusion, `is_headless_session`, `load_session_meta`, the fallback summary's `startswith("<")` check, the `status_code >= 400` branch, `effective_static_prefix_ttl`, sid `ScheduledRunSnapshotMemoryRead`
+- **Status**: open
+
 ### [2026-12-25] Stop the turn when AgentCore Memory can't be read, instead of answering as a new conversation (SDK #786)
 - **Source**: research/2026-12-25.md ▸ Top 5 #1; https://github.com/aws/bedrock-agentcore-sdk-python/issues/786 (fix PR #787 open)
 - **Surface**: backend (`agents/main_agent/session/turn_based_session_manager.py:787,896`; the same reads in `apis/shared/sessions/messages.py`)
