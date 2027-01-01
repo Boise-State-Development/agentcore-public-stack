@@ -4,31 +4,59 @@ All notable changes to this project are documented in this file. Format follows 
 
 For narrative release notes written for operators and product owners, see [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
-## [Unreleased]
+## [1.47.0] - 2026-12-31
+
+An operator can move every classic knowledge base to managed in one pass, and the classic engine is deprecated, with removal in 2.0.0. Administrators see what each Agent costs, a turn stops when earlier messages can't be read, and the stack uses about 30 fewer CloudFormation resources. One new flag, off by default (in development): `COMPACTION_SETTINGS_ENABLED`. No default changes, backfills or required manual steps.
 
 ### 🚀 Added
-- **Move every classic knowledge base in one go:** `backend/scripts/migrate_classic_knowledge_bases.py` reports which agents still use the classic (S3 Vectors) pipeline and, with `--apply`, queues them for the existing upgrade worker. It writes nothing by default and refuses to queue while `CDK_MANAGED_KB_MIGRATION_ENABLED` is off in the deployment
-- **Finish deleting documents that came back:** `backend/scripts/cleanup_resurrected_doc_rows.py` reports documents a late status write brought back after their owner deleted them and, with `--apply`, removes their searchable text and their leftover row. Run it after this release is deployed
+- **Move every classic knowledge base in one go:** `backend/scripts/migrate_classic_knowledge_bases.py` reports which agents still use the classic (S3 Vectors) pipeline and, with `--apply`, queues them for the existing upgrade worker. It writes nothing by default and refuses to queue while `CDK_MANAGED_KB_MIGRATION_ENABLED` is off in the deployment (#2969, #2970)
+- **Finish deleting documents that came back:** `backend/scripts/cleanup_resurrected_doc_rows.py` reports documents a late status write brought back after their owner deleted them and, with `--apply`, removes their searchable text and their leftover row. Run it after this release is deployed (#2991, #2992)
+- **An Agents tab on the admin Costs page:** turns, cost, cost per turn, waste and tool error rate for each Agent, with its daily cost. Shown where the release ledger is on (`GET /admin/costs/agents`) (#2955, #2956, #2959, #2960)
+- **Choose when conversations are summarized** (in development, default off: `COMPACTION_SETTINGS_ENABLED` / `CDK_COMPACTION_SETTINGS_ENABLED`, `features.compactionSettings`): a Compaction tab for administrators, a Sooner, Standard or Later choice for users, cost per level on the release ledger, and a per-conversation opt-in past a model's long-prompt price line (#2950, #2952, #2958, #2962, #2972, #2983, #2996)
+- **Long-context window on models** (`longContextMaxInputTokens`), an optional field on the model form. It has no effect while the compaction settings are off (#2982, #2983)
+- **One task list for personal assistants and standing threads**, on the web and the iPhone, with files on tasks (`/tasks` routes; only where those features are on) (#2926, #2927)
+- **A personal assistant says hello when setup ends**, so its chat is open at once (`POST /assistant/thread`; only where personal assistants are on) (#2965, #2966)
+- `backend/scripts/turn_cost_distribution.py` reports what a turn and a conversation cost, from exported cost rows (#2967, #2968)
+- `backend/scripts/probe_bedrock_count_tokens.py` checks which Claude models Bedrock will count tokens for (#2946)
 
 ### ⚠️ Changed
-- **IAM policies are stored on their roles instead of as separate CloudFormation resources.** Permissions are the same. The stack drops from 489 to 455 of CloudFormation's 500 resources with every flag on, and from 438 to 408 with the shipped defaults. The app-api and Runtime roles keep separate policies, which are too large to move safely. The next platform deploy updates about 34 roles and needs no action
-- **`CDK_MANAGED_KB_NEW_DEFAULT` now defaults to off in AWS regions without Bedrock Managed Knowledge Bases** (for example `us-east-2`, `ca-central-1`, `ap-southeast-1`), and synth prints a warning. An explicit value still wins. Deployments in the supported regions are unaffected
-- **The knowledge-base documents bucket no longer allows `http://localhost:4200` on its own.** Every deploy used to add it, whatever the settings said. To upload documents from a local SPA against a deployed environment, list it in `CDK_CORS_ORIGINS`, as the other buckets already require. A deployment without a custom domain still gets its CloudFront address allowed
+- **IAM policies are stored on their roles instead of as separate CloudFormation resources.** Permissions are the same. The stack drops from 489 to 455 of CloudFormation's 500 resources with every flag on, and from 438 to 408 with the shipped defaults. The app-api and Runtime roles keep separate policies, which are too large to move safely. The next platform deploy updates about 34 roles and needs no action (#2980, #2981)
+- **`CDK_MANAGED_KB_NEW_DEFAULT` now defaults to off in AWS regions without Bedrock Managed Knowledge Bases** (for example `us-east-2`, `ca-central-1`, `ap-southeast-1`), and synth prints a warning. An explicit value still wins. Deployments in the supported regions are unaffected (#2969, #2970)
+- **The knowledge-base documents bucket no longer allows `http://localhost:4200` on its own.** Every deploy used to add it, whatever the settings said. To upload documents from a local SPA against a deployed environment, list it in `CDK_CORS_ORIGINS`, as the other buckets already require. A deployment without a custom domain still gets its CloudFront address allowed (#2978, #2979)
+- **Every quota tier is monthly.** The daily period never blocked or warned. A tier stored as Daily is now read as monthly and **starts enforcing its monthly limit**. The admin API refuses `periodType: "daily"` with a 422 (#2947, #2948)
+- **The base system prompt tells the assistant it can't generate images**, and to draw with code where a code tool is on. Each conversation on the default prompt writes its prompt cache once more (#1306, #2923)
+- A backend deploy fails when it can't look up a Lambda's name for any reason but "not published yet". It used to skip that Lambda and report success (#2985, #2986)
 
 ### ⏳ Deprecated
-- **The classic (S3 Vectors) knowledge base engine, including the `rag-ingestion` Lambda.** It keeps working through 1.x and will be removed in 2.0.0, whose deploy will stop if any knowledge base is still on it. New knowledge bases are already managed by default. To move the existing ones, set `CDK_MANAGED_KB_MIGRATION_ENABLED=true` and follow [Before 2.0.0](docs-site/src/content/docs/features/rag.md#before-200). `cdk synth` now warns when `CDK_MANAGED_KB_NEW_DEFAULT=false` keeps creating classic ones. AWS doesn't offer managed knowledge bases in every region; in the others, stay on 1.x until it does
-- **One SSM parameter per table, bucket and function name.** 53 parameters under `/{prefix}/` are replaced by two JSON ones, `/{prefix}/deploy/targets` and `/{prefix}/data/resources`, where the key is the old path without the prefix. Both are published in this release and the stack's own scripts read either, so nothing breaks. The next release stops publishing the old ones by default. If you have scripts of your own that read them, see [the upgrade guide](docs-site/src/content/docs/deployment/upgrade.md) for the list. `CDK_LEGACY_SSM_PARAMETERS=false` drops them now
+- **The classic (S3 Vectors) knowledge base engine, including the `rag-ingestion` Lambda.** It keeps working through 1.x and will be removed in 2.0.0, whose deploy will stop if any knowledge base is still on it. New knowledge bases are already managed by default. To move the existing ones, set `CDK_MANAGED_KB_MIGRATION_ENABLED=true` and follow [Before 2.0.0](docs-site/src/content/docs/features/rag.md#before-200). `cdk synth` now warns when `CDK_MANAGED_KB_NEW_DEFAULT=false` keeps creating classic ones. AWS doesn't offer managed knowledge bases in every region; in the others, stay on 1.x until it does (#2997, #2998)
+- **One SSM parameter per table, bucket and function name.** 53 parameters under `/{prefix}/` are replaced by two JSON ones, `/{prefix}/deploy/targets` and `/{prefix}/data/resources`, where the key is the old path without the prefix. Both are published in this release and the stack's own scripts read either, so nothing breaks. The next release stops publishing the old ones by default. If you have scripts of your own that read them, see [the upgrade guide](docs-site/src/content/docs/deployment/upgrade.md) for the list. `CDK_LEGACY_SSM_PARAMETERS=false` drops them now (#2985, #2986)
 
 ### 🐛 Fixed
-- **A project file is no longer refused with "try again" when trying again can't help.** Where managed knowledge bases are off, the message now says so
-- **A knowledge base upgrade stops at once when an original file is missing from storage.** It names the documents and stays on classic. Before, it retried for about two hours and gave no useful reason. The bulk script reports these as `missing_files` and never queues them
-- **Retrying a failed knowledge base upgrade starts with fresh limits.** One that failed by running out of re-sends or waiting time failed again on the retry's first check, whatever had been fixed since
-- **A document deleted while it is still processing stays deleted.** On the classic pipeline, the last status update recreated a hidden, `complete` record, so an agent could still answer from the deleted text and the owner had nothing to remove. Processing now stops and removes any text it had stored
-- **A synced document that got shorter no longer ends up `failed`.** Removing its leftover text needed an import that did not exist and a permission the ingestion Lambda did not have. The permission needs a platform deploy
-- **A standing thread's move to a new day no longer logs an access error when the user wrote nothing the day before.** Reading the closed day tried to create a Memory record for it, which the scheduled-runs worker may not do. The read now writes nothing (#2989)
+- **A turn stops when the conversation's earlier messages can't be read.** It used to answer as if the conversation were new and write over its saved state. Opening the conversation answers 503, and sharing, forking and rewinding fail instead of treating it as empty (#2933, #2934)
+- **The context meter shows its breakdown again on current Claude models**, as estimates. Bedrock doesn't count tokens for any Claude newer than Sonnet 4.6 (#2945, #2946)
+- **A tool that fails is reported as failed**, not as one to enable, and the assistant no longer links to a drawing with a path that doesn't open (#1306, #2923)
+- **A project file is no longer refused with "try again" when trying again can't help.** Where managed knowledge bases are off, the message now says so (#2969, #2970)
+- **A knowledge base upgrade stops at once when an original file is missing from storage.** It names the documents and stays on classic. Before, it retried for about two hours and gave no useful reason. The bulk script reports these as `missing_files` and never queues them (#2977, #2984)
+- **Retrying a failed knowledge base upgrade starts with fresh limits.** One that failed by running out of re-sends or waiting time failed again on the retry's first check, whatever had been fixed since (#2987, #2988)
+- **A document deleted while it is still processing stays deleted.** On the classic pipeline, the last status update recreated a hidden, `complete` record, so an agent could still answer from the deleted text and the owner had nothing to remove. Processing now stops and removes any text it had stored (#2991, #2992)
+- **A synced document that got shorter no longer ends up `failed`.** Removing its leftover text needed an import that did not exist and a permission the ingestion Lambda did not have. The permission needs a platform deploy (#2991, #2992)
+- **A standing thread's move to a new day no longer logs an access error when the user wrote nothing the day before.** Reading the closed day tried to create a Memory record for it, which the scheduled-runs worker may not do. The read now writes nothing (#2989, #2990)
+- **A finished task posts its result when another connector's sign-in has lapsed.** It used to post that it was waiting (#2928, #2929)
+- **Posts that wait on the user read like the other posts in a thread**, and the iPhone app shows attached images as pictures (#2935, #2936)
+- **A personal assistant's thread goes by the assistant's name**, not its schedule's (#2973, #2974)
+- The conversation archive backfill no longer skips conversations whose cost rows share a message (#2941, #2942)
+- The smoke run stops on a quota refusal instead of publishing a failed run, and the eval users have a standing quota (#2122)
 
 ### 🗑️ Removed
-- **The deploy-time Lambda that rewrote the documents bucket's CORS rules.** CDK sets them on the bucket directly, which frees 5 of the stack's 500 CloudFormation resources
+- **The deploy-time Lambda that rewrote the documents bucket's CORS rules.** CDK sets them on the bucket directly, which frees 5 of the stack's 500 CloudFormation resources (#2978, #2979)
+- **The daily quota period**, on tiers and overrides (#2947, #2948)
+
+### 📦 Dependencies
+- Backend: `strands-agents` and `strands-agents[bidi]` 1.70.0 → 1.71.0 (also in the scheduled-runs Lambda requirements). An agent's MCP tool list stays fixed for its life: 1.71.0 would otherwise swap tools in mid-conversation, which re-writes the cached prompt (#2937, #2938)
+
+### 📚 Docs
+- Designs, not built: tool search for personal assistants (#2924, #2925), dollar ceilings per response and per conversation (#2943, #2944), and the self-hosted decision model on Strands Decider v2 (#2939, #2940)
+- The account tools flag is documented, and several flag lines say where each flag is on (#2953, #2954)
 
 ## [1.46.0] - 2026-12-22
 
