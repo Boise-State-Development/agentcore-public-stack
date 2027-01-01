@@ -1,3 +1,209 @@
+# Release Notes — v1.47.0
+
+**Release Date:** December 31, 2026
+**Previous Release:** v1.46.0 (December 22, 2026)
+
+---
+
+## Highlights
+
+**For admins:**
+- **See what each Agent costs.** The Costs page has an Agents tab with turns, cost, waste and tool errors for every Agent.
+- **Every quota tier is monthly.** The Daily period never blocked anyone and is gone. A tier stored as Daily now enforces its monthly limit, so check yours before you deploy.
+
+**For everyone:**
+- **The assistant no longer answers as if a conversation were new when its history can't be read.** It stops and asks the user to send the message again.
+- **Deleted documents stay deleted.** A document deleted while it was still processing could come back, hidden, and keep being used in answers.
+- **Asking for an image gets an honest answer.** The assistant says it can't generate images, and draws with code where a code tool is on.
+- **The context meter shows what fills the window again** on current Claude models.
+
+**For operators:**
+- **The classic (S3 Vectors) knowledge base engine is deprecated and will be removed in 2.0.0.** A script moves every remaining knowledge base to managed.
+- **The stack uses about 30 fewer CloudFormation resources**, of a limit of 500.
+
+**Action required:** none for most deployments. Read the breaking changes below if you have a Daily quota tier, upload documents from a local web app, or run in a region without Bedrock Managed Knowledge Bases. One new feature flag, off by default. No tables, GSIs or backfills.
+
+---
+
+## Retiring the classic knowledge base engine
+
+New knowledge bases have been managed by default since 1.44.0. This release gives an operator what is needed to move the older ones, and sets the end date (#2970, #2984, #2988, #2992, #2998).
+
+### Moving every knowledge base
+- `backend/scripts/migrate_classic_knowledge_bases.py` reports every agent still on classic, what is ready, and what needs a person. With `--apply` it queues them for the same worker the **Upgrade knowledge base** button uses, smallest first.
+- A knowledge base answers from classic until its managed copy has been checked. One that fails stays classic and keeps working.
+- In our prod the script moved 103 of 105. The two that failed each hold a file Bedrock can't read.
+
+### Upgrades that fail clearly
+- An upgrade stops at once when an original file is missing, and names the documents. It used to retry for about two hours.
+- Retrying a failed upgrade starts with fresh limits. Before, one that had run out of retries failed again on its first check.
+
+### Deleted documents that came back
+On the classic pipeline, the last status update recreated the record of a document deleted while it was processing. The app hid it, so the owner had nothing to remove, but an agent could still answer from its text.
+- Processing now stops when the document is gone, and removes any text it had stored.
+- `backend/scripts/cleanup_resurrected_doc_rows.py` finds the ones that already came back and, with `--apply`, finishes deleting them. They also show up as `missing_files` and hold an agent on classic.
+
+### Deprecation
+Classic, including the `rag-ingestion` Lambda, keeps working through 1.x. A 2.0.0 deploy will stop if any knowledge base is still on it. The docs' Knowledge Bases page has the steps, under "Before 2.0.0". `cdk synth` warns when `CDK_MANAGED_KB_NEW_DEFAULT=false` keeps creating classic ones.
+
+**In a region without Bedrock Managed Knowledge Bases**, stay on 1.x until AWS adds it. There, `CDK_MANAGED_KB_NEW_DEFAULT` now defaults to off: since 1.44.0 such a deployment could declare knowledge bases managed that could never be built.
+
+## What each Agent costs
+
+The admin Costs page has an **Agents** tab, shown wherever the Releases tab is (#2956, #2960).
+
+- **Backend.** `GET /admin/costs/agents?period=YYYY-MM&limit=100` reads the release ledger's existing monthly rows. It writes nothing and adds nothing to a chat turn.
+- **Frontend.** Each row gives the Agent's owner, turns, cost, cost per turn, waste, tool error rate and share of cost, and opens to its daily cost. Grouped rows cover projects and personal assistants, chats with no Agent, deleted Agents and the smallest Agents, so the rows add up to the month's model cost.
+- **Who sees it.** Anyone with the `admin.costs` scope sees every Agent's name and owner, private ones included.
+
+## A turn stops when its history can't be read
+
+The Memory SDK returns the same empty result for a failed read as for a new conversation. The assistant then answered without the history and wrote a fresh record over the saved one (#2934).
+
+- **Turns** now end with a message asking the user to try again in a moment, and write nothing.
+- **Opening** the conversation answers 503, which the web app retries. Sharing, forking, rewinding and exporting fail instead of treating it as empty.
+- We found no case of this in 30 days of prod logs. It is there because one wrong permission would hit every conversation at once.
+- It adds no call to a healthy turn.
+
+## Choose when conversations are summarized (in development)
+
+Off by default, and on only in our dev environment (#2950, #2952, #2958, #2962, #2972, #2983, #2996).
+
+- **Administrators** get a **Compaction** tab under Manage Models: the default level (Sooner, Standard or Later), whether users may choose, and the numbers behind each level.
+- **Users** pick a level in Settings → Chat.
+- **Longer conversations.** Where an administrator allows it, a user can let one conversation go past the point where a model's price jumps, after confirming the price.
+- **What we measured.** Recall is about the same at every level. Sooner isn't always cheaper: in fast Haiku 5.5 chats it can cost as much as Standard. Standard stays the default.
+
+The model form's new **Long-context window** field shows everywhere but does nothing while the flag is off.
+
+## Personal assistants and standing threads (in development)
+
+These are behind existing flags that are off by default, and on only in our dev environment.
+
+- **One task list**, in a panel beside the thread on the web and a tab on the iPhone. Tasks can be added, started, finished and deleted, and can carry files (#2927).
+- **Setup ends in a conversation.** The assistant says hello, offers three starters, and its thread goes by its name (#2966, #2974).
+- **Fixes:** a finished task posts its result even when another connector needs signing in again, and a result that starts a new day offers a link to it (#2929). Posts that wait on the user are calmer, and the iPhone app shows attached images as pictures (#2936). Moving to a new day no longer logs an access error (#2990).
+
+The iPhone changes need a new app build.
+
+## 🐛 Bug fixes
+
+- **The context meter had no breakdown** on any Claude newer than Sonnet 4.6, because Bedrock won't count their tokens. It now shows estimates, and says so (#2946).
+- **A failing tool was reported as one to turn on**, and a drawing could come with a link to a blank page. Both came from the base prompt (#2923).
+- **A synced document that got shorter ended up `failed`.** The cleanup needed an import that didn't exist and a permission the Lambda didn't have (#2992).
+- **Refusing a project file said "try again"** where managed knowledge bases are off and trying again can't help (#2970).
+- **The conversation archive backfill skipped conversations** whose cost rows share a message (#2942).
+
+## ⚠️ Breaking changes
+
+- **Daily quota tiers.** A tier stored as Daily is read as monthly and now blocks at its monthly limit. Until now it never enforced anything. Check Admin → Quotas for such a tier before you deploy. `periodType: "daily"` on the admin API answers 422 (#2948).
+- **Uploading knowledge base documents from a local web app to a deployed environment** needs `http://localhost:4200` in `CDK_CORS_ORIGINS`. Each deploy used to add it without asking (#2979).
+- **New knowledge bases in a region without managed ones** go back to classic, and projects there can't hold files. Don't set `CDK_MANAGED_KB_NEW_DEFAULT` to `true` there: it declares knowledge bases that can never be built (#2970).
+
+## 🏗️ Infrastructure
+
+- **IAM policies are stored on their roles.** The stack drops from 489 to 455 resources with every flag on, and from 438 to 408 with the shipped defaults. Permissions don't change. The app-api and Runtime roles keep separate policies because of IAM's size limit (#2981).
+- **The documents bucket's CORS Lambda is gone**, which frees 5 more (#2979).
+- **Resource names move into two SSM parameters**, `/{prefix}/deploy/targets` and `/{prefix}/data/resources` (#2986). The 53 old ones are still published, and deprecated. The next release stops publishing them by default, which frees 53 resources. If your own scripts read them, the docs' upgrade page has the list. `CDK_LEGACY_SSM_PARAMETERS=false` drops them now.
+- **The `rag-ingestion` role gains `s3vectors:DeleteVectors`** (#2992).
+
+## 📦 Dependencies
+
+| Component | Package | From | To |
+|---|---|---|---|
+| Backend, scheduled-runs Lambdas | `strands-agents`, `strands-agents[bidi]` | 1.70.0 | 1.71.0 |
+
+- 1.71.0 swaps an MCP server's tools into a running agent when the server announces a new list. We keep each agent's list fixed, because a swap re-writes the cached prompt and skips our tool-name checks (#2938).
+- When a model says it is calling a tool but doesn't, a turn now makes up to four model calls instead of three.
+
+## 📚 Docs
+
+- Designs, not built: tool search for personal assistants (#2925), dollar ceilings per response and per conversation (#2944), and the decision model on Strands Decider v2 (#2940).
+- `backend/scripts/turn_cost_distribution.py` measures what a turn and a conversation cost (#2968).
+
+## 🚩 Feature flags
+
+| Flag | Default | Set on | Kind | What on does |
+|---|---|---|---|---|
+| `COMPACTION_SETTINGS_ENABLED` / `CDK_COMPACTION_SETTINGS_ENABLED` / SPA `features.compactionSettings` | **OFF** (in development; only `"true"` enables) | app-api, and the AgentCore Runtime only while on; set both sides the same | Feature switch once finished | Administrators set when conversations are summarized, users pick their own level, and a user can keep more of one conversation where an administrator allows it |
+
+**Other new variable:** `CDK_LEGACY_SSM_PARAMETERS`, on when unset. `false` stops publishing the 53 old SSM parameters. A rollout switch: the next release turns it off by default, and the one after removes it.
+
+**Default changes:** `CDK_MANAGED_KB_NEW_DEFAULT` is now off when unset in regions without Bedrock Managed Knowledge Bases. It stays on elsewhere, and both of our environments set it.
+
+**Retired:** none.
+
+**Still opt-in, on in our prod** (#1798). This release promotes none. Each promotion is its own PR into `develop`.
+- `apiKeyGateway` with `API_KEY_GATEWAY_ENABLED`: on since 1.45.0 (2026-12-19); still in development, and its before-prod list (#2695) is open.
+- `quotaRequests` with `QUOTA_REQUESTS_ENABLED`: on since 1.43.0 and past two weeks in prod. Promotion is also a product choice each deployment may make.
+- `PLATFORM_SELF_SERVICE_ENABLED` (the four account tools) and `CDK_AGENTCORE_RUNTIME_WARMUP_HOOK_ENABLED`: on since 2026-12-29. Both wait two weeks in prod, and the warmup hook also waits on its readout.
+- **Past two weeks in prod; eligible for their own promotion PR:**
+  - `releaseLedger` with `RELEASE_LEDGER_ENABLED`, `projectFileReadiness` with `PROJECT_FILE_READINESS_ENABLED`, and `CONCURRENT_TOOL_EXECUTION_ENABLED` (on since 1.39.0, 2026-11-23);
+  - `skillBundleImport` with `SKILL_BUNDLE_IMPORT_ENABLED`, and `CODE_SANDBOX_ENABLED` (on since 1.40.0, 2026-11-24);
+  - `organizeLists` with `ORGANIZE_LISTS_ENABLED`, and `skillVersionHistory` with `SKILL_VERSION_HISTORY_ENABLED` (on since 1.41.0, 2026-11-28).
+- `knowledgeBaseMode` with `AGENT_KNOWLEDGE_FILES_ENABLED`, and `CONVERSE_DOCUMENTS_AS_TEXT_ENABLED`: promotion waits on its own PR.
+- `WEB_SEARCH_DEFAULT_MAX_RESULTS_ENABLED`: promotion waits on its readout.
+- `WORD_SKILL_SCRIPTS_ENABLED`: the Word tools still run the script trust verdict in shadow, so promotion waits for enforcement.
+- `attachmentCards`: UI only, still landing.
+- `attachmentPlan` with `ATTACHMENT_PLAN_ENABLED`: a rollout switch that retires in its spec's phase 6.
+- `sessionPrewarm`: waits on the Runtime V2 readout of what turnless warms cost.
+- `attachmentKb`, `CONVERSATION_INDEX_ENABLED` and `CODE_SANDBOX_OFFICE_ENABLED`: a cost or retention decision each deployment makes.
+
+## 🛠️ Manual steps
+
+None required. No backfill scripts are added, and `seed_bootstrap_data.py` is unchanged.
+
+### Optional: finish deleting documents that came back
+
+**Run once, after both `platform.yml` and `backend.yml`, on every environment that used the classic engine.** It reports only until you pass `--apply`, and it is safe to run again.
+
+```bash
+cd backend
+uv run python scripts/cleanup_resurrected_doc_rows.py \
+    --project-prefix <prefix> --region <region>            # report: read it first
+uv run python scripts/cleanup_resurrected_doc_rows.py \
+    --project-prefix <prefix> --region <region> --apply --confirm-prefix <prefix>
+```
+
+Run the report again to confirm it finds none.
+
+### Optional: move the classic knowledge bases
+
+Needed before 2.0.0, not for this release. Set `CDK_MANAGED_KB_MIGRATION_ENABLED=true`, run `platform.yml`, run the cleanup above, then:
+
+```bash
+cd backend
+uv run python scripts/migrate_classic_knowledge_bases.py \
+    --project-prefix <prefix> --region <region>            # report: read it first
+uv run python scripts/migrate_classic_knowledge_bases.py \
+    --project-prefix <prefix> --region <region> --apply --confirm-prefix <prefix> --limit 5
+```
+
+Managed storage bills about $5 per GB-month, and the report estimates yours. Once this release is deployed, `--retry-failed` is safe to use on upgrades that failed before it.
+
+### Checks after the deploy (production)
+- Upload a document to an agent from the deployed site, and ask about it.
+- Open Admin → Costs → Agents.
+- Open the context meter in a new chat on Sonnet 5.6; it shows a breakdown marked as estimates.
+- Look for `AccessDenied` in the Lambda logs for an hour. None is expected.
+
+## 🚀 Deployment notes
+
+**Order: `platform.yml`, then `backend.yml`, then `frontend-deploy.yml`.**
+
+- **Platform:** updates about 34 IAM roles, removes the CORS Lambda and adds two SSM parameters. CloudFormation adds each role's new copy of a policy before it removes the old one, so there should be no gap. The Runtime's environment does not change in our prod.
+- **If you ever deploy an older version after this one,** each moved role is without its permissions for a few seconds. A rollback of this deploy itself is not affected.
+- **Backend before frontend.** The Agents tab calls a route the old backend doesn't have.
+- **The backend deploy rolls the Runtime image**, so live Runtime sessions start on a new version. It also replaces the app-api tasks, which cuts off any in-flight coding-tool session (#2695).
+- **Prompt-cache impact:** each conversation on the default system prompt writes its cache once more, because the prompt now covers image requests. Agents with their own instructions are not affected.
+- **Watch after deploy:**
+  - Lambda errors and `AccessDenied`, for the moved IAM policies;
+  - `stream_error` rates, especially "I couldn't load the earlier messages", which should stay at zero;
+  - quota blocks, if you had a Daily tier;
+  - `UnmeteredModelCall` and `model_retry`.
+
+---
+
 # Release Notes — v1.46.0
 
 **Release Date:** December 22, 2026
