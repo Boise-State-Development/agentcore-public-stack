@@ -1,7 +1,7 @@
 """What deleting a conversation removes, in one place.
 
 ``SessionService.delete_session`` only soft-deletes the row. Everything else a
-conversation left behind goes in a cascade of six cleanups:
+conversation left behind goes in a cascade of seven cleanups:
 
 1. AgentCore Memory: the session's short-term events and its summary records.
 2. The session's uploaded files (S3 objects, metadata rows, quota).
@@ -12,10 +12,12 @@ conversation left behind goes in a cascade of six cleanups:
 6. Handoffs and workflow runs opened from the session (``HANDOFF#``,
    ``WFRUN#`` and a checklist step's ``WFCHK#`` rows), which carry the request the user typed for the Agent. The Agent's own conversation is a
    conversation of its own and is not touched.
+7. The tool results the session offloaded to S3, which can quote the user's
+   files and connected apps in full.
 
 Three callers run it: the single delete route, the bulk delete route, and the
 retention pruner (``apis/app_api/conversation_index/session_pruner.py``). They
-all go through :class:`SessionDeleteCascade` so a seventh cleanup added later
+all go through :class:`SessionDeleteCascade` so an eighth cleanup added later
 cannot reach two of them and miss the third.
 
 The routes queue the steps as FastAPI background tasks so the response does
@@ -34,6 +36,8 @@ import inspect
 import logging
 from dataclasses import dataclass
 from typing import Any, Callable, List, Tuple
+
+from apis.shared.sessions.offloaded_results import delete_offloaded_results
 
 logger = logging.getLogger(__name__)
 
@@ -54,13 +58,14 @@ def delete_session_handoffs(user_id: str, session_id: str) -> int:
 
 @dataclass(frozen=True)
 class SessionDeleteCascade:
-    """The six cleanups that follow a soft delete. See the module docstring."""
+    """The seven cleanups that follow a soft delete. See the module docstring."""
 
     session_service: Any
     share_service: Any
     artifact_share_service: Any
     delete_archive: Callable[[str, str], int]
     delete_handoffs: Callable[[str, str], int] = delete_session_handoffs
+    delete_offloaded: Callable[[str, str], int] = delete_offloaded_results
 
     def steps(self, user_id: str, session_id: str) -> List[Tuple[str, Callable[..., Any], Tuple[Any, ...]]]:
         """``(name, callable, args)`` for each cleanup, in order."""
@@ -76,6 +81,8 @@ class SessionDeleteCascade:
             ("conversation_archive", self.delete_archive, (user_id, session_id)),
             # Not gated on the handoffs flag, for the same reason as the archive.
             ("handoffs", self.delete_handoffs, (user_id, session_id)),
+            # Not gated on the offload flag, for the same reason as the archive.
+            ("offloaded_results", self.delete_offloaded, (user_id, session_id)),
         ]
 
     def queue(self, background_tasks: Any, user_id: str, session_id: str) -> None:
