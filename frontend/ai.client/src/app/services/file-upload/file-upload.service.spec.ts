@@ -393,6 +393,15 @@ describe('FileUploadService', () => {
           expect(service.presigningCount()).toBe(0);
           expect(service.hasActivePendingUploads()).toBe(false);
         });
+
+        it('counts for the composer it is on', async () => {
+          const upload = service.uploadFile('session1', new File(['x'], 'notes.txt', { type: 'text/plain' }), 'task-');
+          const presign = await vi.waitFor(() => httpMock.expectOne(r => r.url.endsWith('/presign')));
+          expect([service.presigningFor('task-'), service.presigningFor('')]).toEqual([1, 0]);
+          presign.flush({ detail: 'nope' }, { status: 400, statusText: 'Bad Request' });
+          await upload.catch(() => undefined);
+          expect(service.presigningFor('task-')).toBe(0);
+        });
       });
 
       describe('presign gateway retry', () => {

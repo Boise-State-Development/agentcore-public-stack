@@ -12,6 +12,7 @@ import { Template, Match } from 'aws-cdk-lib/assertions';
 import { PlatformStack } from '../lib/platform-stack';
 import { ProjectsConstruct } from '../lib/constructs/data/projects-construct';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_PREFIX, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 describe('ProjectsConstruct', () => {
   const config = createMockConfig();
@@ -22,7 +23,7 @@ describe('ProjectsConstruct', () => {
       env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
     });
     new ProjectsConstruct(stack, 'Projects', { config });
-    t = Template.fromStack(stack);
+    t = withPoliciesListed(Template.fromStack(stack));
   });
 
   it('names the table `${projectPrefix}-projects` with PK/SK string keys', () => {
@@ -83,7 +84,7 @@ describe('Shared Projects compute wiring', () => {
       env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
     });
     stack.wireCompute();
-    template = Template.fromStack(stack);
+    template = withPoliciesListed(Template.fromStack(stack));
     const runtimes = template.findResources('AWS::BedrockAgentCore::Runtime');
     runtimeEnv = (Object.values(runtimes)[0] as any).Properties.EnvironmentVariables;
   });

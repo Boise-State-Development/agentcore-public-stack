@@ -256,6 +256,12 @@ export interface ManagedModel {
   longContextInputMultiplier?: number | null;
   /** Long-context multiplier on the output rate (Haiku 5.5: 5, OpenAI: 1.5). */
   longContextOutputMultiplier?: number | null;
+  /**
+   * The window a conversation compacts to once its user accepts the long-context
+   * price. Above both the threshold and `maxInputTokens`; absent (0 on the wire
+   * clears it) on a model that doesn't offer that.
+   */
+  longContextMaxInputTokens?: number | null;
   /** Knowledge cutoff date for the model */
   knowledgeCutoffDate?: string | null;
   /** Whether this model supports prompt caching (Bedrock only) */
@@ -416,6 +422,12 @@ export interface ManagedModelFormData {
   longContextInputMultiplier?: number | null;
   /** Long-context multiplier on the output rate (Haiku 5.5: 5, OpenAI: 1.5). */
   longContextOutputMultiplier?: number | null;
+  /**
+   * The window a conversation compacts to once its user accepts the long-context
+   * price. Above both the threshold and `maxInputTokens`; absent (0 on the wire
+   * clears it) on a model that doesn't offer that.
+   */
+  longContextMaxInputTokens?: number | null;
   /** Knowledge cutoff date for the model */
   knowledgeCutoffDate?: string | null;
   /** Whether this model supports prompt caching (Bedrock only) */

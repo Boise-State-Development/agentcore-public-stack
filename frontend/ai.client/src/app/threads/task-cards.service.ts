@@ -7,6 +7,7 @@ import { ToastService } from '../services/toast/toast.service';
 import { HandoffStateService } from '../session/services/handoff/handoff-state.service';
 import { HandoffView } from '../session/services/handoff/handoff.models';
 import { ThreadPostsStateService } from './thread-posts-state.service';
+import { ThreadsService } from './threads.service';
 
 /** Who would do a task: an Agent the user picked or the model named, or the thread's own. */
 export interface TaskAgent {
@@ -37,7 +38,7 @@ interface RunTaskResponse {
 /** The post a thread re-read is waiting to see: one of `kind` that names the card `taskId`. */
 export interface ExpectedTaskPost {
   taskId: string;
-  kind: 'task_started' | 'task_result';
+  kind: 'task_started' | 'task_result' | 'waiting';
 }
 
 /** The parts of `GET /sessions/{id}/messages` a thread re-read takes. */
@@ -51,9 +52,15 @@ const QUIET = { context: new HttpContext().set(SUPPRESS_ERROR_TOAST, true) };
 /** A thread re-read waiting on a post tries this many times in all, this far apart. */
 const THREAD_READ_ATTEMPTS = 3;
 const THREAD_READ_RETRY_MS = 4_000;
+/** An outcome can start the thread's new day, whose notes sweep may take 20 seconds first. */
+const OUTCOME_READ_ATTEMPTS = 8;
 
 /** Why app-api refused to start a task, in words. A 409 is handled apart: the card already ran. */
+/** app-api wouldn't take one of the task's files. */
+export const TASK_FILE_REFUSED = "A file can't be used for this task. Remove it and attach it again.";
+
 function refusalMessage(status: number): string {
+  if (status === 400) return TASK_FILE_REFUSED;
   if (status === 422) return 'Choose an Agent to run this task.';
   if (status === 404) return "You can't use that Agent. Choose another.";
   return "Couldn't start the task. Try again.";
@@ -77,6 +84,7 @@ export class TaskCardsService {
   private readonly config = inject(ConfigService);
   private readonly state = inject(HandoffStateService);
   private readonly posts = inject(ThreadPostsStateService);
+  private readonly threads = inject(ThreadsService);
   private readonly toast = inject(ToastService);
 
   private readonly sheet = signal<TaskRunSheet | null>(null);
@@ -106,19 +114,19 @@ export class TaskCardsService {
   }
 
   /**
-   * Start: run the card as written, in one click. No prompt is sent, so the card's own is used
-   * and the row isn't marked edited; the Agent goes only when one was matched or picked. The card
+   * Start: run the card as written, in one click. Without `prompt` none is sent, so the card's own
+   * is used and the row isn't marked edited; the Tasks panel sends one when the user added a note. The Agent goes only when one was matched or picked. The card
    * reads as Starting at once, and goes back to its offer with the reason if app-api refuses.
    */
-  async start(card: HandoffView, agent: TaskAgent): Promise<void> {
+  async start(card: HandoffView, agent: TaskAgent, prompt?: string, fileUploadIds?: readonly string[]): Promise<void> {
     const id = card.handoffId;
     if (this.starting().has(id)) return;
     if (this.sheet()?.card.handoffId === id) this.sheet.set(null);
     this.setStartError(id, null);
     this.setStarting(id, true);
     try {
-      const started = await this.postRun(card, agent);
-      this.claimed(card, agent, started, false);
+      const started = await this.postRun(card, agent, prompt, fileUploadIds);
+      this.claimed(card, agent, started, prompt !== undefined);
     } catch (error) {
       const status = error instanceof HttpErrorResponse ? error.status : 0;
       if (status === 409) {
@@ -132,13 +140,24 @@ export class TaskCardsService {
     }
   }
 
+  /**
+   * What the task's Agent would be told, or `null` when it can't be read. By id, because lists and
+   * replays leave a suggestion's prompt out.
+   */
+  async instructions(card: HandoffView): Promise<string | null> {
+    try {
+      return (await this.read(card.sessionId, card.handoffId)).request;
+    } catch {
+      return null;
+    }
+  }
+
   /** Edit instructions: open the sheet and read the card's prompt. */
   async editInstructions(card: HandoffView, agent: TaskAgent): Promise<void> {
-    const sessionId = card.sessionId;
     this.setStartError(card.handoffId, null);
-    this.sheet.set({ sessionId, card, agent, phase: 'loading', original: '', prompt: '' });
+    this.sheet.set({ sessionId: card.sessionId, card, agent, phase: 'loading', original: '', prompt: '' });
     try {
-      const row = await this.read(sessionId, card.handoffId);
+      const row = await this.read(card.sessionId, card.handoffId);
       if (this.sheet()?.card.handoffId !== card.handoffId) return;
       this.state.upsertRow({ ...row, request: '' });
       this.sheet.update(s => (s ? { ...s, card: row, phase: 'ready', original: row.request, prompt: row.request } : s));
@@ -186,11 +205,20 @@ export class TaskCardsService {
    * With `expected`, a read that doesn't bring that post yet is tried again a few times, since
    * the worker can write the post a moment after the card's row moves; a post already here costs
    * no read at all.
+   *
+   * A task's outcome may instead start the thread's new day, and is then never posted here. The
+   * threads list is refreshed with each read, so the page can offer the new day, and the wait
+   * ends once the list says the thread moved on.
    */
   async refreshThread(sessionId: string, expected?: ExpectedTaskPost): Promise<void> {
-    for (let attempt = 0; attempt < THREAD_READ_ATTEMPTS; attempt += 1) {
+    const outcome = !!expected && expected.kind !== 'task_started';
+    const wasCurrent = this.threads.threadForSession(sessionId) !== null;
+    const attempts = outcome ? OUTCOME_READ_ATTEMPTS : THREAD_READ_ATTEMPTS;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
       if (expected && this.hasPost(sessionId, expected)) return;
       if (attempt > 0) await wait(THREAD_READ_RETRY_MS);
+      if (outcome && wasCurrent && this.threads.threadForSession(sessionId) === null) return;
+      this.threads.refresh();
       const read = await this.readThread(sessionId);
       if (!read || !expected) return;
     }
@@ -211,10 +239,16 @@ export class TaskCardsService {
   }
 
   /** `POST …/run`. The prompt goes only when the user changed it; the Agent only when one was chosen. */
-  private postRun(card: HandoffView, agent: TaskAgent, prompt?: string): Promise<RunTaskResponse> {
-    const body: { agentId?: string; prompt?: string } = {};
+  private postRun(
+    card: HandoffView,
+    agent: TaskAgent,
+    prompt?: string,
+    fileUploadIds?: readonly string[],
+  ): Promise<RunTaskResponse> {
+    const body: { agentId?: string; prompt?: string; fileUploadIds?: readonly string[] } = {};
     if (agent.agentId) body.agentId = agent.agentId;
     if (prompt) body.prompt = prompt;
+    if (fileUploadIds?.length) body.fileUploadIds = fileUploadIds;
     return firstValueFrom(
       this.http.post<RunTaskResponse>(`${this.url(card.sessionId, card.handoffId)}/run`, body, QUIET),
     );

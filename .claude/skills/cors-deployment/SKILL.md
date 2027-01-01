@@ -19,7 +19,7 @@ So the list is less about CORS than its name suggests. It has four live jobs:
 
 | Job | Where | Breaks without it |
 |---|---|---|
-| S3 bucket CORS for presigned uploads straight from the browser | `constructs/data/file-upload-construct.ts`, `constructs/rag/rag-data-construct.ts` (+ `spa/rag-cors-updater-construct.ts`), `constructs/fine-tuning/fine-tuning-data-construct.ts` | Uploads fail in the browser with a CORS error |
+| S3 bucket CORS for presigned uploads straight from the browser | `constructs/data/file-upload-construct.ts`, `constructs/rag/rag-data-construct.ts` (a deployment with no `CDK_DOMAIN_NAME` also gets the SPA's CloudFront origin, added in `platform-stack.ts`), `constructs/fine-tuning/fine-tuning-data-construct.ts` | Uploads fail in the browser with a CORS error |
 | Local dev: `ng serve` on `:4200` calls `http://localhost:8000` (`environment.ts`), a real cross-origin request | `CORSMiddleware` in `apis/app_api/main.py` | Every local request fails preflight |
 | Origin allowlists that reuse the variable | voice WebSocket origin check (`apis/app_api/voice/routes.py`), `OAuth2CallbackUrl` validation (`apis/shared/middleware/agentcore_context.py`), the `SKIP_AUTH` guard in `apis/app_api/main.py` | Voice and MCP OAuth consent reject legitimate origins; the guard against `SKIP_AUTH` on a non-local deployment loses its input |
 | `CORSMiddleware` on app-api and inference-api in deployed environments | `apis/app_api/main.py`, `apis/inference_api/main.py` | Nothing today — no browser calls them cross-origin. Harmless; keep it for local dev and for any future cross-origin client |

@@ -540,6 +540,9 @@ export const CURATED_BEDROCK_MODELS: CuratedModel[] = [
       longContextThresholdTokens: 100_000,
       longContextInputMultiplier: 5,
       longContextOutputMultiplier: 5,
+      // The card's full window, for a conversation whose user accepts the 5x
+      // price (compaction-threshold-settings spec §3.11). Nothing else reads it.
+      longContextMaxInputTokens: 1_000_000,
       // The window compaction works to, kept at the pricing line so a turn
       // rarely reaches it: compaction cuts at 50K, aims for 12.5K and forces a
       // cut at 70K. It cannot cut a tool prefix, though — a ~90K connector
@@ -777,11 +780,15 @@ const mantleDefaults = (): Pick<
  */
 const openaiLongContext = (): Pick<
   ManagedModelFormData,
-  'longContextThresholdTokens' | 'longContextInputMultiplier' | 'longContextOutputMultiplier'
+  | 'longContextThresholdTokens'
+  | 'longContextInputMultiplier'
+  | 'longContextOutputMultiplier'
+  | 'longContextMaxInputTokens'
 > => ({
   longContextThresholdTokens: 272_000,
   longContextInputMultiplier: 2,
   longContextOutputMultiplier: 1.5,
+  longContextMaxInputTokens: 1_000_000,
 });
 
 // Pricing verified against the AWS Bedrock pricing page (2026-06); modalities,

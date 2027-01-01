@@ -166,6 +166,17 @@ class TestSchedule:
         assert len(stored) == 1
         assert not scm._pending
 
+    @pytest.mark.asyncio
+    async def test_extra_attributes_reach_the_row_and_an_unset_one_does_not(self, stored):
+        scm.schedule_side_call_cost(
+            call_kind=scm.COMPACTION_SUMMARY, session_id="s1", user_id="u1", choice=_assigned_sonnet(),
+            response=RESPONSE, attributes={"compactionLevel": "later", "turnModelId": None},
+        )
+        await asyncio.gather(*list(scm._pending))
+        row = stored[0]["message_metadata"].model_dump(by_alias=True)
+        assert (row["compactionLevel"], row["callKind"]) == ("later", scm.COMPACTION_SUMMARY)
+        assert "turnModelId" not in row
+
     @pytest.mark.parametrize(
         "session_id, user_id, response",
         [

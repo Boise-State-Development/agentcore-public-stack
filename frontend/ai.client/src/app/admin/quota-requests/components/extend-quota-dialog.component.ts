@@ -4,11 +4,11 @@ import { RouterLink } from '@angular/router';
 import { DialogShellComponent } from '../../../components/dialog/dialog-shell.component';
 import { UserSearchResult } from '../../../assistants/models/assistant.model';
 import {
-  endOfPeriod,
+  endOfMonth,
   formatAmount,
   isoDate,
   nextOccurrence,
-  perPeriod,
+  PER_MONTH,
 } from '../../../services/quota/quota-format';
 import {
   AdminQuotaRequest,
@@ -113,7 +113,7 @@ type Kind = 'one_time' | 'standing';
 
           <div>
             <label for="extend-amount" class="block text-sm/6 font-medium text-gray-900 dark:text-white">
-              {{ kind() === 'standing' ? 'Cap ' + per() : 'Amount ' + per() }}
+              {{ kind() === 'standing' ? 'Cap ' + per : 'Amount ' + per }}
             </label>
             <div class="mt-1 flex flex-wrap items-center gap-3">
               <div class="relative w-40">
@@ -285,7 +285,7 @@ export class ExtendQuotaDialogComponent {
   readonly saving = signal(false);
   readonly error = signal<string | null>(null);
 
-  readonly per = computed(() => perPeriod(this.data.mode === 'approve' ? this.data.request.context.periodType : 'monthly'));
+  readonly per = PER_MONTH;
   readonly chargeback = computed(() => this.kind() === 'standing' || this.fundingMode() === 'chargeback');
 
   readonly title = computed(() => (this.data.mode === 'approve' ? 'Approve request' : 'Extend quota'));
@@ -300,7 +300,7 @@ export class ExtendQuotaDialogComponent {
   });
 
   readonly requestedAmountLabel = computed(() =>
-    this.data.mode === 'approve' ? `${formatAmount(toAmount(this.data.request.requestedAmount))} ${this.per()}` : '',
+    this.data.mode === 'approve' ? `${formatAmount(toAmount(this.data.request.requestedAmount))} ${this.per}` : '',
   );
 
   readonly amount = computed<number | null>(() => {
@@ -313,7 +313,7 @@ export class ExtendQuotaDialogComponent {
     const amount = this.amount();
     if (!this.attempted() && !this.amountText()) return null;
     if (amount === null || !Number.isFinite(amount) || amount <= 0) return 'Enter an amount above $0.';
-    if (amount > ADMIN_AMOUNT_CEILING) return `Amounts are limited to ${formatAmount(ADMIN_AMOUNT_CEILING)} ${this.per()}.`;
+    if (amount > ADMIN_AMOUNT_CEILING) return `Amounts are limited to ${formatAmount(ADMIN_AMOUNT_CEILING)} ${this.per}.`;
     return null;
   });
 
@@ -352,7 +352,7 @@ export class ExtendQuotaDialogComponent {
       fund: describeFundingSource(this.fundingSource(), this.data.policy.fundingFields) || 'the funding source',
       cap: this.amount(),
       through: this.through(),
-      per: this.per(),
+      per: this.per,
     }),
   );
 
@@ -394,7 +394,7 @@ export class ExtendQuotaDialogComponent {
     const now = new Date();
     if (kind === 'standing') return nextOccurrence(now, this.data.policy.fiscalYearEnd);
     if (this.data.mode === 'approve' && this.data.request.requestedUntil >= this.today) return this.data.request.requestedUntil;
-    return endOfPeriod(now, 'monthly');
+    return endOfMonth(now);
   }
 
   inputValue(event: Event): string {

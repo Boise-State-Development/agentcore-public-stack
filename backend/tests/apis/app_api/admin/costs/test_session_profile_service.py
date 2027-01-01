@@ -213,6 +213,19 @@ async def test_diagnoses_use_the_refined_peak_not_the_rows_last_context(monkeypa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("ceiling,over", [(200_000, False), (50_000, True), (None, True)])
+async def test_the_threshold_is_the_trigger_the_conversation_ran_under(monkeypatch, ceiling, over):
+    """150k is over the deployment's 100k, and under `later`'s 200k."""
+    monkeypatch.delenv("AGENTCORE_MEMORY_COMPACTION_TOKEN_THRESHOLD", raising=False)
+    policy = {"ceiling": ceiling, "level": "later", "levelSource": "user"} if ceiling else None
+    row = _row(lastContextTokens=150_000, compaction={"checkpoint": 0, "policy": policy})
+    p = await _service(row, []).get_session_profile("s1")
+    assert p.compaction_threshold == (ceiling or 100_000)
+    assert (p.compaction_level, p.compaction_level_source) == (("later", "user") if ceiling else (None, None))
+    assert ("OVER_COMPACTION_THRESHOLD" in {d.code for d in p.diagnoses}) is over
+
+
+@pytest.mark.asyncio
 async def test_share_of_user_period_uses_the_current_month():
     p = await _service(_row(totalCost=6.0), [], period_cost=8.0).get_session_profile("s1")
     assert p.session.share_of_user_period == 75.0

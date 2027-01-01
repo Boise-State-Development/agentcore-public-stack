@@ -83,6 +83,10 @@ COUNT_TOKENS_TIMEOUT_DEFAULT = 2.0
 COUNT_TOKENS_MAX_ATTEMPTS_ENV = "COUNT_TOKENS_MAX_ATTEMPTS"
 COUNT_TOKENS_MAX_ATTEMPTS_DEFAULT = 1
 
+#: The Claude base id that counts for a Claude model CountTokens refuses. The
+#: ``/v1`` gateway's ``PROXY_COUNT_MODEL_ID`` is the same choice.
+PROXY_COUNT_MODEL_ID = "anthropic.claude-sonnet-4-6"
+
 _THROTTLE_CODES = frozenset({"ThrottlingException", "TooManyRequestsException", "ServiceQuotaExceededException"})
 
 
@@ -196,6 +200,19 @@ class CountTokensBedrockModel(BedrockModel):
         base_id = base_foundation_model_id(self.config["model_id"])
         return base_id not in _strands_bedrock._SKIP_COUNT_TOKENS_MODELS
 
+    @property
+    def proxy_count_available(self) -> bool:
+        """Whether :meth:`proxy_count_tokens` can stand in for a native count:
+        a Claude model on the skip list, while the proxy itself is not on it
+        (it is when the role lacks ``bedrock:CountTokens``). Claude only,
+        because another provider's tokenizer has no known ratio to the proxy's."""
+        if self.config.get("use_native_token_count") is not True or self.token_count_is_authoritative:
+            return False
+        return (
+            base_foundation_model_id(self.config["model_id"]).startswith("anthropic.")
+            and PROXY_COUNT_MODEL_ID not in _strands_bedrock._SKIP_COUNT_TOKENS_MODELS
+        )
+
     def _get_count_client(self) -> Any:
         """The dedicated CountTokens client, built on first use.
 
@@ -244,9 +261,34 @@ class CountTokensBedrockModel(BedrockModel):
         ``None`` knows it has no native count, instead of having to infer it
         from ``heuristic_count_fallbacks``.
         """
+        return self._count_with(
+            base_foundation_model_id(self.config["model_id"]), messages, tool_specs, system_prompt_content
+        )
+
+    def proxy_count_tokens(
+        self,
+        messages: Messages,
+        tool_specs: Optional[list[ToolSpec]] = None,
+        system_prompt_content: Optional[list[SystemContentBlock]] = None,
+    ) -> Optional[int]:
+        """``native_count_tokens``, counted by ``PROXY_COUNT_MODEL_ID``.
+
+        **Not this model's count**: the proxy has another tokenizer, so the
+        number is only good for an estimate shown to a user. Never bill or
+        compact on it. Blocking, like ``native_count_tokens``.
+        """
+        return self._count_with(PROXY_COUNT_MODEL_ID, messages, tool_specs, system_prompt_content)
+
+    def _count_with(
+        self,
+        base_id: str,
+        messages: Messages,
+        tool_specs: Optional[list[ToolSpec]],
+        system_prompt_content: Optional[list[SystemContentBlock]],
+    ) -> Optional[int]:
+        """One CountTokens call against ``base_id``, or ``None``."""
         if self.config.get("use_native_token_count") is not True:
             return None
-        base_id = base_foundation_model_id(self.config["model_id"])
         if base_id in _strands_bedrock._SKIP_COUNT_TOKENS_MODELS:
             return None
         try:

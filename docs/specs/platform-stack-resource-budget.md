@@ -1,6 +1,6 @@
 # PlatformStack resource budget: the reduction plan
 
-**Status:** Phase 0 shipped with this document. Phase 2 (§5) shipped in #1808. The IAM change (§4) is in progress. Phase 1 (§3) is proposed.
+**Status:** Phase 0 shipped with this document. Phase 2 (§5) shipped in #1808. The IAM change (§4) is in progress. Policies stored on their roles (§5a) shipped in 2026-12. Phase 1 (§3) is at release N: both forms are published.
 **Guard:** `infrastructure/test/platform-ceilings.test.ts` prints the live numbers on every run. Read the guard, not the figures here.
 
 ## 1. Where we are
@@ -75,9 +75,9 @@ Most of the first two groups exist only so a script can find a name. Lambda name
    - `/{prefix}/deploy/targets`, for the deploy targets
    - `/{prefix}/data/resources`, for the data resources
 
-   Each is a JSON object mapping a stable logical key (`kbMigrationWorker`, `usersTable`) to the physical name, plus a `schemaVersion`. There are two because one would not fit: a Standard parameter holds 4 KB, and together they need roughly that much at the 21-character maximum prefix. The guard asserts each manifest's rendered size at the maximum prefix, the same way it already does for IAM policies.
-2. **Add one reader per language:** `scripts/lib/platform-resources.sh` (bash with `jq`) and `scripts/lib/platform_resources.py`. Each reads the manifest first and **falls back to the old per-resource parameter**. Every in-repo reader listed above switches to it in the same PR.
-3. **Keep the runtime and operator parameters** from the third group as they are. They have stable names people type by hand, and the backend reads two of them on the turn path.
+   Each is a JSON object plus a `schemaVersion`. **The key is the old parameter's path without the prefix** (`users/users-table-name`), so nobody, here or in a fork, needs a table to translate old names to new ones. There are two because one would not fit: a Standard parameter holds 4 KB, and together they need roughly that much at the 21-character maximum prefix. The guard asserts each manifest's rendered size at the maximum prefix, the same way it already does for IAM policies.
+2. **Add one reader per language:** `scripts/common/platform-resources.sh` (bash with `jq`) and `scripts/common/platform_resources.py`. Each reads the manifest first and **falls back to the old per-resource parameter**. Every in-repo reader listed above switches to it in the same PR.
+3. **Keep the runtime and operator parameters** from the third group as they are, plus `artifacts/table-name` and `artifacts/bucket-name`, which the artifact tools read on the Runtime (its environment has no room for them). They have stable names people type by hand, and the backend reads two of them on the turn path.
 4. **Add an allow-list test** that fails when a new per-resource name parameter appears outside it, so this number does not grow back one feature at a time.
 
 ### Keeping it painless for forks
@@ -88,13 +88,13 @@ A fork can be hurt in two ways. It may deploy the infrastructure and the scripts
 |---|---|---|---|
 | N | the manifests **and** the old parameters (`legacySsmParameters` defaults on, +2 resources) | manifest first, falling back to the old parameter | none. The release notes list each old path and its manifest key |
 | N+1 | the manifests only. `CDK_LEGACY_SSM_PARAMETERS=true` brings the old parameters back | unchanged | a fork with its own scripts either updates them or sets the variable for one more release |
-| N+2 | the manifests only. The switch and the fallbacks are deleted | manifest only | none for anyone who acted at N+1 |
+| N+2 | the manifests only. The switch is deleted | unchanged: the fallback stays a few releases longer, because a fork may skip releases and run new scripts against an old stack | none for anyone who acted at N+1 |
 
 - **The fallback order makes deploy order irrelevant.** New scripts read an old stack through the fallback. Old scripts read a new stack at release N because both are published.
 - **`legacySsmParameters` is a rollout switch** under the `CLAUDE.md` rules. Its retirement condition goes in its docstring and the docs-site row, and it gets a line on the tracking issue (#1422). The CHANGELOG gets a `Deprecated` entry at N and a `Removed` entry at N+2 naming every path.
-- **Docs:** the docs-site upgrade page gets the old-path → manifest-key table and a one-line `jq` recipe. `local-development.md` already says to pull values with `get-parameters-by-path`, which finds the manifests unchanged; the `.env.example` comments that name a path are updated.
+- **Docs:** the docs-site upgrade page lists every path that goes away, with a one-line `jq` recipe. `local-development.md` already says to pull values with `get-parameters-by-path`, which finds the manifests unchanged. The paths `.env.example` names are ones that stay.
 
-**Net:** about 51 parameters become 2 at N+1, which takes the all-on count from 450 to about **401**.
+**Net:** 53 parameters become 2 at N+1. With every flag on, the count is 453 at N and **400** at N+1. At the longest prefix the manifests reach 2,306 and 2,259 of 4,096 characters.
 
 **The catch is timing.** Release N adds 2 resources, and the saving lands one release later. That is why Phase 1 is not the first thing to ship before a feature that is already waiting (§7). It is worth starting early anyway, because each of its steps waits for a release.
 
@@ -130,6 +130,24 @@ The change:
 **Fork pain:** someone who tears down with a bare `cdk destroy` or the console now gets "bucket not empty" and has to empty the buckets by hand. Teardown is rare and the failure message says what to do. Even so, this is a `Changed` CHANGELOG entry, and the docs-site teardown page should be checked first so it already points at the script.
 
 **Net (measured):** exactly 15 fewer in both columns, 434 → 419 with shipped defaults and 447 → 432 with every flag on, in the release it ships in. A `production: true` synth now has the same count. A production deployment is unchanged, because it never had these resources.
+
+## 5a. Store each role's policy on the role (−34 with every flag on, −30 with shipped defaults)
+
+CDK gives nearly every role a separate `AWS::IAM::Policy`, and each one is a resource. `InlineRolePolicies` (`infrastructure/lib/constructs/security/inline-role-policies.ts`), an aspect on `PlatformStack`, moves them into the role's own `Policies` property at synth. Constructs still call `addToRolePolicy` and `grant*` as before. The permissions are the same, and so is IAM's limit of 10,240 characters across a role's inline policies.
+
+A policy stays a separate resource in three cases:
+
+- **Two copies would not fit on the role.** A deploy that moves a policy adds the inline copy, then deletes the separate one during cleanup, so the role briefly holds both. The aspect estimates the size on the high side and leaves anything over about 5,000 characters alone. Today that is the app-api task role and the Runtime execution role. A fork's own large policies are covered by the same rule.
+- **The role is in a reference loop with something its policy names.** `keepPolicyStandalone(role)` says so in the construct. Today that is the code interpreter's role and the office file system's seeder role. A loop nobody declared fails CI, because `Template.fromStack` refuses a circular dependency.
+- **It is attached to more than one role**, or to a user or group.
+
+The inline copy has a name of its own (`…-inline`), because CloudFormation deletes the separate policy by name.
+
+**Known limit:** a policy that later grows past the size rule moves back out to a separate resource. CloudFormation updates the role before it creates that policy, so the role is without those permissions for a few seconds during that one deploy. Rolling this change back by deploying an older version does the same for every moved policy.
+
+**In tests**, wrap a template with `withPoliciesListed` (`infrastructure/test/helpers/role-policies.ts`) before looking for `AWS::IAM::Policy`. Without it, a "never grants X" test passes without seeing most grants.
+
+**Fork pain:** none.
 
 ## 6. The Runtime environment needs no refactor
 

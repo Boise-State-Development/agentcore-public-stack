@@ -297,6 +297,15 @@ describe('ComposerAddMenuComponent', () => {
     );
   });
 
+  it('offers files and nothing else in a thread or a task', async () => {
+    fixture.componentRef.setInput('filesOnly', true);
+    fixture.componentRef.setInput('showSkills', false);
+    await openMenu();
+    expect(trigger().getAttribute('aria-label')).toBe('Add files');
+    const rows = [...menu()!.querySelectorAll('[data-testid]')].map(row => row.getAttribute('data-testid'));
+    expect(rows).toEqual(['composer-add-device', 'composer-add-source-google']);
+  });
+
   it('shows no source row when the catalog is empty or cannot be read', async () => {
     listFileSources.mockRejectedValueOnce(new Error('503'));
     await openMenu();

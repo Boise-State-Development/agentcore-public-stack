@@ -103,6 +103,67 @@ def test_the_chat_ceiling_is_the_compaction_policys():
     assert routes._chat_ceiling(1_000_000) == 100_000
 
 
+@pytest.fixture
+def levels(monkeypatch):
+    """Compaction settings on, with the admin's item cached (or not) by the test."""
+    from apis.shared.caching import config_cache
+    from apis.shared.compaction_settings import repository
+
+    monkeypatch.setenv("COMPACTION_SETTINGS_ENABLED", "true")
+    monkeypatch.setenv("DYNAMODB_MANAGED_MODELS_TABLE_NAME", "managed-models")
+
+    def never(_):
+        raise AssertionError("the document budget must not read the settings")
+
+    monkeypatch.setattr(repository, "_read_item", never)
+    cache = config_cache.get_config_cache()
+    cache.clear()
+
+    def hold(*items):
+        cache._entries[repository.COMPACTION_SETTINGS_CACHE_KEY] = (float("inf"), list(items))
+
+    yield hold
+    cache.clear()
+
+
+def _last(level: str, source: str, **extra) -> dict:
+    return {"level": level, "levelSource": source, **extra}
+
+
+def test_the_budget_follows_the_last_turns_level_on_a_cold_cache(levels):
+    assert routes._chat_ceiling(1_000_000) == 100_000
+    assert routes._chat_ceiling(1_000_000, _last("sooner", "admin")) == 50_000
+    # The level only: the snapshot's ceiling is the previous model's.
+    assert routes._chat_ceiling(100_000, _last("later", "user", ceiling=200_000)) == 60_000
+    assert routes._chat_ceiling(1_000_000, _last("nonsense", "user")) == 100_000
+
+
+def test_a_cached_item_decides_unless_the_user_chose(levels):
+    levels({"defaultLevel": "sooner", "allowedLevels": ["sooner", "standard"], "version": 1})
+    assert routes._chat_ceiling(1_000_000) == 50_000
+    assert routes._chat_ceiling(1_000_000, _last("standard", "admin")) == 50_000
+    assert routes._chat_ceiling(1_000_000, _last("standard", "user")) == 100_000
+    assert routes._chat_ceiling(1_000_000, _last("later", "user")) == 50_000
+
+
+def test_the_budget_ignores_levels_while_the_settings_are_off(levels, monkeypatch):
+    monkeypatch.setenv("COMPACTION_SETTINGS_ENABLED", "")
+    assert routes._chat_ceiling(1_000_000, _last("later", "user")) == 100_000
+
+
+def test_a_raised_budget_stays_under_the_long_context_line(levels):
+    assert routes._chat_ceiling(1_000_000, _last("later", "user"), 272_000) == 181_332
+
+
+def test_the_plan_reads_the_level_off_the_turns_own_session_row(levels):
+    row = {"compaction": {"policy": _last("sooner", "admin")}}
+    attachments = _attachments([_row("up-a", "big.pdf", PDF, text=9_600, pages=10)], token_profile())
+    attachments.compaction_policy = routes._stored_compaction_policy(row)
+    _carry_out_token_plan(attachments, _model(*SONNET46))
+    assert attachments.model_facts.chat_ceiling == 50_000
+    assert [routes._stored_compaction_policy(r) for r in (None, {}, {"compaction": None})] == [None] * 3
+
+
 def test_over_budget_files_move_on_demand_in_attachment_order():
     """Haiku 5.5's budget is 25k: a prose 10-page PDF (~29k) leaves, a small docx stays text."""
     rows = [

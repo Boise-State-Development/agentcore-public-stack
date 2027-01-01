@@ -278,7 +278,6 @@ class QuotaResolver:
                 tier_id=f"override_{override.override_id}",
                 tier_name="Custom Override",
                 monthly_cost_limit=override.monthly_cost_limit or 0,
-                daily_cost_limit=override.daily_cost_limit,
                 action_on_limit="block",
                 soft_limit_percentage=80.0,
                 enabled=True,

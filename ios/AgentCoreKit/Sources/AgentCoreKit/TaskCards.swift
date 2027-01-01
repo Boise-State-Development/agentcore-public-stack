@@ -79,6 +79,13 @@ public struct TaskCard: Sendable, Hashable, Identifiable, Decodable {
     public let runClaimedAt: Date?
     /// The user edited the instructions before Run.
     public let promptEdited: Bool
+    public let updatedAt: Date?
+    /// When the user marked it done in their task list (§9.11).
+    public let resolvedAt: Date?
+    /// The key of the item it is about, in the post that offered it.
+    public let itemKey: String?
+    /// The user typed this task themselves, so it isn't a suggestion.
+    public let isUsersOwn: Bool
 
     public var id: String { handoffId }
 
@@ -99,7 +106,11 @@ public struct TaskCard: Sendable, Hashable, Identifiable, Decodable {
         createdAt: Date? = nil,
         expiresAt: Date? = nil,
         runClaimedAt: Date? = nil,
-        promptEdited: Bool = false
+        promptEdited: Bool = false,
+        updatedAt: Date? = nil,
+        resolvedAt: Date? = nil,
+        itemKey: String? = nil,
+        isUsersOwn: Bool = false
     ) {
         self.handoffId = handoffId
         self.sessionId = sessionId
@@ -118,6 +129,10 @@ public struct TaskCard: Sendable, Hashable, Identifiable, Decodable {
         self.expiresAt = expiresAt
         self.runClaimedAt = runClaimedAt
         self.promptEdited = promptEdited
+        self.updatedAt = updatedAt
+        self.resolvedAt = resolvedAt
+        self.itemKey = itemKey
+        self.isUsersOwn = isUsersOwn
     }
 
     public init(from decoder: any Decoder) throws {
@@ -144,6 +159,11 @@ public struct TaskCard: Sendable, Hashable, Identifiable, Decodable {
         self.expiresAt = ServerTimestamp.parse(container.lenient(String.self, forKey: .expiresAt))
         self.runClaimedAt = ServerTimestamp.parse(container.lenient(String.self, forKey: .runClaimedAt))
         self.promptEdited = container.lenient(Bool.self, forKey: .promptEdited) ?? false
+        self.updatedAt = ServerTimestamp.parse(container.lenient(String.self, forKey: .updatedAt))
+        self.resolvedAt = ServerTimestamp.parse(container.lenient(String.self, forKey: .resolvedAt))
+        let origin = container.lenient([String: JSONValue].self, forKey: .origin)
+        self.itemKey = Self.text(origin?["itemKey"]?.stringValue)
+        self.isUsersOwn = origin?["source"]?.stringValue == "user"
     }
 
     enum CodingKeys: String, CodingKey {
@@ -165,6 +185,9 @@ public struct TaskCard: Sendable, Hashable, Identifiable, Decodable {
         case expiresAt
         case runClaimedAt
         case promptEdited
+        case updatedAt
+        case resolvedAt
+        case origin
     }
 
     private static func text(_ value: String?) -> String? {
@@ -198,7 +221,8 @@ public struct TaskCard: Sendable, Hashable, Identifiable, Decodable {
             proposal: proposal, agentHint: agentHint,
             agentName: agentName, agentId: agentId, status: status, statusLine: statusLine,
             targetSessionId: targetSessionId ?? self.targetSessionId, request: request, createdAt: createdAt,
-            expiresAt: expiresAt, runClaimedAt: runClaimedAt ?? self.runClaimedAt, promptEdited: promptEdited)
+            expiresAt: expiresAt, runClaimedAt: runClaimedAt ?? self.runClaimedAt, promptEdited: promptEdited,
+            updatedAt: updatedAt, resolvedAt: resolvedAt, itemKey: itemKey, isUsersOwn: isUsersOwn)
     }
 }
 
@@ -290,6 +314,8 @@ public enum TaskRunProblem: Error, Sendable, Equatable {
     case needsAgent
     /// The Agent, or the card, isn't there for this user (404).
     case unavailable
+    /// The files aren't usable any more, or there are too many (400).
+    case filesRefused
     /// The session is gone (401).
     case signedOut
     case unreachable
@@ -318,12 +344,13 @@ extension SignedInAPI {
     }
 
     func runTaskCard(
-        _ handoffId: String, in conversationId: String, agentId: String?, prompt: String?
+        _ handoffId: String, in conversationId: String, agentId: String?, prompt: String?,
+        fileUploadIds: [String]
     ) async throws(TaskRunProblem) -> TaskRunStarted {
         do {
             return try await client.runTaskCard(
                 session: sealed, conversationId: conversationId, handoffId: handoffId, agentId: agentId,
-                prompt: prompt)
+                prompt: prompt, fileUploadIds: fileUploadIds)
         } catch {
             if error == .signedOut { onSessionEnded() }
             throw error
@@ -348,10 +375,15 @@ public struct TaskRunDraft: Sendable, Equatable, Identifiable {
         self.agent = agent
     }
 
-    /// The prompt to send: `nil` when the user left it as it was, so the
-    /// server keeps the card's own and doesn't count it as edited.
-    public func promptToSend(_ edited: String) -> String? {
+    /// The prompt to send: `nil` when the user left it as it was and added no
+    /// note, so the server keeps the card's own and doesn't count it as edited.
+    public func promptToSend(_ edited: String, note: String = "") -> String? {
         let trimmed = edited.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !note.isEmpty {
+            let instructions = trimmed.isEmpty ? prompt : trimmed
+            return String((instructions + Self.noteHeading + note).prefix(Self.maxPromptLength))
+        }
         guard !trimmed.isEmpty, trimmed != prompt.trimmingCharacters(in: .whitespacesAndNewlines) else {
             return nil
         }
@@ -360,4 +392,13 @@ public struct TaskRunDraft: Sendable, Equatable, Identifiable {
 
     /// The Run route's own cap (`TASK_RUN_PROMPT_MAX_CHARS`).
     public static let maxPromptLength = 4_000
+
+    /// Goes between the instructions and the user's note, so the note wins where the
+    /// two differ. The web's `TASK_NOTE_HEADING`, word for word.
+    static let noteHeading = "\n\nA note from me, which comes first where it differs from the above:\n"
+
+    /// How long a note can be after instructions of this length.
+    public static func maxNoteLength(after instructions: String) -> Int {
+        max(0, maxPromptLength - instructions.count - noteHeading.count)
+    }
 }

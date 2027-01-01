@@ -96,12 +96,14 @@ export interface AppConfig {
   sessionRewind: SessionRewindConfig;
   sessionFork: SessionForkConfig;
   quotaRequests: QuotaRequestsConfig;
+  compactionSettings: CompactionSettingsConfig;
   apiKeyGateway: ApiKeyGatewayConfig;
   awsLimits: AwsLimitsConfig;
   personalAssistants: PersonalAssistantsConfig;
   pushNotifications: PushNotificationsConfig;
   organizeLists: OrganizeListsConfig;
   clientTurnTiming: ClientTurnTimingConfig;
+  legacySsmParameters: LegacySsmParametersConfig;
   ttftProbe: TtftProbeConfig;
   memoryLint: MemoryLintConfig;
   conversationIndex: ConversationIndexConfig;
@@ -384,10 +386,15 @@ export interface KbSyncConfig {
  * - `newDefault` (MANAGED_KB_NEW_DEFAULT) — newly created knowledge
  *   bases are provisioned managed instead of legacy. **Default on**
  *   since it ran in production from 2026-10-06: no deployment should
- *   keep creating knowledge bases on the S3 Vectors pipeline that is
- *   being retired. Managed storage bills at $5.00/GB-month against
+ *   keep creating knowledge bases on the S3 Vectors pipeline, which is
+ *   deprecated and goes away in 2.0.0 (`classicKbDeprecationWarning`). Managed storage bills at $5.00/GB-month against
  *   ~$0.15/GB-month legacy, bounded by the byte caps below.
- *   `CDK_MANAGED_KB_NEW_DEFAULT=false` is the kill switch. A **rollout
+ *   `CDK_MANAGED_KB_NEW_DEFAULT=false` is the kill switch. **The default
+ *   is off in a region that has no Bedrock Managed Knowledge Bases**
+ *   (`MANAGED_KB_REGIONS`): a knowledge base declared managed there could
+ *   never be built, so its documents would never become searchable. An
+ *   explicit value always wins, so a deployment can turn it on the day
+ *   AWS adds its region. A **rollout
  *   switch**: it retires with the legacy pipeline, when there is no
  *   legacy engine left to create a knowledge base on. Every service
  *   that reads it is always written an explicit `'true'`/`'false'`
@@ -422,7 +429,10 @@ export interface KbSyncConfig {
  * permitted is why they are not optional.
  */
 export interface ManagedKbConfig {
-  /** New knowledge bases are created managed. Default true (kill switch `false`). */
+  /**
+   * New knowledge bases are created managed. Default true where the region
+   * supports it (`isManagedKbRegion`), false elsewhere; an explicit value wins.
+   */
   newDefault: boolean;
   /** The background Migration_Worker runs at all. Default false. */
   migrationEnabled: boolean;
@@ -456,6 +466,79 @@ export interface ManagedKbConfig {
   storageAlarmGb: number;
   /** Daily Knowledge-Base usagetype cost alarm threshold, in USD. */
   dailyCostAlarmUsd: number;
+}
+
+/**
+ * Regions where Amazon Bedrock Managed Knowledge Bases are sold: the ones with a
+ * `Knowledge-Base:Consumption-based:Storage` SKU in the Price List API
+ * (`--service-code AmazonBedrockAgentCore`), checked 2026-12-22. AWS adds
+ * regions, so this list only picks a *default*; it never overrides an explicit
+ * `CDK_MANAGED_KB_*` value. Re-check with:
+ *
+ *   aws pricing get-products --region us-east-1 \
+ *     --service-code AmazonBedrockAgentCore \
+ *     --filters Type=TERM_MATCH,Field=regionCode,Value=<region> \
+ *     --query PriceList --output text | grep -c 'Knowledge-Base:Consumption-based:Storage'
+ */
+export const MANAGED_KB_REGIONS: readonly string[] = [
+  'us-east-1',
+  'us-west-2',
+  'eu-central-1',
+  'eu-west-1',
+  'eu-west-2',
+  'ap-northeast-1',
+  'ap-southeast-2',
+];
+
+/** Whether Bedrock Managed Knowledge Bases are known to exist in this region. */
+export function isManagedKbRegion(region: string): boolean {
+  return MANAGED_KB_REGIONS.includes(region);
+}
+
+/**
+ * What to tell an operator whose region has no Managed Knowledge Bases.
+ * Undefined where there is nothing to say. Printed at synth, never thrown: the
+ * list can lag AWS, and classic knowledge bases still work in every region.
+ */
+export function managedKbRegionWarning(
+  region: string,
+  managedKb: Pick<ManagedKbConfig, 'newDefault' | 'migrationEnabled'>,
+): string | undefined {
+  if (isManagedKbRegion(region)) {
+    return undefined;
+  }
+  const unknown = `${region} is not a known Bedrock Managed Knowledge Bases region`;
+  const upgrades = managedKb.migrationEnabled
+    ? ' CDK_MANAGED_KB_MIGRATION_ENABLED is on too: unless AWS has added the region, every upgrade '
+      + 'will fail and stay classic.'
+    : '';
+  if (managedKb.newDefault) {
+    return `${unknown}, but CDK_MANAGED_KB_NEW_DEFAULT is on. Unless AWS has added the region, `
+      + `documents added to a new knowledge base will never become searchable.${upgrades}`;
+  }
+  return `${unknown}, so new knowledge bases use the classic (S3 Vectors) pipeline and project files `
+    + 'are refused. The classic pipeline is deprecated and will be removed in 2.0.0: stay on 1.x until '
+    + `AWS adds the region, then set CDK_MANAGED_KB_NEW_DEFAULT=true.${upgrades}`;
+}
+
+/**
+ * What to tell an operator who chose the classic pipeline where managed is
+ * available. It is deprecated, and every knowledge base added to it is one more
+ * to move before 2.0.0 removes it. Undefined where there is nothing to say; a
+ * region without managed gets `managedKbRegionWarning` instead. Synth can't see
+ * the knowledge bases themselves, so it says nothing about existing ones:
+ * `backend/scripts/migrate_classic_knowledge_bases.py` reports those.
+ */
+export function classicKbDeprecationWarning(
+  region: string,
+  managedKb: Pick<ManagedKbConfig, 'newDefault'>,
+): string | undefined {
+  if (!isManagedKbRegion(region) || managedKb.newDefault) {
+    return undefined;
+  }
+  return 'CDK_MANAGED_KB_NEW_DEFAULT is off, so new knowledge bases use the classic (S3 Vectors) '
+    + 'pipeline, which is deprecated and will be removed in 2.0.0. Remove the setting to create '
+    + 'managed ones, and move the existing ones with backend/scripts/migrate_classic_knowledge_bases.py.';
 }
 
 /** Per-owner Byte_Cap defaults by role tier (Requirement 12.2). */
@@ -649,6 +732,19 @@ export interface SessionPrewarmConfig {
    * anything else fails synth.
    */
   prepareHoldoutPercent: number;
+}
+
+/**
+ * Compaction settings (docs/specs/compaction-threshold-settings.md): an admin
+ * sets the default compaction level and users pick their own.
+ * **Opt-in while the feature is in development**: off unless
+ * CDK_COMPACTION_SETTINGS_ENABLED=true (or a `compactionSettings.enabled: true`
+ * cdk.json context). Sets COMPACTION_SETTINGS_ENABLED on app-api, and on the
+ * AgentCore Runtime only while on (V2 environment budget). No new resources: the
+ * admin's settings are one item in the existing managed-models table.
+ */
+export interface CompactionSettingsConfig {
+  enabled: boolean;
 }
 
 /**
@@ -891,6 +987,20 @@ export interface SessionForkConfig {
  * and session start. Spends none of the Runtime's environment budget.
  */
 export interface ClientTurnTimingConfig {
+  enabled: boolean;
+}
+
+/**
+ * Whether each resource name also keeps the SSM parameter of its own that it had
+ * before the two JSON manifests (docs/specs/platform-stack-resource-budget.md §3).
+ * **Rollout switch, default ON**: CDK_LEGACY_SSM_PARAMETERS=false (or a
+ * `legacySsmParameters.enabled: false` cdk.json context) drops 53
+ * CloudFormation resources now, for a deployment whose own scripts read none of
+ * the old paths. The release after the one that ships the manifests turns the
+ * default off, and the switch is deleted the release after that. No runtime
+ * reads it.
+ */
+export interface LegacySsmParametersConfig {
   enabled: boolean;
 }
 
@@ -2207,7 +2317,8 @@ export function loadConfig(scope: cdk.App): AppConfig {
     //   1. CDK_MANAGED_KB_* environment variable
     //   2. `--context managedKb.<flag>=...` from build_cdk_context_params
     //   3. a nested `managedKb: { ... }` object in cdk.context.json
-    //   4. the literal (true for newDefault, false for the rest)
+    //   4. the default (for newDefault, whether the region has Managed
+    //      Knowledge Bases; false for the rest)
     //
     // Step 2 reads the FLAT dotted key on purpose. `--context a.b=c` sets
     // context["a.b"], it does NOT build a nested object — verified
@@ -2224,7 +2335,7 @@ export function loadConfig(scope: cdk.App): AppConfig {
         parseBooleanEnv(process.env.CDK_MANAGED_KB_NEW_DEFAULT)
         ?? parseBooleanEnv(scope.node.tryGetContext('managedKb.newDefault'))
         ?? scope.node.tryGetContext('managedKb')?.newDefault
-        ?? true,
+        ?? isManagedKbRegion(awsRegion),
       migrationEnabled:
         parseBooleanEnv(process.env.CDK_MANAGED_KB_MIGRATION_ENABLED)
         ?? parseBooleanEnv(scope.node.tryGetContext('managedKb.migrationEnabled'))
@@ -2456,6 +2567,12 @@ export function loadConfig(scope: cdk.App): AppConfig {
         ? process.env.CDK_QUOTA_REQUESTS_ENABLED.trim().toLowerCase() === 'true'
         : scope.node.tryGetContext('quotaRequests')?.enabled ?? false,
     },
+    compactionSettings: {
+      // Opt-in while in development, same parsing as quotaRequests above.
+      enabled: process.env.CDK_COMPACTION_SETTINGS_ENABLED
+        ? process.env.CDK_COMPACTION_SETTINGS_ENABLED.trim().toLowerCase() === 'true'
+        : scope.node.tryGetContext('compactionSettings')?.enabled ?? false,
+    },
     apiKeyGateway: {
       // Opt-in while in development, same parsing as quotaRequests above.
       enabled: process.env.CDK_API_KEY_GATEWAY_ENABLED
@@ -2496,6 +2613,12 @@ export function loadConfig(scope: cdk.App): AppConfig {
       enabled: process.env.CDK_CLIENT_TURN_TIMING_ENABLED
         ? process.env.CDK_CLIENT_TURN_TIMING_ENABLED.trim().toLowerCase() !== 'false'
         : scope.node.tryGetContext('clientTurnTiming')?.enabled ?? true,
+    },
+    legacySsmParameters: {
+      // Default ON until the release after the manifests ship.
+      enabled: process.env.CDK_LEGACY_SSM_PARAMETERS
+        ? process.env.CDK_LEGACY_SSM_PARAMETERS.trim().toLowerCase() !== 'false'
+        : scope.node.tryGetContext('legacySsmParameters')?.enabled ?? true,
     },
     ttftProbe: {
       // Configuration, not a flag: unset workflow variables arrive as "".
@@ -3101,6 +3224,12 @@ export function loadConfig(scope: cdk.App): AppConfig {
     + ` index writes=${config.conversationIndex.enabled}`
     + ` search=${config.conversationSearch.enabled}`
   );
+
+  const managedKbWarning = managedKbRegionWarning(config.awsRegion, config.managedKb)
+    ?? classicKbDeprecationWarning(config.awsRegion, config.managedKb);
+  if (managedKbWarning) {
+    console.warn(`   ⚠️  ${managedKbWarning}`);
+  }
 
   // Printed because this list is a security control supplied entirely from
   // outside the repo: a deploy that ships an empty one has to say so, or a

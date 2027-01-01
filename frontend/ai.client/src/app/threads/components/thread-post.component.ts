@@ -2,8 +2,8 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output, si
 import { RouterLink } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
-  heroArrowTopRightOnSquare,
   heroArrowUturnLeft,
+  heroChevronRight,
   heroHandThumbDown,
   heroHandThumbUp,
   heroMagnifyingGlass,
@@ -12,6 +12,7 @@ import { heroHandThumbDownSolid, heroHandThumbUpSolid } from '@ng-icons/heroicon
 import { ItemFeedback } from '../../services/notifications/notification.model';
 import { NotificationsService } from '../../services/notifications/notifications.service';
 import { StreamingTextComponent } from '../../session/components/message-list/components/streaming-text.component';
+import { TasksService } from '../tasks.service';
 import { ThreadPost, isTaskUpdatePost } from '../thread.models';
 import { postBubbles } from '../thread-timeline';
 
@@ -26,9 +27,12 @@ const SWIPE_REPLY_PX = 56;
  * bubbles under one label. A swipe right on a touch screen replies too, like a messages app.
  *
  * A task's own messages (`task_started`, `task_result`, §9.5) read as replies to the task: a
- * one-line reference to it above the bubble (the card's title, linking the task's conversation)
+ * one-line reference to it above the bubble (the card's title, opening the task in the panel)
  * in place of the label, and **Open task** where a finding has How I found this. A started
  * message takes no Useful / Not useful: there is nothing in it to rate.
+ *
+ * A run waiting on the user is the same neutral bubble, marked by a dot beside its label and a
+ * **Review** button under it: the button is what stands out, not a tinted card.
  */
 @Component({
   selector: 'app-thread-post',
@@ -36,8 +40,8 @@ const SWIPE_REPLY_PX = 56;
   imports: [NgIcon, RouterLink, StreamingTextComponent],
   viewProviders: [
     provideIcons({
-      heroArrowTopRightOnSquare,
       heroArrowUturnLeft,
+      heroChevronRight,
       heroHandThumbDown,
       heroHandThumbUp,
       heroHandThumbDownSolid,
@@ -59,15 +63,16 @@ const SWIPE_REPLY_PX = 56;
     >
       @if (taskUpdate()) {
         @if (post().runSessionId; as run) {
-          <a
+          <button
+            type="button"
             data-task-reference
-            [routerLink]="['/s', run]"
+            (click)="openTask(run)"
             [attr.aria-label]="'About the task: ' + taskTitle()"
             class="flex max-w-full items-center gap-1 rounded-md pl-3 text-xs/5 font-medium text-gray-600 underline-offset-2 hover:text-gray-900 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-gray-400 dark:hover:text-white"
           >
             <ng-icon name="heroArrowUturnLeft" class="size-3.5 shrink-0" aria-hidden="true" />
             <span class="min-w-0 truncate">{{ taskTitle() }}</span>
-          </a>
+          </button>
         } @else {
           <p data-task-reference class="flex max-w-full items-center gap-1 pl-3 text-xs/5 font-medium text-gray-600 dark:text-gray-400">
             <ng-icon name="heroArrowUturnLeft" class="size-3.5 shrink-0" aria-hidden="true" />
@@ -75,28 +80,27 @@ const SWIPE_REPLY_PX = 56;
             <span class="min-w-0 truncate">{{ taskTitle() }}</span>
           </p>
         }
+      } @else if (post().kind === 'waiting') {
+        <span class="flex max-w-full items-center gap-1.5 pl-3 text-xs/5 font-medium text-gray-600 dark:text-gray-400">
+          <span data-waiting-dot class="size-2 shrink-0 rounded-full bg-state-warning-500 dark:bg-state-warning-400" aria-hidden="true"></span>
+          <span class="min-w-0 truncate">{{ post().label || 'Waiting for you' }}</span>
+        </span>
       } @else if (post().label) {
         <span class="pl-3 text-xs/5 font-medium text-gray-600 dark:text-gray-400">{{ post().label }}</span>
       }
-      @if (post().kind === 'waiting') {
-        <div class="rounded-2xl rounded-bl-md border border-state-warning-300 bg-state-warning-50 px-4 py-2.5 text-sm/6 text-gray-900 dark:border-state-warning-700 dark:bg-state-warning-900/30 dark:text-gray-100">
-          <p class="whitespace-pre-wrap">{{ post().text || 'Waiting for you.' }}</p>
-          @if (post().runSessionId; as run) {
-            <a
-              [routerLink]="['/s', run]"
-              class="mt-1 inline-block font-medium text-primary-700 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-300"
-            >Review</a>
-          }
+      @for (bubble of bubbles(); track $index; let last = $last) {
+        <div
+          class="rounded-2xl bg-gray-100 px-4 py-2.5 text-base/6 text-gray-900 dark:bg-gray-800 dark:text-gray-100"
+          [class.rounded-bl-md]="last"
+        >
+          <app-streaming-text class="[&_p+p]:mt-3" [text]="bubble" />
         </div>
-      } @else {
-        @for (bubble of bubbles(); track $index; let last = $last) {
-          <div
-            class="rounded-2xl bg-gray-100 px-4 py-2.5 text-base/6 text-gray-900 dark:bg-gray-800 dark:text-gray-100"
-            [class.rounded-bl-md]="last"
-          >
-            <app-streaming-text [text]="bubble" />
-          </div>
-        }
+      }
+      @if (post().kind === 'waiting' && post().runSessionId) {
+        <a
+          [routerLink]="['/s', post().runSessionId]"
+          class="my-1 inline-flex rounded-full border border-gray-300 px-4 py-1 text-sm/6 font-semibold text-primary-accessible hover:bg-gray-100 dark:border-white/20 dark:text-primary-300 dark:hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
+        >Review</a>
       }
 
       @if (post().items.length > 0 && post().kind !== 'waiting') {
@@ -144,18 +148,22 @@ const SWIPE_REPLY_PX = 56;
             Not useful
           </button>
         }
-        @if (post().runSessionId && post().kind !== 'waiting') {
+        @if (taskUpdate() && post().runSessionId; as run) {
+          <button
+            type="button"
+            (click)="openTask(run)"
+            class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:hover:bg-white/5 dark:hover:text-white"
+          >
+            <ng-icon name="heroChevronRight" class="size-3.5" aria-hidden="true" />
+            Open task
+          </button>
+        } @else if (post().runSessionId && post().kind !== 'waiting') {
           <a
             [routerLink]="['/s', post().runSessionId]"
             class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:hover:bg-white/5 dark:hover:text-white"
           >
-            @if (taskUpdate()) {
-              <ng-icon name="heroArrowTopRightOnSquare" class="size-3.5" aria-hidden="true" />
-              Open task
-            } @else {
-              <ng-icon name="heroMagnifyingGlass" class="size-3.5" aria-hidden="true" />
-              How I found this
-            }
+            <ng-icon name="heroMagnifyingGlass" class="size-3.5" aria-hidden="true" />
+            How I found this
           </a>
         }
         @if (failed()) {
@@ -167,12 +175,16 @@ const SWIPE_REPLY_PX = 56;
 })
 export class ThreadPostComponent {
   private readonly notifications = inject(NotificationsService);
+  private readonly tasks = inject(TasksService);
 
   readonly post = input.required<ThreadPost>();
   /** Reply to this post: the page quotes its first line into the composer. */
   readonly replyTo = output<ThreadPost>();
 
-  protected readonly bubbles = computed(() => postBubbles(this.post()));
+  protected readonly bubbles = computed(() => {
+    const bubbles = postBubbles(this.post());
+    return bubbles.length === 0 && this.post().kind === 'waiting' ? ['Waiting for you.'] : bubbles;
+  });
   /** A task's started or finished message, shown as a reply to the task. */
   protected readonly taskUpdate = computed(() => isTaskUpdatePost(this.post()));
   /** The task's name: a task message's label is its card's title. */
@@ -200,6 +212,12 @@ export class ThreadPostComponent {
   });
   protected readonly saving = signal(false);
   protected readonly failed = signal(false);
+
+  /** The task this post is about, in the Tasks panel beside the thread (§9.11). */
+  protected openTask(sessionId: string): void {
+    const taskId = this.post().taskIds?.[0] ?? sessionId;
+    this.tasks.openTask({ taskId, title: this.taskTitle(), sessionId });
+  }
 
   /** A second press of the same answer clears it, as in the bell. */
   async give(value: ItemFeedback): Promise<void> {

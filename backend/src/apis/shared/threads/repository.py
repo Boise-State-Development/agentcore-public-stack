@@ -191,6 +191,21 @@ class ThreadRepository:
             self._create, user_id, scope, session_id=session_id, day=day, timezone=timezone, title=title
         )
 
+    def _put_title(self, user_id: str, scope: str, title: str) -> None:
+        """Store the thread's display name. Touches nothing else, and never ``version``, so it can't
+        fail a post or a rotation."""
+        self.table.update_item(
+            Key=self.key(user_id, scope),
+            UpdateExpression="SET title = :title",
+            ConditionExpression="attribute_exists(PK)",
+            ExpressionAttributeValues={":title": title[:120]},
+        )
+
+    async def put_title(self, user_id: str, scope: str, title: str) -> None:
+        """Rename the thread; the next day's session is titled with it."""
+        self._require()
+        await asyncio.to_thread(self._put_title, user_id, scope, title)
+
     def _put_notes(self, user_id: str, scope: str, notes: ThreadNotes, expected: int) -> StandingThread:
         now = utc_now_iso()
         try:

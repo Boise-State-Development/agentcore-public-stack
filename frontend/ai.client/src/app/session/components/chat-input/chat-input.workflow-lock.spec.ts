@@ -105,7 +105,7 @@ describe('ChatInputComponent — a locked workflow’s sheet holds the chat box 
           useValue: {
             pendingUploadsList: signal([]),
             hasActivePendingUploads: signal(false),
-            presigningCount: signal(0),
+            presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds: signal([]),
             readyUploads: computed(() => []),
             clearReadyUploads: () => undefined,

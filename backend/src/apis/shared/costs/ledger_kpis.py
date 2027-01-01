@@ -51,7 +51,7 @@ CHARS_PER_TOKEN = 4
 
 #: Attributes on a ledger row that are labels, not counters.
 _LABELS = frozenset({
-    "PK", "SK", "date", "appVersion", "build", "modelId", "toolId", "agentId", "projectId",
+    "PK", "SK", "date", "appVersion", "build", "modelId", "toolId", "agentId", "projectId", "level", "levelModel",
 })
 
 KPI = Dict[str, Any]
@@ -267,7 +267,8 @@ def model_kpis(totals: Mapping[str, Any]) -> Dict[str, KPI]:
 
 
 def group_kpis(totals: Mapping[str, Any]) -> Dict[str, KPI]:
-    """Per-agent or per-project KPIs from summed ``LEDGER#AGENT`` / ``#PROJECT`` counters."""
+    """Per-agent, per-project or per-compaction-level KPIs from summed ``LEDGER#AGENT`` /
+    ``#PROJECT`` / ``#LEVEL`` counters."""
     t = totals
     return {
         "costPerTurn": mean(t, "cost", "turns"),

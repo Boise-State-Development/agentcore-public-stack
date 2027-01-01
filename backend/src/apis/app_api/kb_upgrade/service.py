@@ -287,7 +287,7 @@ _FAILURE_FALLBACK = (
 def _failure_reason(record: Dict[str, Any]) -> str:
     stored = str(record.get("migrationError") or "")
     if stored.startswith("DocumentsNotIndexed"):
-        # The one failure the owner can fix themselves, so it names the files.
+        # The owner can fix this one themselves, so it names the files.
         import re
 
         match = re.search(r"document\(s\): (.+?)(?: \(|\. Remove|$)", stored)
@@ -295,6 +295,16 @@ def _failure_reason(record: Dict[str, Any]) -> str:
         return (
             f"The upgraded knowledge base couldn't read {files}, so nothing was "
             f"switched over. Remove or replace those files, then try the upgrade again."
+        )
+    if stored.startswith("SourceFilesMissing"):
+        import re
+
+        match = re.search(r"document\(s\): (.+)\. Remove them", stored)
+        files = match.group(1) if match else "some documents"
+        return (
+            f"The original file is missing for {files}, so the upgrade stopped before "
+            f"changing anything. Remove those documents, upload them again if "
+            f"you still have them, then try the upgrade again."
         )
     for token, copy in _FAILURE_COPY.items():
         if token in stored:

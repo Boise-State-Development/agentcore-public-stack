@@ -107,12 +107,13 @@ All counters are `ADD`ed; all are integers or `Decimal` dollars. `<v>` is `appVe
 | `LEDGER#TOOL#<month>` | `<date>#<v>#<b>#<toolId>` | `calls`, `errors`, `resultChars`, `inputChars`, `durationMsSum`, `timedCalls`, `estInputUsd` |
 | `LEDGER#AGENT#<month>` | `<date>#<v>#<b>#<agentId>` | `calls`, `turns`, `cost`, `wastedUsd`, `toolCalls`, `toolErrors`, `agentSwitched` |
 | `LEDGER#PROJECT#<month>` | `<date>#<v>#<b>#<projectId>` | `calls`, `turns`, `cost`, `wastedUsd`, `toolCalls`, `documentReads` |
+| `LEDGER#LEVEL#<month>` | `<date>#<v>#<b>#<level>#<modelId>` | `calls`, `turns`, `cost`, `wastedUsd`, the four token buckets, `summaryCalls`, `summaryCost`. Written only for a call that recorded a compaction level; a summary call counts under the conversation's model, not the summarizer's. A conversation opted in to long context counts under the level `long_context` |
 | `LEDGER#DEPLOY` | `<service>#<build>` | `service`, `appVersion`, `build`, `firstSeenAt` — a conditional put, so the second task of a build and every restart after it write nothing. app-api writes it in a thread after startup; the Runtime's first `LEDGER#VERSION` row for a `(v, b)` pair is its marker, since it starts a microVM per session |
 | `LEDGER#EVAL` | `<startedAt>` | `appVersion`, `build`, `buildSource`, `gitCommit`, `modelId`, `k`, `target`, `families: {name: {n, base, run, gained, lost, p, gate, gating}}`, `gateFailed`, `judgeMeans: {family: {evaluator: {n, base, run}}}`, `judgeModel`, `samples`, `calls`, `costUsd`, `durationS`, `track`, `cases: {caseId: {pass, passes, samples, base?, codes?, names?}}` — the §8 table and each case's outcome as ids and failure codes (`eval-harness.md` §16 D20), nothing from any answer (§5.4) |
 | `LEDGER#SMOKE` | `<startedAt>` | `appVersion`, `build`, `buildSource`, `gitCommit`, `target`, `pass`, `fail`, `skip`, `observed`, `rows: {row: status}`, `firstTokenMsMedian`, `firstTokenTurns`, `secondTurnCacheRead`, `secondTurnCacheWrite`, `calls`, `costUsd`, `durationS` (§5.4) |
 | `LEDGER#BACKFILL` | `<from>#<to>` | `from`, `to`, `rows`, `ledgerRows`, `startedAt`, `completedAt`, `status` — one per backfill run (§7), so a second run over the same range is refused |
 
-Every row of the five per-call families also `SET`s its labels (`date`, `appVersion`, `build`, and `modelId` / `toolId` / `agentId` / `projectId`), so a reader never parses a sort key. The live writer adds `firstLiveAt = if_not_exists(firstLiveAt, :now)` on the same write, and the backfill sets `backfilledAt`: the earliest `firstLiveAt` is where live counting began, which is where the backfill must stop. The `C#` row itself carries `ledgered: true`, set on its own `put_item` while the live writer is on, so the backfill can tell a row already counted from one that is not (§7).
+Every row of the six per-call families also `SET`s its labels (`date`, `appVersion`, `build`, and `modelId` / `toolId` / `agentId` / `projectId`, or `level` with `modelId`), so a reader never parses a sort key. The live writer adds `firstLiveAt = if_not_exists(firstLiveAt, :now)` on the same write, and the backfill sets `backfilledAt`: the earliest `firstLiveAt` is where live counting began, which is where the backfill must stop. The `C#` row itself carries `ledgered: true`, set on its own `put_item` while the live writer is on, so the backfill can tell a row already counted from one that is not (§7).
 
 **Corrections made while building PR-3.**
 
@@ -169,9 +170,9 @@ Verified on dev, 2026-11-07, from the branch: a `tool_selection` eval run (9/9, 
 | Route | Returns |
 |---|---|
 | `GET /admin/costs/ledger/versions?from&to` | The version timeline for the range: each `(appVersion, build)` with its first and last date, days observed, deploy markers, totals and the derived KPIs of §6.2 |
-| `GET /admin/costs/ledger/series?from&to&by=version\|model\|tool\|agent\|project` | Daily rows for a chart, one series per key, with the version boundaries for the chart's bands |
+| `GET /admin/costs/ledger/series?from&to&by=version\|model\|tool\|agent\|project\|level` | Daily rows for a chart, one series per key, with the version boundaries for the chart's bands |
 | `GET /admin/costs/ledger/tools?from&to&version?` | The tool table: calls, error rate, awaiting-user share, mean and total `resultChars`, estimated input tokens and dollars, mean latency, and the spec tokens from the committed CountTokens measurement where one exists |
-| `GET /admin/costs/ledger/agents?…`, `/projects?…` | The same shape over agents and projects |
+| `GET /admin/costs/ledger/agents?…`, `/projects?…`, `/levels?…` | The same shape over agents, projects and compaction levels (one row per level and model) |
 | `GET /admin/costs/ledger/quality?from&to` | Per version: eval rows, smoke rows, thumbs arm (with `n`), retry count, empty-answer share, provenance share, forced compactions, outcome shares |
 | `GET /admin/costs/ledger/readout?version&baseline?&days=7` | The comparison bundle of §6.3 |
 | `GET /admin/costs/ledger/export?from&to` | NDJSON of the raw ledger rows for the range, for offline work |

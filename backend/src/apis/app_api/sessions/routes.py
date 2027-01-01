@@ -15,6 +15,8 @@ from apis.shared.sessions.models import (
     SessionRewindResponse,
     SessionForkRequest,
     SessionForkResponse,
+    SessionLongContext,
+    SessionLongContextRequest,
     SessionMetadataResponse,
     SessionMetadata,
     SessionPreferences,
@@ -28,6 +30,7 @@ from apis.shared.sessions.models import (
     ImplicitSignalRequest,
     BrowserLiveViewResponse,
 )
+from apis.shared.errors import MemoryReadFailed
 from apis.shared.sessions.feedback import (
     SessionNotOwned,
     delete_message_feedback,
@@ -53,8 +56,10 @@ from apis.app_api.shares.service import get_share_service
 from apis.app_api.artifacts.service import get_artifact_share_service
 from apis.shared.conversation_archive import delete_session_archive
 from apis.shared.auth.dependencies import get_current_user_from_session
+from apis.shared.compaction_settings.long_context import opted_in_model_ids
 from apis.shared.feature_flags import (
     attachment_kb_enabled,
+    compaction_settings_enabled,
     response_feedback_enabled,
     mid_turn_steering_enabled,
     browser_takeover_enabled,
@@ -146,6 +151,26 @@ async def list_user_sessions_endpoint(
         )
 
 
+async def _session_long_context(
+    session_id: str, user: User, metadata: SessionMetadata
+) -> Optional[SessionLongContext]:
+    """The session's long-context opt-in, ``None`` while the settings are off or unreadable."""
+    if not compaction_settings_enabled():
+        return None
+    from .services.long_context_service import describe_long_context
+
+    try:
+        return await describe_long_context(
+            session_id,
+            user,
+            opted_in_model_ids(metadata.model_extra),
+            metadata.preferences.last_model if metadata.preferences else None,
+        )
+    except Exception:
+        logger.warning("Long-context opt-in unavailable for a session", exc_info=True)
+        return None
+
+
 @router.get("/{session_id}/metadata", response_model=SessionMetadataResponse, response_model_exclude_none=True)
 async def get_session_metadata_endpoint(
     session_id: str,
@@ -187,9 +212,11 @@ async def get_session_metadata_endpoint(
             )
 
         # Convert to response model
-        return SessionMetadataResponse.model_validate(
+        response = SessionMetadataResponse.model_validate(
             metadata.model_dump(by_alias=True)
         )
+        response.long_context = await _session_long_context(session_id, current_user, metadata)
+        return response
 
     except HTTPException:
         raise
@@ -697,6 +724,12 @@ async def get_session_messages_endpoint(
 
         return response
 
+    except MemoryReadFailed:
+        logger.error("Conversation memory could not be read", exc_info=True)
+        raise HTTPException(
+            status_code=503,
+            detail="This conversation's messages can't be loaded right now. Please try again."
+        )
     except ValueError as e:
         logger.error("Configuration error retrieving messages")
         raise HTTPException(
@@ -1003,6 +1036,48 @@ async def steer_running_turn_endpoint(
         raise HTTPException(status_code=500, detail="Failed to queue the follow-up")
 
     return SessionSteerResponse(queued=queued, entry_id=body.entry_id)
+
+
+async def _change_long_context(session_id: str, user: User, model_id: str, enabled: bool) -> SessionLongContext:
+    if not compaction_settings_enabled():
+        raise HTTPException(status_code=404, detail="Not found")
+
+    from .services.long_context_service import LongContextRefused, set_long_context
+
+    try:
+        return await set_long_context(session_id, user, model_id, enabled)
+    except LongContextRefused as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
+    except Exception:
+        logger.error("Error changing a session's long-context opt-in", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to change this setting")
+
+
+@router.put("/{session_id}/long-context", response_model=SessionLongContext)
+async def allow_long_context_endpoint(
+    session_id: str,
+    body: SessionLongContextRequest,
+    current_user: User = Depends(get_current_user_from_session),
+):
+    """Let this conversation go past the model's long-prompt price line.
+
+    For this conversation and this model only (compaction-threshold-settings
+    spec §3.11). Also drops a cut that was waiting to be applied. 404 while
+    ``COMPACTION_SETTINGS_ENABLED`` is off (checked after authentication) or
+    for a session the user doesn't own; 403 while the admin doesn't allow it;
+    409 for a model that doesn't offer it and while a turn is streaming.
+    """
+    return await _change_long_context(session_id, current_user, body.model_id, True)
+
+
+@router.delete("/{session_id}/long-context", response_model=SessionLongContext)
+async def end_long_context_endpoint(
+    session_id: str,
+    body: SessionLongContextRequest,
+    current_user: User = Depends(get_current_user_from_session),
+):
+    """Take the choice back for one model. The conversation compacts after its next turn."""
+    return await _change_long_context(session_id, current_user, body.model_id, False)
 
 
 @router.post("/{session_id}/rewind", response_model=SessionRewindResponse, response_model_by_alias=True)

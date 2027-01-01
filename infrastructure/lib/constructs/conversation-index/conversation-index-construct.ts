@@ -8,7 +8,6 @@ import * as lambdaEventSources from 'aws-cdk-lib/aws-lambda-event-sources';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as path from 'path';
 import { Construct } from 'constructs';
 
@@ -20,6 +19,7 @@ import {
   managedKbMetricNamespace,
 } from '../managed-kb/managed-kb-role-construct';
 import { logRetentionFor } from '../observability/log-retention';
+import { publishResourceName } from '../data/resource-names';
 
 /** The reserved app KB id (backend `apis/shared/kb_backend/reserved.py`). */
 export const CONVERSATIONS_KB_ID = 'conversations';
@@ -394,19 +394,17 @@ export class ConversationIndexConstruct extends Construct {
     );
 
     // ── SSM: generated function name for the code-deploy step ──
-    new ssm.StringParameter(this, 'ConsumerFunctionNameParameter', {
-      parameterName: `/${config.projectPrefix}/conversation-index/consumer-function-name`,
-      stringValue: this.consumerLambda.functionName,
-      description:
-        'Conversation-index consumer Lambda function name (consumed by backend workflow code-deploy step)',
-      tier: ssm.ParameterTier.STANDARD,
+    publishResourceName(this, 'ConsumerFunctionNameParameter', config, {
+      manifest: 'deploy',
+      key: 'conversation-index/consumer-function-name',
+      value: this.consumerLambda.functionName,
+      description: 'Conversation-index consumer Lambda function name (consumed by backend workflow code-deploy step)',
     });
-    new ssm.StringParameter(this, 'ReconcilerFunctionNameParameter', {
-      parameterName: `/${config.projectPrefix}/conversation-index/reconciler-function-name`,
-      stringValue: this.reconcilerLambda.functionName,
-      description:
-        'Conversation-index daily reconciler Lambda function name (consumed by backend workflow code-deploy step)',
-      tier: ssm.ParameterTier.STANDARD,
+    publishResourceName(this, 'ReconcilerFunctionNameParameter', config, {
+      manifest: 'deploy',
+      key: 'conversation-index/reconciler-function-name',
+      value: this.reconcilerLambda.functionName,
+      description: 'Conversation-index daily reconciler Lambda function name (consumed by backend workflow code-deploy step)',
     });
   }
 }

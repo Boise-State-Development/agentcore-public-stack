@@ -18,6 +18,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { PlatformStack } from '../lib/platform-stack';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 interface PolicyStatement {
   Effect?: string;
@@ -44,7 +45,7 @@ describe('AgentCore Memory', () => {
       env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
     });
     stack.wireCompute();
-    template = Template.fromStack(stack);
+    template = withPoliciesListed(Template.fromStack(stack));
 
     // CDK may split an oversized inline policy into managed overflow policies,
     // so scan both resource types.

@@ -314,6 +314,10 @@ class SessionCallRow(BaseModel):
         alias="agentSwitched",
         description="This call ran on a different Agent than the previous one — an explained prefix re-write",
     )
+    # The compaction level the turn ran on; absent while the compaction settings are off.
+    compaction_level: Optional[str] = Field(None, alias="compactionLevel")
+    # The user had let the conversation past the model's long-prompt price line.
+    long_context_opt_in: bool = Field(False, alias="longContextOptIn")
     # The same for the model: a mid-conversation switch continues the
     # conversation in place, and each model has its own cache.
     model_switched: bool = Field(
@@ -725,7 +729,14 @@ class SessionProfile(BaseModel):
 
     call_count: int = Field(0, alias="callCount")
     peak_context_tokens: Optional[int] = Field(None, alias="peakContextTokens")
+    # The trigger the conversation last ran under, or the deployment's own when unrecorded.
     compaction_threshold: int = Field(..., alias="compactionThreshold")
+    # The compaction level behind it (sooner / standard / later) and whose choice it was
+    # (builtin / admin / user). Absent while the compaction settings are off.
+    compaction_level: Optional[str] = Field(None, alias="compactionLevel")
+    compaction_level_source: Optional[str] = Field(None, alias="compactionLevelSource")
+    # The last turn compacted at the long-context opt-in's trigger instead of the level's.
+    long_context_opt_in: bool = Field(False, alias="longContextOptIn")
     write_read_ratio: Optional[float] = Field(None, alias="writeReadRatio")
 
     attachments: AttachmentProfile

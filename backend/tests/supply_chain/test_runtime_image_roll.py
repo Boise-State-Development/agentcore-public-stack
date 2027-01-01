@@ -76,6 +76,9 @@ def known(field):
 if args[:1] == ["--version"]:
     print("aws-cli/2.0.0 fake")
 elif args[:2] == ["ssm", "get-parameter"]:
+    if opt("--name") not in state["ssm"]:
+        print("An error occurred (ParameterNotFound) when calling GetParameter", file=sys.stderr)
+        sys.exit(254)
     print(state["ssm"][opt("--name")])
 elif args[:2] == ["ecr", "describe-images"]:
     sys.exit(254)

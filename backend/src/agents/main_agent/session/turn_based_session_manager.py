@@ -39,17 +39,23 @@ from datetime import datetime, timezone
 from typing import Optional, Collection, Dict, Any, List, Set, Tuple, TYPE_CHECKING
 
 from agents.main_agent.config.constants import Defaults, EnvVars
+from apis.shared.compaction_settings.long_context import opted_in_model_ids, passes_line
+from apis.shared.compaction_settings.models import SOURCE_USER
+from apis.shared.compaction_settings.resolve import resolve_compaction_config
+from apis.shared.compaction_settings.user_prefs import load_user_level
 from apis.shared.costs.side_call_metering import COMPACTION_SUMMARY, schedule_side_call_cost
+from apis.shared.feature_flags import compaction_settings_enabled
 from apis.shared.models.task_models import TaskModelSlot, resolve_task_model
 from apis.shared.observability.build_stages import mark_stage
 from apis.shared.sessions.fork import ForkOrigin, ancestor_session_ids
+from apis.shared.sessions.memory_reads import checked_read
 from apis.shared.sessions.rewind import RewindState
 from apis.shared.threads.turn import split_thread_blocks
 
 from bedrock_agentcore.memory.integrations.strands.session_manager import AgentCoreMemorySessionManager
 from bedrock_agentcore.memory.integrations.strands.config import AgentCoreMemoryConfig
 
-from .compaction_models import CompactionState, CompactionConfig, CompactionResult
+from .compaction_models import CompactionState, CompactionConfig, CompactionResult, LongContextTurn
 from .compaction_policy import CompactionPolicy, choose_checkpoint, estimate_message_tokens
 from .compaction_summary import bound_summary
 from .skill_activations import cut_skills_reminder, with_skills_reminder
@@ -62,6 +68,10 @@ if TYPE_CHECKING:
     from strands.agent.agent import Agent
 
 logger = logging.getLogger(__name__)
+
+#: ``compaction.policy`` keys the compaction settings add. Dropped from the merged
+#: snapshot whenever a turn does not set them, so a flag turned off leaves none behind.
+_LEVEL_POLICY_KEYS = frozenset({"level", "levelSource", "protectedTurns", "longContextOptIn"})
 
 # Bound on a single RetrieveMemoryRecords attempt from the per-message
 # long-term memory retrieval hook (see `_get_retrieval_client`). Seconds.
@@ -802,8 +812,14 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         Every other caller gets the unfiltered, physical list. The stream
         coordinator counts with this same method to number the turn's new
         messages, and those numbers must never reuse a rewound message's.
+
+        Raises ``MemoryReadFailed`` when Memory could not be read. The SDK
+        returns ``[]`` for that, which a restore would answer as a new
+        conversation and the count would number this turn from 0.
         """
-        messages = super().list_messages(session_id, agent_id, limit=limit, offset=offset, **kwargs)
+        messages = checked_read(
+            self, super().list_messages, session_id, agent_id, limit=limit, offset=offset, **kwargs
+        )
         if not self._restoring:
             return messages
         if limit is None:
@@ -850,16 +866,28 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         """Where this session was forked from, as its restore read it; None if not a fork."""
         return ForkOrigin.from_row(self._restore_row)
 
+    def read_agent(self, session_id: str, agent_id: str, **kwargs: Any) -> Any:
+        """The SDK's agent read; during a text restore, a failed one raises.
+
+        The SDK returns ``None`` for a failure, which the restore takes for a
+        new conversation: it skips the history and writes a fresh agent record
+        over the saved one. Voice keeps the SDK's behaviour.
+        """
+        if not self._restoring:
+            return super().read_agent(session_id, agent_id, **kwargs)
+        return checked_read(self, super().read_agent, session_id, agent_id, **kwargs)
+
     def read_session(self, session_id: str, **kwargs: Any) -> Any:
         """The SDK's session read, preceded by a build-stage mark.
 
         The SDK constructor builds its boto3 clients and then calls this, so the
         mark splits ``agent_build.session_mgr`` into client setup
         (``session_mgr_clients``) and the network calls that follow. A no-op
-        outside a turn's build.
+        outside a turn's build. The SDK already raises when this read fails;
+        ``checked_read`` only gives it the type the other two raise.
         """
         mark_stage("session_mgr_clients")
-        return super().read_session(session_id, **kwargs)
+        return checked_read(self, super().read_session, session_id, **kwargs)
 
     def initialize(self, agent: "Agent", **kwargs: Any) -> None:
         """
@@ -1169,15 +1197,15 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         the same predicate the head of turn's parked cut and offload read.
         """
         state = self.compaction_state
-        config = self.compaction_config
         if not self._cache_window_expired(state.updated_at, self._cache_ttl_seconds()):
             return
 
         cutoffs = self._valid_cutoff_indices
-        if len(cutoffs) <= config.protected_turns:
+        protected_turns = self._restore_protected_turns()
+        if len(cutoffs) <= protected_turns:
             return
 
-        sliding_anchor = cutoffs[-config.protected_turns]
+        sliding_anchor = cutoffs[-protected_turns]
         if sliding_anchor <= max(state.truncation_anchor, state.checkpoint):
             return
 
@@ -1213,6 +1241,111 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             {"anchorFrom": previous_anchor, "anchorTo": sliding_anchor},
             {"TruncationAnchorCacheGapSeconds": "Seconds"},
         )
+
+    def _restore_protected_turns(self) -> int:
+        """The protected turns a restore may not truncate into.
+
+        The last turn's, from its ``policy`` snapshot, when the admin's
+        compaction settings changed them: a restore runs before the first
+        token, so it cannot read the settings itself.
+        """
+        policy = self.compaction_state.policy if self.compaction_state else None
+        stored = policy.get("protectedTurns") if isinstance(policy, dict) else None
+        if stored and compaction_settings_enabled():
+            return int(stored)
+        return self.compaction_config.protected_turns
+
+    @property
+    def compaction_level(self) -> Optional[str]:
+        """The level the last decided turn ran on, for the turn's ``C#`` rows.
+
+        ``None`` while the compaction settings are off, or before the first
+        decision.
+        """
+        policy = self.compaction_state.policy if self.compaction_state else None
+        if not isinstance(policy, dict) or not compaction_settings_enabled():
+            return None
+        return policy.get("level")
+
+    @property
+    def long_context_window(self) -> Optional[int]:
+        """The window the last decided turn compacted to, when the long-context opt-in was in force."""
+        policy = self.compaction_state.policy if self.compaction_state else None
+        if not isinstance(policy, dict) or not compaction_settings_enabled() or not policy.get("longContextOptIn"):
+            return None
+        window = policy.get("contextWindow")
+        return int(window) if window else None
+
+    async def resolve_long_context(
+        self,
+        model_id: Optional[str],
+        window: Optional[int],
+        line: Optional[int],
+        *,
+        catalog_read: bool = True,
+    ) -> Optional[LongContextTurn]:
+        """Whether this turn's conversation is opted in to long context on ``model_id``.
+
+        ``window`` is the model's long-context window and ``line`` its price line, ``None`` on a
+        model without one; ``catalog_read`` is False when the catalog could not say. ``None``
+        when the opt-in cannot apply, which costs no read. Call it after the turn's last model
+        call and pass the result to ``update_after_turn``, which reuses the row read here.
+        """
+        config = self.compaction_config
+        if not config or not config.enabled or not config.model_relative_enabled:
+            return None
+        if not compaction_settings_enabled() or not model_id or (catalog_read and window is None):
+            return None
+        from apis.shared.scheduled_prompts.models import is_headless_session
+
+        # Nobody is there to accept the price of an unattended run.
+        if is_headless_session(self.config.session_id):
+            return None
+
+        row: Optional[Dict[str, Any]] = None
+        row_read = True
+        try:
+            table = self._get_dynamodb_table() if self.user_id else None
+            row = self._get_session_via_gsi(table, raise_on_error=True) if table else None
+        except Exception:  # noqa: BLE001 - an unread row is an answer here, not a failed turn
+            logger.warning("Session row unavailable; long-context opt-in unknown this turn", exc_info=True)
+            row_read = False
+        if row_read and model_id not in opted_in_model_ids(row):
+            return LongContextTurn(row=row, row_read=True)
+        if not catalog_read:
+            return LongContextTurn(undecided=True, row=row, row_read=row_read)
+
+        resolved = await resolve_compaction_config(config, user_level=await self._user_compaction_level())
+        if resolved.settings_read:
+            allowed = resolved.long_context
+            if allowed is None or window is None or not passes_line(allowed, window, line):
+                return LongContextTurn(row=row, row_read=row_read)
+            if row_read:
+                return LongContextTurn(config=allowed, window=window, row=row, row_read=True)
+        return LongContextTurn(undecided=True, row=row, row_read=row_read)
+
+    async def _user_compaction_level(self) -> Optional[str]:
+        """The level the user saved, or ``None`` to follow the admin's default.
+
+        ``None`` on an unattended run: nobody is watching the conversation to
+        judge the trade-off. When the read fails, the level the user's last turn
+        ran on: falling back to the default could park a cut that ``later`` was
+        chosen to avoid.
+        """
+        if not compaction_settings_enabled():
+            return None
+        from apis.shared.scheduled_prompts.models import is_headless_session
+
+        if is_headless_session(self.config.session_id):
+            return None
+        try:
+            return await load_user_level(self.user_id)
+        except Exception:
+            logger.warning("Saved compaction level unavailable; keeping the last turn's", exc_info=True)
+            policy = self.compaction_state.policy if self.compaction_state else None
+            if isinstance(policy, dict) and policy.get("levelSource") == SOURCE_USER:
+                return policy.get("level")
+            return None
 
     def _set_turn_cache_ttl(self, model_id: Optional[str], model_provider: Optional[str]) -> None:
         """Record the model's prompt-cache window for the restore and this turn's head-of-turn decisions.
@@ -1330,8 +1463,11 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             logger.debug(f"Initialized DynamoDB table for compaction: {table_name}")
         return TurnBasedSessionManager._dynamodb_table
 
-    def _get_session_via_gsi(self, table) -> Optional[Dict]:
-        """Look up session record using GSI (SessionLookupIndex)."""
+    def _get_session_via_gsi(self, table, *, raise_on_error: bool = False) -> Optional[Dict]:
+        """This session's record through SessionLookupIndex, or ``None`` when there is none.
+
+        A failed read is ``None`` too, unless the caller asks to be told the two apart.
+        """
         try:
             from boto3.dynamodb.conditions import Key
 
@@ -1355,6 +1491,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             return item
 
         except Exception as e:
+            if raise_on_error:
+                raise
             logger.debug(f"GSI lookup failed: {e}")
             return None
 
@@ -1705,6 +1843,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         model_id: Optional[str] = None,
         available_skill_names: Optional[Collection[str]] = None,
         prefix_tokens: Optional[int] = None,
+        long_context_threshold: Optional[int] = None,
+        long_context: Optional[LongContextTurn] = None,
     ) -> Optional[CompactionResult]:
         """
         Update compaction state after a turn completes.
@@ -1746,6 +1886,13 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
                 when it leaves a cut no room to pay off
                 (``CompactionPolicy.over_fixed_prefix``). ``None`` with no
                 ``history_tokens`` keeps the window-only policy.
+            long_context_threshold: the catalog's prompt size past which the
+                model bills on its long-context rates. A compaction level that
+                triggers later than ``standard`` is held under it.
+            long_context: this turn's ``resolve_long_context``. In force, the
+                conversation compacts to the model's long-context window
+                instead of its level's trigger; undecided, this turn decides
+                no cut.
         """
         # In-process "when did the last turn end" for the document-offload
         # cache-gap decision when compaction (whose state stamps updated_at
@@ -1758,8 +1905,23 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         if not self.compaction_config or not self.compaction_config.enabled:
             return None
 
+        # The level this turn runs on, resolved every turn and never stored on
+        # the manager: another agent may serve this session's next one. Both
+        # reads are cached, and run after the turn's last model call.
+        resolved = await resolve_compaction_config(
+            self.compaction_config, user_level=await self._user_compaction_level()
+        )
+        config = resolved.config
+
         # Re-read persisted state before touching it — on EVERY turn, not just
         # the first. See ``_adopt_persisted_compaction_state`` (#751).
+        undecided = long_context is not None and long_context.undecided
+        if undecided and not long_context.row_read:
+            # The state cannot be re-read either, so writing ours could undo another agent's.
+            logger.warning("compaction_undecided: session row unread; no cut decision this turn")
+            return None
+        if long_context is not None and long_context.row_read:
+            self._stashed_session_row = long_context.row
         self._adopt_persisted_compaction_state()
         state = self.compaction_state
         state.last_input_tokens = input_tokens
@@ -1769,13 +1931,36 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         if rewritten_at is not None:
             state.reasoning_live_from = max(state.reasoning_live_from or 0, rewritten_at)
             self._prefix_rewritten_at = None
+        if undecided:
+            logger.warning("compaction_undecided: long-context opt-in unknown; no cut decision this turn")
+            self._save_compaction_state(state)
+            return None
 
-        policy = CompactionPolicy.resolve(self.compaction_config, context_window)
         documents = self.document_index(model_id)
         fixed_prefix = self._fixed_prefix_tokens(
             input_tokens, history_tokens, prefix_tokens, current_messages, documents,
         )
-        policy = policy.over_fixed_prefix(fixed_prefix)
+        opted_in = long_context is not None and long_context.in_force
+        if opted_in:
+            # Its own trigger, so there is no line to hold it under.
+            config = long_context.config
+            policy = CompactionPolicy.for_turn(config, config, long_context.window, prefix_tokens=fixed_prefix)
+        else:
+            policy = CompactionPolicy.for_turn(
+                config,
+                resolved.standard,
+                context_window,
+                long_context_threshold=long_context_threshold,
+                prefix_tokens=fixed_prefix,
+            )
+        # Written only while the settings are on and levels have an effect.
+        level_fields: Dict[str, Any] = {}
+        if compaction_settings_enabled() and policy.source != "legacy":
+            level_fields = {"level": resolved.level.value, "levelSource": resolved.level_source}
+            if config.protected_turns != self.compaction_config.protected_turns:
+                level_fields["protectedTurns"] = config.protected_turns
+            if opted_in:
+                level_fields["longContextOptIn"] = True
         if policy.prefix_tokens is not None:
             logger.info(
                 "compaction_prefix_bound: prefix≈%d leaves no room under ceiling=%s; "
@@ -1794,7 +1979,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         # cap. Merged, so a cut's own keys (``forced``,
         # ``retainedTokensEstimate``, ``tailBounded``, ``keptTurns``) survive
         # the turns that do not cut.
-        state.policy = {**(state.policy or {}), **policy.to_dict()}
+        kept = {k: v for k, v in (state.policy or {}).items() if k not in _LEVEL_POLICY_KEYS}
+        state.policy = {**kept, **policy.to_dict(), **level_fields}
         if policy.prefix_tokens is None:
             for key in ("prefixTokens", "baseCeiling", "baseHardCeiling"):
                 state.policy.pop(key, None)
@@ -1817,6 +2003,11 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         if state.pending_checkpoint is not None and policy.hysteresis_enabled:
             # A cut is already parked. Cutting deeper now would be the spiral;
             # the head of the next turn applies it (hard ceiling included).
+            # The hard ceiling follows this turn's policy down, never up: a cut
+            # parked under long context would otherwise wait at its 450k after
+            # the user or the admin turned that off.
+            if state.pending_hard_ceiling is not None and policy.hard_ceiling is not None:
+                state.pending_hard_ceiling = min(state.pending_hard_ceiling, policy.hard_ceiling)
             logger.info(
                 "compaction_pending_waiting: input=%d > ceiling=%d, pending_checkpoint=%d, hard=%s",
                 input_tokens, policy.ceiling, state.pending_checkpoint, policy.hard_ceiling,
@@ -1868,7 +2059,7 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
 
         cutoffs = self._valid_cutoff_indices
         total_turns = len(cutoffs)
-        protected_turns = self.compaction_config.protected_turns
+        protected_turns = config.protected_turns
         # Token bound on the protected tail (spec §3.2): the ceiling. Only
         # under the model-relative policy, and only while the rollout switch
         # is on; ``None`` keeps the tail whole whatever its size.
@@ -2002,6 +2193,16 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
                 user_id=self.user_id,
                 choice=summary_model,
                 response=response,
+                # Which level's cut this paid for, on which conversation model.
+                attributes=(
+                    {
+                        "compactionLevel": level_fields["level"],
+                        "turnModelId": model_id,
+                        **({"longContextOptIn": True} if opted_in else {}),
+                    }
+                    if level_fields
+                    else None
+                ),
             ),
         )
         # A skill activated in the retired messages leaves with them. One line
@@ -2040,6 +2241,7 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             state.armed = False
         state.policy = {
             **policy.to_dict(),
+            **level_fields,
             "forced": forced,
             "inputTokens": input_tokens,
             "retainedTokensEstimate": retained_estimate,
@@ -2059,6 +2261,14 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
         # This save is the compaction event itself — count it.
         self._save_compaction_state(state, record_event=True)
         self._emit_compaction_metrics(state, policy, forced, retained_estimate, bounded, deferred)
+        if level_fields:
+            # Once per cut, not per turn: which levels cuts happen on, and whose choice they were.
+            self._emit_emf(
+                {"CompactionLevelResolved": 1},
+                {"ceiling": policy.ceiling, "contextWindow": policy.context_window},
+                {"CompactionLevelResolved": "Count"},
+                dimensions={"level": level_fields["level"], "source": level_fields["levelSource"]},
+            )
         # Routed through the defensive seam rather than calling the recorder
         # directly: same no-op-without-a-ledger contract as every other cut
         # decision. Queued when the cut is *decided* and attached to this
@@ -2092,6 +2302,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             forced=forced,
             retained_tokens_estimate=retained_estimate,
             deferred=deferred,
+            level=level_fields.get("level"),
+            level_source=level_fields.get("levelSource"),
         )
 
     # =========================================================================
@@ -2161,8 +2373,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
           free;
         - ``prefix_changed`` — ``prefix_key`` (model|agent) differs from the
           last turn's: the cached prefix is already invalid;
-        - ``hard_ceiling`` — the last turn's input reached the hard ceiling
-          the cut was computed under: waiting is no longer affordable.
+        - ``hard_ceiling`` — the last turn's input reached the parked cut's
+          hard ceiling (the lowest in force since it was parked): waiting is no longer affordable.
 
         Otherwise the cut keeps waiting (``compaction_pending_waiting``). Returns
         the reason applied, or ``None``. Never raises.
@@ -2683,7 +2895,8 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
             last = last.replace(tzinfo=timezone.utc)
         return int((datetime.now(timezone.utc) - last).total_seconds())
 
-    def _emit_emf(self, metrics: Dict[str, Any], properties: Dict[str, Any], units: Optional[Dict[str, str]] = None) -> None:
+    def _emit_emf(self, metrics: Dict[str, Any], properties: Dict[str, Any],
+                  units: Optional[Dict[str, str]] = None, dimensions: Optional[Dict[str, str]] = None) -> None:
         """One content-free EMF record in ``AgentCoreStack/Compaction``. Never raises.
 
         Every record carries the conversation's ``sessionId`` as a log
@@ -2708,6 +2921,7 @@ class TurnBasedSessionManager(AgentCoreMemorySessionManager):
                 metrics=metrics,
                 properties={**properties, "sessionId": session_id},
                 units=units or {},
+                dimensions=dimensions,
             )
         except Exception as e:  # noqa: BLE001
             logger.debug("Compaction EMF skipped: %s", e)

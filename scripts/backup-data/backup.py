@@ -46,6 +46,9 @@ import botocore
 from botocore.config import Config as BotoConfig
 from botocore.exceptions import ClientError
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
+from platform_resources import read_resource_name  # noqa: E402
+
 LOG = logging.getLogger("backup")
 
 BOTO_CONFIG = BotoConfig(
@@ -174,7 +177,7 @@ class BackupContext:
 def get_ssm_param(session: boto3.Session, name: str) -> str | None:
     ssm = session.client("ssm", config=BOTO_CONFIG)
     try:
-        return ssm.get_parameter(Name=name)["Parameter"]["Value"]
+        return read_resource_name(ssm, name)
     except ClientError as exc:
         if exc.response.get("Error", {}).get("Code") == "ParameterNotFound":
             return None

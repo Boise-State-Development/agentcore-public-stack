@@ -106,6 +106,17 @@ retried on the next turn, at most once per turn. (A model without that method
 that still declares an authoritative ``count_tokens`` is read through it, with
 ``heuristic_count_fallbacks`` compared around each call to the same effect.)
 
+**The display estimate for a Claude model Bedrock will not count.** Every
+Claude after Sonnet 4.6 refuses CountTokens (checked 2026-12-28: Opus 4.7 and
+4.8, Sonnet 5, and the whole 5.5 and 5.6 families), so with the rule above
+alone the context meter had no breakdown on any current model. For those the
+hook counts the system prompt and tools with Sonnet 4.6
+(``CountTokensBedrockModel.proxy_count_tokens``) and scales by the measured
+tokenizer ratio (``_PROXY_SYSTEM_RATIO`` / ``_PROXY_TOOLS_RATIO``). It lives in
+its own attribute and only ``get_context_breakdown(agent, itemized=True)``, the
+display read, returns it. ``prefixTokens``, long-TTL pricing and compaction
+still see "not tracked".
+
 **Itemization.** The displayed partitions are finer than the measured split:
 the system total is carved into System instructions / Skills / Memory and the
 tools total into per-origin children, by character share
@@ -142,11 +153,19 @@ logger = logging.getLogger(__name__)
 
 # Stashed on the per-session Strands agent instance.
 _SPLIT_ATTR = "_context_attribution_split"          # cached stable {systemTokens, toolTokens}
+_ESTIMATE_ATTR = "_context_attribution_estimate"    # same shape, scaled from a proxy model's counts; display only
 _BREAKDOWN_ATTR = "_context_attribution_breakdown"  # latest per-turn breakdown dict
 _ITEMIZED_ATTR = "_context_attribution_itemized"    # (split key, system rows, tools row) memo
 _LAST_PROMPT_ATTR = "_context_attribution_last_prompt"  # billed prompt tokens of the last completed call
 _PROJECTED_ATTR = "_context_attribution_projected"      # Strands' pre-call projection, as handed to the hook
 _SNAPSHOT_FULL_ATTR = "_context_attribution_snapshot_full"  # native count of the request the split measured
+
+# Billed tokens over Sonnet 4.6's CountTokens for the same text, measured
+# 2026-12-28. The newer Claudes share a tokenizer, so the ratio moves with the
+# text and not the model: system 1.355 on a spec document and 1.43 on our own base
+# prompt (1.4 is within 4% of both), tools 1.24-1.26 (Opus 4.7: 1.32).
+_PROXY_SYSTEM_RATIO = 1.4
+_PROXY_TOOLS_RATIO = 1.25
 
 # Process-level memo of the stable split, keyed by *session and configuration*
 # rather than by ``Agent`` instance. The instance attribute above is enough
@@ -401,9 +420,12 @@ def get_context_breakdown(agent: Any, itemized: bool = False) -> Optional[dict]:
     total, and the tools total broken down by origin (:mod:`.context_itemization`).
     Itemizing is done here, lazily, rather than in the hook, so none of it runs
     before a model call; it is memoized per agent on the measured split, so a
-    turn pays for it at most once — after the model has answered.
+    turn pays for it at most once — after the model has answered. It is also the
+    only form that falls back to the estimated split when none was measured.
     """
     breakdown = getattr(agent, _BREAKDOWN_ATTR, None)
+    if itemized and breakdown is None:
+        breakdown = _estimated_breakdown(agent)
     if not itemized or not isinstance(breakdown, dict):
         return breakdown
     try:
@@ -567,6 +589,34 @@ def get_projected_input_tokens(agent: Any) -> Optional[int]:
     return None
 
 
+def _estimated_breakdown(agent: Any) -> Optional[dict]:
+    """The three partitions from the proxy-counted estimate, or ``None``.
+
+    An estimate can overshoot a short prompt, so it is shrunk to fit: the rows
+    always sum to the billed total."""
+    split = getattr(agent, _ESTIMATE_ATTR, None)
+    total = getattr(agent, _LAST_PROMPT_ATTR, None)
+    if not isinstance(split, dict) or not isinstance(total, int):
+        return None
+    system_tokens, tool_tokens = split["systemTokens"], split["toolTokens"]
+    prefix = system_tokens + tool_tokens
+    if prefix > total:
+        system_tokens = system_tokens * total // prefix
+        tool_tokens = total - system_tokens
+    return _partitions(total, system_tokens, tool_tokens)
+
+
+def _partitions(total: int, system_tokens: int, tool_tokens: int) -> dict:
+    return {
+        "total": total,
+        "partitions": [
+            {"key": "system", "label": "System instructions", "tokens": system_tokens},
+            {"key": "tools", "label": "Tools", "tokens": tool_tokens},
+            {"key": "messages", "label": "Messages", "tokens": max(0, total - system_tokens - tool_tokens)},
+        ],
+    }
+
+
 def _refresh_breakdown(agent: Any) -> None:
     """Rebuild the three measured partitions from the split and the last
     call's billed prompt. Pure arithmetic; runs after a model call answers."""
@@ -574,19 +624,7 @@ def _refresh_breakdown(agent: Any) -> None:
     total = getattr(agent, _LAST_PROMPT_ATTR, None)
     if not isinstance(split, dict) or not isinstance(total, int):
         return
-    message_tokens = max(0, total - split["systemTokens"] - split["toolTokens"])
-    setattr(
-        agent,
-        _BREAKDOWN_ATTR,
-        {
-            "total": total,
-            "partitions": [
-                {"key": "system", "label": "System instructions", "tokens": split["systemTokens"]},
-                {"key": "tools", "label": "Tools", "tokens": split["toolTokens"]},
-                {"key": "messages", "label": "Messages", "tokens": message_tokens},
-            ],
-        },
-    )
+    setattr(agent, _BREAKDOWN_ATTR, _partitions(total, split["systemTokens"], split["toolTokens"]))
 
 
 class ContextAttributionHook(HookProvider):
@@ -628,7 +666,9 @@ class ContextAttributionHook(HookProvider):
             if self._split_task is not None and not self._split_task.done():
                 return
             counter = _native_counter(agent.model)
-            if counter is None:
+            if counter is None and (
+                getattr(agent, _ESTIMATE_ATTR, None) is not None or not _proxy_count_available(agent.model)
+            ):
                 return
             messages = list(agent.messages)
             self._split_task = asyncio.get_running_loop().create_task(
@@ -651,17 +691,19 @@ class ContextAttributionHook(HookProvider):
         except Exception as e:  # noqa: BLE001 - attribution must never break a turn
             logger.debug("Context attribution skipped: %s", e)
 
-    async def _measure_split(self, agent: Any, counter: NativeCounter, messages: List[Any]) -> None:
+    async def _measure_split(self, agent: Any, counter: Optional[NativeCounter], messages: List[Any]) -> None:
         try:
-            await self._measure_split_inner(agent, counter, messages)
+            if counter is not None:
+                await self._measure_split_inner(agent, counter, messages)
+            # Asked again after the counts: the first refusal in a process is
+            # what puts the model on the skip list.
+            if getattr(agent, _SPLIT_ATTR, None) is None and _proxy_count_available(agent.model):
+                await self._estimate_split(agent)
         except Exception as e:  # noqa: BLE001 - a background measurement never surfaces
             logger.debug("Context attribution split failed: %s", e)
 
     async def _measure_split_inner(self, agent: Any, counter: NativeCounter, messages: List[Any]) -> None:
-        system_prompt = getattr(agent, "system_prompt", None)
-        system_prompt_content = getattr(agent, "_system_prompt_content", None)
-        if system_prompt_content is None and system_prompt:
-            system_prompt_content = [{"text": system_prompt}]
+        system_prompt, system_prompt_content = _system_prompt_of(agent)
 
         # Read on the event loop (the registry is not ours to touch from a
         # worker thread); only the serialization below leaves it.
@@ -711,6 +753,56 @@ class ContextAttributionHook(HookProvider):
         if memo_key is not None:
             _memo_put(memo_key, split)
         _refresh_breakdown(agent)
+
+
+    async def _estimate_split(self, agent: Any) -> None:
+        """Estimate the split with the proxy model's counts, for display only.
+
+        Counted against the probe message alone, never the conversation: the
+        total is billed, so only the prefix needs sizing, and history can hold
+        blocks another model refuses (documents, signed reasoning)."""
+        system_prompt, system_prompt_content = _system_prompt_of(agent)
+        tool_specs = agent.tool_registry.get_all_tool_specs()
+        memo_key: Optional[Tuple[str, str, str]] = None
+        if self._session_id:
+            # Its own namespace: an estimate must never be adopted as a split.
+            memo_key = await asyncio.to_thread(
+                _memo_key, f"estimate:{self._session_id}", system_prompt_content or system_prompt, tool_specs
+            )
+            estimate = _memo_get(memo_key)
+            if estimate is not None:
+                setattr(agent, _ESTIMATE_ATTR, estimate)
+                return
+
+        count = agent.model.proxy_count_tokens
+        probe_only, no_tools, full = await asyncio.gather(
+            asyncio.to_thread(count, list(_PROBE_MESSAGES)),
+            asyncio.to_thread(count, list(_PROBE_MESSAGES), None, system_prompt_content),
+            asyncio.to_thread(count, list(_PROBE_MESSAGES), tool_specs, system_prompt_content),
+        )
+        if probe_only is None or no_tools is None or full is None:
+            self._split_blocked = True
+            return
+        estimate = {
+            "systemTokens": round(max(0, no_tools - probe_only) * _PROXY_SYSTEM_RATIO),
+            "toolTokens": round(max(0, full - no_tools) * _PROXY_TOOLS_RATIO),
+        }
+        setattr(agent, _ESTIMATE_ATTR, estimate)
+        if memo_key is not None:
+            _memo_put(memo_key, estimate)
+
+
+def _proxy_count_available(model: Any) -> bool:
+    return getattr(model, "proxy_count_available", False) is True
+
+
+def _system_prompt_of(agent: Any) -> Tuple[Any, Any]:
+    """The agent's system prompt, as text and as Converse content blocks."""
+    system_prompt = getattr(agent, "system_prompt", None)
+    content = getattr(agent, "_system_prompt_content", None)
+    if content is None and system_prompt:
+        content = [{"text": system_prompt}]
+    return system_prompt, content
 
 
 def _system_partitions(agent: Any, system_tokens: int) -> list:

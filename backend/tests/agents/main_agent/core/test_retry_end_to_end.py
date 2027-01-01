@@ -71,11 +71,15 @@ class _ScriptedModel(Model):
 
 
 def _agent(model: _ScriptedModel, max_attempts: int = 4) -> Agent:
-    """Wire the agent the way AgentFactory does, with zero backoff."""
+    """Wire the agent the way AgentFactory does, with a negligible backoff.
+
+    Not zero: since strands-agents 1.71.0 a retry with no wait emits no
+    throttle event, and that event is what these tests count.
+    """
     cfg = ModelConfig(
         model_id="global.openai.gpt-6-sol",
         provider=ModelProvider.BEDROCK_RESPONSES,
-        retry_config=RetryConfig(sdk_max_attempts=max_attempts, sdk_initial_delay=0, sdk_max_delay=0),
+        retry_config=RetryConfig(sdk_max_attempts=max_attempts, sdk_initial_delay=0.001, sdk_max_delay=0.001),
     )
     strategy = AgentFactory._build_retry_strategy(cfg, model)
     return Agent(model=model, retry_strategy=strategy, callback_handler=None)

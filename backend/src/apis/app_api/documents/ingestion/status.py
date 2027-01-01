@@ -14,6 +14,16 @@ DocumentStatus = Literal['uploading', 'chunking', 'embedding', 'complete', 'fail
 
 logger = logging.getLogger(__name__)
 
+
+class DocumentGone(Exception):
+    """The document was deleted, or is being deleted, while it was processing.
+
+    ``UpdateItem`` is an upsert, so a status write aimed at a deleted row used to
+    bring it back as a near-empty ``complete`` row: hidden from the owner's list,
+    but enough for retrieval to serve the text they had deleted.
+    """
+
+
 def _get_current_timestamp() -> str:
     """Get current timestamp in ISO 8601 format"""
     return utc_now_iso()
@@ -31,6 +41,9 @@ async def update_document_status(
     """
     Standalone version of update_document_status for ingestion pipeline.
     Does not depend on other app_api modules.
+
+    Raises:
+        DocumentGone: the row does not exist or is being deleted. Nothing is written.
     """
     try:
         import boto3
@@ -54,6 +67,7 @@ async def update_document_status(
     set_parts.append("updatedAt = :updated_at")
     expression_attribute_names["#status"] = "status"  # 'status' is a reserved word
     expression_attribute_values[":status"] = status
+    expression_attribute_values[":deleting"] = "deleting"
     expression_attribute_values[":updated_at"] = _get_current_timestamp()
     
     # Add optional fields
@@ -92,6 +106,7 @@ async def update_document_status(
                 'SK': f'DOC#{document_id}'
             },
             'UpdateExpression': update_expression,
+            'ConditionExpression': 'attribute_exists(PK) AND #status <> :deleting',
             'ExpressionAttributeValues': expression_attribute_values,
             'ReturnValues': 'NONE'
         }
@@ -103,6 +118,11 @@ async def update_document_status(
         table.update_item(**update_params)
         logger.info(f"Successfully updated document status in DynamoDB")
         return True
+    except ClientError as e:
+        if e.response.get('Error', {}).get('Code') == 'ConditionalCheckFailedException':
+            raise DocumentGone(f"document {document_id} was deleted; not marking it {status}") from e
+        logger.error(f"Failed to update document status in DynamoDB: {e}", exc_info=True)
+        return False
     except Exception as e:
         logger.error(f"Failed to update document status in DynamoDB: {e}", exc_info=True)
         return False
@@ -202,6 +222,9 @@ class DocumentStatusManager:
         
         Returns:
             True if update succeeded, False otherwise
+
+        Raises:
+            DocumentGone: the document was deleted; the caller should stop
         """
         if not self.table_name:
             logger.error("Cannot update status: table name not configured")
@@ -215,7 +238,9 @@ class DocumentStatusManager:
                 table_name=self.table_name,
                 **kwargs
             )
-            return result is not None
+            return result
+        except DocumentGone:
+            raise
         except Exception as e:
             logger.error(f"Failed to update document status: {e}", exc_info=True)
             return False
@@ -305,15 +330,25 @@ class DocumentStatusManager:
             return None
         try:
             import boto3
-
+            from botocore.exceptions import ClientError
+        except ImportError:
+            logger.error("boto3 is required for DynamoDB operations")
+            return None
+        try:
             table = boto3.resource('dynamodb').Table(self.table_name)
             response = table.update_item(
                 Key={'PK': f'AST#{assistant_id}', 'SK': f'DOC#{document_id}'},
                 UpdateExpression='REMOVE previousChunkCount',
+                # Also keeps the write from recreating a deleted document's row.
+                ConditionExpression='attribute_exists(previousChunkCount)',
                 ReturnValues='UPDATED_OLD',
             )
             old_value = response.get('Attributes', {}).get('previousChunkCount')
             return int(old_value) if old_value is not None else None
+        except ClientError as e:
+            if e.response.get('Error', {}).get('Code') != 'ConditionalCheckFailedException':
+                logger.warning(f"Failed to pop previousChunkCount for {document_id}: {e}")
+            return None
         except Exception as e:
             logger.warning(f"Failed to pop previousChunkCount for {document_id}: {e}")
             return None

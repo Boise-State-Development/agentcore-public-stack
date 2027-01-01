@@ -24,6 +24,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Template, Match } from 'aws-cdk-lib/assertions';
 import { PlatformStack } from '../lib/platform-stack';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_PREFIX, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 interface PolicyStatement {
   Effect?: string;
@@ -66,7 +67,7 @@ describe('Security policy hardening', () => {
       env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
     });
     stack.wireCompute();
-    template = Template.fromStack(stack);
+    template = withPoliciesListed(Template.fromStack(stack));
   });
 
   // ──────────────────────────────────────────────────────────
@@ -261,6 +262,29 @@ describe('Security policy hardening', () => {
         expect(actions).not.toContain('s3vectors:DeleteVector');
         const resources = asArray(s.Resource);
         expect(resources).not.toContain('*');
+      }
+    });
+  });
+
+  describe('rag-ingestion S3 Vectors grant', () => {
+    // The Lambda removes a document's chunks when a sync shrank it or its owner
+    // deleted it while it was processing. The batch call is DeleteVectors (plural);
+    // the grant used to name DeleteVector, which does not authorize it.
+    it('rag-ingestion role can DeleteVectors', () => {
+      const writers = Object.values(template.findResources('AWS::IAM::Role'))
+        .flatMap((r) => (r.Properties?.Policies ?? []) as { PolicyDocument: { Statement: PolicyStatement[] } }[])
+        .concat(
+          Object.values(template.findResources('AWS::IAM::Policy')).map(
+            (r) => r.Properties as { PolicyDocument: { Statement: PolicyStatement[] } },
+          ),
+        )
+        .flatMap((p) => p.PolicyDocument.Statement)
+        .filter((s) => asArray(s.Action).includes('s3vectors:PutVectors'));
+
+      expect(writers.length).toBeGreaterThan(0);
+      for (const s of writers) {
+        expect(asArray(s.Action)).toContain('s3vectors:DeleteVectors');
+        expect(asArray(s.Action)).not.toContain('s3vectors:DeleteVector');
       }
     });
   });

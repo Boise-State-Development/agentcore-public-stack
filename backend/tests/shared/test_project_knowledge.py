@@ -269,6 +269,17 @@ def test_a_project_never_founds_a_classic_knowledge_base(kb):
     assert refused.value.status_code == 503
 
 
+@pytest.mark.parametrize("flag, retryable", [("false", False), ("", False), ("true", True)])
+def test_the_refusal_only_suggests_retrying_when_that_can_help(kb, monkeypatch, flag, retryable):
+    from fastapi import HTTPException
+
+    monkeypatch.setenv("MANAGED_KB_NEW_DEFAULT", flag)
+    with pytest.raises(HTTPException) as refused:
+        _check()
+    assert refused.value.status_code == 503
+    assert ("Try again" in refused.value.detail) is retryable
+
+
 def test_a_project_never_adds_to_a_classic_knowledge_base(kb):
     from fastapi import HTTPException
 

@@ -4,12 +4,12 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as path from 'path';
 import { Construct } from 'constructs';
 
 import { AppConfig } from '../../config';
 import { logRetentionFor } from '../observability/log-retention';
+import { publishResourceName } from '../data/resource-names';
 
 export interface ArtifactRenderLambdaConstructProps {
   config: AppConfig;
@@ -132,11 +132,11 @@ export class ArtifactRenderLambdaConstruct extends Construct {
     // Publish the auto-generated function name so the backend
     // workflow's code-deploy step can resolve which function to
     // call `aws lambda update-function-code` against.
-    new ssm.StringParameter(this, 'RenderFunctionNameParameter', {
-      parameterName: `/${config.projectPrefix}/artifacts/render-function-name`,
-      stringValue: this.renderFunction.functionName,
+    publishResourceName(this, 'RenderFunctionNameParameter', config, {
+      manifest: 'deploy',
+      key: 'artifacts/render-function-name',
+      value: this.renderFunction.functionName,
       description: 'Artifact render Lambda function name (CDK-auto-generated; consumed by backend workflow code-deploy step)',
-      tier: ssm.ParameterTier.STANDARD,
     });
   }
 }

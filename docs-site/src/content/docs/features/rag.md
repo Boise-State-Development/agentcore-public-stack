@@ -61,13 +61,19 @@ base's record, and a missing or unreadable record means classic.
 | Storage cost | About $0.15/GB-month (S3 plus S3 Vectors) | $5.00/GB-month of raw data |
 | Byte caps | None | Per owner and per knowledge base (see Limits) |
 
+:::caution[The classic engine is deprecated]
+It keeps working through every 1.x release and will be removed in 2.0.0. New
+knowledge bases are managed by default. Move the existing ones before you
+upgrade: see [Before 2.0.0](#before-200).
+:::
+
 **Projects always use managed.** A project's first file starts provisioning
 its managed knowledge base, and a file is refused rather than added to a
 classic one. That requires `CDK_MANAGED_KB_NEW_DEFAULT` to be on.
 
 **New agents** get a managed knowledge base while
 `CDK_MANAGED_KB_NEW_DEFAULT` is on (on by default; `false` keeps creating
-classic ones, which are being retired). Provisioning starts at the
+classic ones, which are deprecated). Provisioning starts at the
 agent's first document, not at creation, so prompt-only agents and abandoned
 drafts never spend one of the account's Bedrock knowledge bases. Creating one
 takes a few minutes; the first document shows `provisioning` until it exists.
@@ -84,9 +90,82 @@ cost. See
 [Feature Flags](/agentcore-public-stack/configuration/feature-flags/) for the
 managed reconcilers, caps and cost alarms.
 
+### Regions
+
+Amazon Bedrock Managed Knowledge Bases aren't offered in every AWS region. As
+of 2026-12-22 they are sold in `us-east-1`, `us-west-2`, `eu-central-1`,
+`eu-west-1`, `eu-west-2`, `ap-northeast-1` and `ap-southeast-2`.
+
+In any other region `CDK_MANAGED_KB_NEW_DEFAULT` defaults to off: new agents
+use a classic knowledge base, projects can't hold files, and `cdk synth` prints
+a warning. If AWS has added your region since, set the variable to `true`; an
+explicit value always wins over the list.
+
+A deployment in one of those regions that ran 1.44.0 or later without setting
+the variable may hold knowledge bases that were declared managed and never
+built. The report below counts them as `managed_not_built`.
+
+### Moving every classic knowledge base
+
+The Upgrade button moves one knowledge base at a time and needs its owner. To
+move all of them, set `CDK_MANAGED_KB_MIGRATION_ENABLED` to `true`, deploy
+`platform.yml`, and use the bulk script. It only reports until you pass
+`--apply`:
+
+```bash
+cd backend
+uv run python scripts/migrate_classic_knowledge_bases.py \
+  --project-prefix my-prefix --region us-west-2
+```
+
+The report counts what is ready, what is already managed, and what needs a
+person: a knowledge base over its byte cap, one whose last attempt failed, or one
+with `missing_files`. That last kind has a document marked as processed whose
+original file is no longer in S3, so there is nothing to carry across. The
+report lists the document ids; remove those documents, then upload them
+again if you can. Uploading alone leaves the broken document in place.
+Try a few of the smallest first, then the rest:
+
+```bash
+uv run python scripts/migrate_classic_knowledge_bases.py \
+  --project-prefix my-prefix --region us-west-2 \
+  --apply --confirm-prefix my-prefix --limit 5
+```
+
+Replace `--limit 5` with `--all` to queue everything. The background worker
+takes up to 20 every 15 minutes. Each knowledge base keeps answering from the
+classic index until its managed copy has been checked, and one that fails stays
+classic. Run the report again to follow progress; it is safe to re-run.
+
+### Before 2.0.0
+
+2.0.0 removes the classic engine: the `rag-ingestion` Lambda and the code that
+searches the shared S3 Vectors index. A 2.0.0 deploy will stop, before changing
+anything, if any knowledge base is still on classic. While you are on 1.x:
+
+1. Remove `CDK_MANAGED_KB_NEW_DEFAULT=false` if you set it. `cdk synth` warns
+   while it is there.
+2. Set `CDK_MANAGED_KB_MIGRATION_ENABLED` to `true` and deploy `platform.yml`.
+   Managed storage costs more, so read the estimate the report prints first.
+3. If agents were used before this release, run
+   `scripts/cleanup_resurrected_doc_rows.py`. It reports documents that came back
+   after their owner deleted them, which show up as `missing_files` and hold an
+   agent on classic, and removes them with `--apply`.
+4. Move the knowledge bases with the bulk script above, until its report says
+   `still on classic: 0`. What is left needs a person: a file Bedrock can't read
+   has to be replaced or removed, then retried with `--retry-failed`. An agent
+   counted as `no_ready_documents` has nothing to carry across; delete its
+   failed documents.
+
+Each moved knowledge base keeps its classic copy for at least 30 days
+(`CDK_MANAGED_KB_RETENTION_WINDOW_DAYS`), but answers only from the managed one.
+
+**In a region without Bedrock Managed Knowledge Bases**, there is nothing to move
+to yet. Stay on 1.x until AWS adds the region.
+
 ## The rag-ingestion Lambda
 
-Classic ingestion runs in the `rag-ingestion` Lambda, a container image built
+This Lambda is part of the deprecated classic engine. Classic ingestion runs in the `rag-ingestion` Lambda, a container image built
 from `backend/Dockerfile.rag-ingestion`. CDK owns the function's
 configuration; the image ships out of band from `backend.yml`, like the other
 backend images. An S3 `ObjectCreated` event on the documents bucket's

@@ -197,6 +197,11 @@ interface ToolWeightRow {
               @if (profile.session.contextWindow) {
                 <p class="mt-1 text-xs/5 text-gray-500 dark:text-gray-400">of {{ formatTokens(profile.session.contextWindow) }} window</p>
               }
+              @if (profile.compactionLevel) {
+                <p class="mt-1 text-xs/5 text-gray-500 dark:text-gray-400">
+                  Summarizes past {{ formatTokens(profile.compactionThreshold) }} ({{ profile.compactionLevel }}{{ profile.compactionLevelSource === 'user' ? ', set by the user' : '' }})
+                </p>
+              }
             </div>
             <div class="rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
               <p class="text-xs/5 font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">Static prefix</p>

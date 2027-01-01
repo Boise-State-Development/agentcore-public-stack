@@ -468,6 +468,17 @@ def test_only_new_or_changed_outputs_are_saved_and_unsaveable_types_are_named(sa
     assert "outputs/b.json: .json files can't be saved" in _text(result)
 
 
+def test_a_run_that_writes_no_output_says_nothing_was_saved(sandbox, saved, audits):
+    """Seen testing #1306: the model saved a PNG to the working folder, got
+    back only "finished", and told the user "Here's the drawing" with nothing
+    on screen."""
+    result = _call(code="open('drawing.png','wb').write(b'x')")
+    assert saved == []
+    assert "Nothing was written under outputs/" in _text(result)
+    result = _call(code="import os\nos.makedirs('outputs', exist_ok=True)\nopen('outputs/d.csv','w').write('a')")
+    assert "Nothing was written" not in _text(result)
+
+
 def test_a_zip_output_is_saved_but_a_zip_is_still_not_an_upload_type(sandbox, saved, audits):
     code = (
         "import os, zipfile\nos.makedirs('outputs', exist_ok=True)\n"

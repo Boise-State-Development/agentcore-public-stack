@@ -65,6 +65,9 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "common"))
+
+from platform_resources import read_resource_name  # noqa: E402
 
 COOKIE_ENV = "RELEASE_READOUT_COOKIE"
 
@@ -410,6 +413,18 @@ def render_markdown(
                        f"{fmt_delta(cpt.get('delta'))} |")
         out.append("")
 
+    # -- compaction levels ----------------------------------------------------------------
+    levels = list(bundle.get("levels") or [])
+    if levels:
+        out += ["**Compaction levels** (cost per turn includes summary calls; compare levels on one model only)", "",
+                "| Level / model | Turns | Cost | Cost per turn | Δ |", "|---|---:|---:|---:|---:|"]
+        for row in levels[:TOP_GROUPS_MD]:
+            cpt = row.get("costPerTurn") or {}
+            out.append(f"| `{row.get('id')}` | {pair(row.get('turns'), 'int')} | {pair(row.get('cost'), 'usd')} | "
+                       f"{fmt(cpt.get('baseline'), 'usd')} → {fmt(cpt.get('candidate'), 'usd')} | "
+                       f"{fmt_delta(cpt.get('delta'))} |")
+        out.append("")
+
     # -- quality -----------------------------------------------------------------------
     quality = bundle.get("quality") or {}
     out += ["**Quality**", "", "| Signal | Baseline → Candidate |", "|---|---|"]
@@ -533,6 +548,7 @@ def readout_from_export(
         tool_rows=store.family_rows("TOOL", start, end),
         agent_rows=store.family_rows("AGENT", start, end),
         project_rows=store.family_rows("PROJECT", start, end),
+        level_rows=store.family_rows("LEVEL", start, end),
         eval_rows=store.eval_rows(lookback, today.isoformat()),
         smoke_rows=store.smoke_rows(lookback, today.isoformat()),
     )
@@ -591,8 +607,8 @@ def runtime_log_group(prefix: str, region: str) -> Optional[str]:
     try:
         import boto3
 
-        runtime_id = boto3.client("ssm", region_name=region).get_parameter(
-            Name=f"/{prefix}/inference-api/runtime-id")["Parameter"]["Value"]
+        runtime_id = read_resource_name(
+            boto3.client("ssm", region_name=region), f"/{prefix}/inference-api/runtime-id")
     except Exception:  # noqa: BLE001 - the prelude panel is optional
         return None
     return f"/aws/bedrock-agentcore/runtimes/{runtime_id}-DEFAULT"

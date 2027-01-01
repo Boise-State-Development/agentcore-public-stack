@@ -41,6 +41,8 @@ from agents.main_agent.session.compaction_policy import CompactionPolicy, estima
 from agents.main_agent.session.turn_based_session_manager import TurnBasedSessionManager
 
 from agents.main_agent.session import turn_based_session_manager as _tbsm
+from apis.shared.compaction_settings.models import LEVEL_ORDER
+from apis.shared.compaction_settings.resolve import apply_level
 
 from .corpus import Transcript, message_text
 from .summarizers import compress_only, task_model
@@ -140,6 +142,17 @@ def default_arms(*, summary_model_enabled: bool = False) -> Dict[str, Arm]:
                 f"Idle-cut candidate: ceiling {ceiling // 1000}k, floor {floor // 1000}k.",
             )
             for name, ceiling, floor in IDLE_CUTS
+        },
+        # The compaction levels (docs/specs/compaction-threshold-settings.md §3.1), resolved by the
+        # production resolver with no admin item. The summary runs where the Task models tab puts it.
+        # ``under_long_context`` is not replayed: pick a window under the model's price line.
+        **{
+            f"level_{level.value}": Arm(
+                f"level_{level.value}", apply_level(CompactionConfig(**{**base, "summary_extract_enabled": True}), None, level),
+                f"Compaction level '{level.value}': its built-in numbers; summary on Haiku 5.5 at low effort.",
+                summarizer=task_model(HAIKU_5_5, effort="low", send_temperature=False),
+            )
+            for level in LEVEL_ORDER
         },
     }
 
@@ -297,10 +310,9 @@ def simulate(
     previous_level = session_logger.level
     session_logger.setLevel(logging.WARNING)
     # ``update_after_turn`` calls the module-level ``bound_summary``; a
-    # candidate replaces it for this arm only.
+    # candidate replaces it for this arm only, and neither meters its calls.
     production_summarizer = _tbsm.bound_summary
-    if arm.summarizer is not None:
-        _tbsm.bound_summary = arm.summarizer
+    _tbsm.bound_summary = _unmetered(arm.summarizer or production_summarizer)
     try:
         for t, turn in enumerate(transcript.turns):
             current_turn["t"] = t
@@ -334,6 +346,15 @@ def simulate(
         policy={**CompactionPolicy.resolve(arm.config, context_window).to_dict(), "lastCut": state.policy},
         summary=state.summary, events=events,
     )
+
+
+def _unmetered(summarizer: Callable[..., Any]) -> Callable[..., Any]:
+    """``summarizer`` without production's ``on_call``, which writes a cost row for a real session."""
+
+    def summarize(*args: Any, **kwargs: Any) -> Any:
+        return summarizer(*args, **{k: v for k, v in kwargs.items() if k != "on_call"})
+
+    return summarize
 
 
 def plant_availability(run: ArmRun, transcript: Transcript) -> List[Dict[str, Any]]:

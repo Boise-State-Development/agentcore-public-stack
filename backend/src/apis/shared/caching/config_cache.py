@@ -168,6 +168,14 @@ class ConfigListCache:
             logger.debug("Config cache filled %s (%d items)", key, len(items))
             return list(items)
 
+    def peek(self, key: str) -> Optional[Items]:
+        """Cached items for ``key``, or ``None`` when nothing live is held.
+
+        Never loads and never waits, so it is safe before the first token.
+        """
+        cached = self._live_entry(key)
+        return None if cached is None else list(cached)
+
     def invalidate(self, key: str) -> None:
         """Drop ``key`` so the next read reloads from DynamoDB.
 
@@ -196,6 +204,11 @@ def get_config_cache() -> ConfigListCache:
 async def get_or_load(key: str, loader: Loader) -> Items:
     """Module-level convenience wrapper over the process-wide cache."""
     return await get_config_cache().get_or_load(key, loader)
+
+
+def peek(key: str) -> Optional[Items]:
+    """Module-level convenience wrapper over the process-wide cache."""
+    return get_config_cache().peek(key)
 
 
 def invalidate(key: str) -> None:

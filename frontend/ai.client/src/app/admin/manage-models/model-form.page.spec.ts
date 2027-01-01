@@ -150,3 +150,50 @@ describe('ModelFormPage: data handling', () => {
     expect(updateModel).toHaveBeenCalledWith('row-1', expect.objectContaining({ acknowledgeDataHandling: true }));
   });
 });
+
+describe('ModelFormPage: long-context window', () => {
+  const haiku = (overrides: Partial<ManagedModel> = {}) =>
+    model({
+      modelId: 'us.anthropic.claude-haiku-5-5',
+      dataHandling: 'standard',
+      effectiveDataHandling: 'standard',
+      maxInputTokens: 100_000,
+      longContextThresholdTokens: 100_000,
+      longContextInputMultiplier: 5,
+      longContextOutputMultiplier: 5,
+      longContextMaxInputTokens: 1_000_000,
+      ...overrides,
+    });
+
+  it('loads the stored window and saves it back', async () => {
+    const { form, updateModel } = await setup(haiku());
+    expect(form.modelForm.controls.longContextMaxInputTokens.value).toBe(1_000_000);
+    await form.onSubmit();
+    expect(updateModel).toHaveBeenCalledWith('row-1', expect.objectContaining({ longContextMaxInputTokens: 1_000_000 }));
+  });
+
+  it('sends 0 when it is blank, since the update path drops nulls', async () => {
+    const { form, updateModel } = await setup(haiku());
+    form.modelForm.controls.longContextMaxInputTokens.setValue(null);
+    await form.onSubmit();
+    expect(updateModel).toHaveBeenCalledWith('row-1', expect.objectContaining({ longContextMaxInputTokens: 0 }));
+  });
+
+  it('refuses a window at or under the threshold or the everyday window, or with no threshold', async () => {
+    const { fixture, form, updateModel } = await setup(haiku());
+    const { longContextMaxInputTokens, longContextThresholdTokens, maxInputTokens } = form.modelForm.controls;
+    longContextMaxInputTokens.setValue(100_000);
+    expect(form.modelForm.hasError('longContextWindow')).toBe(true);
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Enter a number above both');
+    await form.onSubmit();
+    expect(updateModel).not.toHaveBeenCalled();
+    longContextMaxInputTokens.setValue(1_000_000);
+    expect(form.modelForm.hasError('longContextWindow')).toBe(false);
+    maxInputTokens.setValue(1_000_000);
+    expect(form.modelForm.hasError('longContextWindow')).toBe(true);
+    maxInputTokens.setValue(100_000);
+    longContextThresholdTokens.setValue(null);
+    expect(form.modelForm.hasError('longContextWindow')).toBe(true);
+  });
+});

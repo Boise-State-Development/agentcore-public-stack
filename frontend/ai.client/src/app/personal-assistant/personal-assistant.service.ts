@@ -1,15 +1,18 @@
 import { HttpClient, HttpContext, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
+import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { SUPPRESS_ERROR_TOAST } from '../auth/error.interceptor';
 import { ConfigService } from '../services/config.service';
 import { FEATURES } from '../services/features';
+import { ThreadsService } from '../threads/threads.service';
 import {
   AssistantSetupBody,
   AssistantSources,
   AssistantState,
   AssistantUpdateBody,
   DependentOpenLoop,
+  browserTimezone,
 } from './personal-assistant.models';
 
 /**
@@ -63,6 +66,8 @@ export class PersonalAssistantService {
   private readonly http = inject(HttpClient);
   private readonly config = inject(ConfigService);
   private readonly features = inject(FEATURES);
+  private readonly router = inject(Router);
+  private readonly threads = inject(ThreadsService);
 
   private readonly url = computed(() => `${this.config.appApiUrl()}/assistant`);
   private readonly options = { context: new HttpContext().set(SUPPRESS_ERROR_TOAST, true) };
@@ -127,7 +132,10 @@ export class PersonalAssistantService {
   /** Only the fields given change; an empty body is never sent. */
   async update(body: AssistantUpdateBody): Promise<AssistantState> {
     try {
-      return this.keep(await firstValueFrom(this.http.patch<AssistantState>(this.url(), body, this.options)));
+      const state = this.keep(await firstValueFrom(this.http.patch<AssistantState>(this.url(), body, this.options)));
+      // The thread goes by the assistant's name.
+      if (body.name !== undefined) this.threads.refresh();
+      return state;
     } catch (error) {
       throw errorOf(error, 'Couldn’t save your changes. Try again.');
     }
@@ -142,6 +150,27 @@ export class PersonalAssistantService {
     } catch (error) {
       throw errorOf(error, 'Couldn’t add the schedule. Try again.');
     }
+  }
+
+  /**
+   * Go to the assistant's thread, which the server starts with a hello when there is none (§8.2).
+   * Safe to repeat: an existing thread is opened as it stands.
+   */
+  async openThread(): Promise<void> {
+    let thread: { assistantId: string; sessionId: string };
+    try {
+      thread = await firstValueFrom(
+        this.http.post<{ assistantId: string; sessionId: string }>(
+          `${this.url()}/thread`,
+          { timezone: browserTimezone() },
+          this.options,
+        ),
+      );
+    } catch (error) {
+      throw errorOf(error, 'Couldn’t open the chat. Try again.');
+    }
+    this.threads.refresh();
+    await this.router.navigate(['/s', thread.sessionId], { queryParams: { assistantId: thread.assistantId } });
   }
 
   /**

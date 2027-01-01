@@ -4,12 +4,12 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as path from 'path';
 import { Construct } from 'constructs';
 
 import { AppConfig } from '../../config';
 import { logRetentionFor } from '../observability/log-retention';
+import { publishResourceName } from '../data/resource-names';
 
 export interface RagIngestionLambdaConstructProps {
   config: AppConfig;
@@ -161,7 +161,9 @@ export class RagIngestionLambdaConstruct extends Construct {
           's3vectors:ListIndexes',
           's3vectors:GetVector',
           's3vectors:GetVectors',
-          's3vectors:DeleteVector',
+          // The batch delete is DeleteVectors (plural), which removes the chunks of a
+          // document that shrank on a sync or was deleted while processing.
+          's3vectors:DeleteVectors',
         ],
         resources: [
           `arn:aws:s3vectors:${config.awsRegion}:${config.awsAccount}:bucket/${vectorBucketName}`,
@@ -189,11 +191,11 @@ export class RagIngestionLambdaConstruct extends Construct {
     // 'assistants/' })` itself.
 
 
-    new ssm.StringParameter(this, 'IngestionFunctionNameParameter', {
-      parameterName: `/${config.projectPrefix}/rag/ingestion-function-name`,
-      stringValue: this.lambda.functionName,
+    publishResourceName(this, 'IngestionFunctionNameParameter', config, {
+      manifest: 'deploy',
+      key: 'rag/ingestion-function-name',
+      value: this.lambda.functionName,
       description: 'RAG ingestion Lambda function name (CDK-auto-generated; consumed by backend workflow code-deploy step)',
-      tier: ssm.ParameterTier.STANDARD,
     });
   }
 }

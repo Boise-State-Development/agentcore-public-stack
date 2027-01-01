@@ -36,6 +36,9 @@ RATES: Dict[str, Tuple[float, float]] = {
     "us.anthropic.claude-haiku-4-5-20251001-v1:0": (1.10, 5.50),
     "us.anthropic.claude-sonnet-4-6": (3.30, 16.50),
     "us.anthropic.claude-sonnet-5": (2.20, 11.00),
+    "us.anthropic.claude-sonnet-5-5": (2.20, 11.00),
+    # Under its 100k long-context line; 5x past it.
+    "us.anthropic.claude-haiku-5-5": (0.11, 0.55),
     "us.amazon.nova-micro-v1:0": (0.035, 0.14),
 }
 
@@ -60,8 +63,13 @@ def build_request(
     model_id: str,
     temperature: Optional[float],
     max_tokens: int = 64,
+    effort: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Converse kwargs: history + cachePoint, then the question. Never mutates ``history``."""
+    """Converse kwargs: history + cachePoint, then the question. Never mutates ``history``.
+
+    ``effort`` is for the models that think and refuse ``temperature`` (Claude 5.x): give them
+    ``max_tokens`` to think in, or the answer is cut before it starts.
+    """
     messages = copy.deepcopy(list(history))
     if messages:
         messages[-1]["content"] = list(messages[-1]["content"]) + [{"cachePoint": {"type": "default"}}]
@@ -76,6 +84,7 @@ def build_request(
         # Required by Converse whenever the history carries toolUse/toolResult.
         "toolConfig": {"tools": TOOL_SPECS},
         "inferenceConfig": inference,
+        **({"additionalModelRequestFields": {"output_config": {"effort": effort}}} if effort else {}),
     }
 
 
@@ -136,8 +145,12 @@ def _ask_one(
     model_id: str,
     temperature: Optional[float],
     retries: int,
+    max_tokens: int = 64,
+    effort: Optional[str] = None,
 ) -> Dict[str, Any]:
-    request = build_request(history, job.plant.question, model_id=model_id, temperature=temperature)
+    request = build_request(
+        history, job.plant.question, model_id=model_id, temperature=temperature, max_tokens=max_tokens, effort=effort,
+    )
     started = time.monotonic()
     attempt = 0
     while True:
@@ -181,6 +194,8 @@ def run_jobs(
     done: Optional[Set[str]] = None,
     retries: int = 6,
     workers: int = 1,
+    max_tokens: int = 64,
+    effort: Optional[str] = None,
 ) -> int:
     """Run every job not already in ``done``, appending one JSON line per call.
 
@@ -207,6 +222,7 @@ def run_jobs(
                 continue
             ask = lambda job: _ask_one(  # noqa: E731
                 client, run["history"], job, model_id=model_id, temperature=temperature, retries=retries,
+                max_tokens=max_tokens, effort=effort,
             )
             record(ask(todo[0]))
             if len(todo) > 1:

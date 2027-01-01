@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { ConfigService } from '../services/config.service';
 import { FEATURES } from '../services/features';
 import { OAuthConsentService } from '../services/oauth-consent/oauth-consent.service';
@@ -266,9 +266,22 @@ describe('AssistantPage', () => {
     expect(root.querySelector('label[for="assistant-settings-about"]')?.textContent).toContain('What do you teach?');
   });
 
-  it('explains the thread before its first post, with no link to one', async () => {
+  it('starts the thread from the page when there is none', async () => {
+    const fixture = await loaded();
+    const root = fixture.nativeElement as HTMLElement;
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    [...root.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Start chatting')?.click();
+    const req = http.expectOne(`${URL}/thread`);
+    expect(req.request.method).toBe('POST');
+    expect(typeof req.request.body.timezone).toBe('string');
+    req.flush({ assistantId: 'pa-1', sessionId: 'day-1', created: true });
+    await settle(fixture);
+    expect(navigate).toHaveBeenCalledWith(['/s', 'day-1'], { queryParams: { assistantId: 'pa-1' } });
+  });
+
+  it('explains the thread while there is none, with no link to one', async () => {
     const root = (await loaded()).nativeElement as HTMLElement;
-    expect(root.textContent).toContain('Your thread starts with your assistant’s first brief or check-in.');
+    expect(root.textContent).toContain('Your thread is where you talk with your assistant');
     expect(root.querySelector('a[href^="/s/"]')).toBeNull();
     expect(root.textContent).toContain('How it works');
     expect(root.textContent).toContain('It asks first');
@@ -278,6 +291,7 @@ describe('AssistantPage', () => {
     const root = (await loaded(STATE, [THREAD])).nativeElement as HTMLElement;
     const links = [...root.querySelectorAll('a[href="/s/day-4?assistantId=pa-1"]')];
     expect(links.length).toBe(2);
+    expect(root.textContent).not.toContain('Start chatting');
     expect([...root.querySelectorAll('button')].some(b => b.textContent?.trim() === 'Notes')).toBe(true);
   });
 

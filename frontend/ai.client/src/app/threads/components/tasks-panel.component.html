@@ -1,0 +1,368 @@
+@if (tasks.isOpen()) {
+  <aside
+    class="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-gray-200 bg-white lg:max-w-(--artifact-pane-width) dark:border-gray-700 dark:bg-gray-900"
+    aria-labelledby="tasks-panel-title"
+    (keydown.escape)="onEscape($event)"
+  >
+    <!-- Below lg the panel fills the screen, so its heading leaves room for the shell's controls. -->
+    <header
+      class="flex items-center gap-1 border-b border-gray-200 py-3 pr-4 pl-(--shell-controls-reserve) lg:pl-4 dark:border-gray-700"
+    >
+      @if (tasks.opened()) {
+        <button
+          type="button"
+          id="tasks-panel-back"
+          (click)="tasks.showList()"
+          aria-label="Back to tasks"
+          class="lg:-ml-2 flex size-8 shrink-0 items-center justify-center rounded-md text-gray-600 hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-gray-300 dark:hover:bg-white/5 dark:hover:text-white"
+        >
+          <ng-icon name="heroArrowLeft" class="size-5" aria-hidden="true" />
+        </button>
+      }
+      <h2 id="tasks-panel-title" class="min-w-0 flex-1 truncate text-base/7 font-semibold text-gray-900 dark:text-white">
+        {{ openTitle() ?? 'Tasks' }}
+      </h2>
+      @if (openRow(); as row) {
+        <ng-container [ngTemplateOutlet]="menuButton" [ngTemplateOutletContext]="{ $implicit: row, quiet: false }" />
+      }
+      @if (openSessionId(); as id) {
+        <a [routerLink]="['/s', id]" aria-label="Open the full conversation" class="flex size-8 shrink-0 items-center justify-center rounded-md text-gray-600 hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-gray-300 dark:hover:bg-white/5 dark:hover:text-white">
+          <ng-icon name="heroArrowTopRightOnSquare" class="size-5" aria-hidden="true" />
+        </a>
+      }
+      <button type="button" id="tasks-panel-close" (click)="close()" aria-label="Close tasks" class="flex size-8 shrink-0 items-center justify-center rounded-md text-gray-600 hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-gray-300 dark:hover:bg-white/5 dark:hover:text-white">
+        <ng-icon name="heroXMark" class="size-5" aria-hidden="true" />
+      </button>
+    </header>
+
+    @if (tasks.opened()) {
+      <ng-container [ngTemplateOutlet]="taskView" />
+    } @else {
+    <div role="tablist" aria-label="Which tasks to show" class="flex gap-1 px-4 pt-3" (keydown)="onTabKey($event)">
+      @for (item of tabs; track item.id) {
+        <button
+          type="button"
+          role="tab"
+          [id]="'tasks-tab-' + item.id"
+          [attr.aria-selected]="tab() === item.id"
+          [tabindex]="tab() === item.id ? 0 : -1"
+          aria-controls="tasks-panel-body"
+          (click)="selectTab(item.id)"
+          class="rounded-lg px-3 py-1 text-sm/6 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
+          [class]="
+            tab() === item.id
+              ? 'bg-gray-200 text-gray-900 dark:bg-white/10 dark:text-white'
+              : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-white/5 dark:hover:text-white'
+          "
+        >{{ item.label }}</button>
+      }
+    </div>
+
+    <div
+      id="tasks-panel-body"
+      role="tabpanel"
+      [attr.aria-labelledby]="'tasks-tab-' + tab()"
+      class="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-8"
+    >
+      @if (tab() === 'scheduled') {
+        <ng-container [ngTemplateOutlet]="scheduled" />
+      } @else {
+        <form (submit)="$event.preventDefault(); add()">
+          <div
+            class="rounded-xl border border-gray-300 p-1 focus-within:border-primary-500 focus-within:ring-2 focus-within:ring-primary-500/40 dark:border-gray-600"
+          >
+            <app-task-files [files]="newFiles">
+            <label for="task-draft" class="sr-only">Add a task</label>
+            <textarea
+              id="task-draft"
+              rows="1"
+              [value]="draft()"
+              [attr.maxlength]="maxChars"
+              (input)="setDraft($event)"
+              (keydown)="onDraftKey($event)"
+              [placeholder]="'Add a task and ' + (needsAgent() ? 'an Agent' : thread().title || 'your agent') + ' starts on it'"
+              class="field-sizing-content max-h-40 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-sm/6 text-gray-900 placeholder:text-gray-500 focus:outline-hidden dark:text-white dark:placeholder:text-gray-400"
+            ></textarea>
+            <button
+              type="submit"
+              [disabled]="!canAdd()"
+              aria-label="Add and start"
+              class="m-1 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary-accessible text-white hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:bg-gray-200 disabled:text-gray-500 dark:disabled:bg-white/10 dark:disabled:text-gray-400"
+            >
+              <ng-icon name="heroArrowUp" class="size-4" aria-hidden="true" />
+            </button>
+            </app-task-files>
+          </div>
+          @if (needsAgent()) {
+            <label for="task-agent" class="mt-2 block text-sm/6 font-medium text-gray-700 dark:text-gray-300">Who should do it?</label>
+            <select
+              id="task-agent"
+              (change)="pick($event)"
+              class="mt-1 block w-full rounded-xl border border-gray-300 bg-white px-3 py-1.5 text-sm/6 text-gray-900 focus:border-primary-500 focus:outline-hidden focus:ring-2 focus:ring-primary-500/40 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+            >
+              <option value="">Choose an Agent…</option>
+              @for (option of agents(); track option.agentId) {
+                <option [value]="option.agentId" [selected]="option.agentId === pickedId()">{{ option.name }}</option>
+              }
+            </select>
+          }
+          @if (tasks.addError(); as message) {
+            <p class="mt-2 text-sm/6 text-state-danger-700 dark:text-state-danger-400" role="alert">{{ message }}</p>
+          }
+          <p class="mt-2 text-xs/5 text-gray-600 dark:text-gray-400">It asks you before it sends or changes anything.</p>
+        </form>
+
+        @if (tasks.loadFailed()) {
+          <p class="mt-4 text-sm/6 text-gray-700 dark:text-gray-300" role="alert">
+            Couldn’t load your tasks.
+            <button
+              type="button"
+              (click)="refresh()"
+              class="rounded-sm font-medium text-primary-accessible underline hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-300"
+            >Try again</button>
+          </p>
+        } @else if (tasks.tasks() === null) {
+          <div class="mt-8 flex justify-center"><app-spinner label="Loading your tasks" /></div>
+        } @else if (isEmpty()) {
+          <p class="mt-8 text-center text-sm/6 text-gray-600 dark:text-gray-400">
+            {{ tab() === 'all' ? 'No tasks yet. Add one, or start one your check-ins suggest.' : 'Nothing suggested right now. Your check-ins add tasks here when they find something.' }}
+          </p>
+        }
+
+        @for (section of sections(); track section.id) {
+          <section class="mt-6" [attr.aria-labelledby]="'tasks-section-' + section.id">
+            <h3 [id]="'tasks-section-' + section.id" class="text-sm/6 font-medium text-gray-900 dark:text-white">
+              {{ section.label }} <span class="font-normal text-gray-600 dark:text-gray-400">· {{ section.rows.length }}</span>
+            </h3>
+            <ul role="list" class="-mx-2 mt-1">
+              @for (row of section.rows; track row.handoffId) {
+                <ng-container [ngTemplateOutlet]="taskRow" [ngTemplateOutletContext]="{ $implicit: row }" />
+              }
+            </ul>
+          </section>
+        }
+
+        @if (tab() === 'all' && groups().resolved.length > 0) {
+          <section class="mt-6">
+            <h3>
+              <button
+                type="button"
+                (click)="resolvedOpen.set(!resolvedOpen())"
+                [attr.aria-expanded]="resolvedOpen()"
+                aria-controls="tasks-resolved"
+                class="flex items-center gap-1 rounded-md text-sm/6 font-medium text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-white"
+              >
+                Resolved <span class="font-normal text-gray-600 dark:text-gray-400">· {{ groups().resolved.length }}</span>
+                <ng-icon name="heroChevronRight" class="size-3.5 transition-transform motion-reduce:transition-none" [class.rotate-90]="resolvedOpen()" aria-hidden="true" />
+              </button>
+            </h3>
+            <ul id="tasks-resolved" role="list" class="-mx-2 mt-1" [hidden]="!resolvedOpen()">
+              @if (resolvedOpen()) {
+                @for (row of groups().resolved; track row.handoffId) {
+                  <ng-container [ngTemplateOutlet]="taskRow" [ngTemplateOutletContext]="{ $implicit: row }" />
+                }
+              }
+            </ul>
+          </section>
+        }
+      }
+    </div>
+    }
+  </aside>
+}
+
+<ng-template #taskRow let-row>
+  <li
+    class="group rounded-xl px-2 py-2 hover:bg-gray-50 dark:hover:bg-white/5"
+    [attr.data-task-id]="row.handoffId"
+    [attr.data-task-state]="state(row)"
+  >
+    <div class="flex items-start gap-3">
+      @if (working(row)) {
+        <span class="flex size-6 shrink-0 items-center justify-center"><app-spinner size="sm" [label]="stateLine(row) ?? 'Working'" /></span>
+      } @else {
+        <button
+          type="button"
+          role="checkbox"
+          [attr.aria-checked]="state(row) === 'resolved'"
+          [attr.aria-label]="'Done: ' + title(row)"
+          [disabled]="tasks.isBusy(row.handoffId)"
+          (click)="toggleDone(row)"
+          class="flex size-6 shrink-0 items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:opacity-50"
+        >
+          <span
+            class="flex size-4.5 items-center justify-center rounded-sm border"
+            [class]="
+              state(row) === 'resolved'
+                ? 'border-primary-accessible bg-primary-accessible text-white'
+                : 'border-gray-500 hover:border-gray-900 dark:border-gray-400 dark:hover:border-white'
+            "
+          >
+            @if (state(row) === 'resolved') {
+              <ng-icon name="heroCheck" class="size-3.5" aria-hidden="true" />
+            }
+          </span>
+        </button>
+      }
+
+      <button
+        type="button"
+        data-task-open
+        (click)="show(row)"
+        class="min-w-0 flex-1 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
+      >
+        <span
+          class="block truncate text-sm/6"
+          [class]="state(row) === 'resolved' ? 'text-gray-600 dark:text-gray-400' : 'font-medium text-gray-900 dark:text-white'"
+        >{{ title(row) }}</span>
+        <span class="block truncate text-xs/5 text-gray-600 dark:text-gray-400">
+          @if (stateLine(row); as line) {
+            <span
+              class="font-medium"
+              [class]="
+                state(row) === 'waiting'
+                  ? 'text-state-warning-700 dark:text-state-warning-400'
+                  : state(row) === 'review'
+                    ? 'text-state-success-700 dark:text-state-success-400'
+                    : ''
+              "
+            >{{ line }}</span> · {{ age(row) }}
+          } @else {
+            {{ state(row) === 'suggested' && row.tldr ? row.tldr : age(row) }}
+          }
+        </span>
+      </button>
+
+      @if (state(row) === 'suggested') {
+        <button
+          type="button"
+          (click)="start(row)"
+          [attr.aria-label]="'Start: ' + title(row)"
+          class="shrink-0 rounded-lg bg-gray-200 px-3 py-1 text-sm/6 font-medium text-gray-900 hover:bg-gray-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
+        >Start</button>
+      }
+      <ng-container [ngTemplateOutlet]="menuButton" [ngTemplateOutletContext]="{ $implicit: row, quiet: true }" />
+    </div>
+  </li>
+</ng-template>
+
+<!-- What can be done to a task. In the list it shows on hover, on keyboard focus, while its menu is
+     open, and always on a touch screen, where nothing hovers. A working task can't be changed yet. -->
+<ng-template #menuButton let-row let-quiet="quiet">
+  @if (!working(row)) {
+    <button
+      type="button"
+      [cdkMenuTriggerFor]="taskMenu"
+      [cdkMenuTriggerData]="{ $implicit: row }"
+      [cdkMenuPosition]="menuPositions"
+      [disabled]="tasks.isBusy(row.handoffId)"
+      [attr.aria-label]="'Options: ' + title(row)"
+      class="flex size-8 shrink-0 items-center justify-center rounded-md text-gray-600 hover:bg-gray-200 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-white/10 dark:hover:text-white"
+      [class]="quiet ? 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:opacity-100' : ''"
+    >
+      <ng-icon name="heroEllipsisVertical" class="size-5" aria-hidden="true" />
+    </button>
+  }
+</ng-template>
+
+<ng-template #taskMenu let-row>
+  <div
+    cdkMenu
+    class="min-w-44 rounded-xl bg-white py-1 shadow-lg ring-1 ring-black/5 focus:outline-hidden dark:bg-gray-800 dark:ring-white/10"
+  >
+    <button cdkMenuItem type="button" (cdkMenuItemTriggered)="toggleDone(row)" class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm/6 hover:bg-gray-50 focus:bg-gray-50 focus:outline-hidden dark:hover:bg-gray-700 dark:focus:bg-gray-700 text-gray-700 dark:text-gray-300">
+      <ng-icon [name]="state(row) === 'resolved' ? 'heroArrowUturnLeft' : 'heroCheck'" class="size-4" aria-hidden="true" />
+      {{ state(row) === 'resolved' ? 'Mark as not done' : 'Mark as done' }}
+    </button>
+    <button cdkMenuItem type="button" (cdkMenuItemTriggered)="tasks.remove(row)" class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm/6 hover:bg-gray-50 focus:bg-gray-50 focus:outline-hidden dark:hover:bg-gray-700 dark:focus:bg-gray-700 text-state-danger-700 dark:text-state-danger-400">
+      <ng-icon name="heroTrash" class="size-4" aria-hidden="true" />
+      Delete
+    </button>
+  </div>
+</ng-template>
+
+<!-- One task: its conversation once it has one, else what it offers to do. -->
+<ng-template #taskView>
+  @if (openSessionId(); as id) {
+    <app-task-conversation
+      [sessionId]="id"
+      [rowAgentId]="openRow()?.agentId ?? ''"
+      [starting]="openState() === 'starting'"
+      [working]="openWorking()"
+      [revision]="openRevision()"
+      (turnEnded)="refresh()"
+    />
+  } @else if (openRow(); as row) {
+    <app-task-offer
+      [row]="row"
+      [thread]="thread()"
+      [starting]="state(row) === 'starting'"
+      [error]="cards.startError(row.handoffId)"
+      (started)="startOffer(row, $event)"
+      (dismissed)="tasks.remove(row)"
+    />
+  } @else if (tasks.tasks() === null && !tasks.loadFailed()) {
+    <div class="mt-8 flex justify-center"><app-spinner label="Loading the task" /></div>
+  } @else {
+    <p class="mt-8 px-4 text-center text-sm/6 text-gray-600 dark:text-gray-400">This task is no longer in your list.</p>
+  }
+</ng-template>
+
+<ng-template #scheduled>
+  @if (schedulesError() && schedules().length === 0) {
+    <p class="mt-4 text-sm/6 text-gray-700 dark:text-gray-300" role="alert">
+      Couldn’t load your schedules.
+      <button
+        type="button"
+        (click)="loadSchedules()"
+        class="rounded-sm font-medium text-primary-accessible underline hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-300"
+      >Try again</button>
+    </p>
+  } @else if (schedulesLoading() && schedules().length === 0) {
+    <div class="mt-8 flex justify-center"><app-spinner label="Loading your schedules" /></div>
+  } @else if (schedules().length === 0) {
+    <p class="mt-8 text-center text-sm/6 text-gray-600 dark:text-gray-400">Nothing scheduled yet.</p>
+  } @else {
+    <ul role="list" class="-mx-2">
+      @for (schedule of schedules(); track schedule.scheduleId) {
+        <li class="flex items-start gap-3 rounded-xl px-2 py-2 hover:bg-gray-50 dark:hover:bg-white/5">
+          <span class="flex size-6 shrink-0 items-center justify-center text-gray-600 dark:text-gray-400" aria-hidden="true">
+            <ng-icon name="heroClock" class="size-5" />
+          </span>
+          <a
+            [routerLink]="scheduleLink(schedule)"
+            class="min-w-0 flex-1 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
+          >
+            <span class="block truncate text-sm/6 font-medium text-gray-900 dark:text-white">{{ schedule.label }}</span>
+            <span class="block text-xs/5 text-gray-600 dark:text-gray-400">
+              {{ cadence(schedule) }}
+              @if (schedule.state !== 'active') {
+                · {{ schedule.state === 'paused' ? 'Paused' : 'Stopped' }}
+              } @else if (schedule.nextRunAt) {
+                · next {{ schedule.nextRunAt | date: 'EEE h:mm a' }}
+              }
+            </span>
+          </a>
+          <!-- A project's schedule is resumed from its project. -->
+          @if (schedule.state === 'active' || !schedule.projectId) {
+            <button
+              type="button"
+              (click)="toggleSchedule(schedule)"
+              [disabled]="scheduleBusy(schedule)"
+              [attr.aria-label]="(schedule.state === 'active' ? 'Pause: ' : 'Resume: ') + schedule.label"
+              class="flex size-8 shrink-0 items-center justify-center rounded-md text-gray-600 hover:bg-gray-200 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-white/10 dark:hover:text-white"
+            >
+              <ng-icon [name]="schedule.state === 'active' ? 'heroPause' : 'heroPlay'" class="size-4" aria-hidden="true" />
+            </button>
+          }
+        </li>
+      }
+    </ul>
+  }
+  <p class="mt-6 text-sm/6">
+    <a
+      routerLink="/schedules"
+      class="rounded-sm font-medium text-primary-accessible underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-300"
+    >Manage schedules</a>
+  </p>
+</ng-template>

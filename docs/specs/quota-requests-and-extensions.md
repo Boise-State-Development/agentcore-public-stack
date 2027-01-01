@@ -864,8 +864,8 @@ open month is never "closed"; it is always computed.
   ledger files it under `_label=<label>` (schema keys start with a letter, so
   this cannot collide) rather than under the central budget. The CSV carries
   `fundingLabel` for it.
-- **Daily tiers** are reported on the monthly spend against the snapshot as
-  stored (§15.5 stays open).
+- **Daily tiers** no longer exist (#2947): the daily period never enforced and
+  was removed, so every snapshot is a monthly one.
 - **The UI** is a *Chargeback* tab beside Requests, Extensions and Settings in
   the PR-3 area (not a view inside Requests), with the range, fund, mode and
   grouping pickers of §6.6. The CSV adds `standing`, `baseLimit`,
@@ -1114,9 +1114,9 @@ adds a warning in Settings. Two deferred items join Phase 2 (§14).
    empty: requests still reach the queue and the badge, but nobody gets an
    inbox entry, so a deployment should add at least one person before users
    can ask.
-5. **Daily tiers: per day is right.** An extension on a daily tier adds its
-   `amount` per day, and the copy says so. Nobody needs "+$X per month" on a
-   daily tier; it would change both the checker arithmetic and the waterfall.
+5. **Daily tiers: closed, removed.** The daily period never enforced (#2947)
+   and was removed; every tier is monthly and an extension adds its `amount`
+   per month.
 6. **Acknowledging a standing arrangement: no click in v1.** The user is
    notified and sees the terms; nothing waits on their consent.
    Fiscal-authorizer confirmation in Phase 2 is the stronger form of consent,

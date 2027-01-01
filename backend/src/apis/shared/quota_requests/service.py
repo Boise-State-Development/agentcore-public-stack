@@ -126,8 +126,8 @@ def validate_funding_source(
     return FundingSource(label=label, fields=cleaned, authorizer_email=authorizer)
 
 
-def _current_period(period_type: str, now: datetime) -> str:
-    return now.strftime("%Y-%m-%d") if period_type == "daily" else now.strftime("%Y-%m")
+def _current_period(now: datetime) -> str:
+    return now.strftime("%Y-%m")
 
 
 def _money(value: Optional[float]) -> Optional[str]:
@@ -189,9 +189,9 @@ class QuotaRequestService:
         now = datetime.now(timezone.utc)
         resolved = await self._resolve(user, fresh=fresh)
         if not resolved:
-            return QuotaRequestContext(period=_current_period("monthly", now))
+            return QuotaRequestContext(period=_current_period(now))
         tier = resolved.tier
-        period = _current_period(tier.period_type, now)
+        period = _current_period(now)
         usage = await self._period_usage(user.user_id, period)
         if is_unlimited(tier):
             return QuotaRequestContext(

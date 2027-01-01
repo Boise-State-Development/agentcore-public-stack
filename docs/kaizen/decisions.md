@@ -145,3 +145,15 @@ the new context would have to be to re-open it.
 - **Origin**: reviews/2026-12-04.md ▸ #7; reviews/2026-12-11.md ▸ Carried Over (announced default). **Logged by default in reviews/2026-12-18.md.**
 - **Decision**: **Decline as scoped.** `/v1/messages` on the coding-tool gateway (on in prod since #2882) is the supported path for long calls. The reply to the reporter, and closing #2444, are Phil's.
 - **Re-open only if**: a client that can't move to `/v1` needs long calls on `/chat/api-converse`.
+
+### [2026-12-25] Declined — measure Strands' dynamic tool loading
+- **Origin**: review-queue.md ▸ [2026-11-27]; reviews/2026-12-18.md ▸ Carried Over (announced default). **Logged by default in reviews/2026-12-25.md**, not by a mark from Phil; revert this entry to re-open it.
+- **Decision**: **Decline.**
+- **Reasoning**: the feature (harness-sdk #5699) is TypeScript-only, so our Python stack has nothing to measure. Loading tools per turn would also change `toolConfig` between turns, which the prompt-cache contract forbids. The personal-assistant tool-search design (#2925) covers the need with two constant tools.
+- **Re-open only if**: Strands ports it to Python in a form that keeps `toolConfig` constant.
+
+### [2026-12-25] Declined — five prod follow-up chores from September
+- **Origin**: review-queue.md ▸ [2026-09-26] native token counts, KB byte-counter repair, KB settle; [2026-09-25] RAG bucket lifecycle, reconciler teardown guard. Proposed in reviews/2026-12-04.md ▸ #5 and 2026-12-11.md ▸ #6; decline announced in 2026-12-18.md. **Logged by default in reviews/2026-12-25.md**; revert to re-open.
+- **Decision**: **Decline as queue items.** They are not verified as done.
+- **Reasoning**: three unmarked cycles. The fixes themselves shipped in October; what was left was confirming them in prod, plus settling one knowledge base's byte counter. The deleted-agent rows chore was listed with these but stays open, because it removes data users meant to delete.
+- **Re-open only if**: a symptom appears: missing `prefixTokens` on a `global.*` model that supports CountTokens, a knowledge base refusing uploads under its cap, or a recreated `KB#` row after a teardown.

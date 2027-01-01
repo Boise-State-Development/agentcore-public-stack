@@ -16,7 +16,7 @@ A watcher drafts a reply at 2pm while the phone is locked. The lock screen shows
 > **Inbox watcher**
 > Waiting for you: approve a tool call
 
-After Face ID, a long press offers **Approve** and **Decline**. Either answers the run from the lock screen, through the same `respond` call the Inbox tab makes. A tap opens the app on that item's review instead. A question or a form always opens the app, since it can't be answered in a notification.
+After Face ID, a long press offers **Approve** and **Decline**. Either answers the run from the lock screen, through the same `respond` call the inbox makes. A tap opens the app on that item's review instead. A question or a form always opens the app, since it can't be answered in a notification.
 
 A watcher that finds something new posts "*Inbox watcher* found something new". The app's icon badge is the inbox's unread count. Signing the phone out from Settings → Signed-in apps and terminals stops its notifications at once. Quiet hours hold back everything but urgent items.
 
@@ -31,7 +31,7 @@ Users without the app get the same notifications in the browser (Web Push, §6) 
 | Where does a phone's token live? | **On its device pointer** (`DEVICES#{userId}` / `DEVICE#{deviceId}` in the bff-sessions table, native-app-auth D9), as `apnsToken` and `apnsEnvironment` | G6 asked that revoking a device's session also drop its push token. On the pointer, that needs no extra code: a revoke deletes the pointer, and the sender sends only to a pointer whose session row still exists (§3.4). A logout leaves the pointer, but the session row is gone, so it is skipped and dropped |
 | What does a push carry? | **Ids, the kind, and text built from display fields only**: the schedule's label (the user's own name for it) and a fixed phrase per kind. Never a model-written title, a tool's arguments or conversation text | G6's content rule: nothing a run read or wrote transits Apple's push service. `agent_item`'s `title` is written by the model from what it found, so it stays out of the payload. The app's service extension (§5.5) fetches it on the phone and shows it without sending it through Apple |
 | APNs sandbox or production? | **Per token, reported by the app.** A Debug build registers `sandbox`, a Release build `production`, and the sender picks the host per token | One `.p8` key works for both hosts. A deployment-wide setting would break the other kind of build: a developer's Xcode build beside a TestFlight install on the same dev stack |
-| When is the permission prompt shown? | **Only when the user asks**: "Turn on notifications" in the Inbox tab, shown once the server says push is offered. Never at launch | iOS asks once. A prompt with no context gets refused, and that refusal is hard to undo |
+| When is the permission prompt shown? | **Only when the user asks**: "Turn on notifications" in the inbox, shown once the server says push is offered. Never at launch | iOS asks once. A prompt with no context gets refused, and that refusal is hard to undo |
 | Web Push in the same PRs? | **No; APNs first**, with Web Push as later PRs of this slice (§6) | The iOS app is the active track, and the SPA's first service worker deserves its own note, which the gaps spec already asks for |
 
 ## 3. The server
@@ -80,7 +80,7 @@ The urgency is derived in one function in `apis/shared/push/` that the bell's ba
 1. **Recipient.** The row's email resolves to a user id through `UserRepository.get_user_by_email` (the users table's `EmailIndex`, live profile first). No profile means no push.
 2. **Preferences.** Read `USER#{userId}` / `NOTIFY_PREFS` (proactive-trust §6.1; P.1 used the defaults alone, and P.3 added the read, proactive-trust §6.3). A read that fails pushes only `now` rows. No item means the defaults: `now` and `today` push, `fyi` doesn't, and there are no quiet hours. Inside quiet hours only `now` pushes, unless `nowBreaksThrough` is false. A row held back by quiet hours isn't pushed later; the badge carries it.
 3. **Devices.** Query the user's pointers, keep those with an `apnsToken`, and `BatchGetItem` their session rows (keys, `session_id` and `ttl` only). A pointer whose row is gone (signed out, revoked, expired) is skipped. It isn't deleted here: a key DynamoDB left unprocessed can't be told apart from a gone row, and `GET /auth/devices` already drops stale pointers when it reads them.
-4. **Badge.** `NotificationService.unread_count`, the number the Inbox tab shows.
+4. **Badge.** `NotificationService.unread_count`, the number the inbox shows.
 5. **Send** to each token (§4), concurrently, one HTTP/2 connection per APNs host per warm container. The provider JWT is cached for 50 minutes; APNs accepts a token for an hour and refuses a fresh one more often than every 20 minutes.
 6. **Responses.** `410 Unregistered` and `400 BadDeviceToken` remove that pointer's token (conditional on it still being that token). A `429` or `5xx` is retried once after a short wait, then logged. Throttling or failure never fails the batch: a push is best-effort, and the inbox row is the record.
 
@@ -121,7 +121,7 @@ This slice is the first reader of `NOTIFY_PREFS`. Proactive-trust §6.2 decided 
 
 ### 5.1 Opting in
 
-- The Inbox tab shows **Turn on notifications** when `GET /auth/devices/current/push` says `available` and the app has no authorization yet. That's the only place the system prompt is triggered (`UNUserNotificationCenter.requestAuthorization` for alert, badge and sound).
+- The inbox shows **Turn on notifications** when `GET /auth/devices/current/push` says `available` and the app has no authorization yet. That's the only place the system prompt is triggered (`UNUserNotificationCenter.requestAuthorization` for alert, badge and sound).
 - After the user allows it, the app calls `registerForRemoteNotifications` on every launch, and sends the token with `PUT …/push` while signed in.
 - Sign-out: the session ends on the server, so the sender stops sending. The app also clears its badge.
 - **Off switch.** The account sheet's Notifications section has an **On this phone** toggle while iOS allows notifications (otherwise a link to iOS Settings, or Turn on notifications if the user hasn't been asked). Off calls `DELETE /auth/devices/current/push` and is remembered on the phone per server (`PushPreferenceStore`), so the next launch doesn't register the token again; a delete that didn't get through is sent again on the next status read. On sends this launch's token again. iOS Settings only hides notifications, and the phone would stay registered, so the toggle is the way to stop the sends themselves.
@@ -129,8 +129,8 @@ This slice is the first reader of `NOTIFY_PREFS`. Proactive-trust §6.2 decided 
 
 ### 5.2 Receiving
 
-- In the foreground, a push refreshes the inbox and shows a banner only when the Inbox tab isn't on screen.
-- A tap opens the Inbox tab on the row's review (`InboxReviewView`) or, for a row with no prompt, the run's conversation, by `notificationId`. The row is fetched over the authenticated API, as G6 requires.
+- In the foreground, a push refreshes the inbox and shows a banner only when the inbox isn't on screen.
+- A tap opens the inbox, behind the Tasks tab's bell (`chief-of-staff-thread.md` §9.11), on the row's review (`InboxReviewView`) or, for a row with no prompt, the run's conversation, by `notificationId`. The row is fetched over the authenticated API, as G6 requires.
 - A notification for a session the app no longer holds (a different server, or signed out) opens the app's normal signed-out screen and nothing else.
 
 ### 5.3 Approve and Decline from the notification
@@ -139,7 +139,7 @@ This slice is the first reader of `NOTIFY_PREFS`. Proactive-trust §6.2 decided 
 - The app handles the action in the background (`LockScreenAnswer` in `AgentCoreKit`). It loads the saved server and sealed session (the Keychain item is `AfterFirstUnlockThisDeviceOnly`, so readable once the phone has been unlocked since boot), reads the row's live prompts (`GET /notifications/{id}/prompts`), and posts the review's own answer for that one approval, `{responses: [{interruptId, response: "approved" | "declined"}]}`, to `POST /notifications/{id}/respond`, the slice 2 route. Reading the prompts costs one request and gets the interrupt id, so the push carries no more ids than §4 lists, and a pause that has changed since the push (now more than one prompt, or not an approval) opens the app instead.
 - On `409 already_answered` or `410` it posts a local notification saying "Already answered" or "Expired". On success it posts nothing: the run's own follow-up arrives as a push if it pauses again.
 - **The headless grant is left as it is.** `respond` renews the grant through `_resolve_grant`, which since #2534 never moves the grant onto a phone or terminal session: a native caller uses the active grant unchanged. With no active grant (scheduled runs turned off) it answers 409 with no `already_answered` code, which the app reports as "Scheduled runs are off", not as already answered.
-- **Re-checked on the server, not trusted from the payload.** `respond` already checks the row, its claim and the live pause under `(session, user)`. So a stale or spoofed action fails the way a second tap in the Inbox tab does.
+- **Re-checked on the server, not trusted from the payload.** `respond` already checks the row, its claim and the live pause under `(session, user)`. So a stale or spoofed action fails the way a second tap in the inbox does.
 
 ### 5.4 What the package owns
 
@@ -160,7 +160,7 @@ This slice is the first reader of `NOTIFY_PREFS`. Proactive-trust §6.2 decided 
 - The item stays `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, not synced. A phone not yet unlocked since it restarted can't read it, and the alert keeps today's text.
 - **The extension only reads.** It never writes, moves or deletes a Keychain item, and a `401` does nothing but keep the original text; the app notices the signed-out session itself the next time it opens (`SessionModel.revalidate`).
 
-**What it reads.** `GET /notifications/{id}`, a new app-api route: the caller's own row, owner-scoped by the caller's inbox like every other `/notifications/{id}` route (another user's id is a 404), behind `get_current_user_from_session`, in the list's row shape (`NotificationResponse`, with `actorName` and `countsTowardBadge`). It is one `GetItem` and **marks nothing read**, so a notification on the lock screen leaves the row unread in the bell and the Inbox tab. Not behind a flag, as the list isn't. The list was the alternative, but the row may not be on its first page, and a second page doubles the time spent inside the extension's budget.
+**What it reads.** `GET /notifications/{id}`, a new app-api route: the caller's own row, owner-scoped by the caller's inbox like every other `/notifications/{id}` route (another user's id is a 404), behind `get_current_user_from_session`, in the list's row shape (`NotificationResponse`, with `actorName` and `countsTowardBadge`). It is one `GetItem` and **marks nothing read**, so a notification on the lock screen leaves the row unread in the bell and the inbox. Not behind a flag, as the list isn't. The list was the alternative, but the row may not be on its first page, and a second page doubles the time spent inside the extension's budget.
 
 **What it shows.**
 

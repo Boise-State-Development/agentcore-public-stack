@@ -952,6 +952,42 @@ describe('ChatRequestService', () => {
    * answered, and never dispatched. These tests pin the shape that keeps the
    * preview on the one code path everyone else exercises.
    */
+  describe('submitTaskRequest', () => {
+    const reply = { sessionId: 'side-1', agentId: 'ast-001', message: 'Only the leads' };
+
+    it("sends the body the task's first turn had, so its model and cached prefix hold", async () => {
+      await service.submitTaskRequest(reply);
+      expect(mockChatHttpService.sendChatRequest).toHaveBeenCalledWith({
+        message: 'Only the leads',
+        session_id: 'side-1',
+        rag_assistant_id: 'ast-001',
+        model_id: null,
+      });
+    });
+
+    it('sends the files uploaded to the task, with or without words', async () => {
+      await service.submitTaskRequest({ ...reply, message: '', fileUploadIds: ['up-1'] });
+      expect(mockChatHttpService.sendChatRequest).toHaveBeenCalledWith(
+        expect.objectContaining({ session_id: 'side-1', file_upload_ids: ['up-1'] }),
+      );
+    });
+
+    it('leaves the page on the thread it was sent beside', async () => {
+      const chatState = TestBed.inject(ChatStateService) as any;
+      await service.submitTaskRequest(reply);
+      expect(mockRouter.navigate).not.toHaveBeenCalled();
+      expect(chatState.setViewedSession).not.toHaveBeenCalled();
+      expect(chatState.setChatLoading).toHaveBeenCalledWith('side-1', true);
+    });
+
+    it('stops loading and rejects when the send fails', async () => {
+      const chatState = TestBed.inject(ChatStateService) as any;
+      mockChatHttpService.sendChatRequest.mockRejectedValueOnce(new Error('down'));
+      await expect(service.submitTaskRequest(reply)).rejects.toThrow('down');
+      expect(chatState.setChatLoading).toHaveBeenLastCalledWith('side-1', false);
+    });
+  });
+
   describe('submitPreviewRequest', () => {
     const preview = {
       sessionId: 'preview-abc',

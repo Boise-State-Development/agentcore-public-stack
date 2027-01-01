@@ -312,8 +312,13 @@ class InvocationStreamAccumulator:
                 or ""
             )
             if url:
+                interrupt_id = payload.get("interruptId")
                 self.oauth_required.append(
-                    OAuthConsentRequired(provider_id=provider, authorization_url=url)
+                    OAuthConsentRequired(
+                        provider_id=provider,
+                        authorization_url=url,
+                        interrupt_id=interrupt_id if isinstance(interrupt_id, str) and interrupt_id else None,
+                    )
                 )
         elif name == "client_tool_call":
             self.client_tool_calls.append({

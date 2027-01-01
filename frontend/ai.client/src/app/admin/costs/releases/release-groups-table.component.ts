@@ -24,7 +24,7 @@ const TONE_CLASS: Record<DeltaTone, string> = {
 };
 
 /**
- * Agents or projects (release-ledger spec §6.4 item 6): cost and waste per
+ * Agents, projects or compaction levels (release-ledger spec §6.4 item 6): cost and waste per
  * turn as `baseline → candidate (Δ)`, the top twenty by candidate cost. Ids
  * only, as the session profile already shows them (D7).
  */

@@ -5,7 +5,6 @@ import {
   computed,
   effect,
   inject,
-  signal,
   untracked,
   viewChild,
 } from '@angular/core';
@@ -27,9 +26,8 @@ import { parseIso } from '../../utils/date';
 import { personLabel } from '../../shared/utils/person';
 import { SCHEDULE_STOPS } from '../../schedules/schedule-wording';
 import { FEATURES } from '../../services/features';
-import { QuotaStatusService } from '../../services/quota/quota-status.service';
 import { QUOTA_NOTIFICATION_KINDS, QuotaRequestService } from '../../services/quota/quota-request.service';
-import { formatAmount, formatQuotaDate, perPeriod } from '../../services/quota/quota-format';
+import { formatAmount, formatQuotaDate, PER_MONTH } from '../../services/quota/quota-format';
 import {
   decisionLine,
   expiresIn,
@@ -97,8 +95,8 @@ function amountOf(value: unknown): number | null {
 }
 
 /** The quota kinds (quota-requests spec §5.3, §11.1). Amounts arrive as decimal strings. */
-function describeQuota(n: AppNotification, periodType?: string | null): string {
-  const per = perPeriod(periodType);
+function describeQuota(n: AppNotification): string {
+  const per = PER_MONTH;
   const amount = amountOf(n.payload?.['amount']);
   const asked = amountOf(n.payload?.['requestedAmount']);
   const through = typeof n.payload?.['through'] === 'string' ? formatQuotaDate(n.payload['through'] as string) : '';
@@ -210,10 +208,9 @@ export function describeAgentNeeds(n: AppNotification, now = Date.now()): string
 
 /**
  * The sentence a notification reads as. Actor and project fall back to neutral words.
- * `quotaPeriodType` words a quota amount (`per month` / `per day`); unknown reads as monthly.
  */
-export function describeNotification(n: AppNotification, quotaPeriodType?: string | null): string {
-  if (n.kind.startsWith('quota_')) return describeQuota(n, quotaPeriodType);
+export function describeNotification(n: AppNotification): string {
+  if (n.kind.startsWith('quota_')) return describeQuota(n);
   if (n.kind.startsWith('handoff_')) return describeHandoff(n);
   if (n.kind === 'schedule_paused') return describeOwnSchedule(n);
   if (n.kind === 'connection_expiring') return describeConnectionExpiring(n);
@@ -453,9 +450,6 @@ export class NotificationBellComponent {
     { value: 'useful', label: 'Useful' },
   ];
 
-  /** Created once a quota notification is listed, for its period word; never for anyone else. */
-  private readonly quotaStatus = signal<QuotaStatusService | null>(null);
-
   protected readonly notifications = this.service.notifications;
   protected readonly unreadCount = this.service.unreadCount;
   protected readonly error = this.service.error;
@@ -501,7 +495,6 @@ export class NotificationBellComponent {
     effect(() => {
       const quota = this.notifications().filter(n => QUOTA_NOTIFICATION_KINDS.has(n.kind));
       untracked(() => {
-        if (quota.length && !this.quotaStatus()) this.quotaStatus.set(this.injector.get(QuotaStatusService));
         const fresh = seen ? quota.filter(n => !seen!.has(n.notificationId)) : [];
         seen = new Set(quota.map(n => n.notificationId));
         if (fresh.length) {
@@ -513,7 +506,7 @@ export class NotificationBellComponent {
   }
 
   protected describe(n: AppNotification): string {
-    return describeNotification(n, this.quotaStatus()?.status.value()?.periodType);
+    return describeNotification(n);
   }
 
   /** The note left with a share, a decision or a quota request, if there is one. */

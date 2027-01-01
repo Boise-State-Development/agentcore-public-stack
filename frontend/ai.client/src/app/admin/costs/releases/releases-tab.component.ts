@@ -191,6 +191,9 @@ const CHART_FORMAT: Record<KpiFormat, TrendChartFormat> = {
             <app-release-groups-table heading="Agents" idLabel="Agent" [groups]="readout.agents" emptyText="No agent turns in either window." />
             <app-release-groups-table heading="Projects" idLabel="Project" [groups]="readout.projects" emptyText="No project turns in either window." />
           </div>
+          @if (readout.levels?.length) {
+            <app-release-groups-table class="block" heading="Compaction levels" idLabel="Level / model" [groups]="readout.levels!" />
+          }
           <app-release-quality-panel [readout]="readout" [range]="state.quality()" />
         }
       }

@@ -34,7 +34,7 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
    | `apply_explicit_prompt_cache()` (breakpoints) | No upstream equivalent yet — `apply_cache_config` emits no `prompt_cache_breakpoint`. Ours is OFF by default (measured 57% worse); don't re-enable without re-running the probe. |
    | `cache_ttl_seconds_for()` in `observability/prompt_cache.py` | A model-derived TTL upstream. Note `apply_cache_config` maps ttl to `prompt_cache_retention` (`in_memory`/`24h`), *not* GPT-5.6's `prompt_cache_options.ttl: "30m"` — so these are not yet the same concept. |
    | `bedrock_cache_points_supported()` + the hand-placed system cachePoint | **NOTHING upstream can retire this — settled by measurement 2026-09-11, do not re-propose.** `format_request` copies `system_prompt_content` verbatim and `_apply_system_cache_ttl` never removes a point, so the block reaches Bedrock, which answers `AccessDeniedException` on a model that can't cache. The rejection is Bedrock's, not the SDK's. Only its `tools_ttl` half is redundant (upstream applies the same test at `bedrock.py:579`). ⚠️ **(2026-11-20; released in python/v1.66.0, 2026-11-27 check)** upstream (#6149/#6292) now places Nova *message* cache points under `strategy="auto"`, with no tools point and no TTL. Since `model_config.py:689` passes `auto` for every Bedrock model and `cache_points.py:19` still refuses Nova its system point, a cataloged Nova model would get message points with no system point ahead of them. On the 1.66 bump, probe Nova and decide whether to widen `cache_points.py` (system point only). |
-   | `DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES` in `bedrock_responses.py` (GPT-6.2/6.3 system prompt as a `developer` message) | **Retire on the first pinned release carrying [harness-sdk#7054](https://github.com/strands-agents/harness-sdk/pull/7054)** (merged 2026-12-11, unreleased as of 1.69.0): it gives `gpt-6.3-astra` `systemPromptPlacement: "message"`, which 6.2 already has (#6396, 1.66.0), so on 1.69 the shim is a no-op for 6.2 and live only for 6.3. Measured 2026-12-13: Astra 6.3 caches 0 of 7,248 `instructions` tokens, 7,246 as a developer message. Also watch [#7066](https://github.com/strands-agents/harness-sdk/pull/7066) (open): a `gpt-6*` family pattern would cover the next GPT-6.x before anyone writes its entry, and would move GPT-6 and 6.1 Sol too, which `test_every_other_model_keeps_instructions` flags on the bump |
+   | `DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES` in `bedrock_responses.py` (GPT-6.2/6.3 system prompt as a `developer` message) | ⚠️ **Kept (2026-12-20, #2903): upstream's mover never runs on our model class; see Status 2026-12-25.** Earlier plan: **Retire on the first pinned release carrying [harness-sdk#7054](https://github.com/strands-agents/harness-sdk/pull/7054)** (merged 2026-12-11, unreleased as of 1.69.0): it gives `gpt-6.3-astra` `systemPromptPlacement: "message"`, which 6.2 already has (#6396, 1.66.0), so on 1.69 the shim is a no-op for 6.2 and live only for 6.3. Measured 2026-12-13: Astra 6.3 caches 0 of 7,248 `instructions` tokens, 7,246 as a developer message. Also watch [#7066](https://github.com/strands-agents/harness-sdk/pull/7066) (open): a `gpt-6*` family pattern would cover the next GPT-6.x before anyone writes its entry, and would move GPT-6 and 6.1 Sol too, which `test_every_other_model_keeps_instructions` flags on the bump |
 
    ⚠️ **harness-sdk#4618 (tracked from 2026-09-25) inverts our convention. It is a
    pin-bump hazard, not a subtraction.** #4618 proposes one canonical `Usage`
@@ -86,6 +86,13 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
      SDK half alone after a pin bump.
    - Movement on #3546 / #4617 / #4618, and whether #4193 has reached a release.
      All of them change what our cost math may assume.
+   - **Status 2026-12-25:** the `DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES` shim **stays**; the 1.70.0 bump (#2903) found that
+     `BedrockRuntimeResponsesModel._format_request_system_prompt` always returns `instructions`, so upstream's mover never
+     runs on our model class, and its message shape would re-write live GPT-6.2/6.3 prefixes. python/v1.71.0 (12-23) has no
+     `Usage` change in the wheel diff, so #4618 is still not a bump gate (the issue itself wasn't re-checked). New cache
+     hazard on that bump: #7146 changes `toolConfig` mid-conversation when an MCP server announces a tool-list change; gate
+     it (`scoping/strands-1-71-0-readout.md`). Claude 5.6 refuses a history whose prefix changed ahead of a thinking block
+     unless `drop_block` is sent, which we do (#2909).
    - **Status 2026-12-18:** python/v1.70.0 (12-15) ships **#7054**, so the `DEVELOPER_MESSAGE_SYSTEM_PROMPT_FAMILIES` row
      above now meets its retire condition (6.3 Astra has `systemPromptPlacement: "message"`; #7066's `gpt-6*` pattern is
      still open, so GPT-6 / 6.1 are unchanged). #7171 caches tools by default under `CacheConfig`, inert for us because
@@ -196,6 +203,16 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
    in its own small PR after review, like every other idea. An empty week says
    "no drift found" explicitly, so silence is distinguishable from not checking.
 
+   **Upstream signals to track (2026-12-25):** our pin moved to 1.70.0 (`9d71e6e37`, #2903), so last week's #5476, #6922,
+   #4423, #4307, #6417 and #6820 are now in the pinned version. python/v1.71.0 (12-23) is the new candidate and changes
+   `strands/multiagent/` again: #7287 `GraphBuilder.set_max_concurrency`, #7198 a paused Graph/Swarm starts a new task
+   clean, and #5347 an early `aclose()` closes child agents. Neither §4.2 verify-first has an answer and no §4 row
+   retires. #6404 (deferred-tool search) is TypeScript-only. a2a-python v1.5.0-rc.0 implements A2A 1.1; the spec's latest
+   release is still v1.0.1, so watch for 1.1 final. Our code: standing-thread handoff rows became a user task list (#2927:
+   `/tasks`, `TASKREF#`, `origin.source: "user"`, `fileUploadIds` on Run), so add `TASKREF#` to the grep list; tool search
+   for personal assistants is designed, not built (#2925). 5 Spec sync rows (one corrects four 12-18 rows to 1.70.0);
+   0 of the 8 from 12-18 applied; 26 earlier rows open.
+
    **Upstream signals to track (2026-12-18):** python/v1.70.0 (12-15) is the first release since #6093/#6281 to change
    `strands/multiagent/`: #5476 request-wide `limits=` on Graph/Swarm (the [2026-11-03] row wrongly credited 1.63.0),
    #6922 Graph order follows `add_node`, #4423 a cancelled child raises instead of a false `COMPLETED`, #4307 agent tools
@@ -243,3 +260,38 @@ State for the `kaizen-research` skill's standing watches: what is tracked, what 
    neither hooks nor plugins to a child). #5933 adds `Agent(sort_tools=…)` default `False`; a later
    default flip would rewrite every live session's prefix once, so treat it as a bump gate
    (`test_tool_config_order.py` guards the order today).
+
+2c. **Token counting for the context breakdown — standing watch (added 2026-12-28)**
+
+   The context meter's system / tools / messages split needs a native token count. Bedrock refuses to count
+   newer Claude models, so for those we show an **estimate**: Sonnet 4.6's count, scaled (system ×1.4, tools
+   ×1.25). It is display only, so `prefixTokens`, long-TTL pricing and compaction read "not tracked" on every
+   current Claude. This is a **subtraction** item: real counts delete the estimate and give those three their
+   data back.
+
+   | Ours | Retired by |
+   |---|---|
+   | `proxy_count_tokens` / `proxy_count_available` in `core/bedrock_count_tokens.py`; `_estimate_split`, `_estimated_breakdown` and the `_PROXY_*_RATIO` constants in `session/hooks/context_attribution.py` | `bedrock-runtime` CountTokens accepting the curated models. **No code is needed to benefit:** the real model is always asked first. Then delete the estimate |
+   | The same, by another route | `bedrock-mantle`'s `/anthropic/v1/messages/count_tokens` serving the curated models **in us-west-2**. Needs a Messages-shaped body and Mantle signing on the runtime role. Not worth a cross-region hop to us-east-1 for a few percent |
+   | `PROXY_COUNT_MODEL_ID` in `app_api/v1/count_tokens.py` (the coding-tool gateway's proxy count, unscaled) | Either of the above |
+   | No breakdown at all on the OpenAI surfaces | `review-queue.md` ▸ [2026-09-21] "Re-enable context attribution on the OpenAI surfaces", with its own probe |
+
+   Each run, answer:
+   - **Did support change?** Measure it, don't read it. Free, a few seconds, runs no model:
+
+         cd backend
+         AWS_PROFILE=dev-ai uv run python scripts/probe_bedrock_count_tokens.py
+
+     Exit 1 is a finding: queue it, and update the script's `KNOWN` in the PR that acts on it. Exit 2, or no
+     credentials, is "not probed", never "still unsupported"; say so in Sources Scanned.
+   - **Was a new Claude curated?** Add its base id to the script's `MODELS`. If it brings a new tokenizer, the
+     two ratios need re-measuring against billed usage.
+   - **Strands:** does the candidate release change `BedrockModel.count_tokens`, `_SKIP_COUNT_TOKENS_MODELS`
+     (a private name we import), or add a per-part usage breakdown or a Mantle counter? A renamed skip list is
+     a bump gate.
+   - **Bedrock and AgentCore:** does Converse `usage`, or AgentCore observability, now report tokens by
+     system / tools / messages? That would beat every counter here, because it is the billed number.
+   - **Status 2026-12-28:** Runtime CountTokens (us-west-2) counts Haiku 4.5 and Sonnet 4.6 only. Mantle counts
+     Haiku 4.5 in us-west-2, and Haiku 4.5, Opus 4.8, Sonnet 5 and Opus 5.5 in us-east-1. Sonnet 5.5, Sonnet
+     5.6, Haiku 5.5 and Opus 5.6 are counted nowhere on Bedrock. Estimate against billed on our base prompt
+     and six tools: system 2,841 / 2,897, tools 5,891 / 5,925.

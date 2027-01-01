@@ -147,7 +147,7 @@ describe('ChatInputComponent — the `@` menu keyboard path (D11)', () => {
           provide: FileUploadService,
           useValue: {
             pendingUploadsList: signal([]),
-            hasActivePendingUploads: signal(false), presigningCount: signal(0),
+            hasActivePendingUploads: signal(false), presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds: signal([]),
             readyUploads: signal([]),
             clearReadyUploads: () => undefined,
@@ -215,6 +215,14 @@ describe('ChatInputComponent — the `@` menu keyboard path (D11)', () => {
     type('h');
     type('hi');
     expect(noted).toHaveBeenCalledTimes(2);
+  });
+
+  it('draws the quota notice unless another composer on the page has it', () => {
+    const banner = () => fixture.nativeElement.querySelector('app-quota-warning-banner');
+    expect(banner()).not.toBeNull();
+    fixture.componentRef.setInput('showQuotaNotice', false);
+    fixture.detectChanges();
+    expect(banner()).toBeNull();
   });
 
   it('opens the menu on a word-initial `@`', () => {
@@ -302,7 +310,7 @@ describe('ChatInputComponent — the `/` skill-command menu', () => {
           provide: FileUploadService,
           useValue: {
             pendingUploadsList: signal([]),
-            hasActivePendingUploads: signal(false), presigningCount: signal(0),
+            hasActivePendingUploads: signal(false), presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds: signal([]),
             readyUploads: signal([]),
             clearReadyUploads: () => undefined,
@@ -523,7 +531,7 @@ describe('ChatInputComponent — queueing a follow-up mid-stream', () => {
           provide: FileUploadService,
           useValue: {
             pendingUploadsList: signal([]),
-            hasActivePendingUploads: signal(false), presigningCount: signal(0),
+            hasActivePendingUploads: signal(false), presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds: signal([]),
             readyUploads: signal([]),
             clearReadyUploads: () => undefined,
@@ -860,7 +868,7 @@ describe('ChatInputComponent — mid-turn steering (PR-5)', () => {
           provide: FileUploadService,
           useValue: {
             pendingUploadsList: signal([]),
-            hasActivePendingUploads: signal(false), presigningCount: signal(0),
+            hasActivePendingUploads: signal(false), presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds,
             // Kept in step with the ids: the composer reads the full upload to
             // record an attachment's filename and size in the draft.
@@ -1105,7 +1113,7 @@ describe('ChatInputComponent — a queue held behind a paused turn (PR-6)', () =
           provide: FileUploadService,
           useValue: {
             pendingUploadsList: signal([]),
-            hasActivePendingUploads: signal(false), presigningCount: signal(0),
+            hasActivePendingUploads: signal(false), presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds: signal([]),
             readyUploads: signal([]),
             clearReadyUploads: () => undefined,
@@ -1351,7 +1359,7 @@ describe('ChatInputComponent — rotating discovery hints', () => {
           provide: FileUploadService,
           useValue: {
             pendingUploadsList: signal([]),
-            hasActivePendingUploads: signal(false), presigningCount: signal(0),
+            hasActivePendingUploads: signal(false), presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds: signal([]),
             readyUploads: signal([]),
             clearReadyUploads: () => undefined,
@@ -1517,7 +1525,7 @@ describe('ChatInputComponent — composer drafts (feedback retry-with-correction
           provide: FileUploadService,
           useValue: {
             pendingUploadsList: signal([]),
-            hasActivePendingUploads: signal(false), presigningCount: signal(0),
+            hasActivePendingUploads: signal(false), presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds: signal([]),
             readyUploads: signal([]),
             clearReadyUploads: () => undefined,
@@ -1619,7 +1627,7 @@ describe('ChatInputComponent — unsent text survives leaving the conversation',
           provide: FileUploadService,
           useValue: {
             pendingUploadsList: readyUploads,
-            hasActivePendingUploads: signal(false), presigningCount: signal(0),
+            hasActivePendingUploads: signal(false), presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds: computed(() => readyUploads().map((u) => u.uploadId)),
             readyUploads,
             clearReadyUploads: () => readyUploads.set([]),
@@ -2010,7 +2018,7 @@ describe('ChatInputComponent — compact layout, touch and first-send handoff', 
           provide: FileUploadService,
           useValue: {
             pendingUploadsList: signal([]),
-            hasActivePendingUploads: signal(false), presigningCount: signal(0),
+            hasActivePendingUploads: signal(false), presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds: signal([]),
             readyUploads: signal([]),
             clearReadyUploads: () => undefined,
@@ -2236,7 +2244,7 @@ describe('ChatInputComponent — dictation', () => {
           provide: FileUploadService,
           useValue: {
             pendingUploadsList: signal([]),
-            hasActivePendingUploads: signal(false), presigningCount: signal(0),
+            hasActivePendingUploads: signal(false), presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds: signal([]),
             readyUploads: signal([]),
             clearReadyUploads: () => undefined,
@@ -2451,7 +2459,7 @@ describe('ChatInputComponent voice mode options', () => {
           provide: FileUploadService,
           useValue: {
             pendingUploadsList: signal([]),
-            hasActivePendingUploads: signal(false), presigningCount: signal(0),
+            hasActivePendingUploads: signal(false), presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds: signal([]),
             readyUploads: signal([]),
             clearReadyUploads: () => undefined,
@@ -2623,7 +2631,7 @@ describe('ChatInputComponent — attaching to a text-only model', () => {
           provide: FileUploadService,
           useValue: {
             pendingUploadsList: signal([]),
-            hasActivePendingUploads: signal(false), presigningCount: signal(0),
+            hasActivePendingUploads: signal(false), presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds: signal([]),
             readyUploads: signal([]),
             clearReadyUploads: () => undefined,
@@ -2763,7 +2771,7 @@ describe('ChatInputComponent — the `+` menu hand-offs', () => {
           provide: FileUploadService,
           useValue: {
             pendingUploadsList: signal([]),
-            hasActivePendingUploads: signal(false), presigningCount: signal(0),
+            hasActivePendingUploads: signal(false), presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds: signal([]),
             readyUploads: signal([]),
             clearReadyUploads: () => undefined,
@@ -2948,7 +2956,7 @@ describe('ChatInputComponent — a project conversation', () => {
           provide: FileUploadService,
           useValue: {
             pendingUploadsList: signal([]),
-            hasActivePendingUploads: signal(false), presigningCount: signal(0),
+            hasActivePendingUploads: signal(false), presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds: signal([]),
             readyUploads: signal([]),
             clearReadyUploads: () => undefined,
@@ -3164,7 +3172,7 @@ describe('ChatInputComponent — the combined inline budget, before send', () =>
           provide: FileUploadService,
           useValue: {
             pendingUploadsList: pendingUploads,
-            hasActivePendingUploads: signal(false), presigningCount: signal(0),
+            hasActivePendingUploads: signal(false), presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds: computed(() => pendingUploads().filter(u => u.status === 'ready').map(u => u.uploadId)),
             readyUploads: signal([]),
             clearReadyUploads: () => undefined,
@@ -3274,7 +3282,7 @@ describe('ChatInputComponent — the per-message file limit', () => {
           useValue: {
             pendingUploadsList: pendingUploads,
             hasActivePendingUploads: signal(false),
-            presigningCount: signal(0),
+            presigningCount: signal(0), presigningFor: () => 0,
             readyUploadIds: computed(() => pendingUploads().filter(u => u.status === 'ready').map(u => u.uploadId)),
             readyUploads: computed(() => pendingUploads().filter(u => u.status === 'ready')),
             clearReadyUploads: () => pendingUploads.set([]),
@@ -3390,6 +3398,8 @@ describe('ChatInputComponent — the per-message file limit', () => {
     expect(submitted).toHaveLength(1);
     expect(submitted[0].content).toBe('Help me draft a budget justification.');
     expect(submitted[0].fileUploadIds).toEqual(['u1', 'u2']);
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelector('textarea')?.value).toBe('');
     expect(TestBed.inject(ComposerDraftStorageService).read(NEW_CONVERSATION_DRAFT_KEY).attachments).toBeUndefined();
   });
 

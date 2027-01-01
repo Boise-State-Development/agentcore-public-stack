@@ -730,6 +730,8 @@ class TestHeuristicCountsNeverBecomeASplit:
         assert get_prefix_token_split(agent) is None
         assert get_context_breakdown(agent) is None
         assert "anthropic.claude-sonnet-5" in strands_bedrock._SKIP_COUNT_TOKENS_MODELS
+        # The proxy was refused too, so there is nothing to estimate from.
+        assert get_context_breakdown(agent, itemized=True) is None
 
     @pytest.mark.asyncio
     async def test_a_count_that_falls_back_mid_split_taints_it_once_per_turn(self):
@@ -797,3 +799,117 @@ class CountingFake(FakeModel):
         if self.fall_back_on_call is not None and len(self.calls) == self.fall_back_on_call:
             self.heuristic_count_fallbacks += 1
         return result
+
+
+class ProxyOnlyBedrock:
+    """Bedrock as it answers for a 5.x Claude: the model itself is refused,
+    Sonnet 4.6 counts. Probe 25, system 1,000, tools 2,000."""
+
+    def __init__(self):
+        self.model_ids = []
+
+    def count_tokens(self, modelId, input):
+        from botocore.exceptions import ClientError
+
+        self.model_ids.append(modelId)
+        if modelId != "anthropic.claude-sonnet-4-6":
+            raise ClientError(
+                {"Error": {"Code": "ValidationException", "Message": "The provided model doesn't support counting tokens."}},
+                "CountTokens",
+            )
+        body = input["converse"]
+        assert body["messages"] == [HI], "only the probe is counted, never the conversation"
+        return {"inputTokens": 25 + (1000 if body.get("system") else 0) + (2000 if body.get("toolConfig") else 0)}
+
+
+class TestDisplayEstimateForAnUncountedClaude:
+    """Bedrock counts no Claude after Sonnet 4.6, so the meter had no breakdown
+    on any current model. It gets an estimate; nothing else may see it."""
+
+    TOOLS = [{"name": "t", "description": "d", "inputSchema": {"json": {"type": "object"}}}]
+    LONG = {"role": "user", "content": [{"text": "a real question"}]}
+
+    @pytest.fixture(autouse=True)
+    def _clean(self, monkeypatch):
+        from strands.models import bedrock as strands_bedrock
+
+        monkeypatch.setenv("AWS_DEFAULT_REGION", "us-west-2")
+        clear_split_memo()
+        clear_probe_baselines()
+        strands_bedrock._SKIP_COUNT_TOKENS_MODELS.clear()
+        yield
+        strands_bedrock._SKIP_COUNT_TOKENS_MODELS.clear()
+        clear_split_memo()
+        clear_probe_baselines()
+
+    def _agent(self, bedrock, model_id="global.anthropic.claude-sonnet-5-5"):
+        from agents.main_agent.core.bedrock_count_tokens import CountTokensBedrockModel
+
+        model = CountTokensBedrockModel(
+            model_id=model_id, region_name="us-west-2", use_native_token_count=True, native_projection=False
+        )
+        model._count_client = bedrock
+        return FakeAgent(model, [self.LONG], tool_specs=self.TOOLS)
+
+    @pytest.mark.asyncio
+    async def test_the_first_turn_shows_a_scaled_estimate(self):
+        # The conversation reaches the native attempt only; let it be refused.
+        agent = self._agent(ProxyOnlyBedrock())
+        await _call(ContextAttributionHook(session_id="s1"), agent, billed=10_000)
+
+        breakdown = get_context_breakdown(agent, itemized=True)
+        assert _parts(breakdown) == {"system": 1400, "tools": 2500, "messages": 6100}
+        assert breakdown["total"] == 10_000
+
+    @pytest.mark.asyncio
+    async def test_no_numeric_reader_sees_the_estimate(self):
+        """Cost rows, long-TTL pricing and compaction read these."""
+        agent = self._agent(ProxyOnlyBedrock())
+        await _call(ContextAttributionHook(session_id="s1"), agent, billed=10_000)
+
+        assert get_context_breakdown(agent) is None
+        assert get_prefix_token_split(agent) is None
+        assert get_projected_input_tokens(agent) is None
+
+    @pytest.mark.asyncio
+    async def test_later_calls_and_rebuilt_agents_do_not_recount(self):
+        bedrock = ProxyOnlyBedrock()
+        agent = self._agent(bedrock)
+        hook = ContextAttributionHook(session_id="s1")
+        await _call(hook, agent, billed=10_000)
+        spent = len(bedrock.model_ids)
+
+        await _call(hook, agent, billed=12_000)
+        rebuilt = self._agent(bedrock)
+        await _call(ContextAttributionHook(session_id="s1"), rebuilt, billed=12_000)
+
+        assert len(bedrock.model_ids) == spent
+        for a in (agent, rebuilt):
+            assert _parts(get_context_breakdown(a, itemized=True))["messages"] == 12_000 - 1400 - 2500
+
+    @pytest.mark.asyncio
+    async def test_a_known_refusal_goes_straight_to_the_proxy(self):
+        from strands.models import bedrock as strands_bedrock
+
+        strands_bedrock._SKIP_COUNT_TOKENS_MODELS.add("anthropic.claude-sonnet-5-5")
+        bedrock = ProxyOnlyBedrock()
+        agent = self._agent(bedrock)
+        await _call(ContextAttributionHook(session_id="s1"), agent, billed=10_000)
+        assert bedrock.model_ids == ["anthropic.claude-sonnet-4-6"] * 3
+
+    @pytest.mark.asyncio
+    async def test_an_estimate_over_the_billed_prompt_is_shrunk_to_fit(self):
+        agent = self._agent(ProxyOnlyBedrock())
+        await _call(ContextAttributionHook(session_id="s1"), agent, billed=3000)
+        parts = _parts(get_context_breakdown(agent, itemized=True))
+        assert sum(parts.values()) == 3000
+        assert parts.get("messages", 0) == 0
+
+    @pytest.mark.asyncio
+    async def test_a_model_from_another_provider_gets_no_estimate(self):
+        """The ratio holds between Claude tokenizers only."""
+        bedrock = ProxyOnlyBedrock()
+        agent = self._agent(bedrock, model_id="us.amazon.nova-lite-v1:0")
+        await _call(ContextAttributionHook(session_id="s1"), agent, billed=10_000)
+        assert "anthropic.claude-sonnet-4-6" not in bedrock.model_ids
+        assert get_context_breakdown(agent, itemized=True) is None

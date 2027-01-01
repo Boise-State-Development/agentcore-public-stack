@@ -264,9 +264,41 @@ def test_ledger_rows_are_content_free():
         assert leaked not in flat
 
 
+def _level_row(**overrides: Any):
+    return [u for u in ledger_updates(_row(**overrides)) if u.pk.startswith("LEDGER#LEVEL#")]
+
+
+def test_a_turn_adds_itself_to_its_compaction_level_per_model():
+    [level] = _level_row(compactionLevel="later")
+    assert (level.pk, level.sk) == (
+        "LEDGER#LEVEL#2026-11", "2026-11-06#1.33.0#8f676bb2e1a4c0d2#later#us.anthropic.claude-haiku-4-5",
+    )
+    assert level.set["levelModel"] == "later/us.anthropic.claude-haiku-4-5"
+    assert level.add == {
+        "calls": 1, "turns": 1, "cost": Decimal("0.0123"), "inputTokens": 100, "outputTokens": 50,
+        "cacheReadTokens": 9000, "cacheWriteTokens": 1000, "compactionEvents": 1, "toolCalls": 3, "toolErrors": 1,
+    }
+    assert _level_row() == []  # the settings are off
+
+
+def test_a_conversation_opted_in_to_long_context_is_a_group_of_its_own():
+    [level] = _level_row(compactionLevel="standard", longContextOptIn=True)
+    assert level.set["levelModel"] == "long_context/us.anthropic.claude-haiku-4-5"
+
+
+def test_a_cuts_summary_call_is_charged_to_the_level_and_the_conversations_model():
+    summary = _row(compactionLevel="sooner", turnModelId="us.anthropic.claude-sonnet-5-5", callKind="compaction_summary")
+    summary.pop("turnDurationMs")
+    [level] = [u for u in ledger_updates(summary) if u.pk.startswith("LEDGER#LEVEL#")]
+    assert level.set["levelModel"] == "sooner/us.anthropic.claude-sonnet-5-5"
+    assert (level.add["summaryCalls"], level.add["summaryCost"], level.add["cost"]) == (
+        1, Decimal("0.0123"), Decimal("0.0123"))
+    assert "turns" not in level.add
+
+
 def test_the_mapping_reads_nothing_outside_the_ledger_projection():
     """The live item and a backfill row read through the projection add up the same."""
-    row = _row(emptyAnswer=True, usageEstimated={"inputTokens": "projected"})
+    row = _row(compactionLevel="later", longContextOptIn=True, turnModelId="m", emptyAnswer=True, usageEstimated={"inputTokens": "projected"})
 
     def project(node: Any, paths) -> Dict[str, Any]:
         out: Dict[str, Any] = {}

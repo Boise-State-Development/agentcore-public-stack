@@ -304,6 +304,8 @@ export interface SessionCallRow {
    * call on the new model re-writes the prefix with unchanged fingerprints.
    */
   modelSwitched?: boolean;
+  /** The compaction level the turn ran on; absent while the compaction settings are off. */
+  compactionLevel?: string | null;
   prefixFingerprints?: PrefixFingerprints | null;
   /** Context ledger — absent on rows written before it shipped or with diagnostics off. */
   prefixTokens?: PrefixTokens | null;
@@ -594,7 +596,12 @@ export interface SessionProfile {
   session: UserSessionSummary;
   callCount: number;
   peakContextTokens?: number | null;
+  /** The trigger the conversation last ran under, or the deployment's own when unrecorded. */
   compactionThreshold: number;
+  /** `sooner`, `standard` or `later`; absent while the compaction settings are off. */
+  compactionLevel?: string | null;
+  /** Whose choice the level was: `builtin`, `admin` or `user`. */
+  compactionLevelSource?: string | null;
   writeReadRatio?: number | null;
   attachments: AttachmentProfile;
   contextTrajectory: ContextTrajectoryPoint[];

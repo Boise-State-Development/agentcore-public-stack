@@ -124,6 +124,14 @@ describe('buildAppApiEnvironment — coding-tool gateway', () => {
   });
 });
 
+describe('buildAppApiEnvironment — compaction settings', () => {
+  it('forwards the flag, off by default', () => {
+    expect(buildAppApiEnvironment(createMockConfig(), stubParams()).COMPACTION_SETTINGS_ENABLED).toBe('false');
+    const on = buildAppApiEnvironment(createMockConfig({ compactionSettings: { enabled: true } }), stubParams());
+    expect(on.COMPACTION_SETTINGS_ENABLED).toBe('true');
+  });
+});
+
 describe('buildAppApiEnvironment — quota requests', () => {
   it('forwards the flag, off by default', () => {
     const off = buildAppApiEnvironment(createMockConfig(), stubParams());

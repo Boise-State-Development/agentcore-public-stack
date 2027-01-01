@@ -1,9 +1,19 @@
+import { Component, input } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ContextMeterComponent, formatTokens } from './context-meter.component';
 import { ChatStateService } from '../../services/chat/chat-state.service';
 import { QuotaStatusService } from '../../../services/quota/quota-status.service';
 import type { QuotaStatus } from '../../../services/quota/quota-status.model';
+import { environment } from '../../../../environments/environment';
+import { FEATURES } from '../../../services/features';
+import { LongContextControlComponent } from './long-context-control.component';
 import type { ContextBreakdown } from '../../services/models/content-types';
+
+@Component({ selector: 'app-long-context-control', template: '<button type="button">Keep more</button>' })
+class LongContextControlStub {
+  readonly sessionId = input.required<string>();
+  readonly hasLimit = input(true);
+}
 
 function quota(overrides: Partial<QuotaStatus> = {}): QuotaStatus {
   return {
@@ -41,8 +51,9 @@ describe('ContextMeterComponent', () => {
   let contextTokens: number;
   let contextWindow: number;
   let longContextThreshold: number;
+  let compactionSettings: boolean;
 
-  function build(): { c: Harness; el: HTMLElement; detect: () => void } {
+  function build(pinnedTo: string | null = null): { c: Harness; el: HTMLElement; detect: () => void } {
     const chatStub = {
       costDollars: () => 0.4175,
       costDollarsFor: () => 0.4175,
@@ -56,6 +67,7 @@ describe('ContextMeterComponent', () => {
       contextBreakdownFor: () => breakdown,
       longContextThreshold: () => longContextThreshold,
       longContextThresholdFor: () => longContextThreshold,
+      viewedSessionId: () => 's1',
     };
     const quotaStub = { status: { value: () => quotaValue } };
     TestBed.resetTestingModule();
@@ -63,9 +75,15 @@ describe('ContextMeterComponent', () => {
       providers: [
         { provide: ChatStateService, useValue: chatStub },
         { provide: QuotaStatusService, useValue: quotaStub },
+        { provide: FEATURES, useValue: { ...environment.features, compactionSettings } },
       ],
     });
+    TestBed.overrideComponent(ContextMeterComponent, {
+      remove: { imports: [LongContextControlComponent] },
+      add: { imports: [LongContextControlStub] },
+    });
     const fixture = TestBed.createComponent(ContextMeterComponent);
+    fixture.componentRef.setInput('sessionId', pinnedTo);
     fixture.detectChanges();
     return {
       c: fixture.componentInstance as unknown as Harness,
@@ -80,9 +98,51 @@ describe('ContextMeterComponent', () => {
     contextTokens = 20_000;
     contextWindow = 200_000;
     longContextThreshold = 0;
+    compactionSettings = false;
   });
 
   afterEach(() => TestBed.resetTestingModule());
+
+  describe('keeping more of a conversation', () => {
+    const control = (pinnedTo: string | null = null) => {
+      const built = build(pinnedTo);
+      built.c.toggle();
+      built.detect();
+      return { ...built, control: built.el.querySelector('app-long-context-control') };
+    };
+
+    it('is offered on a model with a long-context price, only while the feature is on', () => {
+      longContextThreshold = 100_000;
+      expect(control().control).toBeNull();
+      compactionSettings = true;
+      expect(control().control).not.toBeNull();
+      longContextThreshold = 0;
+      expect(control().control).toBeNull();
+    });
+
+    it('is never offered on a pinned preview session', () => {
+      longContextThreshold = 100_000;
+      compactionSettings = true;
+      expect(control('preview-1').control).toBeNull();
+    });
+
+    it('stays open for a click in the dialog it opened, and closes for one elsewhere', () => {
+      longContextThreshold = 100_000;
+      compactionSettings = true;
+      const { c } = control();
+      const overlay = document.createElement('div');
+      overlay.className = 'cdk-overlay-container';
+      const confirm = overlay.appendChild(document.createElement('button'));
+      document.body.append(overlay);
+      // The dialog is gone from the page by the time the meter hears about the click.
+      confirm.addEventListener('click', () => confirm.remove());
+      confirm.click();
+      expect(c.open()).toBe(true);
+      overlay.remove();
+      document.body.click();
+      expect(c.open()).toBe(false);
+    });
+  });
 
   describe('formatTokens', () => {
     it('abbreviates thousands and millions', () => {
@@ -320,11 +380,6 @@ describe('ContextMeterComponent', () => {
       const c = build().c;
       expect(c.quotaInfo()).toBeNull();
       expect(c.quotaUnlimited()).toBe(true);
-    });
-
-    it('says daily for a daily quota', () => {
-      quotaValue = quota({ periodType: 'daily' });
-      expect(build().c.quotaInfo()!.periodLabel).toBe('Daily');
     });
   });
 });

@@ -110,6 +110,27 @@ describe('MessageListComponent — standing thread', () => {
     expect(order).toEqual(['post-p-brief', 'app-user-message', 'app-assistant-message', 'post-p-late']);
   });
 
+  it("offers first messages under an assistant's hello, until the user writes", () => {
+    const hello = { postId: 'p-hello', postedAt: '2026-12-01T14:00:00Z', label: '', kind: 'hello', text: "Hi, I'm Robin.", items: [], runSessionId: '' };
+    TestBed.inject(ThreadPostsStateService).hydrate(SESSION, [hello]);
+    const starters = (el: HTMLElement) => [...el.querySelectorAll<HTMLButtonElement>('[aria-label="Suggested first messages"] button')];
+
+    let el = render([], THREAD);
+    expect(el.querySelector('#post-p-hello')).not.toBeNull();
+    expect(el.textContent).not.toContain('How I found this');
+    const sent: string[] = [];
+    fixture.componentInstance.starterSelected.subscribe(text => sent.push(text));
+    starters(el)[0].click();
+    expect(sent).toEqual(['What needs my attention today?']);
+    fixture.destroy();
+
+    el = render([user(0, '2026-12-01T15:00:00Z', 'hi')], THREAD);
+    expect(starters(el)).toEqual([]);
+    fixture.destroy();
+    el = render([], THREAD, true);
+    expect(starters(el)).toEqual([]);
+  });
+
   it("shows a brief's parts as one burst under one label, with its chips and links", () => {
     const el = render([], THREAD);
     const brief = el.querySelector('#post-p-brief') as HTMLElement;
@@ -187,6 +208,35 @@ describe('MessageListComponent — standing thread', () => {
     }
     expect(el.querySelector('app-handoff-suggestion-chip')).toBeNull();
     expect(el.querySelector('app-handoff-row')).toBeNull();
+  });
+
+  it('draws nothing for a task no post names yet, before or after it starts', () => {
+    const task: HandoffView = {
+      handoffId: 'task-added',
+      sessionId: SESSION,
+      kind: 'suggested',
+      status: 'open',
+      agentId: '',
+      agentName: '',
+      request: '',
+      sourceMessageIndex: -1,
+      excerptTokens: 0,
+      createdAt: '2026-12-01T18:00:00Z',
+      updatedAt: '2026-12-01T18:00:00Z',
+      expiresAt: '2999-01-01T00:00:00Z',
+      title: 'Find three venues',
+      origin: { source: 'user' },
+    };
+    const state = TestBed.inject(HandoffStateService);
+    state.upsertRow(task);
+    const el = render([], THREAD);
+    expect(el.querySelector('app-handoff-suggestion-chip')).toBeNull();
+    expect(el.querySelector('app-handoff-row')).toBeNull();
+
+    state.upsertRow({ ...task, status: 'running', targetSessionId: 'side-1' });
+    fixture.detectChanges();
+    expect(el.querySelector('app-handoff-row')).toBeNull();
+    expect(el.querySelector('app-task-card')).toBeNull();
   });
 
   it('renders none of it outside a thread', () => {

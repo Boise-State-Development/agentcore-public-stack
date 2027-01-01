@@ -125,6 +125,29 @@ class CompactionState:
         )
 
 
+@dataclass(frozen=True)
+class LongContextTurn:
+    """One turn's reading of the long-context opt-in (compaction-threshold-settings.md §3.11).
+
+    Resolved after the turn's last model call and used for that turn only. A manager must never
+    hold it: the user can change the choice between two turns.
+    """
+
+    #: The config and window the conversation compacts to, set only while the opt-in is in force.
+    config: Optional["CompactionConfig"] = None
+    window: Optional[int] = None
+    #: The conversation is opted in, or might be, and something could not be read. The turn then
+    #: decides no cut: one parked at the level's ceiling could not be taken back.
+    undecided: bool = False
+    #: The session row that was read, for the state re-read of the same turn.
+    row: Optional[Dict[str, Any]] = None
+    row_read: bool = False
+
+    @property
+    def in_force(self) -> bool:
+        return self.config is not None
+
+
 @dataclass
 class CompactionResult:
     """
@@ -153,6 +176,10 @@ class CompactionResult:
     # True when the cut was parked as pending (applied pre-call later under
     # the paid-when-free rule) rather than promoted to the checkpoint now.
     deferred: bool = False
+    # The compaction level the turn ran on and whose choice it was; ``None``
+    # while the compaction settings are off (compaction-threshold-settings.md).
+    level: Optional[str] = None
+    level_source: Optional[str] = None
 
 
 def _env_flag_default_on(name: str) -> bool:

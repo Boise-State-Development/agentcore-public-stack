@@ -16,6 +16,7 @@ import {
   heroChartPie,
   heroChatBubbleLeftRight,
   heroChevronDown,
+  heroCpuChip,
   heroServerStack,
   heroMagnifyingGlass,
   heroRocketLaunch,
@@ -32,11 +33,12 @@ import { CostTrendsChartComponent } from './components/cost-trends-chart.compone
 import { ModelBreakdownComponent } from './components/model-breakdown.component';
 import { PlatformCostBreakdownComponent } from './components/platform-cost-breakdown.component';
 import { SpinnerComponent } from '../../components/spinner/spinner.component';
+import { AgentsTabComponent } from './agents/agents-tab.component';
 import { ReleasesTabComponent } from './releases/releases-tab.component';
 import { FEATURES } from '../../services/features';
 
 /** The views the dashboard's content is split across. */
-type CostTab = 'models' | 'trends' | 'platform' | 'users' | 'conversations' | 'releases';
+type CostTab = 'models' | 'trends' | 'platform' | 'users' | 'conversations' | 'agents' | 'releases';
 
 const ALL_TABS: ReadonlyArray<{ id: CostTab; label: string; icon: string }> = [
   { id: 'models', label: 'Model Usage', icon: 'heroChartPie' },
@@ -44,7 +46,9 @@ const ALL_TABS: ReadonlyArray<{ id: CostTab; label: string; icon: string }> = [
   { id: 'platform', label: 'Platform', icon: 'heroServerStack' },
   { id: 'users', label: 'Top Users', icon: 'heroUsers' },
   { id: 'conversations', label: 'Conversations', icon: 'heroChatBubbleLeftRight' },
-  // Release ledger (docs/specs/release-ledger.md §6.4), behind features.releaseLedger.
+  // Both read the release ledger, behind features.releaseLedger (release-ledger.md §6.4,
+  // turn-spend-guard-and-admin-cost-views.md §5.2).
+  { id: 'agents', label: 'Agents', icon: 'heroCpuChip' },
   { id: 'releases', label: 'Releases', icon: 'heroRocketLaunch' },
 ];
 
@@ -78,6 +82,7 @@ const ALL_TABS: ReadonlyArray<{ id: CostTab; label: string; icon: string }> = [
     ModelBreakdownComponent,
     PlatformCostBreakdownComponent,
     SpinnerComponent,
+    AgentsTabComponent,
     ReleasesTabComponent,
   ],
   providers: [
@@ -88,6 +93,7 @@ const ALL_TABS: ReadonlyArray<{ id: CostTab; label: string; icon: string }> = [
       heroChartPie,
       heroChatBubbleLeftRight,
       heroChevronDown,
+      heroCpuChip,
       heroServerStack,
       heroMagnifyingGlass,
       heroRocketLaunch,
@@ -231,7 +237,7 @@ const ALL_TABS: ReadonlyArray<{ id: CostTab; label: string; icon: string }> = [
           <!-- inline-flex, never flex: a strip stretched to the content
                width reads as a segmented control over the whole page rather
                than as separate choices. max-w-full + flex-wrap: between the
-               sm breakpoint and a wide console the six tabs do not fit on one
+               sm breakpoint and a wide console the seven tabs do not fit on one
                row beside the sidenav, and a strip wider than its column
                scrolled the whole page sideways. -->
           <div
@@ -385,6 +391,16 @@ const ALL_TABS: ReadonlyArray<{ id: CostTab; label: string; icon: string }> = [
                 />
               </section>
             }
+            @case ('agents') {
+              <section
+                role="tabpanel"
+                id="cost-panel-agents"
+                aria-labelledby="cost-tab-agents"
+                tabindex="0"
+              >
+                <app-agents-tab [period]="selectedPeriod()" />
+              </section>
+            }
             @case ('releases') {
               <section
                 role="tabpanel"
@@ -427,11 +443,12 @@ export class AdminCostsPage implements OnInit {
    * brings to this page — *what* is the money going to — and it is the only
    * panel that is complete on load with no further fetch or scan.
    *
-   * Releases is last and is offered only while `features.releaseLedger` is
-   * on: its routes 404 until the deployment turns `RELEASE_LEDGER_ENABLED` on.
+   * Agents and Releases are last and are offered only while
+   * `features.releaseLedger` is on: their routes 404 until the deployment turns
+   * `RELEASE_LEDGER_ENABLED` on.
    */
   protected readonly tabs = ALL_TABS.filter(
-    tab => tab.id !== 'releases' || this.features.releaseLedger,
+    tab => (tab.id !== 'agents' && tab.id !== 'releases') || this.features.releaseLedger,
   );
 
   protected readonly activeTab = signal<CostTab>('models');
@@ -452,6 +469,7 @@ export class AdminCostsPage implements OnInit {
     platform: this.platformServiceCount() || null,
     users: this.topUsers().length || null,
     conversations: this.topSessions().length || null,
+    agents: null,
     releases: null,
   }));
 

@@ -70,7 +70,6 @@ def sample_tier():
         tier_id="premium",
         tier_name="Premium Tier",
         monthly_cost_limit=500.0,
-        daily_cost_limit=20.0,
         period_type="monthly",
         action_on_limit="block",
         enabled=True,
@@ -276,56 +275,6 @@ async def test_check_quota_unlimited_tier(
     assert result.message == "Unlimited quota"
     assert result.tier.tier_id == "unlimited"
     assert result.percentage_used == 0.0
-
-
-@pytest.mark.asyncio
-async def test_check_quota_daily_period(
-    checker, mock_resolver, mock_cost_aggregator, sample_user, sample_assignment
-):
-    """Test quota check with daily period type"""
-    # Setup daily tier
-    daily_tier = QuotaTier(
-        tier_id="daily",
-        tier_name="Daily Tier",
-        monthly_cost_limit=500.0,
-        daily_cost_limit=20.0,
-        period_type="daily",
-        action_on_limit="block",
-        enabled=True,
-        created_at="2025-01-01T00:00:00Z",
-        updated_at="2025-01-01T00:00:00Z",
-        created_by="admin"
-    )
-
-    resolved = ResolvedQuota(
-        user_id="test123",
-        tier=daily_tier,
-        matched_by="direct_user",
-        assignment=sample_assignment
-    )
-    mock_resolver.resolve_user_quota.return_value = resolved
-
-    # Setup cost summary
-    cost_summary = UserCostSummary(
-        userId="test123",
-        periodStart="2025-01-17T00:00:00Z",
-        periodEnd="2025-01-17T23:59:59Z",
-        totalCost=15.0,  # 15 / 20 = 75%
-        models=[],
-        totalRequests=50,
-        totalInputTokens=25000,
-        totalOutputTokens=12500,
-        totalCacheSavings=5.0
-    )
-    mock_cost_aggregator.get_user_cost_summary.return_value = cost_summary
-
-    # Check quota
-    result = await checker.check_quota(sample_user)
-
-    # Assertions
-    assert result.allowed is True
-    assert result.quota_limit == 20.0  # Uses daily limit
-    assert result.percentage_used == 75.0
 
 
 @pytest.mark.asyncio

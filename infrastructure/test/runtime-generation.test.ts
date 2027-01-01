@@ -126,11 +126,8 @@ describe('AgentCore Runtime under a generation', () => {
   });
 
   it('differs from the unset template only by the Runtime name, so every reference follows it', () => {
-    // RagCorsUpdater stamps Date.now() on purpose, to re-run on every deploy;
-    // it is not the Runtime's and differs between any two synths.
-    const normalize = (json: string) => json.replace(/"Timestamp":"\d+"/g, '"Timestamp":"0"');
     const renamed = JSON.stringify(g2.toJSON()).split(`${BASE_NAME}_g2`).join(BASE_NAME);
-    expect(JSON.parse(normalize(renamed))).toEqual(JSON.parse(normalize(JSON.stringify(unset.toJSON()))));
+    expect(JSON.parse(renamed)).toEqual(unset.toJSON());
   });
 
   it('points the runtime-id parameter and app-api at the new Runtime by reference', () => {

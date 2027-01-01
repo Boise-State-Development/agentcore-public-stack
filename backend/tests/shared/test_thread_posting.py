@@ -353,3 +353,57 @@ def test_recording_inbox_rows_never_creates_a_post(sessions_metadata_table):
     ghost = PostResult(scope=SCOPE, thread_session_id="s-x", post_id="post-x", posted_at="2026-11-30T15:00:00Z")
     assert not attach_item_notifications(USER, ghost, {"k1": "n-1"})
     assert not [i for i in sessions_metadata_table.scan()["Items"] if i["SK"].startswith("TPOST#")]
+
+
+# ── start (personal-assistants.md §8.2) ─────────────────────────────────
+
+
+def _hello() -> ThreadPost:
+    return ThreadPost(
+        schedule_id="", run_id="", run_session_id="", label="", kind="hello", text="Hi, I'm Robin. What's on your plate?"
+    )
+
+
+def _start(poster: ThreadPoster, post: ThreadPost):
+    return poster.start(user_id=USER, scope=SCOPE, timezone_name=TZ, title="Robin", preferences=BINDING, post=post)
+
+
+def test_starting_a_thread_writes_its_first_message_once(sessions_metadata_table):
+    poster = _poster(Clock(MONDAY))
+    first = _start(poster, _hello())
+    assert first.created
+    row = _row(sessions_metadata_table, first.thread_session_id)
+    assert row["threadScope"] == SCOPE and row["preferences"] == BINDING and row["unread"] is True
+    # The user's reply carries the hello to the model as any post.
+    assert [p["kind"] for p in row["pendingPosts"]] == ["hello"]
+    # A second start, a day later too, opens the thread as it stands.
+    again = _start(_poster(Clock(TUESDAY)), _hello())
+    assert not again.created and again.thread_session_id == first.thread_session_id
+    posts = ThreadPostStore().list_for_session(session_id=first.thread_session_id, user_id=USER)
+    assert [p["kind"] for p in posts] == ["hello"]
+    assert [r.text for r in ThreadRepository()._get(USER, SCOPE).recent] == ["Hi, I'm Robin. What's on your plate?"]
+
+
+def test_a_start_that_loses_the_race_posts_nothing(sessions_metadata_table, monkeypatch):
+    poster = _poster(Clock(MONDAY))
+    winner = _start(poster, _hello())
+    real, missed = poster.threads._get, []
+
+    def _get(user_id, scope):
+        if not missed:
+            missed.append(True)
+            return None  # read before the winner's write
+        return real(user_id, scope)
+
+    monkeypatch.setattr(poster.threads, "_get", _get)
+    loser = _start(poster, _hello())
+    assert not loser.created and loser.thread_session_id == winner.thread_session_id
+    assert len(ThreadPostStore().list_for_session(session_id=winner.thread_session_id, user_id=USER)) == 1
+
+
+def test_the_first_brief_after_an_unanswered_hello_rotates_and_carries_it(sessions_metadata_table):
+    first = _start(_poster(Clock(MONDAY)), _hello())
+    posted = _do(_poster(Clock(TUESDAY)), _post(kind="brief"))
+    assert posted.rotated and posted.thread_session_id != first.thread_session_id
+    pending = _row(sessions_metadata_table, posted.thread_session_id)["pendingPosts"]
+    assert [p["kind"] for p in pending] == ["hello", "brief"]

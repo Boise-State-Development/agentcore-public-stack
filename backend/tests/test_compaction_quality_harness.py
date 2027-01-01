@@ -107,6 +107,16 @@ class TestArms:
         policy = CompactionPolicy.resolve(arms[name].config, 200_000)
         assert (policy.ceiling, policy.floor) == (ceiling, floor)
 
+    @pytest.mark.parametrize("window, sooner, standard, later", [
+        (100_000, 40_000, 50_000, 60_000), (1_000_000, 50_000, 100_000, 200_000),
+    ])
+    def test_level_arms_resolve_to_the_built_in_levels(self, arms, window, sooner, standard, later):
+        ceilings = {
+            name: CompactionPolicy.resolve(arms[f"level_{name}"].config, window).ceiling
+            for name in ("sooner", "standard", "later")
+        }
+        assert ceilings == {"sooner": sooner, "standard": standard, "later": later}
+
     def test_idle_cut_cuts_earlier_than_production(self, transcript, arms):
         prod = simulate(transcript, arms["model_relative"], pace="cold")
         idle = simulate(transcript, arms["idle_50_20"], pace="cold")

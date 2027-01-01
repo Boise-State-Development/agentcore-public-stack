@@ -37,12 +37,16 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import os
 import sys
 import time
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "common"))
+from platform_resources import read_resource_name  # noqa: E402
 
 TOOL_ID = "my_skill_create"
 SKILL_ID = "skill_creator"
@@ -212,9 +216,7 @@ def _scan(table, **kwargs) -> List[Dict[str, Any]]:
 
 
 def _log_bodies(session, prefix: str, since: datetime) -> List[str]:
-    runtime_id = session.client("ssm").get_parameter(
-        Name=f"/{prefix}/inference-api/runtime-id"
-    )["Parameter"]["Value"]
+    runtime_id = read_resource_name(session.client("ssm"), f"/{prefix}/inference-api/runtime-id")
     logs = session.client("logs")
     query_id = logs.start_query(
         logGroupName=f"/aws/bedrock-agentcore/runtimes/{runtime_id}-DEFAULT",

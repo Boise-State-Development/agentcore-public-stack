@@ -10,11 +10,14 @@ the card back.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, Dict, List
 
 import pytest
 
 from apis.app_api.handoffs import routes
+from apis.shared.files.attachment_plan import current_limits_profile
+from apis.shared.files.models import FileStatus
 from apis.shared.sessions.metadata import SessionMetaSnapshot
 from tests.apis.app_api.test_handoff_routes import (  # noqa: F401  (fixtures)
     ALICE,
@@ -50,6 +53,8 @@ def seams(monkeypatch, world):
     state: Dict[str, Any] = {"row": {"threadScope": "rubric"}, "invoke_error": None}
 
     async def load_session_meta(session_id, user_id):
+        if session_id.startswith("headless-"):
+            return SessionMetaSnapshot(row=state.get("task_row"), owned_by_other=state.get("task_owned_by_other", False))
         return SessionMetaSnapshot(row=state["row"], owned_by_other=False)
 
     async def resolve_grant(request, user):
@@ -164,3 +169,67 @@ def test_a_failed_invoke_gives_the_card_back(make_client, store, seams):
     assert _Governance.ended and _Governance.ended[0].status == "error"
     seams["invoke_error"] = None
     assert _run(make_client(), handoff_id).status_code == 202
+
+
+TASK_SESSION = "headless-00000000000000aa"
+
+
+@pytest.fixture()
+def files(monkeypatch):
+    """The caller's uploads by id. ``get_file`` is keyed on the user, as the table is."""
+    rows = {
+        "up-1": SimpleNamespace(session_id=TASK_SESSION, status=FileStatus.READY, linked_from=None),
+        "up-2": SimpleNamespace(session_id=TASK_SESSION, status=FileStatus.READY, linked_from=None),
+    }
+
+    class _Files:
+        async def get_file(self, user_id, upload_id):
+            return rows.get(upload_id) if user_id == "alice" else None
+
+    monkeypatch.setattr(routes, "get_file_upload_repository", _Files)
+    return rows
+
+
+def test_a_task_with_files_runs_in_the_conversation_they_were_uploaded_to(make_client, store, seams, files):
+    resp = _run(make_client(), _suggest(store), fileUploadIds=["up-1", "up-2", "up-1"])
+    assert resp.status_code == 202, resp.text
+    assert resp.json()["targetSessionId"] == TASK_SESSION
+    (payload,) = seams["invoked"]
+    assert (payload["targetSessionId"], payload["fileUploadIds"]) == (TASK_SESSION, ["up-1", "up-2"])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"up-2": None},  # absent, or another user's
+        {"up-2": SimpleNamespace(session_id=TASK_SESSION, status=FileStatus.PENDING, linked_from=None)},
+        {"up-2": SimpleNamespace(session_id=TASK_SESSION, status=FileStatus.READY, linked_from=object())},
+        {"up-2": SimpleNamespace(session_id="headless-00000000000000bb", status=FileStatus.READY, linked_from=None)},
+        # A conversation the user already has is never one a task may start in.
+        {k: SimpleNamespace(session_id="src", status=FileStatus.READY, linked_from=None) for k in ("up-1", "up-2")},
+    ],
+)
+def test_files_that_are_not_ready_in_one_new_task_conversation_are_refused(make_client, store, seams, files, change):
+    files.update(change)
+    handoff_id = _suggest(store)
+    assert _run(make_client(), handoff_id, fileUploadIds=["up-1", "up-2"]).status_code == 400
+    assert seams["invoked"] == []
+    assert not store.get("alice", handoff_id).run_claimed_at
+
+
+def test_a_task_never_starts_in_a_conversation_that_exists(make_client, store, seams, files):
+    handoff_id = _suggest(store)
+    seams["task_row"] = {"sessionId": TASK_SESSION}
+    assert _run(make_client(), handoff_id, fileUploadIds=["up-1"]).status_code == 400
+    seams["task_row"], seams["task_owned_by_other"] = None, True
+    assert _run(make_client(), handoff_id, fileUploadIds=["up-1"]).status_code == 400
+    assert seams["invoked"] == []
+
+
+def test_a_task_takes_no_more_files_than_a_message(make_client, store, seams, files):
+    limit = current_limits_profile().max_files_per_message
+    for n in range(limit + 1):
+        files[f"f-{n}"] = files["up-1"]
+    ids = [f"f-{n}" for n in range(limit + 1)]
+    assert _run(make_client(), _suggest(store), fileUploadIds=ids).status_code == 400
+    assert _run(make_client(), _suggest(store), fileUploadIds=ids[:limit]).status_code == 202

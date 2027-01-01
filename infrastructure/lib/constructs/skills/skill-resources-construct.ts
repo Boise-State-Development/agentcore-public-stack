@@ -1,6 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
 import * as s3 from 'aws-cdk-lib/aws-s3';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 import {
@@ -8,6 +7,7 @@ import {
   getRemovalPolicy,
   getResourceName,
 } from '../../config';
+import { publishResourceName } from '../data/resource-names';
 
 export interface SkillResourcesConstructProps {
   config: AppConfig;
@@ -68,11 +68,11 @@ export class SkillResourcesConstruct extends Construct {
       removalPolicy: getRemovalPolicy(config),
     });
 
-    new ssm.StringParameter(this, 'SkillResourcesBucketNameParameter', {
-      parameterName: `/${config.projectPrefix}/skills/skill-resources-bucket-name`,
-      stringValue: this.bucket.bucketName,
+    publishResourceName(this, 'SkillResourcesBucketNameParameter', config, {
+      manifest: 'data',
+      key: 'skills/skill-resources-bucket-name',
+      value: this.bucket.bucketName,
       description: 'Skill reference-file bucket name (backup/restore discovery)',
-      tier: ssm.ParameterTier.STANDARD,
     });
   }
 }

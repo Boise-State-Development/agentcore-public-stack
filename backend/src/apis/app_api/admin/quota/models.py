@@ -21,8 +21,7 @@ class QuotaTierCreate(BaseModel):
     description: Optional[str] = None
 
     monthly_cost_limit: float = Field(..., alias="monthlyCostLimit", gt=0)
-    daily_cost_limit: Optional[float] = Field(None, alias="dailyCostLimit", gt=0)
-    period_type: Literal["daily", "monthly"] = Field(default="monthly", alias="periodType")
+    period_type: Literal["monthly"] = Field(default="monthly", alias="periodType")
     soft_limit_percentage: float = Field(default=80.0, alias="softLimitPercentage", ge=0, le=100)
     early_warning_percentages: Optional[List[float]] = Field(
         None,
@@ -47,8 +46,7 @@ class QuotaTierUpdate(BaseModel):
     tier_name: Optional[str] = Field(None, alias="tierName")
     description: Optional[str] = None
     monthly_cost_limit: Optional[float] = Field(None, alias="monthlyCostLimit", gt=0)
-    daily_cost_limit: Optional[float] = Field(None, alias="dailyCostLimit", gt=0)
-    period_type: Optional[Literal["daily", "monthly"]] = Field(None, alias="periodType")
+    period_type: Optional[Literal["monthly"]] = Field(None, alias="periodType")
     # Warning configuration. soft_limit_percentage and action_on_limit were
     # absent here while the SPA's edit form sent them, so an admin editing a
     # tier silently kept the old values — fixed alongside the new knobs.
@@ -135,7 +133,6 @@ class QuotaOverrideCreate(BaseModel):
     override_type: Literal["custom_limit", "unlimited"] = Field(..., alias="overrideType")
 
     monthly_cost_limit: Optional[float] = Field(None, alias="monthlyCostLimit", gt=0)
-    daily_cost_limit: Optional[float] = Field(None, alias="dailyCostLimit", gt=0)
 
     valid_from: str = Field(..., alias="validFrom")
     valid_until: str = Field(..., alias="validUntil")

@@ -6,13 +6,13 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sns from 'aws-cdk-lib/aws-sns';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as path from 'path';
 import { Construct } from 'constructs';
 
 import { AppConfig } from '../../config';
 import { AlarmFactory } from '../observability/alarm-factory';
 import { logRetentionFor } from '../observability/log-retention';
+import { publishResourceName } from '../data/resource-names';
 
 /**
  * Worker timeout: Lambda's maximum. A run plans files a few at a time and
@@ -165,11 +165,11 @@ export class MemoryMaintenanceConstruct extends Construct {
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
 
-    new ssm.StringParameter(this, 'WorkerFunctionNameParameter', {
-      parameterName: `/${config.projectPrefix}/memory-maintenance/worker-function-name`,
-      stringValue: this.workerLambda.functionName,
+    publishResourceName(this, 'WorkerFunctionNameParameter', config, {
+      manifest: 'deploy',
+      key: 'memory-maintenance/worker-function-name',
+      value: this.workerLambda.functionName,
       description: 'Memory maintenance worker Lambda function name (consumed by backend workflow code-deploy step)',
-      tier: ssm.ParameterTier.STANDARD,
     });
   }
 }

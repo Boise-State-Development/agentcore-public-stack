@@ -19,7 +19,7 @@ from apis.app_api.personal_assistant import routes as pa_routes
 from apis.app_api.personal_assistant.service import PersonalAssistantError
 from apis.shared.auth.dependencies import get_current_user_from_session
 from apis.shared.auth.models import User
-from apis.shared.personal_assistants.models import AssistantStateResponse
+from apis.shared.personal_assistants.models import AssistantStateResponse, AssistantThreadResponse
 
 BP = "bp-aaaaaaaaaaaa"
 USER = User(email="member@example.edu", user_id="user-1", name="Member", roles=["Staff"])
@@ -55,6 +55,10 @@ class _FakeService:
     async def add_schedule(self, user, body, request=None):
         return self._answer("add_schedule")
 
+    async def start_thread(self, user, body):
+        self._answer("start_thread")
+        return AssistantThreadResponse(assistant_id="pa-1", session_id="day-1", created=True)
+
     async def delete(self, user):
         self._answer("delete")
         return self.deleted
@@ -79,6 +83,7 @@ ROUTES = [
     ("post", "/assistant", {"blueprintId": BP}, 201),
     ("patch", "/assistant", {"name": "Mine"}, 200),
     ("post", "/assistant/schedules", {"blueprintScheduleId": "s-0000000b", "timezone": "UTC"}, 201),
+    ("post", "/assistant/thread", {"timezone": "UTC"}, 200),
     ("delete", "/assistant", None, 204),
 ]
 
@@ -133,3 +138,10 @@ def test_deleting_nothing_is_404(api):
 
 def test_about_user_is_capped(api):
     assert api.client.post("/assistant", json={"blueprintId": BP, "aboutUser": "x" * 2001}).status_code == 422
+
+
+def test_starting_the_thread_says_where_to_open_it(api):
+    assert api.client.post("/assistant/thread", json={}).json() == {
+        "assistantId": "pa-1", "sessionId": "day-1", "created": True
+    }
+    assert api.client.post("/assistant/thread", json={"timezone": "Not/AZone"}).status_code == 422

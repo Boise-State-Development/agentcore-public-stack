@@ -410,6 +410,19 @@
       <p class="text-center text-xs/5 text-gray-600 dark:text-gray-400">{{ label }}</p>
     }
     <app-thread-post [post]="post" (replyTo)="replyToPost($event)" />
+    @if (startersFor(post); as starters) {
+      @if (starters.length) {
+        <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="Suggested first messages">
+          @for (starter of starters; track starter) {
+            <button
+              type="button"
+              (click)="starterSelected.emit(starter)"
+              class="rounded-full border border-gray-300 bg-white px-3 py-1.5 text-sm/6 font-medium text-gray-900 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:border-white/20 dark:bg-gray-800 dark:text-white dark:hover:bg-gray-700 dark:focus-visible:outline-primary-300"
+            >{{ starter }}</button>
+          }
+        </div>
+      }
+    }
     @if (thread(); as current) {
       @for (card of taskCardsFor(post.postId); track card.handoffId) {
         <app-task-card [card]="card" [thread]="current" />
@@ -422,9 +435,12 @@
   }
 
   <!-- Fixed-position slide-over; renders only when an artifact is open. -->
-  <app-artifact-panel />
-  <app-file-preview-panel />
-  <!-- The live sign-in browser, on the same rail. Mounted once so its
-       iframe never moves in the DOM (a moved iframe reloads its stream). -->
-  <app-browser-panel />
+  <!-- Only the page's own list mounts these: one of each, however many lists are on screen. -->
+  @if (!besidePage()) {
+    <app-artifact-panel />
+    <app-file-preview-panel />
+    <!-- The live sign-in browser, on the same rail. Mounted once so its
+         iframe never moves in the DOM (a moved iframe reloads its stream). -->
+    <app-browser-panel />
+  }
 </div>

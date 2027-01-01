@@ -490,11 +490,13 @@ export class MessageMapService {
    * Best-effort: a failure leaves the live-streamed state untouched rather
    * than disrupting the UI.
    */
-  async reloadMessagesForSession(sessionId: string): Promise<void> {
+  async reloadMessagesForSession(sessionId: string): Promise<boolean> {
     try {
       await this.fetchAndApplyMessages(sessionId, /* showLoading */ false);
+      return true;
     } catch (error) {
       console.error('Failed to reload messages for session:', sessionId, error);
+      return false;
     }
   }
 

@@ -20,6 +20,7 @@ import {
 } from './inference-api-iam-roles';
 import { RuntimeLogRetentionSweepConstruct } from './runtime-log-retention-sweep-construct';
 import { RuntimeEnvironmentPayloadGuard } from './runtime-environment-payload-guard';
+import { publishResourceName } from '../data/resource-names';
 
 export interface InferenceAgentCoreConstructProps {
   config: AppConfig;
@@ -488,6 +489,10 @@ export class InferenceAgentCoreConstruct extends Construct {
         // call with the answer. Written only while ON, so the default costs
         // nothing against the V2 payload budget.
         ...(config.mcpElicitation.enabled ? { MCP_ELICITATION_ENABLED: 'true' } : {}),
+        // Compaction settings (in development): a turn's compaction thresholds
+        // follow the admin's default level and the user's own. Written only while
+        // ON, so the default costs nothing against the V2 payload budget.
+        ...(config.compactionSettings.enabled ? { COMPACTION_SETTINGS_ENABLED: 'true' } : {}),
         // Release ledger writes: every cost row the Runtime stores also bumps
         // the version-keyed LEDGER# rollups, after the stream. Written only
         // while ON, so the default costs nothing against the V2 payload budget.
@@ -1016,11 +1021,11 @@ export class InferenceAgentCoreConstruct extends Construct {
     // Export runtime execution role ARN for Lambda-created runtimes
 
 
-    new ssm.StringParameter(this, 'RuntimeIdParameter', {
-      parameterName: `/${config.projectPrefix}/inference-api/runtime-id`,
-      stringValue: this.runtime.attrAgentRuntimeId,
+    publishResourceName(this, 'RuntimeIdParameter', config, {
+      manifest: 'deploy',
+      key: 'inference-api/runtime-id',
+      value: this.runtime.attrAgentRuntimeId,
       description: 'AgentCore Runtime ID',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
     // The deployment's project-memory sensitive patterns (Shared Projects 2.7),

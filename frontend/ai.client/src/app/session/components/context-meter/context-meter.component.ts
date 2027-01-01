@@ -13,6 +13,8 @@ import {
 } from '@angular/core';
 import { ChatStateService } from '../../services/chat/chat-state.service';
 import { QuotaStatusService } from '../../../services/quota/quota-status.service';
+import { FEATURES } from '../../../services/features';
+import { LongContextControlComponent } from './long-context-control.component';
 import { ContextPartition } from '../../services/models/content-types';
 
 const RING_RADIUS = 7;
@@ -78,6 +80,7 @@ function formatUsd(value: number): string {
  */
 @Component({
   selector: 'app-context-meter',
+  imports: [LongContextControlComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     class: 'relative inline-flex',
@@ -236,12 +239,16 @@ function formatUsd(value: number): string {
 
             <p class="mt-2 text-[11px]/4 text-gray-500 dark:text-gray-400">
               @if (segments().length) {
-                As of the latest response. Itemized rows are estimates.
+                As of the latest response. Rows are estimates.
               } @else {
                 As of the latest response. A breakdown isn't available for this turn.
               }
               Older messages are summarized as the window fills.
             </p>
+
+            @if (longContextSessionId(); as id) {
+              <app-long-context-control [sessionId]="id" [hasLimit]="!noQuotaLimit()" (click)="pinOpen()" />
+            }
           } @else {
             <div class="flex items-baseline justify-between gap-3">
               <span class="font-medium text-gray-900 dark:text-white">Context window</span>
@@ -286,6 +293,7 @@ function formatUsd(value: number): string {
 export class ContextMeterComponent {
   private readonly chatStateService = inject(ChatStateService);
   private readonly quotaStatusService = inject(QuotaStatusService);
+  private readonly features = inject(FEATURES);
   private readonly injector = inject(Injector);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
@@ -344,6 +352,16 @@ export class ContextMeterComponent {
     const threshold = this.longContextThreshold();
     return threshold > 0 && this.contextTokens() > threshold;
   });
+
+  /**
+   * The conversation to offer "Keep more of this conversation" on: the viewed one, on a model with
+   * a long-context price. Never a pinned meter's, whose preview session has no saved choice.
+   */
+  protected readonly longContextSessionId = computed(() =>
+    this.features.compactionSettings && !this.sessionId() && this.longContextThreshold() > 0
+      ? this.chatStateService.viewedSessionId()
+      : null,
+  );
 
   protected readonly thresholdLabel = computed(() => formatTokens(this.longContextThreshold()));
 
@@ -504,7 +522,7 @@ export class ContextMeterComponent {
       pct,
       barPct: Math.min(100, pct),
       pctLabel: pct < 1 && pct > 0 ? '<1%' : `${Math.round(pct)}%`,
-      periodLabel: status.periodType === 'daily' ? 'Daily' : 'Monthly',
+      periodLabel: 'Monthly',
       usageLabel: formatUsd(status.currentUsage),
       limitLabel: formatUsd(limit),
       remainingLabel: formatUsd(remaining),
@@ -516,6 +534,12 @@ export class ContextMeterComponent {
   protected readonly quotaUnlimited = computed(() => {
     const status = this.quotaStatus.value();
     return !!status && status.configured && status.unlimited;
+  });
+
+  /** Known to have no limit, as opposed to not loaded yet. */
+  protected readonly noQuotaLimit = computed(() => {
+    const status = this.quotaStatus.value();
+    return !!status && (!status.configured || status.unlimited);
   });
 
   protected readonly quotaPctClass = computed(() => {
@@ -579,6 +603,11 @@ export class ContextMeterComponent {
     if (!next) this.hovered.set(false);
   }
 
+  /** Someone using a control in a hovered panel keeps it, or its dialog would take the pointer and close it. */
+  protected pinOpen(): void {
+    this.pinned.set(true);
+  }
+
   protected close(): void {
     this.clearHoverTimer();
     this.pinned.set(false);
@@ -587,8 +616,16 @@ export class ContextMeterComponent {
 
   protected onDocumentClick(event: MouseEvent): void {
     if (!this.pinned()) return;
-    const target = event.target as Node | null;
-    if (target && !this.host.nativeElement.contains(target)) this.close();
+    // The path, not `contains(target)`: a click can remove its own target (a dialog closing)
+    // before this runs. Dialogs opened from the panel live in the overlay, outside the host.
+    const inside = event
+      .composedPath()
+      .some(
+        (node) =>
+          node === this.host.nativeElement ||
+          (node instanceof Element && node.classList.contains('cdk-overlay-container')),
+      );
+    if (!inside) this.close();
   }
 
   private clearHoverTimer(): void {

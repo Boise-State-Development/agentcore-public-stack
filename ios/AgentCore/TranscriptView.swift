@@ -81,14 +81,17 @@ struct MessageView: View {
 
     var body: some View {
         VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 8) {
+            PicturesView(pictures: message.pictures)
             if message.role == .user {
-                VStack(alignment: .leading, spacing: 8) {
-                    items
+                if !message.itemsBesidePictures.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        items
+                    }
+                    .padding(12)
+                    .background(.tint.opacity(0.14), in: .rect(cornerRadius: 16))
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.leading, 40)
                 }
-                .padding(12)
-                .background(.tint.opacity(0.14), in: .rect(cornerRadius: 16))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.leading, 40)
             } else {
                 items
             }
@@ -100,7 +103,7 @@ struct MessageView: View {
     }
 
     private var items: some View {
-        ForEach(Array(message.items.enumerated()), id: \.offset) { _, item in
+        ForEach(Array(message.itemsBesidePictures.enumerated()), id: \.offset) { _, item in
             ItemView(item: item)
         }
     }
@@ -116,7 +119,7 @@ struct ItemView: View {
         case .tool:
             // A message is shown without its tool calls (`TranscriptMessage.shown`).
             EmptyView()
-        case .attachment(let kind, let name):
+        case .attachment(let kind, let name, _):
             AttachmentChip(kind: kind, name: name)
         case .notShown:
             Label("Not shown in this app", systemImage: "eye.slash")
@@ -126,7 +129,67 @@ struct ItemView: View {
     }
 }
 
-/// An attachment, named but not opened yet.
+extension EnvironmentValues {
+    /// Loads the pictures in a transcript; set once for the signed-in app.
+    @Entry var pictureLoader: PictureLoader?
+}
+
+/// The images on a message, one under the other.
+struct PicturesView: View {
+    let pictures: [Picture]
+
+    var body: some View {
+        ForEach(pictures) { picture in
+            PictureView(picture: picture)
+        }
+    }
+}
+
+/// One attached image, whole, in a box that keeps nearly the same height while it loads so
+/// the conversation doesn't jump. It falls back to its label when it can't be read.
+struct PictureView: View {
+    let picture: Picture
+    @Environment(\.pictureLoader) private var loader
+    @State private var loaded: CGImage?
+    @State private var failed = false
+
+    private static let maxEdge: CGFloat = 240
+
+    var body: some View {
+        if let image = loaded ?? loader?.cached(picture.uploadId) {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: Self.maxEdge, maxHeight: Self.maxEdge)
+                .clipShape(.rect(cornerRadius: 18))
+                .accessibilityElement()
+                .accessibilityLabel(label)
+                .accessibilityAddTraits(.isImage)
+        } else if failed || loader == nil {
+            AttachmentChip(kind: .image, name: picture.name)
+        } else {
+            RoundedRectangle(cornerRadius: 18)
+                .fill(.fill.tertiary)
+                .frame(width: Self.maxEdge, height: 180)
+                .overlay { ProgressView() }
+                .accessibilityElement()
+                .accessibilityLabel(label)
+                .accessibilityValue(Text("Loading"))
+                .task(id: picture.uploadId) {
+                    let image = await loader?.picture(picture.uploadId)
+                    guard !Task.isCancelled else { return }
+                    loaded = image
+                    failed = image == nil
+                }
+        }
+    }
+
+    private var label: Text {
+        picture.name.map { Text("Image: \($0)") } ?? Text("Image")
+    }
+}
+
+/// An attachment by name: a document, or an image that can't be shown.
 struct AttachmentChip: View {
     let kind: AttachmentKind
     let name: String?
@@ -217,6 +280,18 @@ struct PromptCard: View {
             .navigationTitle("Plan the field trip")
             .navigationBarTitleDisplayMode(.inline)
     }
+}
+
+#Preview("Picture") {
+    MessageView(
+        message: TranscriptMessage(
+            id: "u", role: .user,
+            items: [
+                .attachment(.image, name: "Photo 1.jpg", uploadId: "up-1"), .text("What is in this photo?"),
+            ])
+    )
+    .padding()
+    .environment(\.pictureLoader, PreviewData.pictures())
 }
 
 #Preview("Prompts") {

@@ -84,8 +84,15 @@ const SECONDARY =
           </div>
           @if (thread(); as t) {
             <a [routerLink]="['/s', t.currentSessionId]" [queryParams]="{ assistantId: t.scope }" [class]="primary">Open thread</a>
+          } @else {
+            <button type="button" [class]="primary" [disabled]="openingChat()" (click)="startChat()">
+              {{ openingChat() ? 'Opening…' : 'Start chatting' }}
+            </button>
           }
         </header>
+        @if (chatError()) {
+          <p role="alert" class="text-sm/6 text-state-danger-700 dark:text-state-danger-400">{{ chatError() }}</p>
+        }
 
         @if (notice(); as n) {
           <div role="status" class="flex items-start justify-between gap-3 rounded-2xl border border-state-info-200 bg-state-info-50 px-4 py-3 text-sm/6 text-state-info-800 dark:border-state-info-900 dark:bg-state-info-900/20 dark:text-state-info-200">
@@ -112,7 +119,7 @@ const SECONDARY =
             </div>
           } @else {
             <p class="text-sm/6 text-gray-600 dark:text-gray-400">
-              Your thread starts with your assistant’s first brief or check-in. It then shows in the sidebar under your assistant’s name, and its notes appear here.
+              Your thread is where you talk with your assistant, and where its briefs and check-ins arrive.
             </p>
           }
           @if (notificationSettings) {
@@ -337,7 +344,7 @@ export class AssistantPage implements OnInit {
   protected readonly signIns = computed(() => (this.service.state()?.access?.signIns ?? []).map(s => s.providerId));
   /** Settings → Notifications exists under either flag (`settings.routes.ts`). */
   protected readonly notificationSettings = this.features.proactiveRuns || this.features.pushNotifications;
-  /** The assistant's standing thread, once its first post has made one. */
+  /** The assistant's standing thread, once setup, Start chatting or a first post has made one. */
   protected readonly thread = computed(() => {
     const id = this.assistant()?.assistantId;
     if (!id || !this.threads.threads.hasValue()) return null;
@@ -347,6 +354,8 @@ export class AssistantPage implements OnInit {
   /** The server said scheduled runs are off; unknown (`null`) shows nothing. */
   protected readonly runsOff = computed(() => this.service.state()?.scheduledRunsEnabled === false && this.schedules().length > 0);
   protected readonly enablingRuns = signal(false);
+  protected readonly openingChat = signal(false);
+  protected readonly chatError = signal<string | null>(null);
 
   protected readonly name = signal('');
   protected readonly about = signal('');
@@ -389,6 +398,18 @@ export class AssistantPage implements OnInit {
     if (providers.length) {
       this.connectors.ensureLoaded();
       void this.status.ensure(providers);
+    }
+  }
+
+  protected async startChat(): Promise<void> {
+    this.openingChat.set(true);
+    this.chatError.set(null);
+    try {
+      await this.service.openThread();
+    } catch (err) {
+      this.chatError.set(err instanceof Error ? err.message : 'Couldn’t open the chat.');
+    } finally {
+      this.openingChat.set(false);
     }
   }
 

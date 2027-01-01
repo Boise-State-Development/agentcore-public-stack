@@ -21,7 +21,7 @@ final class PushCenter {
     var inboxRoute: PushRoute?
     /// Counts pushes that arrived while the app was open, so the inbox can refresh.
     var arrivals = 0
-    /// The Inbox tab is on screen: a push there refreshes it instead of showing a banner.
+    /// The inbox is on screen: a push there refreshes it instead of showing a banner.
     var inboxOnScreen = false
     /// The Today tab is on screen: a post arrives in the thread instead of as a banner.
     var todayOnScreen = false

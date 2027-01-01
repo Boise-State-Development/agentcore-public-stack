@@ -79,6 +79,50 @@ badge agrees with what they saw.
 The web app's view of the thread (its sidebar row and a messages layout of the
 conversation page) is a separate step of the same spec.
 
+In the web app, select the thread's name at the top of the page to open its
+**Notes** and **Schedules** (or **Settings**, for the user's own assistant). To
+rename, share or delete one day's conversation, use the menu on that day's row
+in the sidebar. On the iPhone, tap the thread's name for **Notes**, **Assistant
+settings**, **Connected accounts** and any other threads.
+
+## The task list
+
+With handoffs on as well (`CDK_HANDOFFS_ENABLED`), every task from the user's
+threads is in one list: a **Tasks** panel beside the thread on the web, and a
+**Tasks** tab on the iPhone. On a wide screen the panel is open by default. If
+the user closes it, **Tasks** at the right of the top bar opens it again.
+
+- **All** groups tasks as Active (waiting for you, ready for review, working),
+  Suggested, and Resolved. **Suggested** shows only what the agent has offered.
+  **Scheduled** lists the user's schedules.
+- **Start** runs a suggestion in the background. Opening one first
+  shows why it was offered, what it proposes, the message it came from and what
+  the agent will be told, and takes a note to send along with it.
+- **Open a task** on the web, from the panel or from its card in the thread, to
+  read its conversation and reply to it in the panel. The back arrow returns to
+  the list.
+- **Add a task** by typing it. It starts at once, on the thread's own Agent, or
+  on one the user picks when the thread is the default agent's.
+- **Attach files** to a new task, to a suggestion before starting it, or to a
+  reply: from the device or a connected source such as Google Drive on the web,
+  from Photos or Files on the iPhone. The thread's own message box takes files
+  too. The thread begins a new conversation
+  each day, so a file attached there isn't in the next day's; a task keeps its
+  files.
+- **Mark as done** moves a task to Resolved, and unticking it brings it back.
+  On the web it is the checkbox, or the menu at the end of the row, which also
+  has Delete.
+- **Delete** takes it off the list. A suggestion deleted before it starts isn't
+  offered again, and a finished task's conversation stays.
+
+A task still asks before it sends or changes anything. Tasks leave the list
+after 90 days. Task cards offered before a deployment has the list stay under
+their posts and don't appear in it.
+
+On the iPhone the Tasks tab takes the place of the Inbox tab. The inbox is
+behind the bell at the top of it, and the tab's badge still counts unread inbox
+items.
+
 ## What it costs
 
 Posting makes no model call. A post reaches the model only when the user

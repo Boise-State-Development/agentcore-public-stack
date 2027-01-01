@@ -22,8 +22,10 @@ public struct ChatTurnRequest: Sendable, Equatable, Encodable {
     public let assistantId: String?
     /// The conversation mode. Never sent with an Agent, whose instructions govern.
     public let selectedPromptId: String?
+    /// Files uploaded for this message (`AttachmentList`).
+    public let fileUploadIds: [String]?
 
-    public init(sessionId: String, message: String, selection: TurnSelection) {
+    public init(sessionId: String, message: String, selection: TurnSelection, fileUploadIds: [String] = []) {
         self.sessionId = sessionId
         self.message = message
         self.modelId = selection.modelId
@@ -31,6 +33,7 @@ public struct ChatTurnRequest: Sendable, Equatable, Encodable {
         self.enabledSkills = selection.enabledSkills.isEmpty ? nil : selection.enabledSkills
         self.assistantId = selection.assistantId
         self.selectedPromptId = selection.assistantId == nil ? selection.selectedPromptId : nil
+        self.fileUploadIds = fileUploadIds.isEmpty ? nil : fileUploadIds
     }
 
     enum CodingKeys: String, CodingKey {
@@ -42,6 +45,7 @@ public struct ChatTurnRequest: Sendable, Equatable, Encodable {
         // `rag_assistant_id`, not `assistant_id`: the AgentCore Runtime 424s on the latter.
         case assistantId = "rag_assistant_id"
         case selectedPromptId = "selected_prompt_id"
+        case fileUploadIds = "file_upload_ids"
     }
 }
 

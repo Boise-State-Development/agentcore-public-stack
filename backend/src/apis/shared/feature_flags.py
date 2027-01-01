@@ -1260,6 +1260,25 @@ def quota_requests_enabled() -> bool:
     return os.environ.get("QUOTA_REQUESTS_ENABLED", "").strip().lower() == "true"
 
 
+def compaction_settings_enabled() -> bool:
+    """Whether admins set the default compaction level and users pick their own.
+
+    ``docs/specs/compaction-threshold-settings.md``. Gates app-api's
+    ``/admin/compaction`` routes, which 404 after authentication while off, and
+    ``resolve_compaction_config``, which returns the deployment's own numbers
+    without a read. **Opt-in while the feature is in development** (CLAUDE.md
+    "Feature flags"): only ``"true"`` (case-insensitive) enables it, so an unset
+    GitHub variable (``""``) is off. CDK sets it from
+    ``config.compactionSettings.enabled``, on app-api always and on the Runtime
+    only while on. The SPA's matching switch will be
+    ``features.compactionSettings``.
+
+    A **feature switch** once finished: letting users keep more context changes
+    what a deployment spends.
+    """
+    return os.environ.get("COMPACTION_SETTINGS_ENABLED", "").strip().lower() == "true"
+
+
 def aws_limits_enabled() -> bool:
     """Whether the AWS Limits admin page (Service Quotas monitoring) is served.
 
@@ -1890,8 +1909,9 @@ def release_ledger_enabled() -> bool:
     rollups (``docs/specs/release-ledger.md`` §5.2, D3, D8).
 
     On, ``_update_system_rollups_async`` adds the call to ``LEDGER#VERSION``,
-    ``LEDGER#MODEL#<month>``, ``LEDGER#TOOL#<month>``, ``LEDGER#AGENT#<month>``
-    and ``LEDGER#PROJECT#<month>`` in the existing ``system-cost-rollup`` table,
+    ``LEDGER#MODEL#<month>``, ``LEDGER#TOOL#<month>``, ``LEDGER#AGENT#<month>``,
+    ``LEDGER#PROJECT#<month>`` and, while the compaction settings are on,
+    ``LEDGER#LEVEL#<month>`` in the existing ``system-cost-rollup`` table,
     beside the ``ROLLUP#`` bumps and with their fire-and-forget, log-and-swallow
     semantics: after the stream, never before the first token, and never able
     to fail a turn. Off, nothing is written. The per-row stamps (``appVersion``,
@@ -1906,7 +1926,7 @@ def release_ledger_enabled() -> bool:
     matching switch, ``features.releaseLedger``, arrives with the Releases tab.
 
     A **feature switch** once finished, not a rollout switch, and therefore
-    permanent: the writes are a per-call cost (three to five ``UpdateItem``
+    permanent: the writes are a per-call cost (three to six ``UpdateItem``
     calls) that a deployment may reasonably decline.
     """
     return os.environ.get("RELEASE_LEDGER_ENABLED", "").strip().lower() == "true"

@@ -64,12 +64,6 @@ class TestQuotaBuilders:
         assert resp.current_usage == 5.0
         assert "day(s)" in resp.reset_info
 
-    def test_build_quota_exceeded_response_daily(self):
-        from apis.shared.quota import build_quota_exceeded_response
-        result = _make_result(period_type="daily")
-        resp = build_quota_exceeded_response(result)
-        assert "midnight UTC" in resp.reset_info
-
     def test_build_quota_warning_event_with_level(self):
         from apis.shared.quota import build_quota_warning_event
         result = _make_result(warning_level="90%")
@@ -93,12 +87,6 @@ class TestQuotaBuilders:
         event = build_quota_exceeded_event(result)
         assert "Pro" in event.message
         assert event.period_type == "monthly"
-
-    def test_build_quota_exceeded_event_daily(self):
-        from apis.shared.quota import build_quota_exceeded_event
-        result = _make_result(period_type="daily")
-        event = build_quota_exceeded_event(result)
-        assert "midnight UTC" in event.reset_info
 
     def test_build_no_quota_configured_event(self):
         from apis.shared.quota import build_no_quota_configured_event

@@ -43,6 +43,22 @@ export type AwaitingInputKind =
   | 'browser_login'
   | 'mcp_elicitation';
 
+/**
+ * The conversation's choice to go past a model's long-prompt price line. Matches the backend's
+ * `SessionLongContext`. Everything below `modelIds` describes the conversation's current model.
+ */
+export interface SessionLongContext {
+  /** Models whose long-prompt price the user accepted for this conversation. */
+  modelIds: string[];
+  modelId?: string | null;
+  /** Whether the user may turn it on for that model now. */
+  offered: boolean;
+  /** Prompt tokens past which the model bills at the multipliers. */
+  thresholdTokens?: number | null;
+  inputMultiplier?: number | null;
+  outputMultiplier?: number | null;
+}
+
 export interface SessionMetadata {
   sessionId: string;
   userId: string;
@@ -73,6 +89,8 @@ export interface SessionMetadata {
   contextWindow?: number;
   /** The most recent turn's model's long-context pricing line, when it has one. */
   longContextThreshold?: number;
+  /** Only on the single-conversation read, and absent while compaction settings are off. */
+  longContext?: SessionLongContext;
   /** Cumulative count of turns the backend has rolled into a compaction
    *  summary in this session. Drives the end-of-conversation summary
    *  indicator after a refresh. */

@@ -204,6 +204,9 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     quotaRequests: {
       enabled: false,
     },
+    compactionSettings: {
+      enabled: false,
+    },
     apiKeyGateway: {
       enabled: false,
     },
@@ -246,6 +249,9 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     },
     clientTurnTiming: {
       enabled: false,
+    },
+    legacySsmParameters: {
+      enabled: true,
     },
     ttftProbe: {
       userId: '',

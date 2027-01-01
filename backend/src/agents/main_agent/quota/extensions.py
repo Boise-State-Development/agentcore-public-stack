@@ -29,9 +29,7 @@ def is_unlimited(tier: QuotaTier) -> bool:
 
 
 def period_base_limit(tier: QuotaTier) -> float:
-    """The tier's limit for its own period: daily on a daily tier, else monthly."""
-    if tier.period_type == "daily" and tier.daily_cost_limit is not None:
-        return float(tier.daily_cost_limit)
+    """The tier's limit for its period, which is always the month."""
     return float(tier.monthly_cost_limit)
 
 

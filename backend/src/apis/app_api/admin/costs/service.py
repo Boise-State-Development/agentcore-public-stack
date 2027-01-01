@@ -1146,6 +1146,8 @@ class AdminCostService:
                 empty_answer=record.get("emptyAnswer") is True,
                 agent_switched=agent_switched,
                 model_switched=model_switched,
+                compaction_level=record.get("compactionLevel"),
+                long_context_opt_in=record.get("longContextOptIn") is True,
                 prefix_fingerprints=(
                     PrefixFingerprints(**fingerprints_raw)
                     if isinstance(fingerprints_raw, dict) else None
@@ -1211,6 +1213,10 @@ class AdminCostService:
         compaction = row.get("compaction") or {}
         enabled = preferences.get("enabledTools")
         summary_chars = _as_int(compaction.get("summaryChars"))
+        # The trigger this conversation last ran under. The deployment's own
+        # threshold stands in for a row from before the snapshot was written.
+        policy = compaction.get("policy") or {}
+        threshold = _as_int(policy.get("ceiling")) or threshold
         total_cost = _as_float(row.get("totalCost"))
         return ProfileFacts(
             cost_known=total_cost is not None,
@@ -1559,6 +1565,7 @@ class AdminCostService:
         threshold = compaction_token_threshold()
 
         facts = self._row_facts(row, threshold, share)
+        policy = (row.get("compaction") or {}).get("policy") or {}
         facts.call_count = len(records)
         facts.peak_context_tokens = peak
         facts.cache_read_tokens = read_total
@@ -1593,7 +1600,10 @@ class AdminCostService:
             session=summary,
             call_count=len(records),
             peak_context_tokens=peak,
-            compaction_threshold=threshold,
+            compaction_threshold=facts.compaction_threshold,
+            compaction_level=policy.get("level"),
+            compaction_level_source=policy.get("levelSource"),
+            long_context_opt_in=policy.get("longContextOptIn") is True,
             write_read_ratio=(
                 round(write_total / read_total, 3) if read_total > 0 else None
             ),

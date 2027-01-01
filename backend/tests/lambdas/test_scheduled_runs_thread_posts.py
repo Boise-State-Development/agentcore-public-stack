@@ -10,6 +10,8 @@ fails, the run is delivered exactly as before.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from apis.shared.harness.models import ToolTraceEntry  # noqa: F401  (helpers build it)
@@ -552,9 +554,10 @@ async def test_an_approved_task_runs_once_and_posts_its_result(inbox, sessions_m
         monkeypatch,
         _result(run_id="run-task1", session_id="headless-task0001", final_message="Here's the draft: …"),
     )
-    payload = _task_payload(card, thread.current_session_id)
+    payload = {**_task_payload(card, thread.current_session_id), "fileUploadIds": ["up-1"]}
     assert (await worker.run_task(payload))["result"] == "completed"
     (call,) = calls
+    assert call["file_upload_ids"] == ["up-1"]
     assert (call["run_mode"], call["trigger"], call["session_id"], call["rag_assistant_id"]) == (
         "task",
         "task",
@@ -778,6 +781,47 @@ def test_each_kind_of_pause_has_its_own_waiting_line():
     assert worker._task_waiting_line("oauth_required", set()) == worker._TASK_WAITING_OAUTH
 
 
+def _consent(interrupt_id=None):
+    from apis.shared.harness.models import OAuthConsentRequired
+
+    return [OAuthConsentRequired(provider_id="github", authorization_url="https://example.com/c", interrupt_id=interrupt_id)]
+
+
+@pytest.mark.parametrize(
+    "interrupt_id,pending,seen,status,kind",
+    [
+        (None, [], {"done": 1}, "completed", "task_result"),
+        (None, ["i1"], {"done": 1}, "needs_user", "waiting"),
+        (None, [], {}, "error", "task_result"),
+        ("i1", [], {"done": 1}, "oauth_required", "waiting"),
+    ],
+)
+def test_a_lapsed_sign_in_is_a_task_pause_only_when_a_call_paused_on_it(interrupt_id, pending, seen, status, kind):
+    result = _result("oauth_required", final_message="Drafted it.", oauth_required=_consent(interrupt_id),
+                     pending_interrupt_ids=pending, events_seen=seen)
+    worker._settle_task_consent(result)
+    assert result.status == status
+    assert worker._task_post_text(result)[0] == kind
+
+
+async def test_a_finished_task_posts_its_result_when_a_connector_needs_signing_in(
+    inbox, sessions_metadata_table, tasks_on, monkeypatch
+):
+    from apis.shared.handoff.store import HandoffStore
+
+    await _offering_run(monkeypatch, await _watcher())
+    thread = ThreadRepository()._get(USER_ID, DEFAULT_SCOPE)
+    store = HandoffStore()
+    (card,) = store.list_for_session(USER_ID, thread.current_session_id)
+    store.claim_task_run(USER_ID, card.handoff_id, request=card.request, prompt_edited=False)
+    _stub(monkeypatch, _result("oauth_required", run_id="run-task1", session_id=TASK_SESSION,
+                               final_message="Drafted it.", oauth_required=_consent(), events_seen={"done": 1}))
+    summary = await worker.run_task(_task_payload(card, thread.current_session_id))
+    assert summary["result"] == "completed"
+    last = _posts(thread)[-1]
+    assert (last["kind"], last["text"]) == ("task_result", "Drafted it.")
+
+
 async def test_a_task_paused_on_nothing_live_leaves_no_row(inbox, sessions_metadata_table, tasks_on, monkeypatch):
     from apis.shared.handoff.store import HandoffStore
 
@@ -865,3 +909,17 @@ async def test_a_resume_that_ran_nothing_posts_nothing(inbox, sessions_metadata_
 
     assert summary["row"] == "retry"
     assert len(_posts(thread)) == before
+
+
+async def test_a_new_thread_goes_by_its_assistants_name(monkeypatch):
+    schedule = SimpleNamespace(schedule_id="s1", assistant_id="pa-1", user_id=USER_ID, label="Robin: brief")
+    monkeypatch.setattr(worker, "assistant_name", lambda scope, user_id: "Robin")
+    assert worker._thread_title(schedule, {"assistantId": "pa-1"}) == "Robin"
+    monkeypatch.setattr(worker, "assistant_name", lambda scope, user_id: None)
+    assert worker._thread_title(schedule, {"assistantId": "pa-1"}) == "Robin: brief"
+
+    def fail(*_a):
+        raise RuntimeError("table unreachable")
+
+    monkeypatch.setattr(worker, "assistant_name", fail)
+    assert worker._thread_title(schedule, {"assistantId": "pa-1"}) == "Robin: brief"

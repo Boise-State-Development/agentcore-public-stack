@@ -14,6 +14,7 @@ from apis.shared.files.attachment_handle import handle_of, strip_handles_for_dis
 from apis.shared.models.assistant_prefill import is_continuation_prompt
 
 # Relative imports from shared sessions module
+from .memory_reads import checked_read
 from .models import Message, MessageContent, MessageResponse, MessagesListResponse, MessageMetadata, Citation
 
 logger = logging.getLogger(__name__)
@@ -21,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 # Check if AgentCore Memory is available
 try:
-    from bedrock_agentcore.memory.integrations.strands.config import AgentCoreMemoryConfig
+    from bedrock_agentcore.memory.integrations.strands.config import AgentCoreMemoryConfig, PersistenceMode
     from bedrock_agentcore.memory.integrations.strands.session_manager import AgentCoreMemorySessionManager
 
     AGENTCORE_MEMORY_AVAILABLE = True
@@ -489,6 +490,12 @@ async def get_messages_from_cloud(
     # boto3 Session and clients per conversation open, and that garbage is
     # freed only by a full GC that stalls every stream in the process
     # (AgentCore SDK #785).
+    #
+    # Persistence stays on, although this only reads: the constructor writes the
+    # session's SESSION record when there is none. That record is written once,
+    # so it expires before the newer messages of a long-lived conversation, and
+    # without it the Runtime restores no history. Opening the conversation puts
+    # it back before the next turn.
     session_manager = AgentCoreMemorySessionManager(
         agentcore_memory_config=config, region_name=aws_region, boto_session=shared_boto_session()
     )
@@ -508,7 +515,9 @@ async def get_messages_from_cloud(
             is sufficient; fetching twice (e.g. "default" + "voice") would
             return identical results and cause duplication.
             """
-            return await asyncio.to_thread(session_manager.list_messages, session_id, "default")
+            return await asyncio.to_thread(
+                checked_read, session_manager, session_manager.list_messages, session_id, "default"
+            )
 
         async def fetch_metadata():
             """Fetch metadata from DynamoDB"""
@@ -839,7 +848,11 @@ def list_stored_messages(session_id: str, user_id: str) -> List[Dict[str, Any]]:
 
     The same ``list_messages`` read ``get_messages_from_cloud`` does, without
     the metadata joins, so its positions are the message ids' indices. Raises
-    on misconfiguration; a failed read comes back empty, as the SDK swallows it.
+    on misconfiguration, and ``MemoryReadFailed`` when Memory can't be read.
+
+    Never writes. The SDK's manager records a session it doesn't find as soon as
+    it is built, and the scheduled-runs worker, which reads a standing thread's
+    closed day here, may only read Memory.
     """
     if not AGENTCORE_MEMORY_AVAILABLE:
         raise RuntimeError("bedrock_agentcore package is required")
@@ -851,6 +864,7 @@ def list_stored_messages(session_id: str, user_id: str) -> List[Dict[str, Any]]:
         session_id=session_id,
         actor_id=user_id,
         enable_prompt_caching=False,
+        persistence_mode=PersistenceMode.NONE,
     )
     session_manager = AgentCoreMemorySessionManager(
         agentcore_memory_config=config,
@@ -858,7 +872,7 @@ def list_stored_messages(session_id: str, user_id: str) -> List[Dict[str, Any]]:
         boto_session=shared_boto_session(),
     )
     stored: List[Dict[str, Any]] = []
-    for msg in session_manager.list_messages(session_id, "default"):
+    for msg in checked_read(session_manager, session_manager.list_messages, session_id, "default"):
         inner = msg if isinstance(msg, dict) else getattr(msg, "message", None)
         if isinstance(inner, dict):
             stored.append({"role": inner.get("role"), "content": inner.get("content") or []})

@@ -1,6 +1,5 @@
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as s3 from 'aws-cdk-lib/aws-s3';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as cdk from 'aws-cdk-lib';
 import { CfnResource } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
@@ -11,6 +10,18 @@ import {
   getRemovalPolicy,
   getResourceName,
 } from '../../config';
+import { publishResourceName } from '../data/resource-names';
+
+/** The documents bucket's CORS rule for the browser's presigned uploads. */
+export function documentsUploadCorsRule(allowedOrigins: string[]): s3.CorsRule {
+  return {
+    allowedOrigins,
+    allowedMethods: [s3.HttpMethods.GET, s3.HttpMethods.PUT, s3.HttpMethods.HEAD],
+    allowedHeaders: ['Content-Type', 'Content-Length', 'x-amz-*'],
+    exposedHeaders: ['ETag', 'Content-Length', 'Content-Type'],
+    maxAge: 3600,
+  };
+}
 
 export interface RagDataConstructProps {
   config: AppConfig;
@@ -90,26 +101,7 @@ export class RagDataConstruct extends Construct {
         },
       ],
       removalPolicy: getRemovalPolicy(config),
-      cors:
-        ragCorsOrigins.length > 0
-          ? [
-              {
-                allowedOrigins: ragCorsOrigins,
-                allowedMethods: [
-                  s3.HttpMethods.GET,
-                  s3.HttpMethods.PUT,
-                  s3.HttpMethods.HEAD,
-                ],
-                allowedHeaders: [
-                  'Content-Type',
-                  'Content-Length',
-                  'x-amz-*',
-                ],
-                exposedHeaders: ['ETag', 'Content-Length', 'Content-Type'],
-                maxAge: 3600,
-              },
-            ]
-          : undefined,
+      cors: ragCorsOrigins.length > 0 ? [documentsUploadCorsRule(ragCorsOrigins)] : undefined,
     });
 
     this.vectorBucketName = getResourceName(
@@ -238,18 +230,18 @@ export class RagDataConstruct extends Construct {
     });
 
     // ── SSM publications (consumed by restore tooling, app-api/inference-api runtime) ──
-    new ssm.StringParameter(this, 'RagAssistantsTableNameParameter', {
-      parameterName: `/${config.projectPrefix}/rag/assistants-table-name`,
-      stringValue: this.assistantsTable.tableName,
+    publishResourceName(this, 'RagAssistantsTableNameParameter', config, {
+      manifest: 'data',
+      key: 'rag/assistants-table-name',
+      value: this.assistantsTable.tableName,
       description: 'RAG assistants table name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
-    new ssm.StringParameter(this, 'RagDocumentsBucketNameParameter', {
-      parameterName: `/${config.projectPrefix}/rag/documents-bucket-name`,
-      stringValue: this.documentsBucket.bucketName,
+    publishResourceName(this, 'RagDocumentsBucketNameParameter', config, {
+      manifest: 'data',
+      key: 'rag/documents-bucket-name',
+      value: this.documentsBucket.bucketName,
       description: 'RAG documents S3 bucket name',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
   }

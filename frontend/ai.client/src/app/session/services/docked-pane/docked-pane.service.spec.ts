@@ -81,6 +81,26 @@ describe('DockedPaneService', () => {
     expect(sidenav.isCollapsed()).toBe(false);
   });
 
+  it('leaves the side nav alone for the tasks panel', () => {
+    sidenav.expand();
+    service.claim('tasks');
+    expect(sidenav.isCollapsed()).toBe(false);
+
+    // Collapsed by the user while it is open: closing it must not expand it.
+    sidenav.collapse();
+    service.release('tasks');
+    expect(sidenav.isCollapsed()).toBe(true);
+  });
+
+  it('collapses the nav when another pane takes over from tasks, and gives it back when tasks returns', () => {
+    sidenav.expand();
+    service.claim('tasks');
+    service.claim('artifact');
+    expect(sidenav.isCollapsed()).toBe(true);
+    service.claim('tasks');
+    expect(sidenav.isCollapsed()).toBe(false);
+  });
+
   it('clamps width to the allowed range and rounds it', () => {
     service.setWidth(10);
     expect(service.width()).toBe(service.widthMin);

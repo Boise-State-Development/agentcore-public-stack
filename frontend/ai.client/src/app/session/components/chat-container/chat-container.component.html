@@ -6,14 +6,13 @@
     class="chat-topnav-wrapper"
     [class.sidenav-expanded]="!isSidenavCollapsed()"
     [class.artifact-pane-open]="artifactPanelOpen()">
-    <app-topnav [crumbName]="threadView()?.title || (hasMessages() && !isLoadingAssistant() && assistant() ? indicatorName() : null)">
-      <!-- A standing thread names itself like a contact, with its Notes (chief-of-staff-thread.md
-           §5.5, §7.4), in place of the Agent's chip and its new-conversation menu. -->
+    <app-topnav
+      [showTitle]="!threadView()"
+      [crumbName]="hasMessages() && !isLoadingAssistant() && assistant() ? indicatorName() : null">
+      <!-- A standing thread names itself like a contact, with a menu of its own (chief-of-staff-thread.md
+           §5.5), in place of the Agent's chip and the conversation's title. -->
       @if (threadView(); as view) {
-        <div topnavCrumb class="flex min-w-0 shrink-[4] items-center gap-x-1.5">
-          <app-thread-header [thread]="view" />
-          <span aria-hidden="true" class="text-gray-300 dark:text-gray-600">/</span>
-        </div>
+        <app-thread-header topnavCrumb [thread]="view" />
       } @else {
       <!-- The bound agent, as a breadcrumb before the conversation title: the
            conversation lives inside the agent. Only once there are messages —
@@ -25,8 +24,16 @@
         </div>
       }
       }
+      @if (threadView()) {
+        <app-tasks-button topnavActions />
+      }
     </app-topnav>
   </div>
+}
+
+<!-- The user's tasks, on the right-docked rail beside their thread (chief-of-staff-thread.md §9.11). -->
+@if (threadView(); as view) {
+  <app-tasks-panel [thread]="view" [sessionId]="sessionId()" />
 }
 
 <!-- Skeleton loading state -->
@@ -369,6 +376,7 @@
           [sessionId]="sessionId()"
           [allowDownload]="citationsDownloadAllowed()"
           [thread]="threadView()"
+          (starterSelected)="onStarterSelected($event)"
           (continueRequested)="continueRequested.emit()"
           (outageRetryRequested)="outageRetryRequested.emit()"
           (modelNoticeReviewRequested)="modelNoticeReviewRequested.emit()" />
@@ -400,18 +408,19 @@
             <app-send-back-sheet [sessionId]="sid" />
             <app-delivery-cards [sessionId]="sid" />
             <!-- A standing thread's task card's Run sheet (chief-of-staff-thread.md §9.4). -->
-            @if (threadView()) {
+            @if (threadView(); as thread) {
               <app-task-run-sheet [sessionId]="sid" />
+              <app-thread-newer-day [thread]="thread" [sessionId]="sid" />
             }
           }
           <app-chat-input
             [showAnnouncements]="showAnnouncements()"
             [announcementPlacement]="announcementPlacement()"
             [sessionId]="sessionId()"
-            [allowFolderAttachments]="allowFolderAttachments()"
+            [allowFolderAttachments]="allowFolderAttachments() && !threadView()"
             [draftKey]="draftKey()"
             [isChatLoading]="isChatLoading()"
-            [showFileControls]="resolvedConfig().showFileControls && !threadView()"
+            [showFileControls]="resolvedConfig().showFileControls"
             [showVoiceControl]="showVoiceControl() && !threadView()"
           [voiceAgentId]="voiceAgentId()"
             (messageSubmitted)="onMessageSubmitted($event)"

@@ -44,6 +44,9 @@ TASK_EXPIRY_DAYS = 7
 #: What Run accepts as the edited prompt (§9.4).
 TASK_RUN_PROMPT_MAX_CHARS = 4_000
 
+#: ``origin.source`` of a task the user typed into their task list (§9.11).
+USER_TASK_SOURCE = "user"
+
 _RETRIES = 4
 
 
@@ -63,6 +66,16 @@ class TaskOffer:
 
 def new_handoff_id() -> str:
     return f"hof-{uuid.uuid4().hex[:16]}"
+
+
+def is_user_task(row: Any) -> bool:
+    """A task the user added themselves, rather than a card a watch run offered."""
+    return (getattr(row, "origin", None) or {}).get("source") == USER_TASK_SOURCE
+
+
+#: What a user's own task is handed as its ``handoff_context`` text: their words are the message
+#: itself, so there is nothing to repeat here.
+USER_TASK_CONTEXT = "The user added this task to their task list. The message is the task, in their own words."
 
 
 #: The heading over a card's proposal, as the card itself names it (``taskProposalLabel``).
@@ -172,12 +185,22 @@ class TaskCardWriter:
             try:
                 self.store.create(row)
                 written.append(offer)
+                self._list(row)
             except Exception:
                 logger.warning("Thread %s: a task card could not be written", scope, exc_info=True)
         if written:
             self._register(user_id, scope, thread_session_id, written, created_at)
             self._cap_open(user_id, scope)
         return [offer.handoff_id for offer in written]
+
+    def _list(self, row: Any) -> None:
+        """Put the card on the user's task list. A failure costs the list entry, never the card."""
+        from .task_list import TaskList
+
+        try:
+            TaskList(self.store).add_ref(row)
+        except Exception:
+            logger.warning("A task card could not be added to the task list", exc_info=True)
 
     def _register(
         self, user_id: str, scope: str, session_id: str, offers: Sequence[TaskOffer], created_at: str
@@ -219,9 +242,11 @@ class TaskCardWriter:
 
 
 def card_landing_signal(row: Any) -> Optional[str]:
-    """What the user did with a card (§9.7): ``approved`` (and edited), ``not now``, or ``None``."""
+    """What the user did with a card (§9.7): ``approved`` (and edited), ``already done``, ``not now``, or ``None``."""
     if getattr(row, "run_claimed_at", None):
         return "approved, edited" if getattr(row, "prompt_edited", None) else "approved"
+    if getattr(row, "status", None) == "dismissed" and getattr(row, "resolved_at", None):
+        return "already done"
     if getattr(row, "status", None) == "dismissed" and getattr(row, "status_line", None) != "Expired":
         return "not now"
     return None
@@ -253,10 +278,13 @@ __all__ = [
     "TASK_EXPIRY_DAYS",
     "TASK_RUN_KIND",
     "TASK_RUN_PROMPT_MAX_CHARS",
+    "USER_TASK_CONTEXT",
+    "USER_TASK_SOURCE",
     "TaskCardWriter",
     "TaskOffer",
     "card_landing_signal",
     "choose_offers",
     "invoke_task_run",
+    "is_user_task",
     "new_handoff_id",
 ]

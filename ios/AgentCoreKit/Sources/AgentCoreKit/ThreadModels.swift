@@ -23,6 +23,9 @@ public struct StandingThread: Sendable, Equatable, Identifiable, Decodable {
 
     public var id: String { scope }
 
+    /// The thread on the default agent has no Agent of its own to do a task.
+    public var hasOwnAgent: Bool { scope != "default" }
+
     public init(
         scope: String,
         title: String,

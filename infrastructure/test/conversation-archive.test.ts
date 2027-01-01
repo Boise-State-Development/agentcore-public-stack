@@ -16,6 +16,7 @@ import { Template } from 'aws-cdk-lib/assertions';
 import { AppConfig, loadConfig } from '../lib/config';
 import { PlatformStack } from '../lib/platform-stack';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 const FLAG_ENV = 'CDK_CONVERSATION_INDEX_ENABLED';
 
@@ -58,7 +59,7 @@ function synth(overrides: Partial<AppConfig> = {}): Template {
     env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
   });
   stack.wireCompute();
-  return Template.fromStack(stack);
+  return withPoliciesListed(Template.fromStack(stack));
 }
 
 function archiveBucket(template: Template): Record<string, any> {

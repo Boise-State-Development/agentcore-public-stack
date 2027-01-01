@@ -18,6 +18,7 @@ import { AppConfig, loadConfig } from '../lib/config';
 import { NOTIFY_PREFS_ATTRIBUTES, PUSH_SENDER_ESM } from '../lib/constructs/push/push-sender-construct';
 import { PlatformStack } from '../lib/platform-stack';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 const FLAG_ENV = 'CDK_PUSH_NOTIFICATIONS_ENABLED';
 const ID_ENVS = ['CDK_APNS_TEAM_ID', 'CDK_APNS_KEY_ID', 'CDK_APNS_BUNDLE_ID'];
@@ -71,7 +72,7 @@ function synth(overrides: Partial<AppConfig> = {}): Template {
     env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
   });
   stack.wireCompute();
-  return Template.fromStack(stack);
+  return withPoliciesListed(Template.fromStack(stack));
 }
 
 interface PolicyStatement {

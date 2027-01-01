@@ -59,6 +59,8 @@
 #============================================================
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/../common/platform-resources.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPUTE_HASH="${SCRIPT_DIR}/compute-content-hash.sh"
 
@@ -120,11 +122,7 @@ log "Content hash: $HASH"
 # the liveness guard below needs to read the function's live
 # CodeSha256. CDK runs before this step and publishes the name, so
 # the parameter always exists by the time we get here.
-FUNCTION_NAME="$(aws ssm get-parameter \
-    --region "$AWS_REGION" \
-    --name "$FUNCTION_NAME_SSM" \
-    --query 'Parameter.Value' \
-    --output text)"
+FUNCTION_NAME="$(read_resource_name "$FUNCTION_NAME_SSM" "$AWS_REGION")"
 log "Function name: $FUNCTION_NAME"
 
 # 3. Gather the three signals the skip decision needs:

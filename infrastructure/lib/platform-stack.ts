@@ -17,6 +17,7 @@ import { CfnResource } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 
 import { AppConfig, applyStandardTags } from './config';
+import { ResourceManifestsConstruct } from './constructs/data/resource-names';
 
 // Network
 import { AlbConstruct } from './constructs/network/alb-construct';
@@ -48,7 +49,7 @@ import { SharedConversationsConstruct } from './constructs/data/shared-conversat
 import { ConversationArchiveConstruct } from './constructs/data/conversation-archive-construct';
 
 // RAG (data half lives in Platform)
-import { RagDataConstruct } from './constructs/rag/rag-data-construct';
+import { documentsUploadCorsRule, RagDataConstruct } from './constructs/rag/rag-data-construct';
 import { RagIngestionLambdaConstruct } from './constructs/rag-ingestion/rag-ingestion-lambda-construct';
 import { KbSyncConstruct } from './constructs/kb-sync/kb-sync-construct';
 import { ManagedKbRoleConstruct } from './constructs/managed-kb/managed-kb-role-construct';
@@ -95,6 +96,7 @@ import { DynamoDbAlarmsConstruct } from './constructs/observability/dynamodb-ala
 import { AiPathAlarmsConstruct } from './constructs/observability/ai-path-alarms-construct';
 import { collectAlarms } from './constructs/observability/alarm-factory';
 import { LogRetentionAspect } from './constructs/observability/log-retention';
+import { InlineRolePolicies } from './constructs/security/inline-role-policies';
 import { PlatformDashboardConstruct } from './constructs/observability/platform-dashboard-construct';
 import { LambdaAlarmsConstruct } from './constructs/observability/lambda-alarms-construct';
 import { EcsServiceAlarmsConstruct } from './constructs/observability/ecs-service-alarms-construct';
@@ -108,7 +110,6 @@ import { FineTuningDataConstruct } from './constructs/fine-tuning/fine-tuning-da
 // SPA (frontend bucket + CloudFront — Platform edge surface)
 import { SpaBucketConstruct } from './constructs/spa/spa-bucket-construct';
 import { SpaDistributionConstruct } from './constructs/spa/spa-distribution-construct';
-import { RagCorsUpdaterConstruct } from './constructs/spa/rag-cors-updater-construct';
 
 // Zones
 import { AlbDnsConstruct } from './constructs/zones/alb-dns-construct';
@@ -207,7 +208,7 @@ export class PlatformStack extends cdk.Stack {
   public readonly fileUploadTable: dynamodb.ITable;
 
   // ── RAG (data half)
-  public readonly ragDocumentsBucket: s3.IBucket;
+  public readonly ragDocumentsBucket: s3.Bucket;
   public readonly ragAssistantsTable: dynamodb.ITable;
   public readonly ragVectorBucketName: string;
   public readonly ragVectorIndexName: string;
@@ -308,9 +309,15 @@ export class PlatformStack extends cdk.Stack {
     this._config = config;
     applyStandardTags(this, config);
 
+    // Names for the deploy, backup and support scripts, in two JSON parameters.
+    new ResourceManifestsConstruct(this, 'ResourceManifests', { config });
+
     // Covers log groups CDK creates for its own machinery, which default to
     // 731 days and are declared nowhere in this codebase.
     cdk.Aspects.of(this).add(new LogRetentionAspect(config));
+
+    // One resource per role back, out of CloudFormation's 500.
+    InlineRolePolicies.applyTo(this);
 
     // ============================================================
     // Observability routing
@@ -944,17 +951,17 @@ export class PlatformStack extends cdk.Stack {
     this.spaDistributionDomainName = spaDist.distributionDomainName;
 
     // ============================================================
-    // RAG CORS updater — patches the RAG documents bucket CORS to
-    // accept the resolved frontend URL.
+    // RAG documents bucket CORS, for a deployment with no custom domain.
+    //
+    // With a domain, `buildCorsOrigins` already put it in the bucket's rule.
+    // Without one the SPA is served from the distribution's own CloudFront
+    // name, which only exists here, so its origin gets a rule of its own.
     // ============================================================
-    const frontendUrl = this._config.domainName
-      ? `https://${this._config.domainName}`
-      : `https://${this.spaDistributionDomainName}`;
-    new RagCorsUpdaterConstruct(this, 'RagCorsUpdater', {
-      config: this._config,
-      frontendUrl,
-      documentsBucket: this.ragDocumentsBucket,
-    });
+    if (!this._config.domainName) {
+      this.ragDocumentsBucket.addCorsRule(
+        documentsUploadCorsRule([`https://${this.spaDistributionDomainName}`]),
+      );
+    }
 
     // ============================================================
     // Prompt-cache observability moved into the compute-wiring phase: its

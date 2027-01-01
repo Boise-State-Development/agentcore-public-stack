@@ -10,7 +10,6 @@ interface OverrideFormGroup {
   userId: FormControl<string>;
   overrideType: FormControl<OverrideType>;
   monthlyCostLimit: FormControl<number | null>;
-  dailyCostLimit: FormControl<number | null>;
   validFrom: FormControl<string>;
   validUntil: FormControl<string>;
   reason: FormControl<string>;
@@ -41,7 +40,6 @@ export class OverrideDetailComponent implements OnInit {
     userId: this.fb.control('', { nonNullable: true, validators: [Validators.required] }),
     overrideType: this.fb.control<OverrideType>('custom_limit', { nonNullable: true, validators: [Validators.required] }),
     monthlyCostLimit: this.fb.control<number | null>(null, { validators: [Validators.min(0)] }),
-    dailyCostLimit: this.fb.control<number | null>(null, { validators: [Validators.min(0)] }),
     validFrom: this.fb.control('', { nonNullable: true, validators: [Validators.required] }),
     validUntil: this.fb.control('', { nonNullable: true, validators: [Validators.required] }),
     reason: this.fb.control('', { nonNullable: true, validators: [Validators.required] }),
@@ -98,7 +96,6 @@ export class OverrideDetailComponent implements OnInit {
       // Unlimited - no limits required
       this.overrideForm.controls.monthlyCostLimit.clearValidators();
       this.overrideForm.controls.monthlyCostLimit.setValue(null);
-      this.overrideForm.controls.dailyCostLimit.setValue(null);
     }
 
     this.overrideForm.controls.monthlyCostLimit.updateValueAndValidity();
@@ -146,7 +143,6 @@ export class OverrideDetailComponent implements OnInit {
         userId: override.userId,
         overrideType: override.overrideType,
         monthlyCostLimit: override.monthlyCostLimit || null,
-        dailyCostLimit: override.dailyCostLimit || null,
         validFrom,
         validUntil,
         reason: override.reason,
@@ -188,9 +184,6 @@ export class OverrideDetailComponent implements OnInit {
       if (rawFormData.overrideType === 'custom_limit') {
         if (rawFormData.monthlyCostLimit !== null) {
           overrideData.monthlyCostLimit = rawFormData.monthlyCostLimit;
-        }
-        if (rawFormData.dailyCostLimit !== null) {
-          overrideData.dailyCostLimit = rawFormData.dailyCostLimit;
         }
       }
 

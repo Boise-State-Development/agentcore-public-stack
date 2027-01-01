@@ -145,6 +145,63 @@ class CompactionPolicy:
             base_hard_ceiling=self.hard_ceiling,
         )
 
+    def under_long_context(
+        self,
+        threshold: Optional[int],
+        standard: "CompactionPolicy",
+        config: "CompactionConfig",
+    ) -> "CompactionPolicy":
+        """This policy, held below the model's long-context price line.
+
+        For a compaction level that triggers later than ``standard`` (docs/specs/
+        compaction-threshold-settings.md §3.4): past ``threshold`` prompt tokens
+        the model bills every bucket on a dearer rate card, so a raised level
+        must not carry a conversation across it. ``standard`` is the same turn's
+        policy at the ``standard`` level and is never changed; the result never
+        triggers earlier than it. ``config`` is the raised level's.
+
+        Apply it **after** ``over_fixed_prefix`` on both policies, which can lift
+        a policy back over the line.
+        """
+        if not threshold or self.ceiling <= standard.ceiling:
+            return self
+        if self.hard_ceiling is None or standard.hard_ceiling is None or self.hard_ceiling < threshold:
+            return self
+        hard = int(threshold) - 1
+        if hard <= standard.hard_ceiling:
+            return standard
+        ceiling = min(self.ceiling, int(hard / config.hard_ceiling_multiplier))
+        if ceiling <= standard.ceiling:
+            return standard
+        floor = min(self.floor or 0, int(ceiling * config.floor_ratio))
+        if self.prefix_tokens is not None:
+            # Keep the room ``over_fixed_prefix`` guarantees a cut.
+            floor = min(floor, (ceiling - self.prefix_tokens) // PREFIX_HEADROOM_FLOORS)
+        return replace(self, ceiling=ceiling, floor=max(floor, standard.floor or 0), hard_ceiling=hard)
+
+    @classmethod
+    def for_turn(
+        cls,
+        config: "CompactionConfig",
+        standard: "CompactionConfig",
+        context_window: Optional[int],
+        *,
+        long_context_threshold: Optional[int] = None,
+        prefix_tokens: Optional[int] = None,
+    ) -> "CompactionPolicy":
+        """The policy a turn runs under at its compaction level.
+
+        ``config`` is the level's and ``standard`` the same turn's at the
+        ``standard`` level; with the compaction settings off both are the
+        deployment's own and this is ``resolve`` + ``over_fixed_prefix``. The
+        order matters: ``under_long_context`` goes last, on both policies.
+        """
+        policy = cls.resolve(config, context_window).over_fixed_prefix(prefix_tokens)
+        if config is standard:
+            return policy
+        baseline = cls.resolve(standard, context_window).over_fixed_prefix(prefix_tokens)
+        return policy.under_long_context(long_context_threshold, baseline, config)
+
     @classmethod
     def resolve(
         cls,

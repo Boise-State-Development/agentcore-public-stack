@@ -82,7 +82,7 @@ public final class TodayModel {
     /// over the thread's replay until the next full read (`TaskOverride`).
     private var taskOverrides: [String: TaskOverride] = [:]
     /// Mentionable Agents, read once for the first Start or Run sheet.
-    private var agents: [MentionableAgent]?
+    public private(set) var agents: [MentionableAgent]?
     /// Why a card's Start didn't take, shown on the card until the next try.
     public private(set) var taskProblems: [String: TaskRunProblem] = [:]
 
@@ -302,6 +302,17 @@ public final class TodayModel {
         }
     }
 
+    /// The post that offered a card, for what the task is about. A day that isn't
+    /// loaded is read for it.
+    public func offer(of card: TaskCard) async -> ThreadPost? {
+        func offering(_ posts: [ThreadPost]) -> ThreadPost? {
+            posts.first { !$0.reportsTask && $0.taskIds.contains(card.handoffId) }
+        }
+        if let post = offering(posts) { return post }
+        guard !card.isUsersOwn, !isLoaded(card.sessionId) else { return nil }
+        return (try? await api.transcript(of: card.sessionId)).flatMap { offering($0.threadPosts) }
+    }
+
     /// The Run sheet for a card: its full instructions (the replay leaves them
     /// out) and the Agent its hint names, if one matches.
     public func draft(for card: TaskCard) async throws(AgentCoreClientError) -> TaskRunDraft {
@@ -314,10 +325,15 @@ public final class TodayModel {
     }
 
     /// Run: the card shows Starting at once and follows the server from there.
-    public func run(_ draft: TaskRunDraft, prompt edited: String) async throws(TaskRunProblem) {
+    /// `agentId` is the Agent the user picked when the hint named none, `note` goes after
+    /// the instructions, and `fileUploadIds` are the files on the task's first message.
+    public func run(
+        _ draft: TaskRunDraft, prompt edited: String, agentId: String? = nil, note: String = "",
+        fileUploadIds: [String] = []
+    ) async throws(TaskRunProblem) {
         let started = try await api.runTaskCard(
-            draft.card.handoffId, in: draft.card.sessionId, agentId: draft.agent?.agentId,
-            prompt: draft.promptToSend(edited))
+            draft.card.handoffId, in: draft.card.sessionId, agentId: draft.agent?.agentId ?? agentId,
+            prompt: draft.promptToSend(edited, note: note), fileUploadIds: fileUploadIds)
         taskProblems[draft.card.handoffId] = nil
         taskOverrides[draft.card.handoffId] = TaskOverride(
             card: draft.card.with(status: "open", runClaimedAt: .now, targetSessionId: started.targetSessionId),
@@ -398,6 +414,11 @@ public final class TodayModel {
     /// the follow loop reads where the task went from there.
     public func answered(_ card: TaskCard) {
         taskOverrides[card.handoffId] = TaskOverride(card: card.with(status: "running"), optimistic: true)
+    }
+
+    /// A card changed in the task list, which reads the same rows: show it here too.
+    func learned(_ card: TaskCard) {
+        taskOverrides[card.handoffId] = TaskOverride(card: card, optimistic: false)
     }
 
     /// After a full read, keep only what the replay hasn't caught up with: the

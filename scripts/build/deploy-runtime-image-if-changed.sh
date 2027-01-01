@@ -68,6 +68,8 @@
 #============================================================
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/../common/platform-resources.sh"
+
 SERVICE=""
 RUNTIME_ID_SSM=""
 IMAGE_URI_SSM=""
@@ -144,11 +146,7 @@ fi
 log "Target container URI: $NEW_CONTAINER_URI"
 
 # 2. Resolve the runtime ID.
-RUNTIME_ID="$(aws ssm get-parameter \
-    --region "$AWS_REGION" \
-    --name "$RUNTIME_ID_SSM" \
-    --query 'Parameter.Value' \
-    --output text)"
+RUNTIME_ID="$(read_resource_name "$RUNTIME_ID_SSM" "$AWS_REGION")"
 log "Runtime ID: $RUNTIME_ID"
 
 # 3. Snapshot the runtime's current state. Skip the update if the

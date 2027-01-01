@@ -713,6 +713,36 @@ class AddScheduleRequest(_Camel):
         return value
 
 
+class StartThreadRequest(_Camel):
+    """``POST /assistant/thread``: open the assistant's thread, starting it if there is none (§8.2)."""
+
+    #: The caller's zone, for a copy with no schedule to take one from.
+    timezone: Optional[str] = Field(None, max_length=64)
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone(cls, value: Optional[str]) -> Optional[str]:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        value = (value or "").strip()
+        if not value:
+            return None
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError(f"Unknown time zone: {value}")
+        return value
+
+
+class AssistantThreadResponse(_Camel):
+    """The assistant's thread: where to open it."""
+
+    assistant_id: str
+    session_id: str
+    #: Whether this request started it.
+    created: bool = False
+
+
 class PublishPreview(_Camel):
     """What publishing the draft costs every copy (§3.3, §9): one cache write each.
 

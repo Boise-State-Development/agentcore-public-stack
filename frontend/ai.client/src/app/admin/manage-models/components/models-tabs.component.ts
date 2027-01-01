@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { RouterLink, RouterLinkActive } from '@angular/router';
+import { FEATURES } from '../../../services/features';
 
 interface ModelsTab {
   label: string;
@@ -7,7 +8,7 @@ interface ModelsTab {
   exact: boolean;
 }
 
-/** The tab strip shared by the Manage Models pages: chat models and task models. */
+/** The tab strip shared by the Manage Models pages: chat models, task models and compaction. */
 @Component({
   selector: 'app-models-tabs',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -36,5 +37,8 @@ export class ModelsTabsComponent {
   readonly tabs: ModelsTab[] = [
     { label: 'Chat models', route: '/admin/manage-models', exact: true },
     { label: 'Task models', route: '/admin/manage-models/tasks', exact: true },
+    ...(inject(FEATURES).compactionSettings
+      ? [{ label: 'Compaction', route: '/admin/manage-models/compaction', exact: true }]
+      : []),
   ];
 }

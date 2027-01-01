@@ -13,6 +13,7 @@ import {
 } from '../lib/constructs/inference-api/runtime-log-retention-sweep-construct';
 import { PlatformStack } from '../lib/platform-stack';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 const RUNTIME_NAME = 'example_agentcore_runtime';
 const PREFIX = `/aws/bedrock-agentcore/runtimes/${RUNTIME_NAME}-`;
@@ -27,7 +28,7 @@ function synthConstruct(logRetentionDays = 30): Template {
     env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
   });
   new RuntimeLogRetentionSweepConstruct(stack, 'Sweep', { config, agentRuntimeName: RUNTIME_NAME });
-  return Template.fromStack(stack);
+  return withPoliciesListed(Template.fromStack(stack));
 }
 
 function synthPlatform(runtimeLogRetentionSweepEnabled: boolean): Template {
@@ -52,7 +53,7 @@ function synthPlatform(runtimeLogRetentionSweepEnabled: boolean): Template {
     env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
   });
   stack.wireCompute();
-  return Template.fromStack(stack);
+  return withPoliciesListed(Template.fromStack(stack));
 }
 
 function statementsWithAction(template: Template, action: string): any[] {

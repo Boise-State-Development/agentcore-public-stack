@@ -22,6 +22,11 @@ engine checking its own answers (§5.1), Decider facts and a three-way rollout s
 (§5.5), deterministic rendering and per-backend caps (§6.2), per-choice criteria (§4.1),
 and no zero-config models (D5, §9). Then designed for a managed, serverless decision
 model that does not exist yet (§5.6, D16).
+**Revised 2026-12-26** after reading the Strands Decider v2 posts, repo and model card
+(§2.1c). The window is now 32,768 tokens, so whole documents fit (§5.5, §6.2); hosting
+cost is split by option, because a scale-to-zero one exists for the v1 2B model only;
+criterion 4 names the training-data licences to check; and pointing at text instead of
+writing it is recorded as a possible later use, not planned (§5.7, D17).
 **Related:** `docs/specs/structured-extraction.md` (the constrained side call this
 generalizes, and the measurements it already paid for), `docs/specs/field-set-authoring.md`
 (the authoring surface question sets reuse), `docs/specs/scheduled-agent-runs.md` (the
@@ -167,7 +172,7 @@ code is taken.
   * the credentials are whatever the process has.
 
   The vended HITL handler's documented example constructs it exactly that way.
-* **Strands Decider:**
+* **Strands Decider v1** (superseded by v2, §2.1c; still published):
   * Open source. The code, adapters and readout heads are Apache 2.0; the base weights
     carry their own terms. The weights are on Hugging Face, with the training data.
   * Models: a 2B on Qwen3.5-2B, then E2B, E4B, 12B and 26B-A4B on Gemma 4. Each is a
@@ -189,6 +194,66 @@ code is taken.
     `DECIDER` switch with every disagreement on real traffic reviewed; **sorted JSON
     keys**, because key order alone moved probabilities by up to 0.19; and each label
     rewritten as a one- or two-sentence criterion.
+
+### 2.1c Strands Decider v2 and pointing (read 2026-12-26)
+
+Read: the v2 announcement (2026-11-23), "Point, don't write" (2026-12-21), the repo's
+README, deploy guides and data inventory, and the 26B-A4B model card. Every figure below
+is Strands' own. We have run none of it.
+
+**What changed from v1**
+
+| | v1 | v2 |
+|---|---|---|
+| Base models | Qwen3.5-2B; Gemma 4 E2B, E4B, 12B, 26B-A4B | Gemma 4 E2B, E4B, 12B, 26B-A4B, 31B |
+| Window | 4,096 tokens | 32,768 by default; the 26B-A4B can be raised to 131,072, though it trained on prompts up to 16,384 |
+| Readout | pointer head | one score per option code, up to 255 options |
+| Images | the 2B only | yes, through the base model; v2 itself trained on text only |
+| JevBench (231 tasks) | 72.3% (2B) to 90.5% (26B-A4B; 89.6% when read in November) | 87.4% (E2B) to 93.1% (31B) |
+| Median latency, one H100 | about 100–250 ms | 62–99 ms |
+| Calibration error, six text benchmarks | 0.062 (26B-A4B) | 0.027 (31B) |
+
+* The question types are the same: `noul`, `choice`, `score`. The shared state is encoded
+  once per request, so many questions about one item cost little more than one: 30
+  questions on one state took 220 ms on the 26B-A4B, against 86 ms for one.
+* A prompt over the limit is refused with HTTP 422, never truncated.
+* The model card's own limits:
+  * About 96% of the training rows are English.
+  * It gives probabilities even when no offered option is right, so a question needs an
+    explicit "none of these" option.
+  * It must not be the sole basis for a decision with legal or similar effects on a
+    person. §11.3 already says so.
+* The v2 pages don't mention v1's two known weaknesses: ignoring a changed question, and
+  moving with JSON key order (§2.1b). Silence is not a fix. Both stay on the list to
+  measure.
+* Strands also reports v2 as a router between Haiku 5.5 and Sonnet 5.5: 94% as many tasks
+  solved as Sonnet alone, at 44% of the cost. This does not reopen D13. The summary we
+  have of that benchmark says nothing about re-writing a cached prefix on each switch,
+  which is our reason.
+
+**Pointing.** The December post gets text spans and boxes out of the same `choice` and
+`noul` questions. A script builds the options from the input (numbered lines, spans within
+a line, OCR lines, or ruler positions on a photo) and the model picks one. The model
+writes nothing, so a text answer is always an exact substring of the input.
+
+* **Text:** up to three requests per question: is it present, which line, which part of
+  the line. Over 255 lines, it picks in rounds.
+* **Mean token F1 on 1,100 questions** from six public datasets: 81.9 on the 26B-A4B,
+  69.5 on E4B, 66.8 on E2B. The best published commercial figure is 81.5; the post calls
+  cross-vendor comparisons directional.
+* **Time per text question** on an A100: 0.29 s (E2B) to 1.55 s (31B). Those runs kept the
+  encoded document between requests. The released 0.4.0 server encodes it again each time.
+* **Page boxes** pick among OCR lines, so they need an OCR step first: 75.5% (26B-A4B) and
+  79.0% (31B) correct on 200 fields, against 84.1% for the best published figure.
+* **Its stated limits:** an answer stays within one line; only one answer per phrase; the
+  scores are not calibrated, so the presence cutoff is tuned on your own data; and a score
+  is a share among the options offered, so it can be high when the right one was not
+  offered.
+* The recipes are example scripts in the repo (`examples/extract_text_with_choices/`,
+  `examples/ocr_page_field_boxes/`, `examples/image_object_boxes/`), not a Strands Agents
+  API.
+
+§5.7 says what this means for us.
 
 ### 2.2 This repository
 
@@ -451,7 +516,7 @@ same interface (D1), so callers never change when it does.
 | Backend | Where content goes | Confidence | Status |
 |---|---|---|---|
 | `PlatformDecisionModel` on Bedrock | Bedrock in the deployment's account | none | v1 |
-| Self-hosted Strands Decider | a server in the deployment's VPC | distribution and confidence | later, on the criteria below |
+| Self-hosted Strands Decider (v2, §2.1c) | a server in the deployment's account | distribution and confidence | later, on the criteria below |
 | A managed, serverless decision model | an AWS service, in the deployment's account and region | expected | anticipated; adopted on §5.6's criteria once it exists |
 | Hosted Jev, `decisionapi.net` | the provider's API, outside the account | distribution and confidence | excluded (D12) |
 
@@ -462,20 +527,45 @@ these hold, measured on our own fixtures (§16) rather than taken from a provide
    type.
 2. **Calibration** is measured: across the fixtures, answers given at confidence *p* are
    right about *p* of the time. Until it is, no surface shows a percentage or sets
-   `min_confidence` (§3.3).
+   `min_confidence` (§3.3). Strands' own calibration figures don't count, and neither do
+   its pointing scores, which it says are uncalibrated.
 3. **Cost per decision, including hosting,** beats Bedrock at the deployment's actual
-   volume. The one public figure: a network-isolated SageMaker `ml.g5.xlarge` endpoint
-   serving E4B at $1.408 an hour (us-east-1 list price), handling about 5,600 decisions
-   an hour (§2.1b). That is about $1,000 a month per always-on instance. A few hundred
-   decisions a day will not repay it, and it adds resources to a stack near its ceiling
-   (`platform-stack-resource-budget.md`).
+   volume. The options differ by a lot, and the cheap one doesn't serve v2:
+
+   | Option | Models documented | Idle cost | Speed |
+   |---|---|---|---|
+   | SageMaker real-time endpoint | all v2 sizes: E2B and E4B on `ml.g6.xlarge`, 12B on `ml.g6e.xlarge`, 26B-A4B on `ml.g6e.12xlarge` or `ml.p5.4xlarge`, 31B on `ml.p5.4xlarge` | the instance, every hour; no scale to zero | no v2 figure on these instances |
+   | Lambda on arm64 CPU, SigV4 Function URL | the v1 2B only | about $0.25 a month, or about $39.50 with SnapStart | three questions: 1.6–2.4 s on about 200 tokens, 28.6–45.4 s on about 4,000. First request up to 30 s, or about 6 s with SnapStart |
+   | Lambda Managed Instances GPU (preview) | the README names v2; the deploy guide defaults to the v1 2B | not stated; the stack keeps at least one environment | none stated. No synchronous HTTP, so `HttpDecisionModel` can't call it |
+   | EKS on arm64 CPU | the v1 2B only | at least one pod, plus the cluster | about 0.4 s for one yes/no question |
+
+   * **An always-on endpoint** costs about $1,000 a month. The one public figure is v1 E4B
+     on SageMaker `ml.g5.xlarge` at $1.408 an hour (us-east-1 list price), handling about
+     5,600 decisions an hour (§2.1b). A few hundred decisions a day will not repay it.
+   * **Lambda on CPU** is about $0.0002–$0.0003 for three questions on a short item, so 300
+     such items a day is about $3 a month. For notify-if and other short items, cost is
+     then not the obstacle. Criterion 1 is: this is the oldest and smallest model, with a
+     4,096-token window. A v2 E2B served this way would change the answer, and is what to
+     watch for.
+   * Either adds resources to a stack near its ceiling
+     (`platform-stack-resource-budget.md`).
+   * The sources disagree on hardware, so size it by trying it. The README asks for a 40 GB
+     GPU for E4B while the SageMaker guide puts it on a 24 GB one. The 26B-A4B's model card
+     says it can't be split over GPUs, while the SageMaker guide splits it over four.
 4. **Licence and provenance** are checked per model. The Decider's code, adapters and
-   readout heads are Apache 2.0, but the base weights (Qwen3.5, Gemma 4) carry their own
-   terms, and the training-data inventory records terms per source. The dependency is
-   pinned exactly, like every other.
-5. **A client exists.** Strands 1.65 ships none for a self-hosted server, so either
-   Strands adds one or we write a `DecisionModel` subclass against the server's documented
-   API.
+   readout heads are Apache 2.0, and the v2 26B-A4B's card lists its weights and its Gemma 4
+   base as Apache 2.0 too. The training data is the open point.
+   * The repo's inventory (`data/sources.md`) includes training sets whose original terms
+     are non-commercial or research-only (AG News, Yahoo Answers topics, Yelp reviews, a
+     language-identification set) and some with no stated licence.
+   * The pages don't say which of those went into the released v2 weights. The
+     announcement describes the v2 data as openly licensed.
+   * Ask Strands before adopting, and have the answer reviewed.
+
+   The dependency is pinned exactly, like every other.
+5. **A client exists.** Met since Strands 1.71.0: `strands.decisions.HttpDecisionModel`
+   speaks the Decider's wire format to any HTTPS endpoint, and `AWSSigV4Auth` signs for a
+   Lambda function URL or API Gateway. We have not run it against a Decider, v1 or v2.
 6. **It rolls out through a three-way switch per surface:**
    * `BEDROCK`, today's behaviour;
    * `DUAL`, where both backends answer, the Bedrock answer is used, and every
@@ -488,10 +578,20 @@ these hold, measured on our own fixtures (§16) rather than taken from a provide
 The volume that could justify it is project file labels and batch work over a lakehouse,
 not v1's interactive surfaces.
 
-**What a Decider cannot take.** Its window is 4,096 tokens, and Strands reports it
-struggles with long documents that need several reasoning steps. So input caps are per
-backend (§6.2). Rows, mail, tool calls and run answers fit. A whole document does not,
-and a surface that sends documents stays on Bedrock unless it narrows the input first.
+**What a Decider can take.** This depends on the version, so input caps are per backend
+(§6.2).
+* **v2** has a 32,768-token window by default. Rows, mail, tool calls and run answers fit,
+  and so does a document at the Bedrock engine's own 24,000-character cap. Size no longer
+  keeps documents on Bedrock.
+* **v1**, which is all the scale-to-zero option serves, has 4,096 tokens. Documents still
+  don't fit there.
+* **Fitting is not answering well.** Strands reported that v1 struggles with long documents
+  that need several reasoning steps, and the v2 pages don't say that changed. The
+  agreement fixtures (criterion 1) include long documents before a document surface moves.
+* **`Uncertain` has to be offered.** A Decider always spreads its probability over the
+  options it is given. The backend adds an explicit "none of these / can't tell" option
+  whenever the question allows `Uncertain`, and never infers it from a low score until
+  `calibrated` is true.
 
 ### 5.6 Designed for a backend that does not exist yet
 
@@ -580,6 +680,45 @@ D12 still applies to any provider that takes content outside AWS.
 refused until a second backend exists. Its shape is fixed now so the config, the records
 and the SPA never need it changed.
 
+### 5.7 Pointing: a possible later use, not planned
+
+§2.1c describes getting text spans out of closed questions. It is a different job from
+this spec's: the answer is a place in the document, not one of an author's choices. It
+would serve `document_extract` and `verify_sources`, not `classify_items`.
+
+**What it would give us.** A quote that can't be invented. `document_extract` asks the
+model to write a value and its quote, then `source_provenance` looks for the quote in the
+document. With pointing, the quote is cut from the document, so it is always there.
+
+**What it would not give us.** Proof that the quote answers the question. That is the
+second failure in `source-provenance-verification.md` §1, and the worse one: a real passage
+under a wrong value. A pointed answer can be the wrong line, with a high score.
+* `source_provenance` would not catch it. The value is the passage, so the value is always
+  found in the passage and every pointed answer would read `supported`. That is the badge
+  that spec exists to prevent, so pointing needs its own rule there before it ships.
+* Its score is never shown as a confidence (§3.3).
+
+**Why not now:**
+* **It covers part of a field set.** An answer is one span within one line. Judgement
+  fields (`boolean`, `enum`), values spanning lines, lists, and anything normalized or
+  computed still need the extractor.
+* **It takes more calls.** Up to three requests per field, against one call for a set of up
+  to 14 fields.
+* **The accurate sizes are the expensive ones** to host: 81.9 on the 26B-A4B, but 69.5 on
+  E4B and 66.8 on E2B.
+* **We haven't measured the problem it fixes:** how often extraction returns a quote that
+  isn't in the document.
+
+**What would reopen it.** Count `document_extract`'s rows whose provenance `method` is
+`quote_not_located`. If that rate is material, try the idea on
+Bedrock first, because it needs no Decider: number the document's lines, have the extractor
+return line numbers in place of quotes, and cut the quote in code. Host a model for it only
+if that fails.
+
+**Page and photo boxes** are out. Page boxes need OCR lines, and we run no OCR of our own
+(`source-provenance-verification.md` §13; the managed KB's stays inside the service). No
+surface needs photo boxes.
+
 ---
 
 ## 6. Items
@@ -608,7 +747,9 @@ for the backend in use.
   conclusion at the end.
 * Initial caps for the Bedrock engine, to be measured: 24,000 characters for a document
   (narrowed with `pages`, as extraction allows), 2,000 for a row, 8,000 for a run answer.
-* A backend with a smaller window (§5.5) declares smaller caps. An item that cannot fit
+* A backend with a smaller window declares smaller caps. That means a v1 Decider at 4,096
+  tokens; a v2 one takes the Bedrock caps as they are (§5.5). A Decider refuses an
+  over-long prompt with HTTP 422, which its backend maps to `too_large`. An item that cannot fit
   even cut down is `Failed` with reason `too_large`, never silently reduced to nothing.
 
 **Rendering is deterministic.** An adapter renders the same item to the same text every
@@ -1010,6 +1151,11 @@ six seams are built in PR-1 because each is cheap now and expensive later:
 What would be speculative, a second backend class or shadow execution, waits for a
 backend to exist.
 
+**D17. Pointing is recorded, not planned.** Building the options from the document makes a
+quote impossible to invent, but doesn't show that it answers the question, and it needs a
+large hosted model to match the best published results. §5.7 has the measurement that
+would reopen it and the version to try first, which needs no Decider.
+
 ---
 
 ## 15. PR sequence
@@ -1090,7 +1236,9 @@ backend to exist.
 7. **Production conversations in AgentCore Evaluations** (§10.3): whether, under what
    review, and for which deployments.
 8. **A self-hosted Decider** (§5.5): who would own the hosting, and whether the volume
-   from project labels or lakehouse batches ever clears the cost criterion.
+   from project labels or lakehouse batches ever clears the cost criterion for an
+   always-on v2 endpoint. For short items, does the v1 2B on Lambda agree with Bedrock
+   well enough to be worth running at about $3 a month?
 9. **Where per-surface routing lives** (§5.6): on the decision model's catalog row, or in
    a separate admin settings record read through the same cache. The row is simpler, but
    one row would then hold the routing for every surface.

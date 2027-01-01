@@ -475,3 +475,66 @@ class TestPromotionAdoptsTheCorpus:
         _promote(table)
 
         assert _counters(table) == (100, 40, 140)
+
+
+# ── Retrying a migration that ran out of attempts ────────────────────────────
+class TestRetryAfterALimit:
+    """``verifyAttempts`` and ``verifyResends`` bound one attempt, not every attempt."""
+
+    class Bedrock:
+        """Knows about the documents in ``known`` and never becomes queryable."""
+
+        def __init__(self, *known):
+            self.known = known
+            self.ingested = []
+
+        async def document_statuses(self, kb_ref, document_ids):
+            return {i: ("INDEXED" if i in self.known else "NOT_FOUND", None) for i in document_ids}
+
+        async def ingest_documents(self, kb_ref, sources, *, batch_size=10):
+            self.ingested.extend(source.document_id for source in sources)
+
+        async def search(self, kb_ref, query, top_k=5):
+            return []
+
+    async def _retry(self, table, bedrock, steps):
+        """Fail at both limits, press Try again, then run ``steps`` worker ticks."""
+        from apis.app_api.kb_migration import worker
+        from apis.shared.kb_backend import records as r
+
+        _seed_doc(table, "doc-1", status="complete", size=10)
+        _seed_kb(
+            table, engine=None, migrationState="failed", migrationGeneration=1, totalBytes=10,
+            migrationError="VerificationFailed: gave up", migratedDocIds={"doc-1"},
+            verifyAttempts=worker.MAX_VERIFY_ATTEMPTS + 1, verifyResends=worker.MAX_VERIFY_RESENDS,
+        )
+        r.retry_from_failed(ASSISTANT_ID, ASSISTANT_ID, 1, "2026-09-25T00:00:00Z")
+        states = []
+        with patch(
+            "apis.shared.kb_backend.provisioning.provision_managed_kb", new_callable=AsyncMock
+        ), patch("apis.shared.kb_backend.metrics.emit_count"):
+            for _ in range(steps):
+                await worker.run_step(ASSISTANT_ID, ASSISTANT_ID, bedrock)
+                states.append(_kb(table)["migrationState"])
+        return states
+
+    @pytest.mark.asyncio
+    async def test_a_document_bedrock_never_got_is_sent_again(self, table):
+        _put_object("doc-1", 10)
+        bedrock = self.Bedrock()
+
+        assert await self._retry(table, bedrock, 3) == ["verify", "shadow", "verify"]
+        assert bedrock.ingested == ["doc-1"]
+
+    @pytest.mark.asyncio
+    async def test_a_missing_file_is_named_instead(self, table):
+        bedrock = self.Bedrock()
+
+        assert await self._retry(table, bedrock, 3) == ["verify", "shadow", "failed"]
+        assert _kb(table)["migrationError"].startswith("SourceFilesMissing")
+        assert bedrock.ingested == []
+
+    @pytest.mark.asyncio
+    async def test_the_wait_for_bedrock_starts_over(self, table):
+        assert await self._retry(table, self.Bedrock("doc-1"), 2) == ["verify", "verify"]
+        assert _kb(table)["verifyAttempts"] == 1

@@ -138,6 +138,11 @@ export class ComposerAddMenuComponent {
   readonly remainingFolders = input<number>(0);
   /** Offer the Skills submenu. Off where the composer hides `/` commands too. */
   readonly showSkills = input<boolean>(true);
+  /**
+   * Files and nothing else: no tools or connectors, which a standing thread and a task take from
+   * their Agent (chief-of-staff-thread.md §9.12).
+   */
+  readonly filesOnly = input<boolean>(false);
   /** The whole trigger, e.g. while dictating. */
   readonly disabled = input<boolean>(false);
   /**
@@ -281,6 +286,7 @@ export class ComposerAddMenuComponent {
   protected onOpened(): void {
     this.open.set(true);
     void this.loadFileSources();
+    if (this.filesOnly()) return;
     void this.skillCommands.load();
     void this.toolService.ensureLoaded();
     this.connectorsService.ensureLoaded();

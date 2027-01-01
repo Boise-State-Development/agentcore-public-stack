@@ -7,6 +7,7 @@ import * as path from 'path';
 import { AppConfig } from '../lib/config';
 import { PlatformStack } from '../lib/platform-stack';
 import { createMockConfig, mockSsmContext, MOCK_ACCOUNT, MOCK_REGION } from './helpers/mock-config';
+import { withPoliciesListed } from './helpers/role-policies';
 
 function synth(logRetentionDays: number): Template {
   const cert = 'arn:aws:acm:us-east-1:123456789012:certificate/test';
@@ -33,7 +34,7 @@ function synth(logRetentionDays: number): Template {
     env: { account: MOCK_ACCOUNT, region: MOCK_REGION },
   });
   stack.wireCompute();
-  return Template.fromStack(stack);
+  return withPoliciesListed(Template.fromStack(stack));
 }
 
 describe('Log retention — one configured value everywhere', () => {
@@ -98,7 +99,7 @@ describe('Log retention — one configured value everywhere', () => {
       retentionInDays: 731,
     });
 
-    const groups = Template.fromStack(stack).findResources('AWS::Logs::LogGroup');
+    const groups = withPoliciesListed(Template.fromStack(stack)).findResources('AWS::Logs::LogGroup');
     const values = new Set(
       Object.values(groups).map((g: any) => g.Properties.RetentionInDays),
     );

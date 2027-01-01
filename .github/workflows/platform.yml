@@ -310,6 +310,13 @@ jobs:
       # in an environment to turn it on there. app-api only. The SPA's matching
       # switch is `features.quotaRequests` in src/environments/*.ts.
       CDK_QUOTA_REQUESTS_ENABLED: ${{ vars.CDK_QUOTA_REQUESTS_ENABLED }}
+      # Compaction settings: an admin sets the default compaction level and users
+      # pick their own (docs/specs/compaction-threshold-settings.md). Opt-in
+      # while in development: set `CDK_COMPACTION_SETTINGS_ENABLED` to "true" in
+      # an environment to turn it on there. Set on app-api, and on the AgentCore
+      # Runtime only while on. The SPA's matching switch will be
+      # `features.compactionSettings` in src/environments/*.ts.
+      CDK_COMPACTION_SETTINGS_ENABLED: ${{ vars.CDK_COMPACTION_SETTINGS_ENABLED }}
       # Coding-tool gateway: /v1/messages and /v1/models for API-key holders
       # (docs/specs/api-key-coding-tool-gateway.md). Opt-in while in
       # development: set `CDK_API_KEY_GATEWAY_ENABLED` to "true" in an
@@ -413,6 +420,10 @@ jobs:
       # `CDK_CLIENT_TURN_TIMING_ENABLED` to "false" in an environment to turn it
       # off there. app-api only. The SPA's matching switch is `features.clientTurnTiming`.
       CDK_CLIENT_TURN_TIMING_ENABLED: ${{ vars.CDK_CLIENT_TURN_TIMING_ENABLED }}
+      # Keep one SSM parameter per resource name beside the two JSON manifests
+      # (docs/specs/platform-stack-resource-budget.md §3). Default ON for now: set
+      # `CDK_LEGACY_SSM_PARAMETERS` to "false" in an environment to drop them early.
+      CDK_LEGACY_SSM_PARAMETERS: ${{ vars.CDK_LEGACY_SSM_PARAMETERS }}
       # Scheduled time-to-first-token probe (docs/specs/turn-path-ttft.md §6E).
       # Configuration, not a flag: set `CDK_TTFT_PROBE_USER_ID` to the Cognito sub
       # of a user with an active headless grant to run a fixed turn hourly as that
@@ -668,7 +679,9 @@ jobs:
       # through to each flag's default (Requirement 19.8). Leave all four unset
       # to have new KBs born managed without starting a fleet migration.
       #
-      #   CDK_MANAGED_KB_NEW_DEFAULT           new KBs are created managed (default on)
+      #   CDK_MANAGED_KB_NEW_DEFAULT           new KBs are created managed (default on
+      #                                        in regions that have Managed KB, off
+      #                                        elsewhere; see MANAGED_KB_REGIONS)
       #   CDK_MANAGED_KB_MIGRATION_ENABLED     the background migrator runs at all
       #   CDK_MANAGED_KB_RECONCILER_ARMED      the daily reconciler DELETES orphans
       #                                        rather than only reporting them

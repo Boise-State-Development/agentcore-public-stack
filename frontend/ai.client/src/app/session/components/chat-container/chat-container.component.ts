@@ -14,7 +14,10 @@ import { NgTemplateOutlet } from '@angular/common';
 import { FolderAttachmentData, Message } from '../../services/models/message.model';
 import { MessageListComponent } from '../message-list/message-list.component';
 import { ThreadHeaderComponent } from '../../../threads/components/thread-header.component';
+import { TasksButtonComponent } from '../../../threads/components/tasks-button.component';
+import { TasksPanelComponent } from '../../../threads/components/tasks-panel.component';
 import { TaskRunSheetComponent } from '../../../threads/components/task-run-sheet.component';
+import { ThreadNewerDayComponent } from '../../../threads/components/thread-newer-day.component';
 import { ThreadView } from '../../../threads/thread.models';
 import { ChatInputComponent, ComposerProject } from '../chat-input/chat-input.component';
 import { AnimatedTextComponent } from '../../../components/animated-text';
@@ -86,7 +89,10 @@ export interface ChatContainerConfig {
     NgTemplateOutlet,
     MessageListComponent,
     ThreadHeaderComponent,
+    TasksButtonComponent,
+    TasksPanelComponent,
     TaskRunSheetComponent,
+    ThreadNewerDayComponent,
     ChatInputComponent,
     AnimatedTextComponent,
     ParagraphSkeletonComponent,

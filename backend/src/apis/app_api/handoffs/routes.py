@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import re
 import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, List, Literal, Optional, Tuple
@@ -47,7 +48,10 @@ from apis.shared.handoff import (
     render_excerpt,
     wrap_handoff_context,
 )
+from apis.shared.files.attachment_plan import current_limits_profile
 from apis.shared.files.linked_files import DELIVERY_MAX_FILES
+from apis.shared.files.models import FileStatus
+from apis.shared.files.repository import get_file_upload_repository
 from apis.shared.handoff.delivery import (
     DELIVERY_MAX_ARTIFACTS,
     DeliveryArtifact,
@@ -77,7 +81,13 @@ from apis.shared.harness import GovernanceFloor, RunResult
 from apis.shared.scheduled_prompts.models import HEADLESS_SESSION_PREFIX
 from apis.shared.sessions.metadata import get_session_compaction, get_session_metadata, load_session_meta
 from apis.shared.threads.models import DEFAULT_SCOPE
-from apis.shared.threads.tasks import TASK_RUN_PROMPT_MAX_CHARS, invoke_task_run, task_card_context
+from apis.shared.threads.tasks import (
+    TASK_RUN_PROMPT_MAX_CHARS,
+    USER_TASK_CONTEXT,
+    invoke_task_run,
+    is_user_task,
+    task_card_context,
+)
 from apis.shared.sessions.rewind import parse_message_index
 from apis.shared.timestamps import utc_now_iso
 
@@ -419,6 +429,13 @@ async def start_suggestion(
     )
 
 
+#: A bound on the request only; the attachment limits decide how many a message may carry.
+TASK_FILES_CEILING = 50
+#: The id Run mints for a task's conversation, which is also what a client uploads its files under.
+_TASK_SESSION_RE = re.compile(rf"{re.escape(HEADLESS_SESSION_PREFIX)}[0-9a-f]{{16}}")
+_TASK_FILES_REFUSED = "A file can't be used for this task. Remove it and attach it again."
+
+
 class RunTaskRequest(BaseModel):
     """A task card's **Run** (chief-of-staff-thread.md §9.4): the Agent and the prompt as the user left them."""
 
@@ -426,6 +443,12 @@ class RunTaskRequest(BaseModel):
 
     agent_id: Optional[str] = Field(None, alias="agentId", min_length=1, max_length=256)
     prompt: Optional[str] = Field(None, min_length=1, max_length=TASK_RUN_PROMPT_MAX_CHARS)
+    file_upload_ids: List[str] = Field(
+        default_factory=list,
+        alias="fileUploadIds",
+        max_length=TASK_FILES_CEILING,
+        description="Files for the task's first message, uploaded to the conversation it will run in",
+    )
 
 
 class RunTaskResponse(BaseModel):
@@ -438,6 +461,28 @@ class RunTaskResponse(BaseModel):
 
 def _task_refused(code: int, detail: str) -> HTTPException:
     return HTTPException(status_code=code, detail=detail)
+
+
+async def _task_files_session(user: User, upload_ids: List[str]) -> str:
+    """The conversation a task's files were uploaded to, which is the one it will run in.
+
+    The tools that read "this conversation's files" look them up by session, so the files are
+    uploaded there before the task starts and nothing is copied. 400 unless every file is the
+    caller's own ready upload in one task conversation nobody has used yet.
+    """
+    if len(upload_ids) > current_limits_profile().max_files_per_message:
+        raise _task_refused(status.HTTP_400_BAD_REQUEST, "Too many files for one task")
+    repository = get_file_upload_repository()
+    files = await asyncio.gather(*(repository.get_file(user.user_id, upload_id) for upload_id in upload_ids))
+    usable = [f for f in files if f is not None and f.status == FileStatus.READY and f.linked_from is None]
+    sessions = {f.session_id for f in usable}
+    target = next(iter(sessions), "")
+    if len(usable) != len(files) or len(sessions) != 1 or not _TASK_SESSION_RE.fullmatch(target):
+        raise _task_refused(status.HTTP_400_BAD_REQUEST, _TASK_FILES_REFUSED)
+    existing = await load_session_meta(target, user.user_id)
+    if existing.row or existing.owned_by_other:
+        raise _task_refused(status.HTTP_400_BAD_REQUEST, _TASK_FILES_REFUSED)
+    return target
 
 
 @router.post(
@@ -458,7 +503,7 @@ async def run_task_card(
 
     Before the ``202``: the card (the caller's open suggestion in this thread session, not yet
     run; a second Run is 409), its Agent (``agentId``, else the thread's own scope) with the
-    caller's access to it, the context the task is handed (the card itself: title, why and
+    caller's access to it, its files (``_task_files_session``), the context the task is handed (the card itself: title, why and
     proposal, ``task_card_context``, never the thread's excerpt; its hash written onto the row by
     the same ``start_suggested`` as **Start**'s), the claim, the headless
     grant renewed from the caller's session, the start audit row, and the async invoke of the
@@ -489,10 +534,16 @@ async def run_task_card(
     )
     if agent is None:
         raise _task_refused(status.HTTP_404_NOT_FOUND, "Agent not found")
+    file_upload_ids = list(dict.fromkeys(body.file_upload_ids))
+    files_session_id = await _task_files_session(user, file_upload_ids) if file_upload_ids else None
 
     card = await _render_source_card(session_id, user)
     # The task is handed the card, never the thread's excerpt (``task_card_context``).
-    context_text = task_card_context(title=row.title, why=row.tldr, kind=row.task_kind, proposal=row.proposal)
+    context_text = (
+        USER_TASK_CONTEXT
+        if is_user_task(row)
+        else task_card_context(title=row.title or "", why=row.tldr, kind=row.task_kind, proposal=row.proposal)
+    )
     started = await asyncio.to_thread(
         store.start_suggested,
         user.user_id,
@@ -533,7 +584,7 @@ async def run_task_card(
         raise
 
     run_id = f"run-{uuid.uuid4().hex[:12]}"
-    target_session_id = f"{HEADLESS_SESSION_PREFIX}{uuid.uuid4().hex[:16]}"
+    target_session_id = files_session_id or f"{HEADLESS_SESSION_PREFIX}{uuid.uuid4().hex[:16]}"
     title = claimed.title or "Task"
     governance = GovernanceFloor(audit=runs_routes.get_run_audit_recorder())
     try:
@@ -565,6 +616,7 @@ async def run_task_card(
                 "prompt": prompt,
                 "contextText": context_text,
                 "title": title,
+                "fileUploadIds": file_upload_ids,
             },
         )
     except Exception:

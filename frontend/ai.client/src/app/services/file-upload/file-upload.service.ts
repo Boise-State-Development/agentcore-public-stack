@@ -341,6 +341,11 @@ export interface PendingUpload {
    * same way. The card offers Remove and no Retry. See `isPermanentUploadRefusal`.
    */
   permanent?: boolean;
+  /**
+   * Which composer the file is on, by its `idPrefix`; absent for the page's own. Two can be on
+   * screen at once (a thread and the task open beside it), and each shows and sends only its own.
+   */
+  composer?: string;
 }
 
 /**
@@ -547,11 +552,23 @@ export class FileUploadService {
    * card until it does, so without this an upload in that window counts
    * nowhere: not against the per-message limit, and not as in progress.
    */
-  private readonly _presigning = signal(0);
-  readonly presigningCount = this._presigning.asReadonly();
+  private readonly _presigning = signal<readonly string[]>([]);
+  readonly presigningCount = computed(() => this._presigning().length);
+
+  /** `presigningCount` for one composer. */
+  presigningFor(composer: string): number {
+    return this._presigning().filter(owner => owner === composer).length;
+  }
+
+  private endPresign(composer: string): void {
+    this._presigning.update(owners => {
+      const index = owners.indexOf(composer);
+      return index < 0 ? owners : [...owners.slice(0, index), ...owners.slice(index + 1)];
+    });
+  }
 
   readonly hasActivePendingUploads = computed(() =>
-    this._presigning() > 0 ||
+    this.presigningCount() > 0 ||
     this.pendingUploadsList().some(u => u.status === 'uploading' || u.status === 'completing')
   );
 
@@ -632,10 +649,11 @@ export class FileUploadService {
    *
    * @param sessionId - The session to associate the file with
    * @param file - The file to upload
+   * @param composer - The composer it is on (`PendingUpload.composer`)
    * @returns The upload metadata after completion
    * @throws FileUploadError on validation or upload failure
    */
-  async uploadFile(sessionId: string, file: File): Promise<CompleteUploadResponse> {
+  async uploadFile(sessionId: string, file: File, composer = ''): Promise<CompleteUploadResponse> {
     // Validate
     this.validateFile(file);
 
@@ -650,7 +668,7 @@ export class FileUploadService {
     };
 
     let presignResponse: PresignResponse;
-    this._presigning.update(count => count + 1);
+    this._presigning.update(owners => [...owners, composer]);
     try {
       presignResponse = await firstValueFrom(
         this.http.post<PresignResponse>(`${this.baseUrl()}/presign`, presignRequest).pipe(
@@ -658,7 +676,7 @@ export class FileUploadService {
         )
       );
     } catch (err) {
-      this._presigning.update(count => count - 1);
+      this.endPresign(composer);
       throw this.handleApiError(err, 'Failed to get upload URL', presignRequest);
     }
 
@@ -669,9 +687,10 @@ export class FileUploadService {
       uploadId: presignResponse.uploadId,
       status: 'uploading',
       progress: 0,
+      ...(composer ? { composer } : {}),
     };
     this.updatePendingUpload(presignResponse.uploadId, pendingUpload);
-    this._presigning.update(count => count - 1);
+    this.endPresign(composer);
 
     try {
       // Step 2: Upload to S3
@@ -1013,13 +1032,13 @@ export class FileUploadService {
   }
 
   /**
-   * Clear all completed uploads.
+   * Clear one composer's completed uploads.
    */
-  clearReadyUploads(): void {
+  clearReadyUploads(composer = ''): void {
     this._pendingUploads.update(map => {
       const newMap = new Map(map);
       for (const [id, upload] of newMap) {
-        if (upload.status === 'ready') {
+        if (upload.status === 'ready' && (upload.composer ?? '') === composer) {
           newMap.delete(id);
         }
       }

@@ -890,13 +890,20 @@ def retry_from_failed(
 
     ``migrationError`` is removed rather than left behind, so a subsequent
     failure's reason cannot be mistaken for this one's.
+
+    ``verifyAttempts`` and ``verifyResends`` go too: they bound one attempt. Left
+    behind, a migration that failed by reaching either limit failed again on the
+    retry's first check, whatever had been fixed since. ``migratedDocIds`` stays,
+    so a retry does not re-parse documents Bedrock already has; ``verify`` takes
+    off the ones it does not.
     """
     _conditional(
         _table().update_item,
         Key={"PK": kb_pk(assistant_id), "SK": kb_sk(app_kb_id)},
         UpdateExpression=(
             "SET migrationState = :shadow, migrationGeneration = :next, "
-            "GSI7_PK = :wpk, GSI7_SK = :wsk REMOVE migrationError"
+            "GSI7_PK = :wpk, GSI7_SK = :wsk "
+            "REMOVE migrationError, verifyAttempts, verifyResends"
         ),
         ConditionExpression="migrationGeneration = :gen AND migrationState = :failed",
         ExpressionAttributeValues={

@@ -1,6 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
 import * as s3 from 'aws-cdk-lib/aws-s3';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 import {
@@ -8,6 +7,7 @@ import {
   getRemovalPolicy,
   getResourceName,
 } from '../../config';
+import { publishResourceName } from '../data/resource-names';
 
 export interface SpaBucketConstructProps {
   config: AppConfig;
@@ -55,11 +55,11 @@ export class SpaBucketConstruct extends Construct {
       removalPolicy: getRemovalPolicy(config),
     });
 
-    new ssm.StringParameter(this, 'BucketNameParameter', {
-      parameterName: `/${config.projectPrefix}/frontend/bucket-name`,
-      stringValue: this.bucket.bucketName,
+    publishResourceName(this, 'BucketNameParameter', config, {
+      manifest: 'deploy',
+      key: 'frontend/bucket-name',
+      value: this.bucket.bucketName,
       description: 'S3 bucket name for frontend assets',
-      tier: ssm.ParameterTier.STANDARD,
     });
   }
 }

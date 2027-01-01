@@ -204,11 +204,11 @@ struct TaskChoiceStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.body.weight(.semibold))
-            .foregroundStyle(isPrimary ? Color(.systemBackground) : Color.primary)
+            .foregroundStyle(isPrimary ? Color(.systemBackground) : Color(.label))
             .frame(maxWidth: .infinity, minHeight: 48)
             .background {
                 if isPrimary {
-                    Capsule().fill(Color.primary)
+                    Capsule().fill(Color(.label))
                 } else {
                     Capsule().strokeBorder(Color(.separator), lineWidth: 1.5)
                 }
@@ -253,6 +253,8 @@ extension TaskRunProblem {
             String(localized: "This task was already run or set aside.")
         case .needsAgent:
             String(localized: "This thread has no Agent of its own. Run it from the web app, where you can choose one.")
+        case .filesRefused:
+            String(localized: "Those files can't go with this task. Remove them and attach them again.")
         case .unavailable:
             String(localized: "That Agent isn't available to you any more.")
         case .signedOut:
@@ -316,124 +318,6 @@ struct TaskStateLine: View {
         case .waitingForYou: .statusWarning
         case .done: .statusSuccess
         default: .secondary
-        }
-    }
-}
-
-/// Edit instructions: what the Agent will be given, in full and editable, and Run
-/// (§9.1). Start on the card runs the same thing unedited. The task runs in the
-/// background in its own conversation; anything it would send, post or change still asks first.
-struct RunTaskSheet: View {
-    let today: TodayModel
-    let card: TaskCard
-    /// The thread's own name, for "Runs on" when no Agent was matched.
-    let threadTitle: String?
-    @State private var draft: TaskRunDraft?
-    @State private var prompt = ""
-    @State private var loadFailed = false
-    @State private var running = false
-    @State private var problem: TaskRunProblem?
-    @State private var started = 0
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                if let draft {
-                    form(draft)
-                } else if loadFailed {
-                    ContentUnavailableView {
-                        Label("Couldn't open this task", systemImage: "exclamationmark.triangle")
-                    } actions: {
-                        Button("Try again") {
-                            Task { await load() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.accentFill)
-                    }
-                } else {
-                    ProgressView()
-                }
-            }
-            .navigationTitle("Run task")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Run") {
-                        Task { await run() }
-                    }
-                    .disabled(draft == nil || running || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-        }
-        .task { await load() }
-        .sensoryFeedback(.success, trigger: started)
-        .interactiveDismissDisabled(running)
-    }
-
-    private func form(_ draft: TaskRunDraft) -> some View {
-        Form {
-            Section {
-                Text(draft.card.title)
-                    .font(.headline)
-                if let why = draft.card.tldr {
-                    Text(why)
-                        .foregroundStyle(.secondary)
-                }
-                if let proposal = draft.card.proposal {
-                    Text(verbatim: proposal)
-                        .font(.callout)
-                }
-            }
-            Section("Runs on") {
-                Text(draft.agent?.name ?? threadTitle ?? String(localized: "This thread's Agent"))
-            }
-            Section {
-                TextEditor(text: $prompt)
-                    .frame(minHeight: 220)
-                    .accessibilityLabel("Instructions")
-            } header: {
-                Text("Instructions")
-            } footer: {
-                Text(
-                    "It runs in the background in its own conversation. Anything it would send, post or change asks you first."
-                )
-            }
-            if let problem {
-                Section {
-                    Text(problem.message)
-                        .foregroundStyle(.statusDanger)
-                }
-            }
-        }
-        .disabled(running)
-    }
-
-    private func load() async {
-        loadFailed = false
-        do {
-            let draft = try await today.draft(for: card)
-            prompt = draft.prompt
-            self.draft = draft
-        } catch {
-            loadFailed = true
-        }
-    }
-
-    private func run() async {
-        guard let draft else { return }
-        running = true
-        problem = nil
-        defer { running = false }
-        do {
-            try await today.run(draft, prompt: prompt)
-            started += 1
-            dismiss()
-        } catch {
-            problem = error
         }
     }
 }

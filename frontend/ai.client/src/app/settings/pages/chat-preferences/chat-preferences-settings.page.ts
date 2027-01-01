@@ -16,13 +16,14 @@ import { LocalSettingsService } from '../../../services/local-settings.service';
 import { SpinnerComponent } from '../../../components/spinner/spinner.component';
 import { isRetiring } from '../../../shared/utils/retirement';
 import { ManagedModel, keepsConversationsForReview } from '../../../admin/manage-models/models/managed-model.model';
+import { CompactionPreferenceComponent } from './compaction-preference.component';
 import { FEATURES } from '../../../services/features';
 import { HandoffNotificationService } from '../../../session/services/handoff/handoff-notification.service';
 
 @Component({
   selector: 'app-chat-preferences-settings',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NgIcon, RouterLink, SpinnerComponent],
+  imports: [NgIcon, RouterLink, SpinnerComponent, CompactionPreferenceComponent],
   providers: [
     provideIcons({ heroSparkles, heroChatBubbleLeftRight, heroChevronRight, heroBugAnt, heroBellAlert }),
   ],
@@ -138,6 +139,10 @@ import { HandoffNotificationService } from '../../../session/services/handoff/ha
           </div>
         </form>
       </div>
+
+      @if (features.compactionSettings) {
+        <app-compaction-preference [modelId]="previewModelId()" />
+      }
 
       <!-- Show Token Count toggle -->
       <div class="rounded-lg border border-gray-200 bg-white dark:border-white/10 dark:bg-gray-800">
@@ -331,6 +336,17 @@ export class ChatPreferencesSettingsPage {
     // because the computed input hasn't changed.
     if (!settings || models.length === 0) return '';
     return settings.defaultModelId ?? '';
+  });
+
+  /**
+   * The model a new conversation starts on: the saved default, or its successor once retired, else
+   * the organization's. A saved id can outlive its model, so it only counts while it is on offer.
+   */
+  protected readonly previewModelId = computed(() => {
+    const models = this.modelService.availableModels();
+    const saved = this.currentDefaultModelId();
+    if (models.some((m) => m.modelId === saved)) return saved;
+    return this.modelService.successorFor(saved)?.modelId ?? models.find((m) => m.isDefault)?.modelId ?? null;
   });
 
   async onModelChange(event: Event): Promise<void> {

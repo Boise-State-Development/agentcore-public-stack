@@ -56,9 +56,6 @@ export interface LambdaAlarmsConstructProps {
  * token-enrichment is worth alarming precisely because its handler is fail-open —
  * an error means MCP tools silently lose user-identity claims rather than a
  * visible login failure. Its group's description says so.
- *
- * rag-cors-updater is excluded: a deploy-time custom resource whose failure fails
- * the CloudFormation deploy directly.
  */
 export class LambdaAlarmsConstruct extends Construct {
   constructor(scope: Construct, id: string, props: LambdaAlarmsConstructProps) {

@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { TestBed } from '@angular/core/testing';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { ConfigService } from '../../services/config.service';
 import { FEATURES } from '../../services/features';
 import { ThreadSummary } from '../../threads/thread.models';
@@ -49,6 +49,15 @@ const MINE: AssistantState = {
 
 describe('AssistantEntryComponent', () => {
   let http: HttpTestingController;
+  let fixture: ComponentFixture<AssistantEntryComponent>;
+
+  async function settle(): Promise<void> {
+    for (let i = 0; i < 3; i++) {
+      await new Promise(resolve => setTimeout(resolve));
+      await fixture.whenStable();
+      fixture.detectChanges();
+    }
+  }
 
   async function render(state: AssistantState | null, threads: ThreadSummary[] = []) {
     TestBed.resetTestingModule();
@@ -60,20 +69,16 @@ describe('AssistantEntryComponent', () => {
         provideHttpClientTesting(),
         { provide: ConfigService, useValue: { appApiUrl: signal('http://localhost:8000') } },
         { provide: FEATURES, useValue: { personalAssistants: true } },
-        { provide: ThreadsService, useValue: { threads: { hasValue: () => true, value: () => threads } } },
+        { provide: ThreadsService, useValue: { refresh: () => undefined, threads: { hasValue: () => true, value: () => threads } } },
       ],
     });
     http = TestBed.inject(HttpTestingController);
-    const fixture = TestBed.createComponent(AssistantEntryComponent);
+    fixture = TestBed.createComponent(AssistantEntryComponent);
     fixture.detectChanges();
     const req = http.expectOne(URL);
     if (state) req.flush(state);
     else req.flush({ detail: 'Not found' }, { status: 404, statusText: 'Not Found' });
-    for (let i = 0; i < 3; i++) {
-      await new Promise(resolve => setTimeout(resolve));
-      await fixture.whenStable();
-      fixture.detectChanges();
-    }
+    await settle();
     return fixture.nativeElement as HTMLElement;
   }
 
@@ -93,15 +98,24 @@ describe('AssistantEntryComponent', () => {
     expect(link?.textContent).toContain('A morning brief and check-ins in one thread');
   });
 
-  it('links an assistant with no thread yet to its page and says when its first brief comes', async () => {
+  it('starts the thread of an assistant that has none, saying so when it fails', async () => {
     const root = await render(MINE);
     const row = root.querySelector('[data-testid="assistant-row"]');
-    const [open, settings] = [...(row?.querySelectorAll('a') ?? [])];
-    expect(open.getAttribute('href')).toBe('/assistant');
-    expect(open.textContent).toContain('Chief of staff');
-    expect(open.textContent).toContain('First brief at 7:00 AM');
-    expect(settings.getAttribute('aria-label')).toBe('Chief of staff settings');
+    const open = row?.querySelector('button');
+    expect(open?.textContent).toContain('Chief of staff');
+    expect(open?.textContent).toContain('Start chatting');
+    expect(row?.querySelector('a')?.getAttribute('aria-label')).toBe('Chief of staff settings');
     expect(root.querySelector('[data-testid="assistant-create"]')).toBeNull();
+
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    open?.click();
+    http.expectOne(`${URL}/thread`).flush({}, { status: 503, statusText: 'Unavailable' });
+    await settle();
+    expect(open?.textContent).toContain('Couldn’t open the chat. Try again.');
+    open?.click();
+    http.expectOne(`${URL}/thread`).flush({ assistantId: 'pa-1', sessionId: 'day-1', created: true });
+    await settle();
+    expect(navigate).toHaveBeenCalledWith(['/s', 'day-1'], { queryParams: { assistantId: 'pa-1' } });
   });
 
   it('opens the thread once it exists, with its newest line and unread dot', async () => {

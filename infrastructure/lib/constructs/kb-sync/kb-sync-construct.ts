@@ -8,7 +8,6 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sns from 'aws-cdk-lib/aws-sns';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as path from 'path';
 import { Construct } from 'constructs';
 
@@ -16,6 +15,7 @@ import { AppConfig } from '../../config';
 import { AlarmFactory } from '../observability/alarm-factory';
 import { grantManagedKbDocumentDeletion } from '../managed-kb/managed-kb-role-construct';
 import { logRetentionFor } from '../observability/log-retention';
+import { publishResourceName } from '../data/resource-names';
 
 export interface KbSyncConstructProps {
   config: AppConfig;
@@ -257,18 +257,18 @@ export class KbSyncConstruct extends Construct {
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
 
-    new ssm.StringParameter(this, 'DispatcherFunctionNameParameter', {
-      parameterName: `/${config.projectPrefix}/kb-sync/dispatcher-function-name`,
-      stringValue: this.dispatcherLambda.functionName,
+    publishResourceName(this, 'DispatcherFunctionNameParameter', config, {
+      manifest: 'deploy',
+      key: 'kb-sync/dispatcher-function-name',
+      value: this.dispatcherLambda.functionName,
       description: 'KB sync dispatcher Lambda function name (consumed by backend workflow code-deploy step)',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
-    new ssm.StringParameter(this, 'WorkerFunctionNameParameter', {
-      parameterName: `/${config.projectPrefix}/kb-sync/worker-function-name`,
-      stringValue: this.workerLambda.functionName,
+    publishResourceName(this, 'WorkerFunctionNameParameter', config, {
+      manifest: 'deploy',
+      key: 'kb-sync/worker-function-name',
+      value: this.workerLambda.functionName,
       description: 'KB sync worker Lambda function name (consumed by backend workflow code-deploy step)',
-      tier: ssm.ParameterTier.STANDARD,
     });
   }
 }

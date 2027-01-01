@@ -207,6 +207,7 @@ def cmd_ask(args: argparse.Namespace) -> int:
     written = run_jobs(
         client, plan_jobs(runs, plants, availability, args.k), results_path,
         model_id=args.model_id, temperature=args.temperature, done=done, workers=args.workers,
+        max_tokens=args.max_tokens, effort=args.effort,
     )
     print(f"wrote {written} rows to {results_path} ({len(done)} already present)")
     return 0
@@ -231,7 +232,7 @@ def cmd_records(args: argparse.Namespace) -> int:
     def one(transcript: Any) -> List[Dict[str, Any]]:
         return build_records(
             client, transcript, model_id=args.model_id,
-            chunk_turns=args.chunk_turns, max_words=args.record_words,
+            chunk_turns=args.chunk_turns, max_words=args.record_words, effort=args.effort,
         )
 
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
@@ -291,6 +292,7 @@ def build_parser() -> argparse.ArgumentParser:
     rec.add_argument("--record-words", type=int, default=250,
                      help="Word cap per record. 600 with --chunk-turns 2 reaches prod's ~20k-token records.")
     rec.add_argument("--workers", type=int, default=1, help="Transcripts summarized in parallel.")
+    rec.add_argument("--effort", default=None, help="For a model that refuses temperature (Claude 5.x), e.g. low.")
     rec.add_argument("--region", default="us-west-2")
     rec.add_argument("--yes", action="store_true")
     rec.set_defaults(func=cmd_records)
@@ -300,6 +302,8 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("--model-id", default="us.anthropic.claude-haiku-4-5-20251001-v1:0")
     ask.add_argument("--k", type=int, default=3)
     ask.add_argument("--temperature", type=float, default=None, help="Omit for the model default (production).")
+    ask.add_argument("--effort", default=None, help="output_config.effort, for a Claude 5.x model.")
+    ask.add_argument("--max-tokens", type=int, default=64, help="Raise it (2000) for a model that thinks.")
     ask.add_argument("--arms", default=None, help="Subset of the arms `cut` produced.")
     ask.add_argument("--limit-variants", type=int, default=None, help="Smoke test on the first N variants.")
     ask.add_argument("--workers", type=int, default=1,

@@ -15,6 +15,7 @@ import { resolveAppApiParams, buildAppApiEnvironment } from './app-api-environme
 import { PlatformComputeRefs } from '../platform-compute-refs';
 import { grantAppApiPermissions } from './app-api-iam-grants';
 import { logRetentionFor } from '../observability/log-retention';
+import { publishResourceName } from '../data/resource-names';
 
 /**
  * Health-check cadence for the app-api target group and container. Exported
@@ -392,23 +393,23 @@ export class AppApiServiceConstruct extends Construct {
     //   - the task definition family name to call
     //     register-task-definition (CDK-auto-generated; the
     //     workflow registers new revisions of the same family)
-    new ssm.StringParameter(this, 'AppApiClusterNameParameter', {
-      parameterName: `/${config.projectPrefix}/app-api/cluster-name`,
-      stringValue: ecsCluster.clusterName,
+    publishResourceName(this, 'AppApiClusterNameParameter', config, {
+      manifest: 'deploy',
+      key: 'app-api/cluster-name',
+      value: ecsCluster.clusterName,
       description: 'ECS cluster name for App API (consumed by the backend workflow code-deploy step)',
-      tier: ssm.ParameterTier.STANDARD,
     });
-    new ssm.StringParameter(this, 'AppApiServiceNameParameter', {
-      parameterName: `/${config.projectPrefix}/app-api/service-name`,
-      stringValue: this.ecsService.serviceName,
+    publishResourceName(this, 'AppApiServiceNameParameter', config, {
+      manifest: 'deploy',
+      key: 'app-api/service-name',
+      value: this.ecsService.serviceName,
       description: 'ECS service name for App API (consumed by the backend workflow code-deploy step)',
-      tier: ssm.ParameterTier.STANDARD,
     });
-    new ssm.StringParameter(this, 'AppApiTaskDefFamilyParameter', {
-      parameterName: `/${config.projectPrefix}/app-api/task-def-family`,
-      stringValue: taskDefinition.family,
+    publishResourceName(this, 'AppApiTaskDefFamilyParameter', config, {
+      manifest: 'deploy',
+      key: 'app-api/task-def-family',
+      value: taskDefinition.family,
       description: 'ECS task definition family name for App API (consumed by the backend workflow code-deploy step to register new revisions)',
-      tier: ssm.ParameterTier.STANDARD,
     });
 
     // ── Outputs ──
