@@ -1,6 +1,6 @@
 # Idle returns: compaction, cache TTL, and a recoverable original
 
-**Status:** design only. No application code until the developer agrees.
+**Status:** design only. No application code until the developer agrees. Build plan: [`idle-return-trim.md`](../specs/idle-return-trim.md).
 **Follows:** [`idle-return-context.md`](idle-return-context.md) (PR 2039) and Run 2 of [`conversation-usage-patterns.md`](conversation-usage-patterns.md).
 **Data:** production `C#` cost rows from 2026-10-17 to 2026-11-14: 77,051 calls and $3,231. Content-free fields only: `tokenUsage`, `cost`, `cacheStatus`, `cacheGapSeconds`, `compactionEvents`, `turnDurationMs`, model id, and `toolCalls` names. Nothing here names a conversation or a user.
 
