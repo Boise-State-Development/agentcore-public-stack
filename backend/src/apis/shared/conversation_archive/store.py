@@ -20,10 +20,11 @@ import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from typing import Any, Awaitable, Callable, List, Optional, Sequence, Set
 
 from apis.shared.aws_clients import get_client
-from apis.shared.conversation_archive.documents import ArchivedTurn, parse_archive_key, session_prefix
+from apis.shared.conversation_archive.documents import ArchivedTurn, archive_key, parse_archive_key, session_prefix
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,9 @@ BUCKET_SSM_SUFFIX = "conversations/archive-bucket-name"
 
 # A failed SSM lookup is retried after this long rather than on every turn.
 _NEGATIVE_CACHE_SECONDS = 300.0
+
+# A create that loses its key to a concurrent write looks again this many times.
+_PLACEMENT_ATTEMPTS = 3
 
 _bucket_lock = threading.Lock()
 _cached_bucket: Optional[str] = None
@@ -134,62 +138,120 @@ def is_same_turn(existing: ArchivedTurn, turn: ArchivedTurn) -> bool:
     )
 
 
+def _later_indexes(s3: Any, bucket: str, turn: ArchivedTurn) -> Optional[List[int]]:
+    """Archived turn numbers of ``turn``'s session at or after its own, ascending.
+
+    Empty is the normal case: nothing archived sits at or past a turn that just
+    ran. None when the listing failed, so the caller can't tell.
+    """
+    params: dict = {"Bucket": bucket, "Prefix": session_prefix(turn.user_id, turn.session_id)}
+    if turn.message_index > 0:
+        params["StartAfter"] = archive_key(turn.user_id, turn.session_id, turn.message_index - 1)
+    indexes: List[int] = []
+    try:
+        for page in s3.get_paginator("list_objects_v2").paginate(**params):
+            for obj in page.get("Contents", []):
+                parsed = parse_archive_key(obj["Key"])
+                if parsed is not None and parsed[2] >= turn.message_index:
+                    indexes.append(parsed[2])
+    except Exception as exc:  # noqa: BLE001 — placement falls back to the computed number
+        logger.warning("Conversation archive listing before a write failed (%s)", type(exc).__name__)
+        return None
+    return sorted(indexes)
+
+
+def _put_conditional(s3: Any, bucket: str, turn: ArchivedTurn, condition: dict) -> Optional[bool]:
+    """True when written, False when the condition failed, None on any other error."""
+    try:
+        s3.put_object(
+            Bucket=bucket, Key=turn.key, Body=turn.to_json(), ContentType="application/json", **condition
+        )
+        return True
+    except Exception as exc:  # noqa: BLE001 — best-effort; see module docstring
+        if _status(exc) in (409, 412):
+            return False
+        logger.warning("Conversation archive put failed for message %s", turn.message_index, exc_info=True)
+        return None
+
+
+def _append_turn(s3: Any, bucket: str, turn: ArchivedTurn) -> bool:
+    """Create ``turn`` at its own number, or after every archived turn if that range is used.
+
+    A turn's number is how many messages Memory holds before it. Once the
+    session's oldest events expire that count drops, and a new turn's number
+    falls among the archived ones. The turn then goes two past the last one (a
+    user message and its reply), which keeps it in order and never collides.
+    """
+    for _ in range(_PLACEMENT_ATTEMPTS):
+        later = _later_indexes(s3, bucket, turn)
+        placed = replace(turn, message_index=later[-1] + 2) if later else turn
+        outcome = _put_conditional(s3, bucket, placed, {"IfNoneMatch": "*"})
+        if outcome:
+            if placed is not turn:
+                logger.info(
+                    "Conversation archive: message %s archived as %s (older messages have expired)",
+                    turn.message_index, placed.message_index,
+                )
+            return True
+        if outcome is None:
+            return False
+        if later is None:
+            break
+    logger.warning(
+        "Conversation archive key for message %s is already taken; not overwritten", turn.message_index
+    )
+    return False
+
+
 def put_turn_guarded(turn: ArchivedTurn, *, expect_existing: bool) -> bool:
     """Write the live turn's object without ever replacing a different turn's.
 
-    ``expect_existing`` is False for a turn this request started: its key must
-    be new, so the put is conditional on no object being there (S3
-    ``If-None-Match: *``). It is True for a turn that began in an earlier
-    request (a resume after a pause, a continuation), whose key the earlier
-    request may already have written: the object is read first and replaced
-    only if it is the same turn (:func:`is_same_turn`), conditional on its ETag.
-    A read that fails or finds nothing falls back to the create-only put, so
-    the guard never overwrites an object it has not read. Returns True if the
-    object was written. Never raises.
+    ``expect_existing`` is False for a turn this request started: it is created
+    at its own number, or after the last archived turn when that range is
+    already used (:func:`_append_turn`). It is True for a turn that began in an
+    earlier request (a resume after a pause, a continuation), whose object that
+    request may already have written. The one at its number, else the session's
+    last one (where a renumbered pause went), is replaced only if it is the same
+    turn (:func:`is_same_turn`), conditional on its ETag. A read that fails or
+    finds nothing falls back to creating it, so the guard never overwrites an
+    object it has not read. Returns True if the object was written. Never raises.
     """
     bucket = archive_bucket_name()
     if not bucket:
         return False
     s3 = get_client("s3", _region())
-    condition = {"IfNoneMatch": "*"}
-    if expect_existing:
+    if not expect_existing:
+        return _append_turn(s3, bucket, turn)
+
+    def replace_if_same(index: int) -> Optional[bool]:
+        """Whether the object at ``index`` was this turn and is now replaced; None if it can't be read."""
+        target = replace(turn, message_index=index)
         try:
-            current = s3.get_object(Bucket=bucket, Key=turn.key)
+            current = s3.get_object(Bucket=bucket, Key=target.key)
             existing = ArchivedTurn.from_json(current["Body"].read())
         except Exception as exc:  # noqa: BLE001 — a failed read only narrows the write to create-only
             if _status(exc) not in (403, 404):
                 logger.warning(
                     "Conversation archive read before re-archive failed for message %s (%s)",
-                    turn.message_index, type(exc).__name__,
+                    index, type(exc).__name__,
                 )
-        else:
-            if not is_same_turn(existing, turn):
-                logger.warning(
-                    "Conversation archive key for message %s holds a different turn; not overwritten",
-                    turn.message_index,
-                )
-                return False
-            condition = {"IfMatch": current["ETag"]}
-    try:
-        s3.put_object(
-            Bucket=bucket,
-            Key=turn.key,
-            Body=turn.to_json(),
-            ContentType="application/json",
-            **condition,
-        )
+            return None
+        if not is_same_turn(existing, target):
+            return False
+        return bool(_put_conditional(s3, bucket, target, {"IfMatch": current["ETag"]}))
+
+    at_own_number = replace_if_same(turn.message_index)
+    if at_own_number:
         return True
-    except Exception as exc:  # noqa: BLE001 — best-effort; see module docstring
-        if _status(exc) == 412:
-            logger.warning(
-                "Conversation archive key for message %s is already taken; not overwritten",
-                turn.message_index,
-            )
-        else:
-            logger.warning(
-                "Conversation archive put failed for message %s", turn.message_index, exc_info=True
-            )
-        return False
+    later = _later_indexes(s3, bucket, turn)
+    if later and later[-1] != turn.message_index and replace_if_same(later[-1]):
+        return True
+    if at_own_number is None and turn.message_index not in (later or []):
+        return _append_turn(s3, bucket, turn)
+    logger.warning(
+        "Conversation archive key for message %s holds a different turn; not overwritten", turn.message_index
+    )
+    return False
 
 
 def delete_session_archive(user_id: str, session_id: str) -> int:

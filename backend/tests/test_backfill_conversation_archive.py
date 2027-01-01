@@ -109,11 +109,12 @@ class World:
         if history is not None:
             self.histories[session_id] = history
 
-    def display_text(self, session_id: str, message_id: int, text: str, user_id: str = "user-a") -> None:
+    def display_text(self, session_id: str, message_id: int, text: str, user_id: str = "user-a", **extra) -> None:
         self.table.put_item(Item={
             "PK": f"USER#{user_id}", "SK": f"D#{session_id}#{message_id}",
             "GSI_PK": f"SESSION#{session_id}", "GSI_SK": f"D#{message_id}",
             "userId": user_id, "sessionId": session_id, "messageId": message_id, "displayText": text,
+            **extra,
         })
 
     def cost_row(self, session_id: str, message_id: int, user_id: str = "user-a", **ids) -> None:
@@ -140,6 +141,7 @@ class World:
             history=self.history,
             context=lambda u, s: backfill.load_turn_context(self.table, u, s),
             existing=lambda u, s: backfill.existing_keys(self.s3, BUCKET, u, s),
+            archived=lambda keys: backfill.read_archived(self.s3, BUCKET, keys),
             put=lambda turn: backfill.put_if_absent(self.s3, BUCKET, turn),
             apply=apply,
             now=NOW,
@@ -512,3 +514,61 @@ def test_a_dry_run_needs_no_override_where_indexing_is_off(monkeypatch):
     captured = _deployment(monkeypatch, "false")
     assert backfill.main(["--project-prefix", "dev-x"]) == 0
     assert captured["apply"] is False
+
+
+# ── conversations whose oldest messages have expired ─────────────────────────
+def _talk(turns: int) -> List[backfill.HistoryMessage]:
+    return _history(*[m for n in range(turns) for m in (_user(f"question {n}"), _assistant(f"answer {n}"))])
+
+
+def test_a_conversation_that_lost_its_head_is_not_archived_twice(world):
+    """The December 2026 prod runs: two messages expired, so turn 1 read as message 0
+    and every archived turn looked missing."""
+    world.session("s1", _talk(4))
+    world.run(apply=True)
+    before = world.keys()
+
+    world.histories["s1"] = _talk(4)[2:]
+    report = world.run(apply=True)
+
+    assert world.keys() == before
+    assert (report.renumbered_sessions, report.turns, report.already_archived, report.written) == (1, 3, 3, 0)
+
+
+def test_a_turn_the_live_write_refused_is_recovered_at_its_real_number(world):
+    """Eight messages, two expired, then a new turn: its number (6) was taken, so only Memory has it."""
+    world.session("s1", _talk(4))
+    world.run(apply=True)
+
+    world.histories["s1"] = _talk(5)[2:]
+    report = world.run(apply=True)
+
+    assert report.written == 1
+    turn = ArchivedTurn.from_json(world.body(archive_key("user-a", "s1", 8)))
+    assert (turn.user_text, turn.assistant_text) == ("question 4", "answer 4")
+    assert world.run(apply=True).written == 0
+
+
+def test_a_missing_turn_between_archived_ones_keeps_its_place(world):
+    world.session("s1", _talk(5))
+    world.run(apply=True)
+    world.s3.delete_object(Bucket=BUCKET, Key=archive_key("user-a", "s1", 4))
+
+    world.histories["s1"] = _talk(5)[2:]
+    world.run(apply=True)
+
+    turn = ArchivedTurn.from_json(world.body(archive_key("user-a", "s1", 4)))
+    assert turn.user_text == "question 2"
+
+
+def test_expired_heads_match_display_text_and_agents_by_time(world):
+    """Rows are keyed by the number a message had when it was sent, so after the
+    head expires message 2's row would land on what is now message 2, another turn."""
+    full = _talk(3)
+    world.session("s1", full[2:])
+    world.display_text("s1", 2, "the words typed for turn one", timestamp=full[2][1])
+
+    world.run(apply=True)
+
+    words = [ArchivedTurn.from_json(world.body(key)).user_text for key in world.keys()]
+    assert words == ["the words typed for turn one", "question 2"]

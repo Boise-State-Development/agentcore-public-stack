@@ -17,7 +17,12 @@ from unittest.mock import patch
 import pytest
 
 from apis.shared.conversation_archive import ArchivedTurn, drain_pending
-from apis.shared.conversation_archive.live import appended_since, schedule_turn_archive, tail_anchor
+from apis.shared.conversation_archive.live import (
+    appended_since,
+    schedule_refused_turn_archive,
+    schedule_turn_archive,
+    tail_anchor,
+)
 
 
 def _user(text):
@@ -239,3 +244,23 @@ def test_appended_since_a_lost_anchor_is_unplaceable():
 
 def test_appended_since_never_raises():
     assert appended_since(object(), _user("q")) is None
+
+
+@pytest.mark.asyncio
+async def test_a_refused_turn_archives_the_question_alone(written):
+    assert schedule_refused_turn_archive(user_id="u1", session_id="s1", user_text="one more?", count_before=lambda: 6)
+    await drain_pending()
+
+    [(turn, expect_existing)] = written
+    assert (turn.message_index, turn.user_text, turn.assistant_text) == (6, "one more?", "")
+    assert expect_existing is False
+
+
+@pytest.mark.asyncio
+async def test_a_refused_turn_is_not_archived_with_the_index_off_or_in_a_preview(written, monkeypatch):
+    kwargs = dict(user_id="u1", user_text="hi", count_before=lambda: 0)
+    assert not schedule_refused_turn_archive(session_id="preview-1", **kwargs)
+    monkeypatch.setenv("CONVERSATION_INDEX_ENABLED", "false")
+    assert not schedule_refused_turn_archive(session_id="s1", **kwargs)
+    await drain_pending()
+    assert written == []
