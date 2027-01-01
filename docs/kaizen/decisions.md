@@ -157,3 +157,16 @@ the new context would have to be to re-open it.
 - **Decision**: **Decline as queue items.** They are not verified as done.
 - **Reasoning**: three unmarked cycles. The fixes themselves shipped in October; what was left was confirming them in prod, plus settling one knowledge base's byte counter. The deleted-agent rows chore was listed with these but stays open, because it removes data users meant to delete.
 - **Re-open only if**: a symptom appears: missing `prefixTokens` on a `global.*` model that supports CountTokens, a knowledge base refusing uploads under its cap, or a recreated `KB#` row after a teardown.
+
+### [2027-01-01] Declined — the background idle-compaction job
+- **Origin**: review-queue.md ▸ [2026-11-03] "Spike idle-time compaction after the cache TTL" and [2026-12-25] "Retire the idle-compaction build"; reviews/2026-12-25.md ▸ #7 (announced default). **Logged by default in reviews/2027-01-01.md**, not by a mark from Phil; revert this entry to re-open it.
+- **Decision**: **Decline the background job only.** This does not decline cutting a long conversation when the user returns.
+- **Reasoning**: the 12-25 review argued the saving was only $30–$90 over 28 days. That number was out of date: `docs/one-pagers/idle-return-policy.md` re-sized it at $200–$300, because a cut also shrinks every later read. The job still loses, because deciding the cut after the turn and applying it at the next cold call gets about the same saving without a timer in an idle microVM.
+- **Re-open only if**: the return-time cut is built and misses a saving that only a timer could get.
+
+### [2027-01-01] Declined — 13 queue entries older than 2026-09-01
+- **Origin**: reviews/2026-12-25.md ▸ Retirement Candidates (announced default). **Logged by default in reviews/2027-01-01.md**, not by a mark from Phil; revert the queue move to re-open any of them.
+- **Decision**: **Decline as queue items.** None is verified as done.
+- **The 13**: [08-28] context-overflow hardening; [08-14] W5 memory bill, cost cookbook audit, unwired Strands 1.51 capabilities; [07-24] multi-provider caching audit; [07-17] SSE parser hardening, curl pin; [07-10] signed approvals; [07-06] managed Harness, Mantle watchlist; [07-03] approval state; [05-29] sync-in-async sweep; [05-10] A2A participants.
+- **Reasoning**: no review had ranked them since 2026-10-01.
+- **Re-open only if**: a symptom or a user request makes one of them current. Write a new entry with that evidence.
