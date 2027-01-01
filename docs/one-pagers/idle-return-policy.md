@@ -6,7 +6,7 @@
 
 **Bottom line:**
 
-- **Go: compact at the idle return, but only with the original kept recoverable.** The cut is decided after a turn ends and applied only when the next call is cold. Replayed, it nets **+$200–300 over 28 days**, and it adds nothing before the first token. The Haiku 5.5 screen (below) shows the cut alone loses real recall: 22/36 recalls against 36/36 for the control. So the recoverable original is a requirement, not an option.
+- **Go: compact at the idle return, but only with the original kept recoverable.** The cut is decided after a turn ends and applied only when the next call is cold. Replayed, it nets **+$200–300 over 28 days**, and it adds nothing before the first token. The Haiku 5.5 screen (below) shows the cut alone loses real recall: 22/36 recalls against 36/36 for the control. So the recoverable original is a requirement, not an option. The follow-up test (2026-12-30) ran that arm on synthetic conversations: on Sonnet 5.6 it recalled 107 of 108 facts with the weakest summary, against 48 without it ([results](#the-recoverable-original-test-haiku-55-and-sonnet-56-2026-12-30)).
 - **No-go: a 1-hour TTL, in every form we replayed.** Combining it with compaction makes compaction worse, not better.
 - **Go: the notice.** It is an additive change to the `compaction` event and is safe for both clients.
 
@@ -70,7 +70,7 @@ All figures are input-side spend on Claude calls (base $2,457 over 28 days). Out
 | Policy | 28-day net | Quality risk | TTFT effect | Verdict |
 |---|---:|---|---|---|
 | (a) Today | $0 | — | — | baseline |
-| (b) Cut at return, T = 40K, decided after the turn (trigger T3) | **+$268 to +$324**, less ≤$14 decision cost and $4–20 reach-back | Lossy, on about 1,100–1,260 cuts in 380–450 conversations. Screen without H3: 22/36 against 36/36, and every failure abstained. H3 arm not yet run | None new. The apply is the existing head-of-turn step. The decision delays `done`, not the first token | **Go**, behind an in-development flag, gated on the eval |
+| (b) Cut at return, T = 40K, decided after the turn (trigger T3) | **+$268 to +$324**, less ≤$14 decision cost and $4–20 reach-back | Lossy, on about 1,100–1,260 cuts in 380–450 conversations. Screen without H3: 22/36 against 36/36, and every failure abstained. With H3, on synthetic conversations: 107/108 (Sonnet 5.6) and 98/108 (Haiku 5.5) on the fallback summary | None new. The apply is the existing head-of-turn step. The decision delays `done`, not the first token | **Go**, behind an in-development flag, gated on the eval |
 | (b) T = 60K / 80K | +$253–308 / +$212–262 | Fewer cuts (893–1,059 / 611–736) | Same | Fallback if the eval fails at 40K |
 | (b) Decided concurrently with the return turn, applied next turn (T2) | +$10 to +$16 | Same as T3 | None | **No-go**: the second re-write eats the saving |
 | (b) Background cut a few minutes after the last turn (T1) | ≈ T3, less the summaries for the 47% who never return | Same | None, but it needs a timer in an idle microVM | **No-go**: T3 gets the same saving without the timer |
@@ -174,13 +174,71 @@ The whole screen cost about $0.31. That includes one probe sample and a first at
 - **Every cut here used the fallback summary, not AWS Memory's.** No `Retrieved N summaries from LTM` lines appeared, even with the cut decided more than 5 minutes after turn 1. In prod the fallback is rarer: across the 729 sessions that record a summary source, 89% of the latest cuts used AWS Memory summaries (472 updated since 2026-10-17). A cut at 40K lands in younger conversations than today's 100K cuts, though, so its fallback share will be higher. **This screen measures the fallback regime: the floor, not the typical case.**
 - **The low cap first tripped document offload instead.** At a 14.8K cap, every sample crossing the ceiling offloaded the attached document on a warm turn. The context fell below the cap and no conversation cut ever happened. The run was discarded, and the cases were rebuilt without an attachment. At a 40K trigger the same interaction applies, so the design must keep a return cut from triggering a warm document offload.
 
+### The recoverable-original test (Haiku 5.5 and Sonnet 5.6, 2026-12-30)
+
+**What it is.** `backend/scripts/idle_return_eval.py` replays the synthetic grant-proposal conversations of the compaction harness through the production compaction code, with a ten-minute pause before every turn. It then asks for each of nine planted facts per conversation. Trimming starts above 40K tokens and cuts to about 20K of history. There are 12 conversations and 108 facts per arm on each model.
+
+**The lookup is a stand-in.** Nothing in the application writes the dropped turns anywhere yet. The script renders them as text, names them in one line after the summary, and answers `retrieve_offloaded_content` through the Strands offloader's own search code at production's 4,000-token bound. Every arm has the same tool list.
+
+**Pass rule, set before the scored runs:** the recoverable arm loses at most 5 of 108 facts against the full history, with no significant drop (paired exact McNemar), and a return costs less than on the full history with lookups counted.
+
+| Facts recalled, of 108 | Sonnet 5.6 (30 and 48 turns, 1 answer each) | Haiku 5.5 (30 turns, majority of 3) |
+|---|---:|---:|
+| Full history | 108 | 108 |
+| Today's compaction | 107 | 107 |
+| Trimmed, model-written summary | 108 | 107 |
+| **Trimmed, model-written summary, recoverable** | **108** | **107** |
+| Trimmed, fallback summary | 48 | 62 |
+| **Trimmed, fallback summary, recoverable** | **107** | **98** |
+
+Both models pass with a model-written summary. On the fallback summary, Sonnet passes and Haiku does not (10 facts lost, p = 0.002). The two fallback arms were added after a one-conversation trial showed the model-written summary already carrying nearly every fact, and before the scored runs.
+
+An answer that differs only by a leading "the" or "Room", or a trailing "pages", counts as right on every arm.
+
+| First call after a pause, Sonnet 5.6 | Tokens | Cost |
+|---|---:|---:|
+| Full history | 131,751 | $0.363 |
+| Today's compaction | 74,782 | $0.206 |
+| Trimmed, model-written summary, recoverable | 38,523 | $0.106 |
+
+**What it shows:**
+
+- **The recoverable original is insurance against a poor summary.** With a good summary, Haiku called a tool on 8 of 324 answers and Sonnet on none. With the fallback summary, tools were used on 43% and 55% of answers.
+- **Lookups barely touch the saving.** An answer that used a tool cost $0.007 more on Sonnet, against $0.10 saved on the call that opens the return.
+- **Haiku gains nothing at 40K.** Its 100K window already puts today's trigger at 50K. The trimmed context came back larger than today's (39,889 against 32,978 tokens), because its floor is higher. The case for this policy is on models with a wide window.
+- **Haiku's misses came from looking in the wrong place.** In a logged rerun of seven conversations, all five missed answers had searched the unrelated `search_sources` tool, found nothing and stopped. Searching the stored turns works: across the logged runs on both models, 208 of 215 searches returned the fact.
+- **The pointer's wording matters.** A more direct line ("search that reference first … other tools do not contain this conversation") took Haiku from 98 to 103 facts. It was written after reading the misses and scored on the same conversations, so treat it as exploratory.
+
+**What it does not show:**
+
+- The planted facts stand out from random filler, so they are easier to summarize and to search for than facts in real work.
+- Each question needs one fact. Tasks that combine many earlier details, and attached documents, were not tested.
+- The model-written summaries start from records written by Haiku 5.5 in imitation of AWS Memory's, not from AWS Memory itself.
+- Every return here is cold. Back-to-back messages were not tested, and neither was Opus.
+- The cost is per return on these conversations. It does not replace the 28-day estimate above.
+
+It cost $19.78 on dev: $3.01 for Haiku, $16.29 for Sonnet, and $0.48 for the trial, the logged rerun and the wording check.
+
+To reproduce (the two paid runs, then the free table):
+
+```bash
+cd backend
+AWS_PROFILE=dev-ai uv run python scripts/idle_return_eval.py run --out /tmp/idle-haiku --yes \
+    --model-id us.anthropic.claude-haiku-5-5 --window 100000 --conversations 30:12 --k 3 --cap 12
+AWS_PROFILE=dev-ai uv run python scripts/idle_return_eval.py run --out /tmp/idle-sonnet --yes \
+    --model-id us.anthropic.claude-sonnet-5-6 --window 1000000 --conversations 30:6,48:6 --k 1 --cap 33
+uv run python scripts/idle_return_eval.py score --out /tmp/idle-sonnet
+```
+
+`--pointer direct` runs the second wording. The summaries are written by a model on each fresh `--out`, so a rerun will not match to the answer.
+
 ### What still has to run
 
-- **A third arm: cut with the H3 reference line.** This needs the application code. The gate is that cut-with-H3 stays within noise of the control (36/36 here) at k=3.
-- **A Sonnet 5 confirmation at 40–60K, estimated $35–80.** Run it after H3 exists. Ask before running it.
-- **Re-running `attachment_tools.*_after_compaction` on the H3 arm.**
+- **The same comparison on the built feature**, with AWS Memory's own summaries. The gate is unchanged: the recoverable arm stays within noise of the control.
+- **Harder tasks:** several facts per question, real prose, and attached documents, including `attachment_tools.*_after_compaction`.
+- **A fresh test of the direct pointer wording on Haiku**, on conversations it was not written against.
 
-To reproduce:
+To reproduce the 2026-11-14 screen:
 
 1. Start two local inference stacks with the dev Runtime's environment, one with `AGENTCORE_MEMORY_COMPACTION_CEILING_CAP_TOKENS=7300`.
 2. Run each arm:
@@ -233,8 +291,8 @@ If either fails, the cut is withdrawn, and the recoverable original stays only i
 
 | Lever | Verdict |
 |---|---|
-| Compaction at the idle return (decided after the turn, applied only cold, T = 40K) | **Go only together with the recoverable original**, behind an in-development flag. Alone it scored 22/36 against 36/36 |
-| Recoverable original through `retrieve_offloaded_content` | **Go**, as part of the same change. The screen shows it is required: every failure was an abstention it would answer |
+| Compaction at the idle return (decided after the turn, applied only cold, T = 40K) | **Go only together with the recoverable original**, behind an in-development flag. Alone it scored 22/36 against 36/36. Start with wide-window models: Haiku 5.5 is already cut at 50K |
+| Recoverable original through `retrieve_offloaded_content` | **Go**, as part of the same change. The screen shows it is required: every failure was an abstention it would answer. The 2026-12-30 test confirms it on synthetic conversations: 48 to 107 of 108 facts on Sonnet 5.6, on the fallback summary |
 | Summary source at decision time | **Investigate**: the fallback (first 150 characters per message) is what loses the facts. Re-reading AWS Memory summaries at apply time would sit on the TTFT path, so don't. Prefer a better post-turn summary |
 | 1h TTL (all, turn-open, per-conversation, after a cut, static-only) | **No-go** |
 | Concurrent or background compaction triggers | **No-go** |
