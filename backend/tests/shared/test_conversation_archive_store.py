@@ -131,7 +131,47 @@ def test_a_new_turn_is_written_create_only(s3, monkeypatch):
     assert put_turn_guarded(_live_turn(22, "previous", "previous answer"), expect_existing=False)
     assert _body(s3, 22)["userText"] == "previous"
 
-    # A misplaced turn aimed at that key must not replace it.
+    # A turn aimed at that key never replaces it: it goes after it.
+    assert put_turn_guarded(_live_turn(22), expect_existing=False)
+    assert _body(s3, 22)["userText"] == "previous"
+    assert _body(s3, 24)["userText"] == "plan my week"
+
+
+def test_a_new_turn_goes_last_once_older_messages_have_expired(s3, monkeypatch):
+    """Turns 0-40 are archived, ten messages expired, so a new turn counts itself as 32.
+
+    Nothing is at 33 either, and a number that happens to be free is still out of order."""
+    monkeypatch.setenv("CONVERSATION_ARCHIVE_BUCKET_NAME", BUCKET)
+    put_turns([_turn(index=i) for i in range(0, 42, 2)])
+
+    assert put_turn_guarded(_live_turn(32, "new one", "ok"), expect_existing=False)
+    assert put_turn_guarded(_live_turn(33, "newer one", "ok"), expect_existing=False)
+
+    assert _body(s3, 32)["userText"] == "question 32"
+    assert (_body(s3, 42)["userText"], _body(s3, 42)["messageIndex"]) == ("new one", 42)
+    assert _body(s3, 44)["userText"] == "newer one"
+
+
+def test_a_renumbered_pause_is_found_and_replaced_when_it_resumes(s3, monkeypatch):
+    monkeypatch.setenv("CONVERSATION_ARCHIVE_BUCKET_NAME", BUCKET)
+    put_turns([_turn(index=i) for i in range(0, 42, 2)])
+    assert put_turn_guarded(_live_turn(32), expect_existing=False)
+
+    resumed = _live_turn(32, assistant_text="One question first.\n\nHere is the plan.")
+    assert put_turn_guarded(resumed, expect_existing=True)
+
+    assert _body(s3, 42)["assistantText"].endswith("Here is the plan.")
+    assert len(_keys(s3)) == 22
+
+
+def test_without_list_access_a_taken_number_is_still_never_overwritten(s3, monkeypatch):
+    """Code can reach a deployment before its role gains ``s3:ListBucket``."""
+    from apis.shared.conversation_archive import store
+
+    monkeypatch.setenv("CONVERSATION_ARCHIVE_BUCKET_NAME", BUCKET)
+    monkeypatch.setattr(store, "_later_indexes", lambda *a: None)
+    assert put_turn_guarded(_live_turn(22, "previous", "previous answer"), expect_existing=False)
+
     assert not put_turn_guarded(_live_turn(22), expect_existing=False)
     assert _body(s3, 22)["userText"] == "previous"
 

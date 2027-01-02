@@ -32,6 +32,18 @@ Objects byte-identical to the runtime's for the same history:
   already carry the display text, and positions count exactly as the runtime
   and the messages route count them.
 
+Conversations whose oldest messages have expired
+------------------------------------------------
+A turn's number is its position in the history, so it drops once Memory has
+expired the messages before it. Comparing keys would then write second copies
+of archived turns under lower numbers, and miss turns the live write could not
+place. When a session's first surviving message is later than the session
+itself, its archived objects are read and turns are matched by time and words
+(``conversation_archive_alignment``). A missing turn is numbered from its
+archived neighbours, or after the last one. ``renumberedSessions`` counts these.
+Copies an earlier run wrote are removed by ``dedupe_conversation_archive.py``;
+run that first.
+
 What it skips
 -------------
 * deleted sessions; preview sessions (never archived, anywhere);
@@ -104,6 +116,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 sys.path.insert(0, os.path.dirname(__file__))
 
 from apis.app_api.sessions.services.retention_pruner import ids_of, is_session_row, parse_timestamp  # noqa: E402
+from conversation_archive_alignment import place_missing  # noqa: E402
+
 from apis.shared.conversation_archive.documents import (  # noqa: E402
     ArchivedTurn,
     is_turn_start,
@@ -122,6 +136,8 @@ RECENT_ACTIVITY_GRACE = timedelta(minutes=15)
 MEMORY_SESSION_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9\-_]*")
 #: What ``AgentCoreMemorySessionManager.list_messages`` fetches; the same here.
 MAX_EVENTS = 10000
+#: A first message this much later than its session means earlier ones expired.
+EXPIRED_HEAD_GAP = timedelta(seconds=60)
 
 _SCAN_ATTRIBUTES = ("PK", "SK", "userId", "sessionId", "#status", "deleted", "createdAt", "lastMessageAt", "preferences")
 
@@ -141,6 +157,43 @@ class TurnContext:
 
     display_texts: Dict[int, str] = field(default_factory=dict)
     calls: List[Tuple[int, Optional[str], Optional[str]]] = field(default_factory=list)
+    #: When each of the rows above was written, by the same index or order.
+    display_times: Dict[int, datetime] = field(default_factory=dict)
+    call_times: List[Tuple[datetime, Optional[str], Optional[str]]] = field(default_factory=list)
+
+
+def head_expired(history: Sequence[HistoryMessage], created_at: Optional[str]) -> bool:
+    """Whether the session's first messages are gone from ``history``."""
+    created = parse_timestamp(created_at)
+    first = parse_timestamp(history[0][1]) if history else None
+    return created is not None and first is not None and first - created > EXPIRED_HEAD_GAP
+
+
+def context_by_time(history: Sequence[HistoryMessage], context: TurnContext) -> TurnContext:
+    """``context`` re-keyed to today's positions, for a history that lost its head.
+
+    The rows are keyed by the position a message had when they were written. The
+    time each was written still says which turn it belongs to: after the turn's
+    user message, before the next one's.
+    """
+    starts = [pos for pos, (message, _) in enumerate(history) if is_turn_start(message)]
+    times = [parse_timestamp(history[pos][1]) for pos in starts]
+    result = TurnContext()
+    for n, (start, began) in enumerate(zip(starts, times)):
+        until = times[n + 1] if n + 1 < len(times) else None
+        if began is None or (n + 1 < len(times) and until is None):
+            continue
+
+        def during(when: datetime) -> bool:
+            return began <= when and (until is None or when < until)
+
+        for index, when in context.display_times.items():
+            if during(when):
+                result.display_texts[start] = context.display_texts[index]
+        for when, agent, project in context.call_times:
+            if during(when):
+                result.calls.append((start + 1, agent, project))
+    return result
 
 
 def _iso(value: Optional[str]) -> Optional[str]:
@@ -226,6 +279,7 @@ def _query_session_rows(table: Any, session_id: str, sk_prefix: str, projection:
         "IndexName": "SessionLookupIndex",
         "KeyConditionExpression": Key("GSI_PK").eq(f"SESSION#{session_id}") & Key("GSI_SK").begins_with(sk_prefix),
         "ProjectionExpression": projection,
+        "ExpressionAttributeNames": {"#ts": "timestamp"},
     }
     while True:
         page = table.query(**params)
@@ -246,14 +300,21 @@ def _int(value: Any) -> Optional[int]:
 def load_turn_context(table: Any, user_id: str, session_id: str) -> TurnContext:
     """The session's ``D#`` (display text) and ``C#`` (cost) rows, owner-checked."""
     context = TurnContext()
-    for row in _query_session_rows(table, session_id, "D#", "userId, messageId, displayText"):
+    for row in _query_session_rows(table, session_id, "D#", "userId, messageId, displayText, #ts"):
         index, text = _int(row.get("messageId")), row.get("displayText")
         if row.get("userId") == user_id and index is not None and isinstance(text, str) and text.strip():
             context.display_texts[index] = text
-    for row in _query_session_rows(table, session_id, "C#", "userId, messageId, turnAgentId, turnProjectId"):
+            written = parse_timestamp(row.get("timestamp"))
+            if written is not None:
+                context.display_times[index] = written
+    for row in _query_session_rows(table, session_id, "C#", "userId, messageId, turnAgentId, turnProjectId, #ts"):
         index = _int(row.get("messageId"))
         if row.get("userId") == user_id and index is not None:
-            context.calls.append((index, row.get("turnAgentId") or None, row.get("turnProjectId") or None))
+            agent, project = row.get("turnAgentId") or None, row.get("turnProjectId") or None
+            context.calls.append((index, agent, project))
+            written = parse_timestamp(row.get("timestamp"))
+            if written is not None:
+                context.call_times.append((written, agent, project))
     # Rows can tie on the message index, and None does not compare with a str.
     # Of a tie, the row that names an agent or project sorts first and wins.
     context.calls.sort(key=lambda call: (call[0], call[1] is None, call[2] is None))
@@ -288,6 +349,13 @@ def existing_keys(s3: Any, bucket: str, user_id: str, session_id: str) -> Set[st
     return keys
 
 
+def read_archived(s3: Any, bucket: str, keys: Iterable[str]) -> List[ArchivedTurn]:
+    """The turns in ``keys``. Raises on a failed read: a turn that looks unarchived would be written twice."""
+    return [
+        ArchivedTurn.from_json(s3.get_object(Bucket=bucket, Key=key)["Body"].read()) for key in sorted(keys)
+    ]
+
+
 def put_if_absent(s3: Any, bucket: str, turn: ArchivedTurn) -> str:
     """``"written"``, or ``"exists"`` when the key appeared since the listing."""
     from botocore.exceptions import ClientError
@@ -316,6 +384,7 @@ class BackfillReport:
     sessions_read: int = 0
     sessions_without_events: int = 0
     sessions_with_turns: int = 0
+    renumbered_sessions: int = 0
     turns: int = 0
     already_archived: int = 0
     to_write: int = 0
@@ -339,6 +408,7 @@ class BackfillReport:
             "sessionsRead": self.sessions_read,
             "sessionsWithoutEvents": self.sessions_without_events,
             "sessionsWithTurns": self.sessions_with_turns,
+            "renumberedSessions": self.renumbered_sessions,
             "turns": self.turns,
             "alreadyArchived": self.already_archived,
             "toWrite": self.to_write,
@@ -375,6 +445,7 @@ def run(
     history: Callable[[str, str], List[HistoryMessage]],
     context: Callable[[str, str], TurnContext],
     existing: Callable[[str, str], Set[str]],
+    archived: Callable[[Set[str]], List[ArchivedTurn]],
     put: Callable[[ArchivedTurn], str],
     apply: bool,
     now: datetime,
@@ -425,22 +496,30 @@ def run(
             if not messages:
                 report.sessions_without_events += 1
                 continue
+            turn_context = context(user_id, session_id)
+            renumbered = head_expired(messages, row.get("createdAt"))
+            if renumbered:
+                turn_context = context_by_time(messages, turn_context)
             turns = session_turns(
                 messages,
                 user_id=user_id,
                 session_id=session_id,
-                context=context(user_id, session_id),
+                context=turn_context,
                 project_id=project_id,
                 assistant_id=assistant_id,
                 fallback_created_at=fallback,
             )
             present = existing(user_id, session_id) if turns else set()
+            if renumbered and present:
+                missing = place_missing(turns, archived(present))
+            else:
+                missing = [turn for turn in turns if turn.key not in present]
         except Exception as exc:  # noqa: BLE001 - one session's failure must not stop the pass
             logger.warning("session skipped after a read failure (%s)", type(exc).__name__)
             report.failed_sessions += 1
             continue
 
-        missing = [turn for turn in turns if turn.key not in present]
+        report.renumbered_sessions += bool(renumbered and present)
         report.turns += len(turns)
         report.already_archived += len(turns) - len(missing)
         report.to_write += len(missing)
@@ -537,6 +616,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         history=lambda u, s: read_history(memory_client, memory_id, u, s),
         context=lambda u, s: load_turn_context(table, u, s),
         existing=lambda u, s: existing_keys(s3, bucket, u, s),
+        archived=lambda keys: read_archived(s3, bucket, keys),
         put=lambda turn: put_if_absent(s3, bucket, turn),
         apply=args.apply,
         now=datetime.now(timezone.utc),

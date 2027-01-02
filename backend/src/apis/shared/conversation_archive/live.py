@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 from apis.shared.conversation_archive.documents import (
     build_turn,
@@ -91,8 +91,9 @@ def schedule_turn_archive(
             message's own text.
 
     The write never replaces another turn's object: a turn this request
-    started is written create-only, and a turn that began earlier replaces its
-    key only when the object there is the same turn (``put_turn_guarded``).
+    started is written create-only, after the last archived turn if expired
+    messages have pulled its number back among them, and a turn that began
+    earlier replaces only an object that is the same turn (``put_turn_guarded``).
 
     Returns:
         True if a write was queued. Never raises.
@@ -146,4 +147,37 @@ def schedule_turn_archive(
         return True
     except Exception:  # noqa: BLE001 — archiving must never affect the turn
         logger.warning("Conversation archive scheduling failed", exc_info=True)
+        return False
+
+
+def schedule_refused_turn_archive(
+    *, user_id: str, session_id: str, user_text: str, count_before: Callable[[], int]
+) -> bool:
+    """Queue the question of a turn refused before any model call (a quota block).
+
+    The refusal itself is left out: it is our notice, not the conversation.
+    ``count_before`` reads how many messages the session held before the
+    question. It is a Memory read, so it runs in the background. Never raises.
+    """
+    try:
+        if not conversation_index_enabled() or is_preview_session(session_id) or not user_text.strip():
+            return False
+        created_at = datetime.now(timezone.utc).isoformat()
+
+        async def job() -> None:
+            turn = build_turn(
+                user_id=user_id,
+                session_id=session_id,
+                message_index=await asyncio.to_thread(count_before),
+                user_text=user_text,
+                assistant_messages=[],
+                created_at=created_at,
+            )
+            if turn is not None:
+                await write_turn_guarded(turn, expect_existing=False)
+
+        schedule(job)
+        return True
+    except Exception:  # noqa: BLE001 — archiving must never affect the turn
+        logger.warning("Conversation archive scheduling failed for a refused turn", exc_info=True)
         return False

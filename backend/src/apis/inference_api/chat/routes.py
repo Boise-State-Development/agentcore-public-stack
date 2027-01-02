@@ -3129,11 +3129,25 @@ async def stream_conversational_message(
             caching_enabled=False,
             memory_extraction=memory_capabilities(memory_mode)[1],
         )
-        persist_synthetic_messages(
+        from datetime import datetime, timezone
+
+        refused_at = datetime.now(timezone.utc)
+        if persist_synthetic_messages(
             session_manager,
             session_id,
             [("user", user_input), ("assistant", message)],
-        )
+        ):
+            from agents.main_agent.streaming.history_count import count_created_before
+            from apis.shared.conversation_archive.live import schedule_refused_turn_archive
+
+            schedule_refused_turn_archive(
+                user_id=user_id,
+                session_id=session_id,
+                user_text=user_input,
+                count_before=lambda: count_created_before(
+                    session_manager.list_messages(session_id, "default"), refused_at
+                ),
+            )
 
     except Exception:
         logger.error("Failed to save messages to session", exc_info=True)

@@ -189,11 +189,14 @@ describe('conversation archive wiring', () => {
     expect(env.CONVERSATION_ARCHIVE_BUCKET_NAME).toBeDefined();
   });
 
-  it('lets the runtime put and read objects, only under conversations/, and never list or delete', () => {
+  it('lets the runtime put and read objects, and list them, only under conversations/, and never delete', () => {
     const template = synth();
     const [stmt] = statementsWithSid(template, 'ConversationArchivePut');
     expect(stmt.Action).toEqual(['s3:PutObject', 's3:GetObject']);
     expect(JSON.stringify(stmt.Resource)).toContain('/conversations/*');
+    const [list] = statementsWithSid(template, 'ConversationArchiveTurnList');
+    expect(list.Action).toBe('s3:ListBucket');
+    expect(list.Condition).toEqual({ StringLike: { 's3:prefix': ['conversations/*'] } });
   });
 
   it('scopes app-api list access to the conversations/ prefix', () => {

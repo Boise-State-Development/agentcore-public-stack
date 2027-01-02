@@ -1645,6 +1645,18 @@ class StreamCoordinator:
                         turn_pasted_chars=turn_pasted_chars,
                     )
 
+                    turn_archived = True
+                    await self._archive_failed_turn(
+                        agent=agent,
+                        archive_anchor=archive_anchor,
+                        history_count=history_count,
+                        session_id=session_id,
+                        user_id=user_id,
+                        original_message=original_message,
+                        turn_agent_id=turn_agent_id,
+                        turn_project_id=turn_project_id,
+                    )
+
                     # Skip the original error event and exit the loop - we've handled the error
                     return
 
@@ -2195,6 +2207,18 @@ class StreamCoordinator:
                     turn_project_id=turn_project_id,
                     turn_attachment_plan=turn_attachment_plan,
                     turn_pasted_chars=turn_pasted_chars,
+                )
+            if not turn_archived:
+                turn_archived = True
+                await self._archive_failed_turn(
+                    agent=agent,
+                    archive_anchor=archive_anchor,
+                    history_count=history_count,
+                    session_id=session_id,
+                    user_id=user_id,
+                    original_message=original_message,
+                    turn_agent_id=turn_agent_id,
+                    turn_project_id=turn_project_id,
                 )
         finally:
             # The first model output was the stream's last event (or the turn
@@ -4760,6 +4784,49 @@ class StreamCoordinator:
                 logger.error(f"Failed to store metadata for message {calls[position][1]}: {task_error}")
 
         logger.info(f"✅ Message metadata stored for {len(calls)} assistant messages (sequential)")
+
+    async def _archive_failed_turn(
+        self,
+        *,
+        agent: Any,
+        archive_anchor: Any,
+        history_count: HistoryCount,
+        session_id: str,
+        user_id: str,
+        original_message: Optional[str],
+        turn_agent_id: Optional[str],
+        turn_project_id: Optional[str],
+    ) -> None:
+        """Queue the archive of a turn that ended in an error or ran out of output.
+
+        What the user asked and every answer the model finished, read from
+        ``agent.messages``. The error notice is never in that list, so it is
+        never archived: it is our text, not the conversation. Runs after
+        ``done``. Best-effort: never raises.
+        """
+        try:
+            from apis.shared.conversation_archive.live import schedule_turn_archive
+            from apis.shared.feature_flags import conversation_index_enabled
+            from apis.shared.sessions.metadata import session_is_deleted
+
+            if not conversation_index_enabled():
+                return
+            messages = list(getattr(agent, "messages", None) or [])
+            appended = appended_since(messages, archive_anchor)
+            if not appended or await session_is_deleted(session_id, user_id):
+                return
+            schedule_turn_archive(
+                messages=messages,
+                user_id=user_id,
+                session_id=session_id,
+                turn_first_index=await history_count.resolve(),
+                appended_count=appended,
+                original_message=original_message,
+                project_id=turn_project_id,
+                assistant_id=turn_agent_id,
+            )
+        except Exception as e:  # noqa: BLE001 - archiving must never mask the error the user saw
+            logger.error("Failed to schedule archive of failed turn: %s", e, exc_info=True)
 
     async def _record_failed_turn_usage(
         self,

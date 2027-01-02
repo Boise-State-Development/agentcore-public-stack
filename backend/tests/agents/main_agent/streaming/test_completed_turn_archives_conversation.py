@@ -283,3 +283,58 @@ async def test_a_scheduling_failure_never_breaks_the_stream():
 
     with patch("apis.shared.conversation_archive.live.schedule_turn_archive", _boom):
         await _drive(_CompletingAgent())
+
+
+class _Synthetic:
+    """Stands in for the manager the error arm writes its notice through."""
+
+    def create_message(self, *args, **kwargs):
+        return None
+
+
+async def _run_failing(agent: Any, deleted: bool = False) -> None:
+    async def _deleted(*args, **kwargs):
+        return deleted
+
+    async def _noop(*args, **kwargs):
+        return None
+
+    with patch("agents.main_agent.session.session_factory.SessionFactory.create_session_manager",
+               lambda **kw: _Synthetic()), \
+            patch("apis.shared.sessions.metadata.session_is_deleted", _deleted), \
+            patch("apis.shared.sessions.metadata.set_truncated_turn", _noop), \
+            patch.object(StreamCoordinator, "_update_session_metadata", _noop):
+        await _run(agent, _StoredHistory(stored=2, flush_returns=1))
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_errors_archives_the_question_and_finished_text_not_the_notice(archived):
+    agent = _ScriptedAgent(
+        _history(2),
+        [_user("find it"), _start(), _delta("Looking."), _stop("tool_use"), _tool_call("a", "Looking."), _tool_result("a")],
+        exc=RuntimeError("model went away"),
+    )
+    await _run_failing(agent)
+
+    [(turn, expect_existing)] = archived
+    assert (turn.message_index, turn.user_text, turn.assistant_text) == (2, "find it", "Looking.")
+    assert expect_existing is False
+
+
+@pytest.mark.asyncio
+async def test_a_failed_turn_in_a_deleted_conversation_is_not_archived(archived):
+    await _run_failing(_ScriptedAgent(_history(2), [_user("find it")], exc=RuntimeError("boom")), deleted=True)
+    assert archived == []
+
+
+@pytest.mark.asyncio
+async def test_an_error_after_the_stream_archives_the_turn_once(archived):
+    """The coordinator's own failure, in the success block: the other error arm."""
+    agent = _ScriptedAgent(
+        _history(2), [_user("find it"), _start(), _delta("Found."), _stop(), _assistant("Found.")]
+    )
+    with patch.object(_StoredHistory, "flush", side_effect=RuntimeError("memory down")):
+        await _run_failing(agent)
+
+    [(turn, _)] = archived
+    assert (turn.message_index, turn.user_text, turn.assistant_text) == (2, "find it", "Found.")
