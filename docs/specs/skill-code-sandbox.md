@@ -661,13 +661,13 @@ Throwaway resources on dev (their own role, security groups and interpreters; th
    - **LibreOffice in production** (`CDK_CODE_SANDBOX_OFFICE_ENABLED`) follows in a later deploy and is seeded with `seed_code_sandbox_office.py`, per step 4's rollout.
    - **After:** read the release readout for `run_code`'s tool errors and payload, and the first week's `skill.script_run` refusals by reason.
 
-## 13. Proposal: reading an offloaded tool result (2027-01-01, not built)
+## 13. Reading an offloaded tool result (built 2027-01-01, not yet checked on dev)
 
 ### 13.1 Why
 
-A tool result over 4,000 tokens goes to S3, and the model keeps a 1,000-token preview plus a reference (`core/tool_result_offload.py`). `retrieve_offloaded_content` finds a record by pattern or line range. It can't count, filter on two fields, sort or join. "How many of these 2,000 tickets are open, by team?" needs every record, so today the model reads the whole payload back into the conversation, where every later turn pays for it, or answers from the preview.
+A tool result over 4,000 tokens goes to S3, and the model keeps a 1,000-token preview plus a reference (`core/tool_result_offload.py`). `retrieve_offloaded_content` finds a record by pattern or line range. It can't count, filter on two fields, sort or join. "How many of these 2,000 tickets are open, by team?" needs every record, so without this the model reads the whole payload back into the conversation, where every later turn pays for it, or answers from the preview.
 
-`run_code` is the right place for that work, but `files` takes only this conversation's uploaded and saved files (`_stage_inputs`).
+`run_code` is the right place for that work, but `files` took only this conversation's uploaded and saved files (`_stage_inputs`).
 
 ### 13.2 The change
 
@@ -678,9 +678,11 @@ run_code(files=["tooluse_abc123_0"], code="import json; d = json.load(open('inpu
 ```
 
 - **Lookup order:** an upload id, then a file name, then an offload reference. A name that matches a file never changes meaning.
-- **Staged name:** `inputs/<reference>.json` when the stored text parses as JSON, else `.txt`; an image or document block keeps its own type. The name goes through `_input_name`, and the result's existing `Inputs in the sandbox:` line gives the path.
+- **Staged name:** `inputs/<reference>.json` when the stored text is a JSON object or array, else `.txt`; an image or document block keeps its own type. The name goes through `_input_name`, and the result's existing `Inputs in the sandbox:` line gives the path.
 - **Limits:** the ones `files` has now, shared with it: 10 files and 100 MB a turn, copied once per turn. Printed output stays capped at 4,000 characters, so the answer comes back and the payload doesn't.
-- **Not found:** "That result is no longer stored (results are kept for 90 days). Call the tool again."
+- **The preview says so (D19):** when the agent has `run_code`, the preview ends with "To count, filter or join the whole result, pass a reference in run_code's `files`: it is copied to inputs/<reference>.json, or .txt if it is not JSON." The path is there because the model writes the code that opens the file in the same call that names it.
+- **Not found:** one message covers a wrong file name and a wrong reference, since the tool can't tell which was meant. It lists the files, asks for the reference exactly as the preview shows it, and says results are kept for 90 days. A storage failure says "try again" instead.
+- **All or nothing:** an input counts as copied only once every input in the call has been written. Before this change, one wrong name left the call's earlier files marked as copied when they weren't, and new files counted twice against the limit, so a single call took five files, not ten.
 
 One reader, `read_offloaded_result(user_id, session_id, reference)`, sits beside the writer in `tool_result_offload.py`. The plugin adds its own `offloader/` segment to the key and frames the bytes with a content type, so both details stay in that one module. `ContextOffloader` is deprecated and goes away in Strands 2.0.0, and this keeps that migration in one place.
 
@@ -714,10 +716,10 @@ A fork copies the history, previews included, but results stay under the parent'
 - Another user's or another conversation's reference is not found; `/` and `..` are refused; a file name wins over a reference; limits are shared with files; the same reference twice is copied once.
 - On dev: list 200 or more issues, ask for a count by label and state, and check the numbers against the API. Compare the turn's input tokens with the same question answered through `retrieve_offloaded_content`.
 
-### 13.8 Decisions needed
+### 13.8 Decisions (accepted 2027-01-01)
 
-| # | Question | Recommendation |
+| # | Question | Decision |
 |---|---|---|
 | **D18** | Widen `files`, or add an argument? | **Widen `files`** |
-| **D19** | Should the preview say that `run_code` can open the reference? | **Yes, one line, only when the agent has `run_code`.** The model meets the reference in the preview, so that is where the hint is used. It costs about 25 tokens per offloaded result, written once and stored with the message |
+| **D19** | Should the preview say that `run_code` can open the reference? | **Yes, one line, only when the agent has `run_code`.** The model meets the reference in the preview, so that is where the hint is used. It costs about 40 tokens per offloaded result, written once and stored with the message |
 | **D20** | Fix forks first? | **No.** Separate PR; `run_code` has the same gap as retrieval until then |

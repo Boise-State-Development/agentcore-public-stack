@@ -542,6 +542,112 @@ def test_conversation_files_are_copied_into_inputs(sandbox, saved, audits, monke
     assert missing["status"] == "error" and "Q3 Report.csv" in _text(missing)
 
 
+@pytest.fixture
+def conversation(monkeypatch):
+    """This conversation's files and stored tool results, as ``{name: bytes}`` and ``{reference: (bytes, type)}``."""
+    import apis.shared.files.linked_files as linked
+
+    files: Dict[str, bytes] = {}
+    results: Dict[str, tuple] = {}
+    reads: List[tuple] = []
+
+    async def rows(session_id, user_id):
+        return [
+            SimpleNamespace(upload_id=f"id-{name}", filename=name, user_id=USER, size_bytes=len(data),
+                            s3_bucket="b", s3_key=name)
+            for name, data in files.items()
+        ]
+
+    async def view(meta, *, reader, repository=None):
+        return meta
+
+    async def read(user_id, session_id, reference):
+        reads.append((user_id, session_id, reference))
+        return results.get(reference)
+
+    monkeypatch.setattr(rc, "_session_files", rows)
+    monkeypatch.setattr(linked, "readable_view", view)
+    monkeypatch.setattr(rc, "_download_s3_bytes", lambda bucket, key: files[key])
+    monkeypatch.setattr(rc, "read_offloaded_result", read)
+    return SimpleNamespace(files=files, results=results, reads=reads)
+
+
+def test_a_stored_tool_result_is_opened_by_its_reference(sandbox, saved, audits, conversation):
+    issues = [{"state": "open" if n % 3 else "closed"} for n in range(900)]
+    conversation.results["tooluse_a_0"] = (json.dumps(issues).encode(), "text/plain")
+    code = "import json\nprint(sum(i['state'] == 'open' for i in json.load(open('inputs/tooluse_a_0.json'))))"
+    result = _call(code=code, files=["tooluse_a_0"])
+    assert result["status"] == "success", _text(result)
+    assert "Output:\n600" in _text(result)
+    assert "Inputs in the sandbox: inputs/tooluse_a_0.json" in _text(result)
+    # Whose result it is comes from the tool's closure, and a repeat is not read again.
+    _call(code=code, files=["tooluse_a_0"])
+    assert conversation.reads == [(USER, SESSION, "tooluse_a_0")]
+
+
+@pytest.mark.parametrize(
+    "data, content_type, extension",
+    [
+        (b'{"a": 1}', "text/plain", ".json"),
+        (b'{"a": 1}', "application/json", ".json"),
+        (b"[not json", "text/plain", ".txt"),
+        (b"42", "text/plain", ".txt"),
+        (b"[" * 200_000, "text/plain", ".txt"),
+        (b"\x89PNG", "image/png", ".png"),
+        (b"%PDF", "application/pdf", ".pdf"),
+    ],
+)
+def test_a_stored_result_keeps_a_usable_extension(data, content_type, extension):
+    assert rc._result_extension(data, content_type) == extension
+
+
+def test_a_file_wins_over_a_stored_result_of_the_same_name(sandbox, saved, audits, conversation):
+    conversation.files["t1_0"] = b"the file"
+    conversation.results["t1_0"] = (b"the result", "text/plain")
+    assert "the file" in _text(_call(code="print(open('inputs/t1_0').read())", files=["t1_0"]))
+    assert conversation.reads == []
+
+
+def test_an_unknown_reference_says_what_to_do(sandbox, saved, audits, conversation):
+    conversation.files["a.csv"] = b"x"
+    result = _call(code="print(1)", files=["tooluse_gone_0"])
+    assert result["status"] == "error"
+    assert "No file or stored tool result 'tooluse_gone_0'" in _text(result)
+    assert "a.csv" in _text(result) and "call its tool again" in _text(result)
+
+
+def test_a_storage_failure_is_not_reported_as_missing(sandbox, saved, audits, conversation, monkeypatch):
+    async def down(*args):
+        raise RuntimeError("s3 down")
+
+    monkeypatch.setattr(rc, "read_offloaded_result", down)
+    text = _text(_call(code="print(1)", files=["t1_0"]))
+    assert "could not be read just now" in text and "s3 down" not in text
+
+
+def test_files_and_results_share_the_ten_input_limit(sandbox, saved, audits, conversation):
+    conversation.files.update({f"f{n}.txt": b"x" for n in range(6)})
+    conversation.results.update({f"r{n}_0": (b"y", "text/plain") for n in range(5)})
+    ten = [*conversation.files, *list(conversation.results)[:4]]
+    result = _call(code="import os\nprint(len(os.listdir('inputs')))", files=ten)
+    assert "Output:\n10" in _text(result)
+    assert "At most 10 files" in _text(_call(code="print(1)", files=["r4_0"]))
+
+
+def test_files_and_results_share_the_size_limit(sandbox, saved, audits, conversation, monkeypatch):
+    monkeypatch.setattr(rc, "MAX_INPUT_BYTES_PER_TURN", 10)
+    conversation.files["a.txt"] = b"123456"
+    conversation.results["r_0"] = (b"123456", "text/plain")
+    assert "would pass" in _text(_call(code="print(1)", files=["a.txt", "r_0"]))
+
+
+def test_a_wrong_name_does_not_mark_the_others_as_copied(sandbox, saved, audits, conversation):
+    conversation.files["a.txt"] = b"hello"
+    assert _call(code="print(1)", files=["a.txt", "nope_0"])["status"] == "error"
+    result = _call(code="print(open('inputs/a.txt').read())", files=["a.txt"])
+    assert "hello" in _text(result)
+
+
 # ---------------------------------------------------------------------------
 # Refusals and limits
 # ---------------------------------------------------------------------------
@@ -615,7 +721,7 @@ def test_the_run_command_times_out_inside_the_sandbox():
 # The spec, the flag and the notice
 # ---------------------------------------------------------------------------
 
-RUN_CODE_SPEC_DIGEST = "e38e0de5cb65a02aa969a9c5b73014eb926e67f4145f899e2ab27706ce4d6f3c"
+RUN_CODE_SPEC_DIGEST = "e62f07143c1794783852fb3e366d28adcb7cfa2c712f27330895c7cdc5f5b92a"
 
 
 def test_spec_is_pinned_and_says_there_is_no_network():
