@@ -5342,6 +5342,10 @@ class StreamCoordinator:
                     reads = context_ledger.get("documentReads")
                     if reads:
                         metadata_kwargs["documentReads"] = reads
+                    # Lookups into the stored copy of summarized turns. A count.
+                    lookups = context_ledger.get("turnsLookups")
+                    if lookups:
+                        metadata_kwargs["turnsLookups"] = lookups
                 if strands_agent is not None and cost_diagnostics_enabled():
                     # Reconciled against the prompt the provider actually
                     # billed: `toolTokens` is a residual between two

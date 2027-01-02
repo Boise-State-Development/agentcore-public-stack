@@ -127,6 +127,7 @@ One line per flag: name, backend variable, where it is read, SPA flag, where it 
 - **Handoff brief**: `HANDOFF_BRIEF_ENABLED`; Runtime (while handoffs are on); `features.handoffBrief`; on in dev; feature switch once finished; needs handoffs; `docs/specs/agent-handoffs-and-consults.md` §4.5.1.
 - **Handoff suggestions**: `HANDOFF_SUGGESTIONS_ENABLED`; Runtime (while handoffs are on); chip under `features.handoffs`; off everywhere; feature switch once finished; `suggest_handoff` catalog row seeded off; `docs/specs/agent-handoffs-and-consults.md` §4.4.
 - **Handoffs**: `HANDOFFS_ENABLED`; app-api, Runtime, the scheduled-runs worker; `features.handoffs`; on in dev; feature switch once finished; `docs/specs/agent-handoffs-and-consults.md`.
+- **Idle-return trim**: `IDLE_RETURN_TRIM_ENABLED`; Runtime; no SPA flag; off everywhere; feature switch once finished; only the searchable summary so far; `docs/specs/idle-return-trim.md`.
 - **LibreOffice for run_code**: `CODE_SANDBOX_OFFICE_ENABLED`; Runtime; no SPA flag; on in dev and prod; feature switch once finished; needs the code sandbox (synth refuses) and turns on in a later deploy than it; `docs/specs/skill-code-sandbox.md` D9.
 - **MCP form elicitation**: `MCP_ELICITATION_ENABLED`; app-api, Runtime; `features.mcpElicitation`; on in dev; feature switch once finished; per server, `elicitationEnabled` on its catalog row; `docs/specs/mcp-elicitation.md`.
 - **Meeting tasks**: `MEETING_TASKS_ENABLED`; Runtime; no SPA flag; on in dev and prod; feature switch; `docs/specs/meeting-transcripts-to-github-issues.md`.

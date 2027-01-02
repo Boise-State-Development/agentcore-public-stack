@@ -25,6 +25,10 @@ data, both found missing during the 2026-09-15 prod cost audit:
   (docs/specs/document-context-offload.md §6.1). With the per-row document
   context fields the coordinator adds, this is what says whether a turn
   answered from the full document, from a digest, or from retrieved pages.
+- ``turnsLookups`` — how many times the call searched the stored copy of the
+  turns a summary replaced (docs/specs/idle-return-trim.md). Counted apart from
+  ``retrieve_offloaded_content`` in the tool census, where it would look like a
+  lookup into an offloaded tool result.
 
 Per-turn, per-model-call, held on the agent wrapper exactly like the tool
 census: the stream coordinator reads ``ledger_for_call(idx)`` at turn end and
@@ -48,6 +52,7 @@ from strands.hooks import (
     HookRegistry,
 )
 
+from agents.main_agent.session.stored_turns import turns_lookup
 from apis.shared.feature_flags import cost_diagnostics_enabled
 
 logger = logging.getLogger(__name__)
@@ -146,6 +151,10 @@ class ContextLedgerHook(HookProvider):
         if not cost_diagnostics_enabled():
             return
         try:
+            if turns_lookup(getattr(event, "tool_use", None)) is not None:
+                entry = self._ledger.setdefault(self._cycle, {})
+                entry["turnsLookups"] = entry.get("turnsLookups", 0) + 1
+                return
             counts = _document_read_counts(event)
             if counts is None:
                 return

@@ -568,6 +568,11 @@ jobs:
       # development, so only "true" enables. Sets the flag on the AgentCore
       # Runtime only, and only while on; no resources.
       CDK_CONCURRENT_TOOL_EXECUTION_ENABLED: ${{ vars.CDK_CONCURRENT_TOOL_EXECUTION_ENABLED }}
+      # Idle-return trim: a conversation summary names a searchable copy of the
+      # turns it replaced (docs/specs/idle-return-trim.md). In development, so
+      # only "true" enables. Sets the flag on the AgentCore Runtime only, and
+      # only while on; no resources.
+      CDK_IDLE_RETURN_TRIM_ENABLED: ${{ vars.CDK_IDLE_RETURN_TRIM_ENABLED }}
       # Word skill scripts: create/modify_word_document can run a scripts/*.py
       # file from a skill bound to the turn inside Code Interpreter, so the
       # model never retypes it into python_code. In development, so only

@@ -131,6 +131,7 @@ export interface AppConfig {
   skillVersionHistory: SkillVersionHistoryConfig;
   webSearchDefaultMaxResults: WebSearchDefaultMaxResultsConfig;
   concurrentToolExecution: ConcurrentToolExecutionConfig;
+  idleReturnTrim: IdleReturnTrimConfig;
   wordSkillScripts: WordSkillScriptsConfig;
   codeSandbox: CodeSandboxConfig;
   codeSandboxOffice: CodeSandboxOfficeConfig;
@@ -1427,6 +1428,21 @@ export interface ReleaseLedgerConfig {
  * payload budget. No resources.
  */
 export interface ConcurrentToolExecutionConfig {
+  enabled: boolean;
+}
+
+/**
+ * Idle-return trim (docs/specs/idle-return-trim.md). On, a conversation summary
+ * names a stored copy of the turns it replaced, which the model can search.
+ * The copies go in the user-files bucket under `compaction-offload/`, which the
+ * Runtime already writes and a 90-day rule already expires. **Opt-in while in
+ * development**: off unless CDK_IDLE_RETURN_TRIM_ENABLED=true (or an
+ * `idleReturnTrim.enabled: true` cdk.json context). A feature switch once
+ * finished. Sets IDLE_RETURN_TRIM_ENABLED on the AgentCore Runtime only, and
+ * **only while on**, so the default spends none of the V2 payload budget. No
+ * resources.
+ */
+export interface IdleReturnTrimConfig {
   enabled: boolean;
 }
 
@@ -2775,6 +2791,13 @@ export function loadConfig(scope: cdk.App): AppConfig {
       enabled: process.env.CDK_CONCURRENT_TOOL_EXECUTION_ENABLED
         ? process.env.CDK_CONCURRENT_TOOL_EXECUTION_ENABLED.trim().toLowerCase() === 'true'
         : scope.node.tryGetContext('concurrentToolExecution')?.enabled ?? false,
+    },
+    idleReturnTrim: {
+      // In development: only "true" enables, and an unset GitHub variable
+      // arrives as "" rather than undefined.
+      enabled: process.env.CDK_IDLE_RETURN_TRIM_ENABLED
+        ? process.env.CDK_IDLE_RETURN_TRIM_ENABLED.trim().toLowerCase() === 'true'
+        : scope.node.tryGetContext('idleReturnTrim')?.enabled ?? false,
     },
     wordSkillScripts: {
       // In development: only "true" enables, and an unset GitHub variable

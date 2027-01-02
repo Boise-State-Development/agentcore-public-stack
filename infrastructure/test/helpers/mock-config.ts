@@ -323,6 +323,9 @@ export function createMockConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     concurrentToolExecution: {
       enabled: false,
     },
+    idleReturnTrim: {
+      enabled: false,
+    },
     wordSkillScripts: {
       enabled: false,
     },
