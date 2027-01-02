@@ -27,7 +27,9 @@ What this module owns on top of the plugin:
 - **No eviction from the model path.** ``evict_after_cycles=None``: the
   plugin's cycle-based eviction runs on ``BeforeModelCallEvent`` and would
   turn a retrieval into a miss mid-conversation. Objects expire by S3
-  lifecycle instead (see the file-upload construct).
+  lifecycle instead (see the file-upload construct), or go with the
+  conversation when the user deletes it
+  (``apis/shared/sessions/offloaded_results.py``).
 - **A cheap pre-filter.** The plugin sizes every result with
   ``model.count_tokens`` — a Bedrock CountTokens round trip per tool call.
   ``BoundedToolResultOffloader`` estimates with chars/4 first and only lets
@@ -61,6 +63,7 @@ from typing import Any, Optional, Tuple
 from agents.main_agent.config.constants import Defaults, EnvVars
 from agents.main_agent.core.json_layout import searchable_text
 from agents.main_agent.session.compaction_policy import estimate_message_tokens
+from apis.shared.sessions.offloaded_results import offload_prefix
 
 logger = logging.getLogger(__name__)
 
@@ -286,10 +289,6 @@ def _offloader_class():
 
     BoundedToolResultOffloader.__name__ = "BoundedToolResultOffloader"
     return BoundedToolResultOffloader
-
-
-def offload_prefix(user_id: str, session_id: str) -> str:
-    return f"{Defaults.TOOL_RESULT_OFFLOAD_S3_PREFIX}/{user_id}/{session_id}"
 
 
 def _s3_storage(user_id: str, session_id: str, region: Optional[str] = None) -> Optional[Any]:

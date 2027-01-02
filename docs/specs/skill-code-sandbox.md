@@ -706,9 +706,9 @@ One reader, `read_offloaded_result(user_id, session_id, reference)`, sits beside
 | Save every offloaded result as a conversation file | It fills the user's Files list and storage quota with raw payloads they never asked for |
 | Mount the results as a folder (the Strands Stash shape) | It needs a per-session file system; the Runtime's S3 mount is blocked on a VPC migration and can't be scoped per user |
 
-### 13.6 A gap this shares with retrieval
+### 13.6 Forks
 
-A fork copies the history, previews included, but results stay under the parent's session id, and nothing reads through to it. So a reference from before the fork should fail on the fork today (from reading the code, not checked on dev). Session files already read through `ancestor_session_ids`. Fix both readers together, as its own PR.
+Results are stored under the conversation's own session id, so a fork once had nothing behind the references in its copied history. Since #3005 a fork gets a copy of every result its history refers to, so retrieval and `run_code` both find them there. A fork made before that shipped still can't open the older ones.
 
 ### 13.7 Tests and checks
 
@@ -722,4 +722,4 @@ A fork copies the history, previews included, but results stay under the parent'
 |---|---|---|
 | **D18** | Widen `files`, or add an argument? | **Widen `files`** |
 | **D19** | Should the preview say that `run_code` can open the reference? | **Yes, one line, only when the agent has `run_code`.** The model meets the reference in the preview, so that is where the hint is used. It costs about 40 tokens per offloaded result, written once and stored with the message |
-| **D20** | Fix forks first? | **No.** Separate PR; `run_code` has the same gap as retrieval until then |
+| **D20** | Fix forks first? | **No, and it turned out not to be needed.** #3005 fixed forks for both readers on its own (§13.6) |

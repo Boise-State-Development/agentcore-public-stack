@@ -231,7 +231,6 @@ class Defaults:
     # second copy in history. Inline up to ~64 KB of text; a larger reference
     # (a data dump, a schema) still offloads at the ordinary 4k gate.
     SKILL_FILE_INLINE_MAX_TOKENS = 16_000
-    TOOL_RESULT_OFFLOAD_S3_PREFIX = "compaction-offload"
     # Default OFF, deliberately against the flags-default-on house style: a
     # caching default adopted on inspection alone has already shipped wrong
     # once (#954 measured 57% more expensive live before #956 reverted it).

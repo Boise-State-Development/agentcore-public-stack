@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from apis.app_api.sessions.services.delete_cascade import SessionDeleteCascade
 
-STEPS = ["agentcore_memory", "session_files", "share_snapshots", "artifact_shares", "conversation_archive", "handoffs"]
+STEPS = ["agentcore_memory", "session_files", "share_snapshots", "artifact_shares", "conversation_archive", "handoffs", "offloaded_results"]
 
 
 def _cascade(**overrides):
@@ -16,17 +16,19 @@ def _cascade(**overrides):
     artifact_shares = MagicMock()
     archive = MagicMock(return_value=0)
     handoffs = MagicMock(return_value=0)
+    offloaded = MagicMock(return_value=0)
     cascade = SessionDeleteCascade(
         session_service=overrides.get("service", service),
         share_service=share_service,
         artifact_share_service=artifact_shares,
         delete_archive=archive,
         delete_handoffs=handoffs,
+        delete_offloaded=offloaded,
     )
-    return cascade, service, share_service, artifact_shares, archive, handoffs
+    return cascade, service, share_service, artifact_shares, archive, handoffs, offloaded
 
 
-def test_steps_are_the_six_cleanups_with_owner_scoped_arguments():
+def test_steps_are_the_seven_cleanups_with_owner_scoped_arguments():
     cascade, *_ = _cascade()
     steps = cascade.steps("user-1", "sess-1")
 
@@ -38,11 +40,12 @@ def test_steps_are_the_six_cleanups_with_owner_scoped_arguments():
         ("sess-1", "user-1"),
         ("user-1", "sess-1"),
         ("user-1", "sess-1"),
+        ("user-1", "sess-1"),
     ]
 
 
 def test_queue_adds_every_step_as_a_background_task():
-    cascade, service, share_service, artifact_shares, archive, handoffs = _cascade()
+    cascade, service, share_service, artifact_shares, archive, handoffs, offloaded = _cascade()
     background = MagicMock()
 
     cascade.queue(background, "user-1", "sess-1")
@@ -55,11 +58,12 @@ def test_queue_adds_every_step_as_a_background_task():
         artifact_shares.delete_for_session,
         archive,
         handoffs,
+        offloaded,
     ]
 
 
 def test_run_awaits_every_step_in_order():
-    cascade, service, share_service, artifact_shares, archive, handoffs = _cascade()
+    cascade, service, share_service, artifact_shares, archive, handoffs, offloaded = _cascade()
 
     failed = asyncio.run(cascade.run("user-1", "sess-1"))
 
@@ -70,10 +74,11 @@ def test_run_awaits_every_step_in_order():
     artifact_shares.delete_for_session.assert_called_once_with("sess-1", "user-1")
     archive.assert_called_once_with("user-1", "sess-1")
     handoffs.assert_called_once_with("user-1", "sess-1")
+    offloaded.assert_called_once_with("user-1", "sess-1")
 
 
 def test_run_isolates_a_failing_step():
-    cascade, service, _, _, archive, _ = _cascade()
+    cascade, service, _, _, archive, *_ = _cascade()
     service.delete_session_files.side_effect = RuntimeError("boom")
 
     failed = asyncio.run(cascade.run("user-1", "sess-1"))
