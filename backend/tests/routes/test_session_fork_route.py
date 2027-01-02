@@ -109,6 +109,18 @@ class TestForkService:
         stored_at = sorted((c.args[2], c.args[3]) for c in display.call_args_list)
         assert stored_at == [(0, "first"), (2, "what I typed")]
 
+    def test_offloaded_results_are_copied_for_the_kept_messages_and_summary(self, env):
+        row = {"SK": f"S#{PARENT}", "compaction": {"checkpoint": 2, "summary": "see tool-9_0"}}
+        stored = _conversation(3)
+
+        with patch.object(svc, "copy_referenced_results") as copy:
+            result, *_ = _run(row, stored, f"msg-{PARENT}-4")
+
+        user_id, source, target, content = copy.call_args.args
+        assert (user_id, source, target) == (USER, PARENT, result.session_id)
+        assert content[0] == stored[:4]
+        assert content[1]["summary"] == "see tool-9_0"
+
     def test_forking_from_the_first_message_copies_nothing(self, env):
         result, _, copies, store, _ = _run({"SK": f"S#{PARENT}"}, _conversation(2), f"msg-{PARENT}-0")
 

@@ -45,6 +45,7 @@ from apis.shared.sessions.metadata import (
     store_user_display_text,
 )
 from apis.shared.sessions.models import SessionMetadata
+from apis.shared.sessions.offloaded_results import copy_referenced_results
 from apis.shared.sessions.rewind import RewindState, is_rewind_target, parse_message_index
 
 from .rewind_service import RewindRefused, _compaction_after_cut, _prefill_text, _to_dynamo
@@ -159,6 +160,9 @@ async def fork_session(session_id: str, user_id: str, message_id: str) -> ForkRe
         except Exception as e:
             logger.error("Fork copy failed after creating its Memory session", exc_info=True)
             raise RewindRefused(500, "Couldn't copy the conversation") from e
+        # An offloaded tool result lives under its session's own S3 prefix, so
+        # the references in the copied text resolve only once the child has it.
+        await asyncio.to_thread(copy_referenced_results, user_id, session_id, child_id, [copied, compaction])
 
     now = datetime.now(timezone.utc).isoformat()
     title = f"{parent.title} (fork)"
