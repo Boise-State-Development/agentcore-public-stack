@@ -43,7 +43,8 @@ def meta_pinned_version(session_row: Optional[Mapping[str, Any]]) -> Optional[in
     return number if number >= 1 and number == raw else None
 
 
-def _bound_agent_id(session_row: Optional[Mapping[str, Any]]) -> Optional[str]:
+def bound_agent_id(session_row: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """The Agent a conversation is bound to (``preferences.assistantId`` on its ``META`` row)."""
     prefs = (session_row or {}).get("preferences")
     if not isinstance(prefs, Mapping):
         return None
@@ -76,7 +77,7 @@ def turn_pinned_version(
 
     pinned = meta_pinned_version(session_row)
     if pinned is not None:
-        bound = _bound_agent_id(session_row)
+        bound = bound_agent_id(session_row)
         if bound == agent_id or (bound is None and not is_agent_mention):
             if requested is not None and requested != pinned:
                 logger.warning(
@@ -93,4 +94,4 @@ def turn_pinned_version(
     return None
 
 
-__all__ = ["PINNED_AGENT_VERSION_ATTR", "meta_pinned_version", "turn_pinned_version"]
+__all__ = ["PINNED_AGENT_VERSION_ATTR", "bound_agent_id", "meta_pinned_version", "turn_pinned_version"]
