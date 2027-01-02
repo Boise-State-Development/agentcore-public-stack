@@ -68,6 +68,8 @@ jobs:
       CDK_AWS_REGION: ${{ vars.AWS_REGION }}
       CDK_AWS_ACCOUNT: ${{ vars.CDK_AWS_ACCOUNT }}
       CDK_PROJECT_PREFIX: ${{ vars.CDK_PROJECT_PREFIX }}
+      # See scripts/common/check-classic-knowledge-bases.py.
+      SKIP_CLASSIC_KB_CHECK: ${{ vars.SKIP_CLASSIC_KB_CHECK }}
       AWS_REGION: ${{ vars.AWS_REGION }}
       AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
       AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}

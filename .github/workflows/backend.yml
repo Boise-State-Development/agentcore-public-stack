@@ -105,9 +105,41 @@ jobs:
     with:
       run_backend: true
 
+  # Refuse to ship a backend without the classic knowledge base engine while an
+  # agent still uses it. This workflow usually runs ahead of platform.yml, so the
+  # same check there would come too late. On 1.x it only warns.
+  # Enforced by backend/tests/supply_chain/test_classic_kb_deploy_check.py.
+  check-classic-kb:
+    name: Check for classic knowledge bases
+    runs-on: ubuntu-24.04
+    environment: ${{ (github.ref == 'refs/heads/main' && 'production') || 'development' }}
+
+    permissions:
+      id-token: write
+      contents: read
+
+    env:
+      CDK_AWS_REGION: ${{ vars.AWS_REGION || 'us-west-2' }}
+      CDK_PROJECT_PREFIX: ${{ vars.CDK_PROJECT_PREFIX }}
+      # `true` deploys anyway, and agents still on classic lose their documents.
+      SKIP_CLASSIC_KB_CHECK: ${{ vars.SKIP_CLASSIC_KB_CHECK }}
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/configure-aws-credentials
+        with:
+          aws-region: ${{ vars.AWS_REGION || 'us-west-2' }}
+          aws-role-arn: ${{ secrets.AWS_ROLE_ARN }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      - name: Check for knowledge bases on the classic engine
+        run: python3 scripts/common/check-classic-knowledge-bases.py
+
   build-app-api:
     name: Build app-api image
-    needs: test-backend
+    needs: [check-classic-kb, test-backend]
     runs-on: ubuntu-24.04
     environment: ${{ (github.ref == 'refs/heads/main' && 'production') || 'development' }}
 
@@ -141,7 +173,7 @@ jobs:
 
   build-inference-api:
     name: Build inference-api image
-    needs: test-backend
+    needs: [check-classic-kb, test-backend]
     # Native ARM64 runner — the AgentCore Runtime is arm64. Build
     # natively here rather than emulating arm64 on amd64 via QEMU
     # (matches the pre-refactor inference-api.yml on main).
@@ -178,7 +210,7 @@ jobs:
 
   build-rag-ingestion:
     name: Build rag-ingestion image
-    needs: test-backend
+    needs: [check-classic-kb, test-backend]
     # Native ARM64 runner — the RAG ingestion Lambda is arm64. Building
     # on amd64 (the previous runs-on) produced an amd64 image that the
     # arm64 Lambda rejected at init with Runtime.InvalidEntrypoint.
@@ -216,7 +248,7 @@ jobs:
 
   build-kb-sync:
     name: Build kb-sync image
-    needs: test-backend
+    needs: [check-classic-kb, test-backend]
     # Native ARM64 runner — both kb-sync Lambdas are arm64 (see the
     # kb-sync CDK construct), matching the rag-ingestion pattern.
     runs-on: ubuntu-24.04-arm
@@ -288,7 +320,7 @@ jobs:
 
   build-kb-migration:
     name: Build kb-migration image
-    needs: test-backend
+    needs: [check-classic-kb, test-backend]
     # Native ARM64 runner — all five kb-migration Lambdas are arm64 (see the
     # managed-kb CDK construct), matching the kb-sync pattern.
     runs-on: ubuntu-24.04-arm
@@ -373,7 +405,7 @@ jobs:
 
   build-conversation-index:
     name: Build conversation-index image
-    needs: test-backend
+    needs: [check-classic-kb, test-backend]
     # Native ARM64 runner — the consumer Lambda is arm64 (see the
     # conversation-index CDK construct), matching the kb-migration pattern.
     runs-on: ubuntu-24.04-arm
@@ -449,7 +481,7 @@ jobs:
 
   build-scheduled-runs:
     name: Build scheduled-runs image
-    needs: test-backend
+    needs: [check-classic-kb, test-backend]
     # Native ARM64 runner — both scheduled-runs Lambdas are arm64 (see the
     # scheduled-runs CDK construct), matching the kb-sync pattern.
     runs-on: ubuntu-24.04-arm
@@ -521,7 +553,7 @@ jobs:
 
   build-memory-maintenance:
     name: Build memory-maintenance image
-    needs: test-backend
+    needs: [check-classic-kb, test-backend]
     # Native ARM64 runner: the maintenance worker is arm64 (see the
     # memory-maintenance CDK construct), matching scheduled-runs.
     runs-on: ubuntu-24.04-arm
@@ -590,7 +622,7 @@ jobs:
 
   build-large-document-prepare:
     name: Build large-document-prepare image
-    needs: test-backend
+    needs: [check-classic-kb, test-backend]
     # Native ARM64 runner: the preparation Lambda is arm64 (see the
     # large-document-prepare CDK construct), matching memory-maintenance.
     runs-on: ubuntu-24.04-arm
@@ -660,7 +692,7 @@ jobs:
 
   build-push-sender:
     name: Build push-sender image
-    needs: test-backend
+    needs: [check-classic-kb, test-backend]
     # Native ARM64 runner: the sender Lambda is arm64 (see the
     # push-sender CDK construct), matching large-document-prepare.
     runs-on: ubuntu-24.04-arm
@@ -735,7 +767,7 @@ jobs:
     # with a stable bootstrap zip; this step ships the real handler
     # code via `aws lambda update-function-code` if its content hash
     # has changed since last deploy.
-    needs: test-backend
+    needs: [check-classic-kb, test-backend]
     runs-on: ubuntu-24.04
     environment: ${{ (github.ref == 'refs/heads/main' && 'production') || 'development' }}
 
