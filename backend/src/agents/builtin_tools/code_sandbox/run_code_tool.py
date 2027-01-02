@@ -62,6 +62,7 @@ from agents.builtin_tools.office._storage import (
     _store_document,
 )
 from agents.builtin_tools.spreadsheet_analysis import sandbox_pool
+from agents.main_agent.core.tool_result_offload import read_offloaded_result
 from agents.main_agent.skills.skill_scripts import (
     PYTHON_SCRIPT_EXTENSIONS,
     SkillScriptError,
@@ -220,7 +221,7 @@ class _SandboxState:
     skills: Dict[str, str] = field(default_factory=dict)
     #: sandbox path of each staged skill file -> sha256 of its bytes
     hashes: Dict[str, str] = field(default_factory=dict)
-    #: upload id -> sandbox path
+    #: upload id, or ``result:<reference>`` for a stored tool result -> sandbox path
     inputs: Dict[str, str] = field(default_factory=dict)
     input_bytes: int = 0
 
@@ -403,48 +404,100 @@ async def _session_files(session_id: str, user_id: str) -> List[Any]:
     return [r for r in rows if getattr(r, "user_id", None) == user_id]
 
 
+async def _stored_result(session_id: str, user_id: str, name: str) -> Optional[Tuple[str, bytes]]:
+    """``(filename, bytes)`` of the offloaded tool result ``name`` refers to, or ``None`` (spec §13)."""
+    try:
+        stored = await read_offloaded_result(user_id, session_id, name)
+    except Exception as exc:  # noqa: BLE001 - the model can retry
+        logger.warning("run_code: stored tool result not readable: %s", exc)
+        raise RunCodeError(f"'{name}' could not be read just now. Try again.") from exc
+    if stored is None:
+        return None
+    data, content_type = stored
+    extension = await asyncio.to_thread(_result_extension, data, content_type)
+    return f"{name}{extension}", data
+
+
+def _result_extension(data: bytes, content_type: str) -> str:
+    """The extension a stored result is staged with. Text that is a JSON object or array is ``.json``."""
+    kind, _, subtype = content_type.partition("/")
+    if kind != "text":
+        return f".{subtype}" if subtype else ".bin"
+    if data.lstrip()[:1] in (b"{", b"["):
+        try:
+            json.loads(data)
+            return ".json"
+        except (ValueError, RecursionError):
+            pass
+    return ".txt"
+
+
 async def _stage_inputs(
     entry: Any, state: _SandboxState, session_id: str, user_id: str, wanted: List[str]
 ) -> List[str]:
-    """Copy the named conversation files into ``inputs/``; returns their paths."""
+    """Copy the named files and stored tool results into ``inputs/``; returns their paths.
+
+    A name is an upload id, then a filename, then an offloaded result's
+    reference, so a name that matches a file never means a result. Nothing is
+    recorded as staged until every input has been written.
+    """
     if not wanted:
         return []
     from apis.shared.files.linked_files import readable_view
 
     rows = await _session_files(session_id, user_id)
     to_write: List[Tuple[str, bytes]] = []
+    staged: Dict[str, str] = {}
     paths: List[str] = []
     taken = set(state.inputs.values())
+    total_bytes = state.input_bytes
     for name in wanted:
         lowered = name.lower()
         match = next((r for r in rows if r.upload_id == name), None) or next(
             (r for r in rows if r.filename.lower() == lowered), None
         )
-        if match is None:
-            available = ", ".join(sorted({r.filename for r in rows})[:20]) or "(none)"
-            raise RunCodeError(f"No file '{name}' in this conversation. Files here: {available}")
-        if match.upload_id in state.inputs:
-            paths.append(state.inputs[match.upload_id])
+        key = match.upload_id if match is not None else f"result:{name}"
+        known = state.inputs.get(key) or staged.get(key)
+        if known:
+            paths.append(known)
             continue
-        if len(state.inputs) + len(to_write) >= MAX_INPUT_FILES_PER_TURN:
+        if len(state.inputs) + len(staged) >= MAX_INPUT_FILES_PER_TURN:
             raise RunCodeError(f"At most {MAX_INPUT_FILES_PER_TURN} files can be copied in per turn.")
-        view = await readable_view(match, reader=TOOL_NAME)
-        if view is None:
-            raise RunCodeError(f"'{match.filename}' is no longer available.")
-        size = int(getattr(view, "size_bytes", 0) or 0)
-        if state.input_bytes + size > MAX_INPUT_BYTES_PER_TURN:
-            raise RunCodeError(f"Copying '{match.filename}' would pass {MAX_INPUT_BYTES_PER_TURN // (1024 * 1024)} MB of inputs this turn.")
-        data = await asyncio.to_thread(_download_s3_bytes, view.s3_bucket, view.s3_key)
-        safe = _input_name(match.filename)
+        too_big = f"Copying '{{}}' would pass {MAX_INPUT_BYTES_PER_TURN // (1024 * 1024)} MB of inputs this turn."
+        if match is not None:
+            filename = match.filename
+            view = await readable_view(match, reader=TOOL_NAME)
+            if view is None:
+                raise RunCodeError(f"'{filename}' is no longer available.")
+            if total_bytes + int(getattr(view, "size_bytes", 0) or 0) > MAX_INPUT_BYTES_PER_TURN:
+                raise RunCodeError(too_big.format(filename))
+            data = await asyncio.to_thread(_download_s3_bytes, view.s3_bucket, view.s3_key)
+            prefix = match.upload_id[:8]
+        else:
+            result = await _stored_result(session_id, user_id, name)
+            if result is None:
+                available = ", ".join(sorted({r.filename for r in rows})[:20]) or "(none)"
+                raise RunCodeError(
+                    f"No file or stored tool result '{name}' in this conversation. Files here: {available}. "
+                    "Pass a stored result's reference exactly as its preview lists it. Results are kept for "
+                    "90 days; if this one is gone, call its tool again."
+                )
+            filename, data = result
+            if total_bytes + len(data) > MAX_INPUT_BYTES_PER_TURN:
+                raise RunCodeError(too_big.format(name))
+            prefix = hashlib.sha256(name.encode("utf-8")).hexdigest()[:8]
+        safe = _input_name(filename)
         dest = f"{programs.INPUTS_DIR}/{safe}"
         if dest in taken:
-            dest = f"{programs.INPUTS_DIR}/{match.upload_id[:8]}-{safe}"
+            dest = f"{programs.INPUTS_DIR}/{prefix}-{safe}"
         taken.add(dest)
         to_write.append((dest, data))
-        state.inputs[match.upload_id] = dest
-        state.input_bytes += len(data)
+        staged[key] = dest
+        total_bytes += len(data)
         paths.append(dest)
     await _write_bytes(entry, to_write)
+    state.inputs.update(staged)
+    state.input_bytes = total_bytes
     return paths
 
 
@@ -912,7 +965,8 @@ def make_run_code_tool(session_id: str, user_id: str, skill_records: TurnSkillRe
                 instructions give them, with paths relative to the working
                 folder, e.g. ["inputs/form.pdf", "outputs/fields.json"].
             files: Names (or upload ids) of this conversation's files to copy
-                into inputs/ before the run.
+                into inputs/ before the run. Also takes the reference of an
+                offloaded tool result, exactly as its preview lists it.
             show_images: Up to 4 image paths (e.g. "outputs/page_1.png") to see
                 after the run, downscaled. Each costs about 1,600 tokens, so ask
                 only for what you need to check.

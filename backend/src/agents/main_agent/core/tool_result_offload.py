@@ -39,6 +39,11 @@ What this module owns on top of the plugin:
   head of the payload. ``json_layout.searchable_text`` opens it up before the
   plugin stores it and takes the preview; a result that stays inline keeps the
   server's own text.
+- **A reader for ``run_code``.** Retrieval finds a record; it can't count,
+  filter or join. ``read_offloaded_result`` hands the stored bytes to the
+  sandbox, and the preview says so when the agent has ``run_code``
+  (docs/specs/skill-code-sandbox.md §13). It lives here because the key and
+  the framing are the plugin's private details.
 - **A content-free record per offload** (``AgentCoreStack/Compaction``:
   ``ToolResultOffloaded`` + token count), so the data point "how much tool
   payload were we about to put in the prefix" exists.
@@ -53,7 +58,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from typing import Any, Optional
+from typing import Any, Optional, Tuple
 
 from agents.main_agent.config.constants import Defaults, EnvVars
 from agents.main_agent.core.json_layout import searchable_text
@@ -109,6 +114,18 @@ OFFLOAD_EXEMPT_TOOLS = frozenset({"document_read", "skills", "project_files", "k
 # the prompt anyway) and costs a round trip plus the preview, kept in history
 # beside the full text. The bound keeps a genuinely large reference offloaded.
 SKILL_FILE_INLINE_TOOLS = frozenset({"read_skill_file"})
+
+# The tool that can open a stored result, and the line the preview gains when
+# the agent has it. The path is in the line because the model writes the code
+# that opens the file in the same call that names it.
+RUN_CODE_TOOL = "run_code"
+RUN_CODE_HINT = (
+    "To count, filter or join the whole result, pass a reference in run_code's `files`: "
+    "it is copied to inputs/<reference>.json, or .txt if it is not JSON."
+)
+
+# Longer than any provider's tool-use id; S3 refuses a key past 1,024 bytes.
+MAX_REFERENCE_CHARS = 512
 
 
 def tool_result_offload_enabled() -> bool:
@@ -167,6 +184,21 @@ def _searchable_result(result: dict) -> dict:
     return {**result, "content": content} if content != result["content"] else result
 
 
+def _with_run_code_hint(event: Any, source: dict) -> dict:
+    """The offloaded result, saying ``run_code`` can open it when this agent has that tool.
+
+    Goes on the message once, at intake, so a restore reproduces it. Last in
+    the preview, so it does not depend on the plugin's wording. ``source`` is
+    the result before the offload: one with no text or JSON has nothing to count.
+    """
+    result = event.result
+    registry = getattr(getattr(event.agent, "tool_registry", None), "registry", None) or {}
+    if RUN_CODE_TOOL not in registry or not any("text" in b or "json" in b for b in source["content"]):
+        return result
+    first, *rest = result["content"]
+    return {**result, "content": [{**first, "text": f"{first['text']}\n{RUN_CODE_HINT}"}, *rest]}
+
+
 class _OffloaderMixin:
     """Behavior layered on the vended plugin; kept separate so it can be tested
     against a stub base class without importing the real one."""
@@ -202,6 +234,7 @@ class _OffloaderMixin:
                 if event.result is searchable:
                     event.result = before
             if event.result is not before:
+                event.result = _with_run_code_hint(event, before)
                 self._record_offload(event, estimate)
         except Exception:  # noqa: BLE001 - offload is never worth a failed tool call
             logger.warning("tool-result offload skipped, keeping the original result", exc_info=True)
@@ -258,6 +291,45 @@ def _offloader_class():
     return BoundedToolResultOffloader
 
 
+def _s3_storage(user_id: str, session_id: str, region: Optional[str] = None) -> Optional[Any]:
+    """The conversation's own storage, or ``None`` when no bucket is configured."""
+    bucket = os.environ.get("S3_USER_FILES_BUCKET_NAME", "").strip()
+    if not bucket:
+        return None
+    from strands.storage import S3Storage
+
+    return S3Storage(
+        bucket,
+        prefix=offload_prefix(user_id, session_id),
+        region_name=region or os.environ.get("AWS_REGION", "us-west-2"),
+    )
+
+
+async def read_offloaded_result(
+    user_id: str, session_id: str, reference: str, *, storage: Any = None
+) -> Optional[Tuple[bytes, str]]:
+    """``(bytes, content type)`` of a stored tool result, or ``None`` when there is none.
+
+    ``user_id`` and ``session_id`` must come from the caller's own context,
+    never from the model: they are what scopes the read. ``reference`` is the
+    model's, so one that could leave the conversation's prefix is refused.
+    Works with the offloader switched off, for results stored before.
+    Raises when storage fails for any reason but a missing object.
+    """
+    if not reference or len(reference) > MAX_REFERENCE_CHARS or any(part in reference for part in ("/", "\\", "..")):
+        return None
+    if storage is None:
+        storage = _s3_storage(user_id, session_id)
+    if storage is None:
+        return None
+    from strands.vended_plugins.context_offloader.plugin import _retrieve_content
+
+    try:
+        return await _retrieve_content(_import_plugin()._resolve_storage(storage), reference)
+    except KeyError:
+        return None
+
+
 def build_tool_result_offloader(
     *,
     session_id: str,
@@ -279,17 +351,10 @@ def build_tool_result_offloader(
         preview = max(0, min(preview, max_tokens - 1))
 
         if storage is None:
-            bucket = os.environ.get("S3_USER_FILES_BUCKET_NAME", "").strip()
-            if not bucket:
+            storage = _s3_storage(user_id, session_id, region)
+            if storage is None:
                 logger.info("tool-result offload disabled: S3_USER_FILES_BUCKET_NAME is not set")
                 return None
-            from strands.storage import S3Storage
-
-            storage = S3Storage(
-                bucket,
-                prefix=offload_prefix(user_id, session_id),
-                region_name=region or os.environ.get("AWS_REGION", "us-west-2"),
-            )
 
         cls = _offloader_class()
         return cls(

@@ -254,6 +254,101 @@ class TestOneLineJson:
         assert ev.result is before
 
 
+class TestReadOffloadedResult:
+    """What ``run_code`` reads: written by the real plugin, so a key or framing change upstream fails here."""
+
+    @staticmethod
+    async def _offload(plugin, *blocks):
+        ev = _event("")
+        ev.result["content"] = list(blocks)
+        ev.agent.model.count_tokens = AsyncMock(return_value=8000)
+        await plugin._handle_tool_result(ev)
+        return re.findall(r"^  (\S+) \(", ev.result["content"][0]["text"], re.M)
+
+    @pytest.mark.asyncio
+    async def test_every_block_reads_back_by_the_reference_the_model_sees(self, offloader):
+        plugin, storage = offloader
+        references = await self._offload(
+            plugin,
+            {"text": "row\n" * 4000},
+            {"json": {"a": [1, 2]}},
+            {"image": {"format": "png", "source": {"bytes": b"png-bytes"}}},
+        )
+        found = [await tro.read_offloaded_result("u1", "s1", ref, storage=storage) for ref in references]
+        assert found[0] == (("row\n" * 4000).encode(), "text/plain")
+        assert (json.loads(found[1][0]), found[1][1]) == ({"a": [1, 2]}, "application/json")
+        assert found[2] == (b"png-bytes", "image/png")
+
+    @pytest.mark.asyncio
+    async def test_s3_reads_are_scoped_to_the_callers_user_and_conversation(self, offloader, monkeypatch):
+        plugin, written = offloader
+        (reference,) = await self._offload(plugin, {"text": "secret\n" * 4000})
+        objects = {f"{offload_prefix('u1', 's1')}/{key}": data for key, data in written.objects.items()}
+
+        class FakeS3Storage:
+            def __init__(self, bucket, *, prefix="", region_name=None):
+                self.prefix = prefix
+
+            async def read(self, key):
+                return objects.get(f"{self.prefix}/{key}")
+
+        monkeypatch.setenv("S3_USER_FILES_BUCKET_NAME", "files-bucket")
+        import strands.storage
+
+        monkeypatch.setattr(strands.storage, "S3Storage", FakeS3Storage)
+        assert await tro.read_offloaded_result("u1", "s1", reference)
+        assert await tro.read_offloaded_result("u2", "s1", reference) is None
+        assert await tro.read_offloaded_result("u1", "s2", reference) is None
+
+    @pytest.mark.parametrize("reference", ["", "../s2/t1_0", "a/b", "a\\b", "..", "x" * 600])
+    @pytest.mark.asyncio
+    async def test_a_reference_that_could_leave_the_prefix_is_never_read(self, reference):
+        storage = SimpleNamespace(read=AsyncMock(side_effect=AssertionError("read")))
+        assert await tro.read_offloaded_result("u1", "s1", reference, storage=storage) is None
+
+    @pytest.mark.asyncio
+    async def test_no_bucket_is_not_found_and_a_storage_failure_raises(self, monkeypatch):
+        monkeypatch.delenv("S3_USER_FILES_BUCKET_NAME", raising=False)
+        assert await tro.read_offloaded_result("u1", "s1", "t1_0") is None
+        with pytest.raises(RuntimeError):
+            await tro.read_offloaded_result(
+                "u1", "s1", "t1_0", storage=SimpleNamespace(read=AsyncMock(side_effect=RuntimeError("s3 down")))
+            )
+
+
+class TestRunCodeHint:
+    """The preview names ``run_code`` only to an agent that has it."""
+
+    @staticmethod
+    async def _preview(plugin, tools, block=None):
+        ev = _event("")
+        ev.result["content"] = [block or {"text": "row\n" * 4000}]
+        ev.agent.model.count_tokens = AsyncMock(return_value=8000)
+        ev.agent.tool_registry = SimpleNamespace(registry=dict.fromkeys(tools))
+        await plugin._handle_tool_result(ev)
+        return ev.result["content"][0]["text"]
+
+    def test_the_name_is_the_real_tools(self):
+        from agents.builtin_tools.code_sandbox import TOOL_NAME
+
+        assert tro.RUN_CODE_TOOL == TOOL_NAME
+
+    @pytest.mark.asyncio
+    async def test_it_is_the_last_line_only_with_run_code(self, offloader):
+        plugin, _ = offloader
+        without = await self._preview(plugin, ["gmail_search"])
+        with_it = await self._preview(plugin, ["gmail_search", "run_code"])
+        assert "run_code" not in without
+        assert with_it == f"{without}\n{tro.RUN_CODE_HINT}"
+
+    @pytest.mark.asyncio
+    async def test_an_image_has_nothing_to_count(self, offloader):
+        plugin, _ = offloader
+        image = {"image": {"format": "png", "source": {"bytes": b"x" * 20000}}}
+        preview = await self._preview(plugin, ["run_code"], image)
+        assert preview.startswith("[Offloaded:") and "run_code" not in preview
+
+
 class TestSkillsExemption:
     """A skill's instructions are followed verbatim — never swapped for a preview."""
 
