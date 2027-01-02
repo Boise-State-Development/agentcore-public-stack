@@ -400,7 +400,13 @@ The original design sketch, kept for the record:
   persisted message already carries the bounded form, so restore reproduces
   it byte-for-byte. Our subclass adds a chars/4 pre-filter so the plugin's
   per-result `CountTokens` round trip only runs for results near or over the
-  gate, and a content-free `ToolResultOffloaded` record per offload. The
+  gate, and a content-free `ToolResultOffloaded` record per offload. Long
+  one-line JSON, which is how MCP servers send it, is opened up before it is
+  stored and previewed (`core/json_layout.py`): the retrieval tool searches by
+  line, so on one line every pattern returned the payload's first 16,000
+  characters. A value of up to 400 characters stays on one line, which adds
+  about 2–4% to the stored text; a result under the gate keeps the server's
+  text. A single string longer than that is still one line. The
   model keeps a preview and pulls spans back with
   `retrieve_offloaded_content` (pattern / line range / full) — one stable
   spec in `toolConfig`, not an RBAC-gated tool, on the `read_skill_file`

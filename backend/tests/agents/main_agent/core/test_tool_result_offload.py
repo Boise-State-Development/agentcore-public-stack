@@ -1,5 +1,7 @@
 """Tool-result offload at intake — thresholds spec §3.6 (PR-4)."""
 
+import json
+import re
 import sys
 import types
 from types import SimpleNamespace
@@ -193,6 +195,63 @@ class TestPrefilterAndOffload:
 
     def test_prefilter_ratio_is_half_the_gate(self):
         assert PREFILTER_RATIO == 0.5
+
+
+class TestOneLineJson:
+    """MCP servers send JSON as one line, and the retrieval tool searches by line."""
+
+    @staticmethod
+    def _payload(count=400):
+        items = [{"number": n, "title": f"Issue {n:04d}", "state": "open"} for n in range(count)]
+        return json.dumps({"items": items}, separators=(",", ":"))
+
+    @pytest.mark.asyncio
+    async def test_a_record_deep_in_the_payload_is_found_by_pattern(self, offloader):
+        plugin, _ = offloader
+        payload = self._payload()
+        ev = _event(payload, count_tokens=AsyncMock(return_value=8000))
+        await plugin._handle_tool_result(ev)
+
+        # The reference as the model reads it, not the storage key behind it.
+        reference = re.search(r"^  (\S+) \(text,", ev.result["content"][0]["text"], re.M).group(1)
+        found = await plugin.retrieve_offloaded_content._tool_func(
+            reference=reference,
+            pattern="Issue 0377",
+            context_lines=0,
+            tool_context=SimpleNamespace(agent=ev.agent),
+        )
+        assert '{"number":377,"title":"Issue 0377","state":"open"}' in found
+        assert len(found) < 200
+
+        whole = await plugin.retrieve_offloaded_content._tool_func(
+            reference=reference, tool_context=SimpleNamespace(agent=ev.agent)
+        )
+        assert json.loads(whole) == json.loads(payload)
+
+    @pytest.mark.asyncio
+    async def test_a_result_under_the_gate_keeps_the_servers_text(self, offloader):
+        plugin, storage = offloader
+        ev = _event(self._payload(), count_tokens=AsyncMock(return_value=900))
+        before = ev.result
+        await plugin._handle_tool_result(ev)
+        assert ev.result is before and storage.objects == {}
+
+    @pytest.mark.asyncio
+    async def test_a_failed_store_keeps_the_servers_text(self, offloader):
+        plugin, storage = offloader
+        storage.write = AsyncMock(side_effect=RuntimeError("s3 down"))
+        ev = _event(self._payload(), count_tokens=AsyncMock(return_value=8000))
+        before = ev.result
+        await plugin._handle_tool_result(ev)
+        assert ev.result is before
+
+    @pytest.mark.asyncio
+    async def test_a_failed_count_keeps_the_servers_text(self, offloader):
+        plugin, _ = offloader
+        ev = _event(self._payload(), count_tokens=AsyncMock(side_effect=RuntimeError("AccessDenied")))
+        before = ev.result
+        await plugin._handle_tool_result(ev)
+        assert ev.result is before
 
 
 class TestSkillsExemption:
