@@ -34,6 +34,11 @@ What this module owns on top of the plugin:
   ``model.count_tokens`` — a Bedrock CountTokens round trip per tool call.
   ``BoundedToolResultOffloader`` estimates with chars/4 first and only lets
   results near or over the gate reach the API.
+- **JSON the retrieval tool can search.** ``retrieve_offloaded_content`` works
+  by line, and an MCP server's JSON is one line, so every pattern returned the
+  head of the payload. ``json_layout.searchable_text`` opens it up before the
+  plugin stores it and takes the preview; a result that stays inline keeps the
+  server's own text.
 - **A content-free record per offload** (``AgentCoreStack/Compaction``:
   ``ToolResultOffloaded`` + token count), so the data point "how much tool
   payload were we about to put in the prefix" exists.
@@ -45,11 +50,13 @@ this module deliberately does not strip them.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from typing import Any, Optional
 
 from agents.main_agent.config.constants import Defaults, EnvVars
+from agents.main_agent.core.json_layout import searchable_text
 from agents.main_agent.session.compaction_policy import CHARS_PER_TOKEN, estimate_message_tokens
 from agents.main_agent.session.stored_turns import bounded_full_read, turns_lookup
 from apis.shared.sessions.offloaded_results import offload_prefix
@@ -150,6 +157,17 @@ def _should_offload(tool_name: str, _token_count: int) -> bool:
     return tool_name not in OFFLOAD_EXEMPT_TOOLS
 
 
+def _searchable_result(result: dict) -> dict:
+    """``result`` with its long one-line JSON opened up; the same object when nothing changes."""
+    content = [
+        {**block, "text": searchable_text(block["text"])}
+        if isinstance(block, dict) and isinstance(block.get("text"), str)
+        else block
+        for block in result["content"]
+    ]
+    return {**result, "content": content} if content != result["content"] else result
+
+
 class _OffloaderMixin:
     """Behavior layered on the vended plugin; kept separate so it can be tested
     against a stub base class without importing the real one."""
@@ -181,7 +199,15 @@ class _OffloaderMixin:
             if _tool_name(event) in SKILL_FILE_INLINE_TOOLS and estimate <= _skill_file_inline_max_tokens():
                 return
             before = event.result
-            await super()._handle_tool_result(event)  # type: ignore[misc]
+            # Off the event loop: a multi-megabyte payload takes a while to parse.
+            searchable = await asyncio.to_thread(_searchable_result, result)
+            event.result = searchable
+            try:
+                await super()._handle_tool_result(event)  # type: ignore[misc]
+            finally:
+                # Under the gate, or storage failed: the model gets the original.
+                if event.result is searchable:
+                    event.result = before
             if event.result is not before:
                 self._record_offload(event, estimate)
         except Exception:  # noqa: BLE001 - offload is never worth a failed tool call
