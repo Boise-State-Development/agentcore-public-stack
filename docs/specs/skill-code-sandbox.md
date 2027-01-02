@@ -721,5 +721,5 @@ Results are stored under the conversation's own session id, so a fork once had n
 | # | Question | Decision |
 |---|---|---|
 | **D18** | Widen `files`, or add an argument? | **Widen `files`** |
-| **D19** | Should the preview say that `run_code` can open the reference? | **Yes, one line, only when the agent has `run_code`.** The model meets the reference in the preview, so that is where the hint is used. It costs about 40 tokens per offloaded result, written once and stored with the message |
+| **D19** | Should the preview say that `run_code` can open the reference? | **Yes, one line, only when the agent has `run_code`.** The model meets the reference in the preview, so that is where the hint is used. It costs 41 tokens per offloaded result (Haiku 4.5), written once and stored with the message |
 | **D20** | Fix forks first? | **No, and it turned out not to be needed.** #3005 fixed forks for both readers on its own (§13.6) |
