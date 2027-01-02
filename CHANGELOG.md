@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file. Format follows 
 
 For narrative release notes written for operators and product owners, see [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
+## [Unreleased]
+
+### 🏗️ Infrastructure
+- **A deploy of 2.0.0 or later stops while an agent is still on the classic knowledge base engine.** The platform, backend and frontend deploys each check first and change nothing. On 1.x the check only warns in the log with how many are left. `SKIP_CLASSIC_KB_CHECK=true` skips it (#3009)
+
 ## [1.47.0] - 2026-12-31
 
 An operator can move every classic knowledge base to managed in one pass, and the classic engine is deprecated, with removal in 2.0.0. Administrators see what each Agent costs, a turn stops when earlier messages can't be read, and the stack uses about 30 fewer CloudFormation resources. One new flag, off by default (in development): `COMPACTION_SETTINGS_ENABLED`. No default changes, backfills or required manual steps.

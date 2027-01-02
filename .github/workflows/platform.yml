@@ -17,6 +17,7 @@ on:
       # ship it, so the push goes green and the old asset stays live.
       - 'infrastructure/assets/**'
       - 'scripts/platform/**'
+      - 'scripts/common/check-classic-knowledge-bases.py'
       # fetch-dcv-sdk.sh runs in THIS workflow, before synth.
       - 'scripts/build/**'
       # recover-evicted-deploy.sh runs in THIS workflow. A change to the
@@ -176,6 +177,10 @@ jobs:
       # (scripts/platform/check-runtime-warmup-hook-image.sh). Set `true` only
       # for a custom image you have checked.
       SKIP_RUNTIME_WARMUP_HOOK_IMAGE_CHECK: ${{ vars.SKIP_RUNTIME_WARMUP_HOOK_IMAGE_CHECK }}
+      # From 2.0.0 the deploy stops while any agent is still on the classic
+      # knowledge base engine (scripts/common/check-classic-knowledge-bases.py).
+      # `true` deploys anyway, and those agents lose their documents.
+      SKIP_CLASSIC_KB_CHECK: ${{ vars.SKIP_CLASSIC_KB_CHECK }}
       CDK_ALB_SUBDOMAIN: ${{ vars.CDK_ALB_SUBDOMAIN }}
       CDK_CERTIFICATE_ARN: ${{ vars.CDK_CERTIFICATE_ARN }}
       # Shared us-east-1 CloudFront cert (wildcard covering {domain} + *.{domain}).

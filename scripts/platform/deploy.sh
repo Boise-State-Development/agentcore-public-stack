@@ -8,6 +8,8 @@
 # fails with "Unable to fetch parameters from parameter store".
 #
 # Steps:
+#   0. check-classic-knowledge-bases.py → from 2.0.0, refuse to deploy while
+#      an agent still uses the classic knowledge base engine.
 #   1. cdk synth → produces cdk.out/<stack>.template.json and
 #      <stack>.assets.json. Compute constructs emit
 #      AppApiBootstrapImageHash + InferenceApiBootstrapImageHash
@@ -33,6 +35,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 source "${PROJECT_ROOT}/scripts/common/load-env.sh"
+
+# ── 0. Refuse to remove the classic knowledge base engine while it is in use ──
+# Stops a 2.0.0 deploy before anything changes; on 1.x it only warns.
+python3 "${PROJECT_ROOT}/scripts/common/check-classic-knowledge-bases.py"
 
 cd "${PROJECT_ROOT}/infrastructure"
 

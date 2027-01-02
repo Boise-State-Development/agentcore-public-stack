@@ -140,8 +140,10 @@ classic. Run the report again to follow progress; it is safe to re-run.
 ### Before 2.0.0
 
 2.0.0 removes the classic engine: the `rag-ingestion` Lambda and the code that
-searches the shared S3 Vectors index. A 2.0.0 deploy will stop, before changing
-anything, if any knowledge base is still on classic. While you are on 1.x:
+searches the shared S3 Vectors index. From 2.0.0 the platform, backend and frontend
+deploys each stop, before changing anything, while an agent with a searchable document
+is still on classic. On 1.x the same check only warns, in the deploy's log, with how
+many are left. While you are on 1.x:
 
 1. Remove `CDK_MANAGED_KB_NEW_DEFAULT=false` if you set it. `cdk synth` warns
    while it is there.
@@ -151,11 +153,15 @@ anything, if any knowledge base is still on classic. While you are on 1.x:
    `scripts/cleanup_resurrected_doc_rows.py`. It reports documents that came back
    after their owner deleted them, which show up as `missing_files` and hold an
    agent on classic, and removes them with `--apply`.
-4. Move the knowledge bases with the bulk script above, until its report says
-   `still on classic: 0`. What is left needs a person: a file Bedrock can't read
-   has to be replaced or removed, then retried with `--retry-failed`. An agent
-   counted as `no_ready_documents` has nothing to carry across; delete its
-   failed documents.
+4. Move the knowledge bases with the bulk script above, until only
+   `no_ready_documents` and `no_agent` are left on classic. Those have nothing to
+   carry across and do not stop the deploy. Anything else left needs a person: a
+   file Bedrock can't read has to be replaced or removed, then retried with
+   `--retry-failed`.
+
+If you can't move the last few and accept that those agents lose their documents, set
+the GitHub variable `SKIP_CLASSIC_KB_CHECK` to `true` for the 2.0.0 deploy. The check
+needs `dynamodb:Scan` on the assistants table.
 
 Each moved knowledge base keeps its classic copy for at least 30 days
 (`CDK_MANAGED_KB_RETENTION_WINDOW_DAYS`), but answers only from the managed one.

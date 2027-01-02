@@ -14,6 +14,10 @@ export AWS_REGION="${AWS_REGION:-${CDK_AWS_REGION}}"
 : "${CDK_PROJECT_PREFIX:?CDK_PROJECT_PREFIX is required}"
 : "${AWS_REGION:?AWS_REGION is required (export CDK_AWS_REGION)}"
 
+# This workflow usually finishes before the others, so it has to stop too when a
+# version that removes the classic knowledge base engine can't be deployed yet.
+python3 "$SCRIPT_DIR/../common/check-classic-knowledge-bases.py"
+
 BUCKET_NAME=$(read_resource_name "/${CDK_PROJECT_PREFIX}/frontend/bucket-name" "$AWS_REGION")
 
 DISTRIBUTION_ID=$(read_resource_name "/${CDK_PROJECT_PREFIX}/frontend/distribution-id" "$AWS_REGION")
